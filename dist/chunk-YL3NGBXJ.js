@@ -1,7 +1,7 @@
 import {
   locForLine,
   locForRange
-} from "./chunk-2SEP6XPP.js";
+} from "./chunk-QNEDIRYQ.js";
 
 // src/config.ts
 import crypto from "node:crypto";
@@ -599,6 +599,7 @@ function scanDirectory(root, opts) {
 // src/store.ts
 import fs3 from "node:fs";
 import path3 from "node:path";
+var LOC_RULE_VERSION = 2;
 var INDEX_VERSION = 2;
 var SKIP_DIRS = /* @__PURE__ */ new Set(["node_modules", ".git", ".hg", ".svn", "dist", ".cache"]);
 function listFiles(corpus) {
@@ -955,7 +956,7 @@ function search(corpus, query, k, storeDir, env = process.env) {
     score: Math.round(e.s * 1e5) / 1e5,
     via: [...e.via],
     cover: e.cover,
-    ...e.chunk.loc ? { loc: e.chunk.loc, cite: formatCite(relTo(roots, e.chunk.loc.src), e.chunk.loc) } : {}
+    ...e.chunk.loc ? { loc: e.chunk.loc, cite: formatCite(relTo(roots, e.chunk.loc.src), e.chunk.loc), open: openAt(e.chunk.loc) } : {}
   }));
 }
 function rankSemantic(hits, floor, keep) {
@@ -991,7 +992,7 @@ function isPrivateEndpoint(baseUrl) {
   }
   return /^f[cd][0-9a-f]{2}:/.test(h) || /^fe80:/.test(h);
 }
-var sources = (hits) => hits.map((h) => ({ n: h.n, rel: h.rel, heading: h.heading, start: h.start, end: h.end, ...h.loc ? { loc: h.loc } : {}, ...h.cite ? { cite: h.cite } : {} }));
+var sources = (hits) => hits.map((h) => ({ n: h.n, rel: h.rel, heading: h.heading, start: h.start, end: h.end, ...h.loc ? { loc: h.loc } : {}, ...h.cite ? { cite: h.cite } : {}, ...h.open ? { open: h.open } : {} }));
 function extractiveAnswer(query, hits, searched) {
   if (!hits.length) return { text: searched?.length ? `No passage in ${searched.join(", ")} matches that question. The search matches the question's own words and close meanings, so try other words; a passages-only search uses the same engine.` : "No passage in the library matches that question.", mode: "extractive", sources: [] };
   const q = new Set(tokenize(query));
@@ -1184,6 +1185,7 @@ export {
   isSecretLike,
   compileGitignore,
   scanDirectory,
+  LOC_RULE_VERSION,
   listFiles,
   indexPath,
   forgetIndex,
@@ -1210,4 +1212,4 @@ export {
   openLibrary,
   formatAnswer
 };
-//# sourceMappingURL=chunk-4YOHSHEH.js.map
+//# sourceMappingURL=chunk-YL3NGBXJ.js.map

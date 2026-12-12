@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { Bm25, stripAnswerInstruction } from './bm25.js';
-import { formatCite } from './cite.js';
+import { formatCite, openAt, type OpenAt } from './cite.js';
 import type { Chunk, ChunkLoc } from './chunk.js';
 import type { CorpusConfig } from './config.js';
 import { sgrepSearch } from './sgrep.js';
@@ -23,7 +23,7 @@ function bm25For(chunks: Chunk[], corpus: CorpusConfig): Bm25 {
   const b = new Bm25(chunks, 1.2, 0.75, corpus.minMass, corpus.stem === true); m.set(k, b); perf.bm25Builds++; return b;
 }
 
-export interface Hit { n: number; corpus: string; file: string; rel: string; heading: string; start: number; end: number; text: string; score: number; via: Array<'bm25' | 'semantic'>; /** share (0..1) of the question's rarity mass the passage's own words cover (0 = found by meaning only) */ cover: number; /** only a passage of an extracted document (docx, xlsx, pdf, csv): page / sheet range / heading path in the original; `file` is then the original and start/end are lines of its extracted text */ loc?: ChunkLoc; /** only with `loc`: the citation to show, e.g. `Quality Manual.pdf, p.7` */ cite?: string; }
+export interface Hit { n: number; corpus: string; file: string; rel: string; heading: string; start: number; end: number; text: string; score: number; via: Array<'bm25' | 'semantic'>; /** share (0..1) of the question's rarity mass the passage's own words cover (0 = found by meaning only) */ cover: number; /** only a passage of an extracted document (docx, xlsx, pdf, csv): page / sheet range / heading path in the original; `file` is then the original and start/end are lines of its extracted text */ loc?: ChunkLoc; /** only with `loc`: the citation to show, e.g. `Quality Manual.pdf, p.7` */ cite?: string; /** only with `loc`: where to open the original (file, page or sheet and range, one sentence for a person) */ open?: OpenAt; }
 const RRF_K = 60;
 
 export function search(corpus: CorpusConfig, query: string, k: number, storeDir: string, env: NodeJS.ProcessEnv = process.env): Hit[] {
@@ -63,7 +63,7 @@ export function search(corpus: CorpusConfig, query: string, k: number, storeDir:
   return [...score.values()].filter((e) => e.via.has('bm25') || e.sem >= semOnlyMin).map((e) => ({ ...e, s: e.s * wt(e.chunk) })).sort((a, b) => b.s - a.s).slice(0, k).map((e, i) => ({
     n: i + 1, corpus: corpus.id, file: e.chunk.loc?.src ?? e.chunk.file, rel: relTo(roots, e.chunk.loc?.src ?? e.chunk.file), heading: e.chunk.heading, start: e.chunk.start, end: e.chunk.end,
     text: e.chunk.text, score: Math.round(e.s * 1e5) / 1e5, via: [...e.via], cover: e.cover,
-    ...(e.chunk.loc ? { loc: e.chunk.loc, cite: formatCite(relTo(roots, e.chunk.loc.src), e.chunk.loc) } : {}),
+    ...(e.chunk.loc ? { loc: e.chunk.loc, cite: formatCite(relTo(roots, e.chunk.loc.src), e.chunk.loc), open: openAt(e.chunk.loc) } : {}),
   }));
 }
 

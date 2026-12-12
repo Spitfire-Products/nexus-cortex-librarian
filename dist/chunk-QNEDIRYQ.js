@@ -160,26 +160,29 @@ function locForLine(markdown) {
       changed = true;
     }
     if (changed) cur = rebuild();
-    locs.push(isMarker ? { ...cur, marker: true } : cur);
+    locs.push(isMarker ? { ...cur, marker: true } : line.trim() === "" ? { ...cur, blank: true } : cur);
   }
   return locs;
 }
 function locForRange(locs, start, end) {
   let s = Math.max(0, start - 1);
   let e = Math.min(locs.length, end);
-  while (s < e && locs[s].marker) s++;
-  while (e > s && locs[e - 1].marker) e--;
+  const noText = (l) => !!l.marker || !!l.blank;
+  while (s < e && noText(locs[s])) s++;
+  while (e > s && noText(locs[e - 1])) e--;
   if (s >= e) {
     s = Math.max(0, start - 1);
     e = Math.min(locs.length, end);
   }
-  const { marker: _m, ...first } = locs[s] ?? {};
+  const { marker: _m, blank: _b, ...first } = locs[s] ?? {};
   void _m;
+  void _b;
   const out = { ...first };
   let maxPage = first.page;
   let box = first.range ? parseRange(first.range) : null;
   for (let i = s; i < e; i++) {
     const l = locs[i];
+    if (noText(l)) continue;
     if (l.page !== void 0 && (maxPage === void 0 || l.page > maxPage)) maxPage = l.page;
     if (l.sheet === first.sheet && l.range) {
       const r = parseRange(l.range);
@@ -197,4 +200,4 @@ export {
   locForLine,
   locForRange
 };
-//# sourceMappingURL=chunk-2SEP6XPP.js.map
+//# sourceMappingURL=chunk-QNEDIRYQ.js.map

@@ -12,6 +12,8 @@ export const DEFAULT_GROUP_CHARS = 1000;
 
 export interface Loc {
   page?: number; pageEnd?: number; headingPath?: string[]; sheet?: string; range?: string; ocr?: boolean;
+  /** Set only on the Loc of an empty line: it carries the running state but no text. */
+  blank?: boolean;
   /** Set only on the Loc of a marker line (`<!-- p:N -->`, `<!-- sheet:... -->`). `locForRange` skips marker lines at the edges of a chunk; consumers ignore the flag. */
   marker?: true;
 }
@@ -99,7 +101,7 @@ export function locForLine(markdown: string): Loc[] {
     else if ((m = S_MARK.exec(line))) { sheet = m[1]!; range = m[2]!; changed = true; isMarker = true; }
     else if ((m = MD_HEADING.exec(line))) { const depth = m[1]!.length; trail.length = depth - 1; trail[depth - 1] = m[2]!.trim(); changed = true; }
     if (changed) cur = rebuild();
-    locs.push(isMarker ? { ...cur, marker: true } : cur);
+    locs.push(isMarker ? { ...cur, marker: true } : line.trim() === '' ? { ...cur, blank: true } : cur);
   }
   return locs;
 }
@@ -110,13 +112,15 @@ export function locForLine(markdown: string): Loc[] {
  */
 export function locForRange(locs: Loc[], start: number, end: number): Loc {
   let s = Math.max(0, start - 1); let e = Math.min(locs.length, end);
-  while (s < e && locs[s]!.marker) s++;
-  while (e > s && locs[e - 1]!.marker) e--;
+  // a passage is located by its TEXT lines: marker lines and blank lines at either end belong to no page of the passage (a first page without a text layer must not appear in the citation)
+  const noText = (l: Loc): boolean => !!l.marker || !!l.blank;
+  while (s < e && noText(locs[s]!)) s++;
+  while (e > s && noText(locs[e - 1]!)) e--;
   if (s >= e) { s = Math.max(0, start - 1); e = Math.min(locs.length, end); }
-  const { marker: _m, ...first } = locs[s] ?? {}; void _m; const out: Loc = { ...first };
+  const { marker: _m, blank: _b, ...first } = locs[s] ?? {}; void _m; void _b; const out: Loc = { ...first };
   let maxPage = first.page; let box = first.range ? parseRange(first.range) : null;
   for (let i = s; i < e; i++) {
-    const l = locs[i]!; if (l.page !== undefined && (maxPage === undefined || l.page > maxPage)) maxPage = l.page;
+    const l = locs[i]!; if (noText(l)) continue; if (l.page !== undefined && (maxPage === undefined || l.page > maxPage)) maxPage = l.page;
     if (l.sheet === first.sheet && l.range) { const r = parseRange(l.range); if (r) box = box ? { r1: Math.min(box.r1, r.r1), c1: Math.min(box.c1, r.c1), r2: Math.max(box.r2, r.r2), c2: Math.max(box.c2, r.c2) } : r; }
   }
   if (first.page !== undefined && maxPage !== undefined && maxPage > first.page) out.pageEnd = maxPage;

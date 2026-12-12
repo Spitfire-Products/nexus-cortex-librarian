@@ -2,6 +2,7 @@ import {
   BUILTIN_CORPUS_ID,
   DEFAULT_EXCLUDES,
   LEGACY_SETUP_EXTENSIONS,
+  LOC_RULE_VERSION,
   MAX_CANDIDATE_BYTES,
   MAX_CANDIDATE_FILES,
   MAX_FILE_BYTES,
@@ -23,10 +24,10 @@ import {
   scanDirectory,
   storeRoot,
   writeIndexFile
-} from "./chunk-4YOHSHEH.js";
+} from "./chunk-YL3NGBXJ.js";
 
 // src/version.ts
-var VERSION = "0.2.0";
+var VERSION = "0.2.1";
 
 // src/extractPhase.ts
 import fs from "node:fs";
@@ -82,7 +83,7 @@ async function extractCorpus(corpus, storeDir, o = {}) {
     if (e) files[f] = e;
   }
   const reg = await import("./registry-ZQAXRAMU.js");
-  const { extractFile } = await import("./extract-NYACI7U5.js");
+  const { extractFile } = await import("./extract-S3V4PUEV.js");
   let textBytes = Object.entries(files).reduce((n, [, e]) => n + entryBytes(e), 0);
   const summary = { ...empty };
   const flushEvery = Math.max(1, o.flushEvery ?? 20);
@@ -118,7 +119,7 @@ async function extractCorpus(corpus, storeDir, o = {}) {
     }
     const old = files[f];
     const version = reg.extractorForExtension(ext)?.version;
-    if (!o.force && old && old.status && old.status !== "unsupported" && old.mtimeMs === st.mtimeMs && old.size === st.size && (!old.extractor || old.extractor.version === version)) {
+    if (!o.force && old && old.status && old.status !== "unsupported" && old.mtimeMs === st.mtimeMs && old.size === st.size && (!old.extractor || old.extractor.version === version) && (old.status !== "ok" && old.status !== "partial" || old.locv === LOC_RULE_VERSION)) {
       summary.unchanged++;
       report(f, old.status, true, 0);
       continue;
@@ -143,7 +144,7 @@ async function extractCorpus(corpus, storeDir, o = {}) {
     textBytes += chunks.reduce((n, c) => n + c.text.length, 0) - (old ? entryBytes(old) : 0);
     const ps = r.pageStatus;
     const pages = ps ? { total: r.meta?.pages ?? ps.length, noText: ps.filter((p) => p.status === "empty").length, ...(r.meta?.pages ?? ps.length) > ps.length ? { cut: (r.meta?.pages ?? ps.length) - ps.length } : {} } : void 0;
-    files[f] = { mtimeMs: st.mtimeMs, size: st.size, chunks, ...r.extractor ? { extractor: r.extractor } : {}, ...r.sha256 ? { hash: r.sha256 } : {}, status: r.status, ...r.reason ? { reason: r.reason } : {}, ...mirror ? { mirror } : {}, ...pages ? { pages } : {}, ...r.textTruncated ? { textTruncated: true } : {} };
+    files[f] = { mtimeMs: st.mtimeMs, size: st.size, chunks, locv: LOC_RULE_VERSION, ...r.extractor ? { extractor: r.extractor } : {}, ...r.sha256 ? { hash: r.sha256 } : {}, status: r.status, ...r.reason ? { reason: r.reason } : {}, ...mirror ? { mirror } : {}, ...pages ? { pages } : {}, ...r.textTruncated ? { textTruncated: true } : {} };
     summary.processed++;
     if (r.cached) summary.cacheHits++;
     report(f, r.status, r.cached, Date.now() - t1);
@@ -667,4 +668,4 @@ export {
   formatScope,
   formatScopeChange
 };
-//# sourceMappingURL=chunk-C4YMCQTZ.js.map
+//# sourceMappingURL=chunk-KFAC2X4M.js.map

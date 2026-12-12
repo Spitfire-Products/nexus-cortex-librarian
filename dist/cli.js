@@ -9,7 +9,7 @@ import {
   formatStatus,
   libraryStatus,
   loadCases
-} from "./chunk-MSDMR3AB.js";
+} from "./chunk-3GOS57GJ.js";
 import {
   SetupError,
   VERSION,
@@ -25,7 +25,7 @@ import {
   removeCorpus,
   scopeNote,
   setCorpusScope
-} from "./chunk-C4YMCQTZ.js";
+} from "./chunk-KFAC2X4M.js";
 import {
   buildIndex,
   describePlan,
@@ -33,8 +33,8 @@ import {
   openLibrary,
   planJson,
   storeRoot
-} from "./chunk-4YOHSHEH.js";
-import "./chunk-2SEP6XPP.js";
+} from "./chunk-YL3NGBXJ.js";
+import "./chunk-QNEDIRYQ.js";
 import "./chunk-B3UDNYKL.js";
 
 // src/cli.ts

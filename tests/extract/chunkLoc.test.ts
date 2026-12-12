@@ -34,6 +34,14 @@ describe('chunkText with loc', () => {
     expect(c[1]!.heading).toBe('4 Calibration › 4.2 Gauges');
     expect(c.every((x) => x.loc!.page === undefined)).toBe(true);
   });
+  it('a first page with no text layer does not appear in the citation of the passage that follows it (field report 0.2.0)', () => {
+    const md = '<!-- p:1 -->\n\n<!-- p:2 -->\nThe pressure vessel inspection interval is five years for this class.\n';
+    const [c] = chunkText(MIRROR, md, '.md', 1200, { src: SRC }); expect(c!.loc).toEqual({ page: 2, src: SRC });
+  });
+  it('a trailing page with no text does not extend the page range', () => {
+    const md = '<!-- p:3 -->\nThe torque audit is performed annually by the quality lead.\n\n<!-- p:4 -->\n\n';
+    const [c] = chunkText(MIRROR, md, '.md', 1200, { src: SRC }); expect(c!.loc).toEqual({ page: 3, src: SRC });
+  });
   it('a section that is only markers produces no chunk', () => {
     const md = '# A\n\n<!-- p:2 -->\n<!-- p:3 -->\n<!-- p:4 -->\n\n# B\n\nReal text of the second section is here for sure.\n';
     expect(chunkText(MIRROR, md, '.md', 1200, { src: SRC }).map((x) => x.heading)).toEqual(['B']);

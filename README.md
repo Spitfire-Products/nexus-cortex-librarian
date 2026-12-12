@@ -48,6 +48,11 @@ Parts List.xlsx › Parts!A12:F18             (sheet and cell range; CSV: the fi
 ```
 `"sensitive": true` keeps passages off any answer model that is not on this machine or a private network (the answer stays extractive and says so). Upgrading from 0.1.x: the stored index is rebuilt once on the next search or `index` (text files are re-read, nothing is lost).
 
+## 0.2.1 (field fixes)
+
+- A citation no longer names a page that contributes no text to the passage: a PDF whose first page has no text layer used to cite `p.1-2` for a sentence on page 2; it now cites `p.2`. Stored libraries pick the new page ranges up at the next `nexus-librarian index <id>` run (read from the extraction cache, no re-extraction).
+- `search --json` hits and `ask --json` sources of a document carry `open` (`{ path, page | sheet + range, hint }`), as the tool results already did.
+
 ## 0.2.0 (Word, Excel and PDF files)
 
 - Word (`.docx`, `.docm`, `.dotx`), Excel (`.xlsx`, `.xlsm`), text PDFs and `.csv` / `.tsv` files are read. They are extracted once, by `nexus-librarian index <id>` (also on `add` and `refresh`), never during a search; a search that meets files not yet extracted says how many and names the command.
@@ -103,6 +108,6 @@ nexus-librarian doctor [--corpus ID] [--all] [--json]
 A degraded library gets a plain sentence (what it means and what to do); results from it use word matching only. **Exit code 0** when every library is ok or off by choice, **1** when any library is degraded (3 for an unknown `--corpus`), so a script can gate on it. `cortex librarian status` shows the same verdict as one line. `LIBRARIAN_SGREP_TIMEOUT_MS` (default `8000`) sets the limit for one sgrep run, in searches and in `doctor` alike (a package-level variable, not a harness lever). `corpus_search` / `corpus_answer` and `search --json` keep their output exactly as before; `doctor` is the one place the leg's state is reported (the worker thread that serves the MCP tools keeps its own record, which `doctor` does not read: it runs its own probe in the calling process).
 
 Retrieval = BM25 (pure TypeScript) fused with the harness's `sgrep` semantic search when installed, with floors so an unrelated question returns nothing instead of a stray hit.
-Answers cite the passages they came from (`[n]` → file › heading : lines). Status: 0.2.0.
+Answers cite the passages they came from (`[n]` → file › heading : lines). Status: 0.2.1.
 
 License: AGPL-3.0-only OR a Spitfire commercial licence (see LICENSE, LICENSE-COMMERCIAL.md) — the same terms as `@nexus-cortex/browser` and `@nexus-cortex/desktop`.

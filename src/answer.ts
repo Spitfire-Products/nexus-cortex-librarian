@@ -14,8 +14,8 @@ export function isPrivateEndpoint(baseUrl: string | undefined): boolean {
   return /^f[cd][0-9a-f]{2}:/.test(h) || /^fe80:/.test(h);
 }
 
-export interface Answer { text: string; mode: 'extractive' | 'model'; sources: Array<{ n: number; rel: string; heading: string; start: number; end: number; /** only for an extracted document: page / sheet range / heading path, and the citation to show */ loc?: ChunkLoc; cite?: string }>; note?: string; }
-const sources = (hits: Hit[]): Answer['sources'] => hits.map((h) => ({ n: h.n, rel: h.rel, heading: h.heading, start: h.start, end: h.end, ...(h.loc ? { loc: h.loc } : {}), ...(h.cite ? { cite: h.cite } : {}) }));
+export interface Answer { text: string; mode: 'extractive' | 'model'; sources: Array<{ n: number; rel: string; heading: string; start: number; end: number; /** only for an extracted document: page / sheet range / heading path, and the citation to show */ loc?: ChunkLoc; cite?: string; open?: Hit['open'] }>; note?: string; }
+const sources = (hits: Hit[]): Answer['sources'] => hits.map((h) => ({ n: h.n, rel: h.rel, heading: h.heading, start: h.start, end: h.end, ...(h.loc ? { loc: h.loc } : {}), ...(h.cite ? { cite: h.cite } : {}), ...(h.open ? { open: h.open } : {}) }));
 
 export function extractiveAnswer(query: string, hits: Hit[], searched?: string[]): Answer {
   // Say WHERE it looked: "nothing matched" must never read like "the library has nothing on this" (a field report: one phrasing declined while another returned passages).

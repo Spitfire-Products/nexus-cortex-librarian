@@ -12,7 +12,7 @@ import { chunkText } from './chunk.js';
 import type { CorpusConfig } from './config.js';
 import { isExtractExt, resolveExtractConfig } from './extractFormats.js';
 import { MAX_CANDIDATE_BYTES, isSecretLike } from './scan.js';
-import { forgetIndex, indexPath, listFiles, readIndexFile, writeIndexFile, type FileEntry } from './store.js';
+import { LOC_RULE_VERSION, forgetIndex, indexPath, listFiles, readIndexFile, writeIndexFile, type FileEntry } from './store.js';
 
 export interface ExtractProgress { done: number; total: number; file: string; rel: string; status: string; cached: boolean; ms: number }
 export interface ExtractPhaseOptions { /** re-extract even when the file is unchanged (the cache still answers when the bytes and the extractor are the same) */ force?: boolean; onProgress?: (p: ExtractProgress) => void; /** rewrite the index every N files (default 20) so an interrupted run keeps its progress */ flushEvery?: number; }
@@ -61,7 +61,7 @@ export async function extractCorpus(corpus: CorpusConfig, storeDir: string, o: E
     }
     const old = files[f]; const version = reg.extractorForExtension(ext)?.version;
     // an `unsupported` outcome can be the runtime (PDF reading on Node.js 20), not the file: it is tried again on every run (it fails fast) so a Node upgrade is picked up without --force
-    if (!o.force && old && old.status && old.status !== 'unsupported' && old.mtimeMs === st.mtimeMs && old.size === st.size && (!old.extractor || old.extractor.version === version)) { summary.unchanged++; report(f, old.status, true, 0); continue; }
+    if (!o.force && old && old.status && old.status !== 'unsupported' && old.mtimeMs === st.mtimeMs && old.size === st.size && (!old.extractor || old.extractor.version === version) && (old.status !== 'ok' && old.status !== 'partial' || old.locv === LOC_RULE_VERSION)) { summary.unchanged++; report(f, old.status, true, 0); continue; }
     if (!o.force && textBytes > MAX_CANDIDATE_BYTES && !old?.status) { summary.overCap = `extracted text passed ${Math.round(MAX_CANDIDATE_BYTES / 1024 / 1024)} MB; the remaining files were not extracted (narrow the folder, or confirm with force)`; break; }
     const r = await extractFile(f, cfg, cacheDir);
     let mirror: string | undefined; let chunks: FileEntry['chunks'] = [];
@@ -71,7 +71,7 @@ export async function extractCorpus(corpus: CorpusConfig, storeDir: string, o: E
     }
     textBytes += chunks.reduce((n, c) => n + c.text.length, 0) - (old ? entryBytes(old) : 0);
     const ps = r.pageStatus; const pages = ps ? { total: r.meta?.pages ?? ps.length, noText: ps.filter((p) => p.status === 'empty').length, ...((r.meta?.pages ?? ps.length) > ps.length ? { cut: (r.meta?.pages ?? ps.length) - ps.length } : {}) } : undefined;
-    files[f] = { mtimeMs: st.mtimeMs, size: st.size, chunks, ...(r.extractor ? { extractor: r.extractor } : {}), ...(r.sha256 ? { hash: r.sha256 } : {}), status: r.status, ...(r.reason ? { reason: r.reason } : {}), ...(mirror ? { mirror } : {}), ...(pages ? { pages } : {}), ...(r.textTruncated ? { textTruncated: true as const } : {}) };
+    files[f] = { mtimeMs: st.mtimeMs, size: st.size, chunks, locv: LOC_RULE_VERSION, ...(r.extractor ? { extractor: r.extractor } : {}), ...(r.sha256 ? { hash: r.sha256 } : {}), status: r.status, ...(r.reason ? { reason: r.reason } : {}), ...(mirror ? { mirror } : {}), ...(pages ? { pages } : {}), ...(r.textTruncated ? { textTruncated: true as const } : {}) };
     summary.processed++; if (r.cached) summary.cacheHits++;
     report(f, r.status, r.cached, Date.now() - t1);
     if (++sinceFlush >= flushEvery) flush();

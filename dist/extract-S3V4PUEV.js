@@ -3,7 +3,7 @@ import {
   locForLine,
   locForRange,
   normalize
-} from "./chunk-2SEP6XPP.js";
+} from "./chunk-QNEDIRYQ.js";
 import {
   DEFAULT_ZIP_LIMITS,
   EXTRACTORS,
@@ -197,4 +197,4 @@ export {
   sniffFormat,
   truncateText
 };
-//# sourceMappingURL=extract-NYACI7U5.js.map
+//# sourceMappingURL=extract-S3V4PUEV.js.map
