@@ -1,0 +1,52 @@
+{
+  "name": "@nexus-cortex/librarian",
+  "version": "0.1.0",
+  "description": "Cited answers over a corpus for AI agents and people: point it at the nexus-cortex docs, a company SOP folder or any document set. MCP server (corpus_list / corpus_search / corpus_answer), CLI (`nexus-librarian ask`), and the `/ask` verb. Local by default; extractive answers need no model.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "exports": {
+    ".": "./dist/index.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "corpus",
+    "LICENSE",
+    "LICENSE-COMMERCIAL.md",
+    "NOTICE",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "rm -rf dist && node scripts/build-cortex-docs.mjs && node build.mjs",
+    "build:docs": "node scripts/build-cortex-docs.mjs --verbose",
+    "prepack": "npm run build",
+    "clean": "rm -rf dist",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "license": "(AGPL-3.0-only OR LicenseRef-Spitfire-Commercial)",
+  "engines": {
+    "node": ">=20"
+  },
+  "peerDependencies": {
+    "zod": "^3.25.0 || ^4.0.0",
+    "@modelcontextprotocol/sdk": "^1.0.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12",
+    "vitest": "^1.6.1",
+    "typescript": "^5.9.3",
+    "@types/node": "^20.19.25"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Spitfire-Products/nexus-cortex-librarian.git"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "bin": {
+    "nexus-librarian": "./dist/cli.js",
+    "nexus-librarian-mcp": "./dist/server.js"
+  }
+}

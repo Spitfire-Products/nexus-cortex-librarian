@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Spitfire-Commercial
+// Copyright (c) 2025-2026 Spitfire Products. See LICENSE and LICENSE-COMMERCIAL.md.
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { z } from 'zod';
+import { loadConfig } from './config.js';
+import { openLibrary, type Library } from './library.js';
+import { runConfigured, runReadOp, type ReadArgs, type ReadOp } from './ops.js';
+import { acquireWorkerClient, workerDisabled, workerTimeoutMs, WorkerUnavailableError } from './workerClient.js';
+import { addCorpus, formatRefresh, formatSetupSummary, isReadOnly, refreshCorpus, removeCorpus, SetupError } from './setup.js';
+
+const json = (v: unknown) => ({ content: [{ type: 'text' as const, text: typeof v === 'string' ? v : JSON.stringify(v, null, 2) }] });
+const fail = (e: unknown) => ({ isError: true, content: [{ type: 'text' as const, text: e instanceof SetupError ? e.message : `Failed: ${(e as Error)?.message ?? String(e)}` }] });
+
+export interface LibrarianMcpOptions {
+  /** Leave the three configuration tools (corpus_add / corpus_remove / corpus_refresh) out. Default: true when LIBRARIAN_READONLY is 1, checked when the server is created. */
+  readOnly?: boolean;
+  env?: NodeJS.ProcessEnv;
+  /** The worker-thread script that runs corpus_search / corpus_answer off the host's event loop. Default: dist/searchWorker.js next to this module (none in a TypeScript checkout: the tools then run inline). */
+  workerFile?: string | null;
+}
+
+/** `lib` is optional: without it every call re-reads the configuration (so a corpus added a moment ago is searchable at once, and the working directory is the one at call time). */
+export function createLibrarianMCP(lib?: Library, opts: LibrarianMcpOptions = {}): McpServer {
+  const env = opts.env ?? process.env;
+  const readOnly = opts.readOnly ?? isReadOnly(env);
+  const library = (cwd?: string): Library => lib ?? openLibrary(loadConfig(env, cwd ?? process.cwd()), env);
+  const server = new McpServer({ name: 'nexus-librarian', version: '0.1.0' });
+  // corpus_search / corpus_answer run in a worker thread (index load, BM25 and the sgrep child process are synchronous: on the host's event loop a first search froze a terminal UI
+  // for seconds). Not with an explicit `lib` (an instance cannot cross threads) nor with LIBRARIAN_NO_WORKER=1, and any call a worker cannot serve runs inline as before.
+  let handle: ReturnType<typeof acquireWorkerClient> | null = null;
+  const readOp = async (op: ReadOp, a: ReadArgs): Promise<unknown> => {
+    if (lib) return runReadOp(lib, op, a);
+    const cwd = a.cwd ?? process.cwd();
+    if (workerDisabled(env)) return runConfigured(op, a, env, cwd);
+    handle ??= acquireWorkerClient(opts.workerFile);
+    try { return await handle.client.call(op, a, { env, cwd, timeoutMs: workerTimeoutMs(env) }); }
+    catch (e) { if (e instanceof WorkerUnavailableError) return runConfigured(op, a, env, cwd); throw e; }
+  };
+  const invalidate = (): void => { handle?.client.invalidate(); };
+  const prevClose = server.server.onclose;
+  server.server.onclose = () => { handle?.release(); handle = null; prevClose?.(); };
+  const cwdField = z.string().optional().describe('Directory to scope the search from (default: the current working directory)');
+  const allField = z.boolean().optional().describe('Search every corpus the user has set up, not just those that cover the working directory');
+  server.registerTool('corpus_list', { description: 'List the corpora (document sets) this librarian can search: id, title, paths and, for corpora set up from a directory, its root and whether it is in scope for the working directory.', inputSchema: { cwd: cwdField } },
+    async ({ cwd }) => json(library(cwd).list(cwd ? { cwd } : {})));
+  server.registerTool('corpus_search', {
+    description: 'Search the configured corpora and return the best passages with file, heading and line range. Use for "where is X documented / which file covers Y". By default it searches the corpora that cover the working directory; pass all: true for every corpus.',
+    inputSchema: { query: z.string().min(2), corpus: z.string().optional(), k: z.number().int().min(1).max(20).optional(), all: allField, cwd: cwdField, lexical: z.boolean().optional().describe('Match on words only (faster; skips the semantic search). Default false') },
+  }, async ({ query, corpus, k, all, cwd, lexical }) => json(await readOp('search', { query, ...(corpus ? { corpus } : {}), ...(k ? { k } : {}), ...(all ? { all } : {}), ...(cwd ? { cwd } : {}), ...(lexical ? { lexical } : {}) })));
+  server.registerTool('corpus_answer', {
+    description: 'Answer a question from the configured corpora with numbered citations to the source passages (the cited-answer experience of "Ask the library"). By default it uses the corpora that cover the working directory; pass all: true for every corpus.',
+    inputSchema: { query: z.string().min(2), corpus: z.string().optional(), k: z.number().int().min(1).max(20).optional(), all: allField, cwd: cwdField },
+  }, async ({ query, corpus, k, all, cwd }) => json(await readOp('answer', { query, ...(corpus ? { corpus } : {}), ...(k ? { k } : {}), ...(all ? { all } : {}), ...(cwd ? { cwd } : {}) })));
+
+  if (readOnly) return server;   // sub-agents and headless runs: the configuration tools do not exist at all
+
+  server.registerTool('corpus_add', {
+    description: 'Set up a document library from a directory the user names, so corpus_search and corpus_answer can use its Markdown, text and HTML files. ALWAYS call it first with dry_run: true and show the user the counts (files, passages, what was skipped), and only add it for real after they agree. It only reads documents and writes the librarian\'s own config and index (secret-looking files, symlinks and ignored folders are skipped).',
+    inputSchema: {
+      path: z.string().min(1).describe('The directory that holds the documents (absolute, or relative to the working directory)'),
+      id: z.string().optional().describe('Short id for the corpus (default: derived from the directory name)'),
+      title: z.string().optional(), dry_run: z.boolean().optional().describe('Preview only: count what would be indexed and write nothing'),
+      force: z.boolean().optional().describe('Allow a very large directory (over 5,000 files or 200 MB of text) after the user confirmed'),
+      project: z.boolean().optional().describe('Register it in <directory>/.cortex/corpora.json instead of the user\'s global config'),
+      everywhere: z.boolean().optional().describe('Make it answer from every directory (a company-wide library such as SOPs). Default: it answers only when the user works inside that directory'),
+    },
+  }, async ({ path: p, id, title, dry_run, force, project, everywhere }) => {
+    try {
+      const s = await addCorpus({ path: p, env, ...(id ? { id } : {}), ...(title ? { title } : {}), ...(dry_run ? { dryRun: true } : {}), ...(force ? { force: true } : {}), ...(project ? { scope: 'project' as const } : {}), ...(everywhere ? { everywhere: true } : {}) });
+      return json({ ...s, summary: formatSetupSummary(s), next: s.dryRun ? (s.overCap ? 'Over the size limit: ask the user whether to narrow the directory or confirm with force: true.' : 'Show these counts to the user and ask before adding it for real (call corpus_add again without dry_run).') : 'The corpus is ready; corpus_search / corpus_answer from inside that directory use it (all: true searches it from anywhere).' });
+    } catch (e) { return fail(e); } finally { if (!dry_run) invalidate(); }
+  });
+  server.registerTool('corpus_remove', {
+    description: 'Remove a corpus from the library. It never deletes the user\'s documents; delete_index also deletes the librarian\'s own index for it. Ask the user before removing. The built-in docs cannot be removed.',
+    inputSchema: { id: z.string().min(1), delete_index: z.boolean().optional() },
+  }, async ({ id, delete_index }) => { try { return json(await removeCorpus(id, { env, ...(delete_index ? { deleteIndex: true } : {}) })); } catch (e) { return fail(e); } finally { invalidate(); } });
+  server.registerTool('corpus_refresh', {
+    description: 'Re-index one corpus (or every corpus when id is omitted) after its documents changed; only changed files are re-read. It only reads documents and writes the librarian\'s own index.',
+    inputSchema: { id: z.string().optional() },
+  }, async ({ id }) => { try { const r = await refreshCorpus(id, { env }); return json({ refreshed: r, summary: r.map(formatRefresh).join('\n') }); } catch (e) { return fail(e); } finally { invalidate(); } });
+  return server;
+}

@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Spitfire-Commercial
+// Copyright (c) 2025-2026 Spitfire Products. See LICENSE and LICENSE-COMMERCIAL.md.
+/** Corpora configuration: ~/.cortex/corpora.json (user) < <project>/.cortex/corpora.json (project) < $LIBRARIAN_CONFIG (explicit). Later files win by corpus id.
+ *  The package also carries a BUILT-IN corpus, `cortex-docs` (the nexus-cortex user documentation, built into <package>/corpus/cortex-docs by scripts/build-cortex-docs.mjs):
+ *  it is present whenever that directory exists, unless a user corpus has the same id (the user's wins) or a config file says `"builtin": false`. */
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export interface CorpusConfig { id: string; /** true = in scope from EVERY directory (a company-wide library such as SOPs); default = only from inside `root` */ everywhere?: boolean; title?: string; paths: string[]; extensions?: string[]; exclude?: string[]; semantic?: boolean; /** semantic-only hits (no lexical match) must score at least this (default 0.50) */ semanticOnlyMin?: number; /** light stemming (plural / -ing / -ed) on plain words; default off */ stem?: boolean; /** weight of the lexical leg in the fusion for THIS corpus (default 2; situational prose corpora do better at 1) */ lexWeight?: number; /** score multipliers: first matching regex on the file's basename wins (e.g. demote session-resume-*, favour feedback-*) */ weights?: Array<{ match: string; w: number }>; /** a file whose first 1500 chars match is multiplied by w (retired / superseded checkpoints) */ demoteHeader?: { pattern: string; w: number }; /** floor for the semantic leg (sgrep's absolute semantic score; default 0.30 — calibrate per corpus with `nexus-librarian eval`) */ semanticMin?: number; /** keyword coverage floor: matched terms must carry this share of the question's rarity mass (default 0.5; a short-document SOP corpus wants 0.35) */ minMass?: number; /** SET UP by `addCorpus` (setup.ts): the absolute directory this corpus was made from. A corpus with a root is searched by default only from inside that directory (and is walked by the safe scanner in scan.ts); a corpus without one (a hand-written entry) behaves exactly as before. */ root?: string; /** ISO timestamp of when `addCorpus` registered it */ addedAt?: string; /** set only on the built-in corpus: `list` marks it, and indexing keys on indexKey (not file mtimes) */ builtin?: boolean; /** content key of the corpus: when it changes the stored index is discarded and rebuilt (the built-in corpus uses its MANIFEST hash — mtimes inside node_modules are not reliable) */ indexKey?: string; }
+export interface AnswerConfig { provider?: 'extractive' | 'openai-compatible'; baseUrl?: string; model?: string; apiKeyEnv?: string; maxContextChars?: number; }
+export interface LibrarianConfig { corpora: CorpusConfig[]; answer?: AnswerConfig; storeDir?: string; /** false = do not add the built-in cortex-docs corpus */ builtin?: boolean; }
+
+export const DEFAULT_EXTENSIONS = ['.md', '.mdx', '.txt', '.rst', '.html', '.htm'];
+
+function readJson(file: string): Partial<LibrarianConfig> | null {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<LibrarianConfig>; } catch { return null; }
+}
+
+export function configFiles(env: NodeJS.ProcessEnv = process.env, cwd = process.cwd()): string[] {
+  const home = env.CORTEX_HOME || env.HOME || os.homedir();
+  const files = [path.join(home, '.cortex', 'corpora.json'), path.join(cwd, '.cortex', 'corpora.json')];
+  if (env.LIBRARIAN_CONFIG) files.push(env.LIBRARIAN_CONFIG);
+  return files;
+}
+
+export const BUILTIN_CORPUS_ID = 'cortex-docs';
+const PACKAGE_NAME = '@nexus-cortex/librarian';
+
+/** The installed package's directory, found from THIS module's own location (dist/*.js when installed or built, src/*.ts in a checkout) — never from the cwd. */
+export function packageDir(fromUrl: string = import.meta.url): string | null {
+  let dir = path.dirname(fileURLToPath(fromUrl));
+  for (let i = 0; i < 6; i++) {
+    try { if ((JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')) as { name?: string }).name === PACKAGE_NAME) return dir; } catch { /* keep walking up */ }
+    const up = path.dirname(dir); if (up === dir) break; dir = up;
+  }
+  return null;
+}
+
+/** <package>/corpus/cortex-docs when the snapshot is present (it has a MANIFEST.json), else null. */
+export function builtinCorpusDir(pkgDir: string | null = packageDir()): string | null {
+  if (!pkgDir) return null;
+  const dir = path.join(pkgDir, 'corpus', BUILTIN_CORPUS_ID);
+  try { return fs.statSync(path.join(dir, 'MANIFEST.json')).isFile() ? dir : null; } catch { return null; }
+}
+
+/** The built-in corpus definition. indexKey = hash of MANIFEST.json (it lists every file's sha256 and the nexus-cortex version), so a new package version re-indexes. */
+export function builtinCorpus(dir: string): CorpusConfig {
+  let key = ''; try { key = crypto.createHash('sha256').update(fs.readFileSync(path.join(dir, 'MANIFEST.json'))).digest('hex'); } catch { /* unreadable: no key, mtimes decide */ }
+  return { id: BUILTIN_CORPUS_ID, title: 'nexus-cortex documentation', paths: [dir], extensions: ['.md'], builtin: true, ...(key ? { indexKey: key } : {}) };
+}
+
+/** builtinDir: undefined = the installed package's snapshot (default); null = none (tests, embedders that want only their own corpora). */
+export function loadConfig(env: NodeJS.ProcessEnv = process.env, cwd = process.cwd(), builtinDir: string | null | undefined = undefined): LibrarianConfig {
+  const byId = new Map<string, CorpusConfig>(); let answer: AnswerConfig | undefined; let storeDir: string | undefined; let builtin: boolean | undefined;
+  for (const f of configFiles(env, cwd)) {
+    const c = readJson(f); if (!c) continue;
+    for (const corpus of c.corpora ?? []) {
+      if (!corpus || typeof corpus.id !== 'string' || !Array.isArray(corpus.paths)) continue;
+      byId.set(corpus.id, { ...corpus, paths: corpus.paths.map((p) => path.resolve(path.dirname(f), p)), ...(typeof corpus.root === 'string' && corpus.root ? { root: path.resolve(path.dirname(f), corpus.root) } : {}) });
+    }
+    if (c.answer) answer = { ...answer, ...c.answer };
+    if (c.storeDir) storeDir = c.storeDir;
+    if (typeof c.builtin === 'boolean') builtin = c.builtin;
+  }
+  const dir = builtin === false ? null : builtinDir === undefined ? builtinCorpusDir() : builtinDir;
+  const corpora = [...byId.values()];
+  if (dir && !byId.has(BUILTIN_CORPUS_ID)) corpora.push(builtinCorpus(dir));
+  return { corpora, ...(answer ? { answer } : {}), ...(storeDir ? { storeDir } : {}), ...(builtin !== undefined ? { builtin } : {}) };
+}
+
+export function storeRoot(cfg: LibrarianConfig, env: NodeJS.ProcessEnv = process.env): string {
+  return cfg.storeDir ?? path.join(env.CORTEX_HOME || env.HOME || os.homedir(), '.cortex', 'librarian');
+}

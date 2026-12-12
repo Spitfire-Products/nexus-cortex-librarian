@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Spitfire-Commercial
+// Copyright (c) 2025-2026 Spitfire Products. See LICENSE and LICENSE-COMMERCIAL.md.
+/** Retrieval: BM25 over the incremental index, fused (reciprocal-rank fusion) with sgrep's semantic ranking when sgrep is installed. */
+import fs from 'node:fs';
+import path from 'node:path';
+import { Bm25, stripAnswerInstruction } from './bm25.js';
+import type { Chunk } from './chunk.js';
+import type { CorpusConfig } from './config.js';
+import { sgrepSearch } from './sgrep.js';
+import { buildIndex, perf } from './store.js';
+
+const headCache = new Map<string, boolean>();
+function headerMatches(file: string, pattern: string): boolean {
+  const k = file + '|' + pattern; const got = headCache.get(k); if (got !== undefined) return got;
+  let hit = false; try { const fd = fs.openSync(file, 'r'); try { const buf = Buffer.alloc(1500); const n = fs.readSync(fd, buf, 0, 1500, 0); hit = new RegExp(pattern).test(buf.toString('utf8', 0, n)); } finally { fs.closeSync(fd); } } catch { hit = false; }
+  headCache.set(k, hit); return hit;
+}
+const bm25Cache = new WeakMap<Chunk[], Map<string, Bm25>>();   // keyed by the (cached) chunk array identity: a changed corpus yields a new array
+function bm25For(chunks: Chunk[], corpus: CorpusConfig): Bm25 {
+  const k = `${corpus.minMass ?? ''}|${corpus.stem === true}`; const m = bm25Cache.get(chunks) ?? bm25Cache.set(chunks, new Map()).get(chunks)!;
+  const got = m.get(k); if (got) return got;
+  const b = new Bm25(chunks, 1.2, 0.75, corpus.minMass, corpus.stem === true); m.set(k, b); perf.bm25Builds++; return b;
+}
+
+export interface Hit { n: number; corpus: string; file: string; rel: string; heading: string; start: number; end: number; text: string; score: number; via: Array<'bm25' | 'semantic'>; }
+const RRF_K = 60;
+
+export function search(corpus: CorpusConfig, query: string, k: number, storeDir: string, env: NodeJS.ProcessEnv = process.env): Hit[] {
+  const idx = buildIndex(corpus, storeDir); if (!idx.chunks.length) return [];
+  // FIXED candidate depth: the fused order must not depend on k (a bigger k used to pull more neighbours into the fusion and could lower hit@1)
+  const LEX = Number(env['LIBRARIAN_LEX_DEPTH'] ?? 12), SEM = Number(env['LIBRARIAN_SEM_DEPTH'] ?? 8);
+  const lex = bm25For(idx.chunks, corpus).search(stripAnswerInstruction(query), LEX);
+  const score = new Map<string, { chunk: Chunk; s: number; via: Set<'bm25' | 'semantic'>; sem: number }>();
+  const LEXW = corpus.lexWeight ?? Number(env['LIBRARIAN_LEX_W'] ?? 2);   // weight of the lexical leg in the fusion (exact words / identifiers); the semantic leg keeps 1
+  const add = (c: Chunk, rank: number, via: 'bm25' | 'semantic', sem = 0): void => {
+    const e = score.get(c.id) ?? { chunk: c, s: 0, via: new Set(), sem: 0 }; e.sem = Math.max(e.sem, sem); e.s += (via === 'bm25' ? LEXW : 1) / (RRF_K + rank); e.via.add(via); score.set(c.id, e);
+  };
+  lex.forEach((h, i) => add(h.chunk, i + 1, 'bm25'));
+  if (corpus.semantic !== false) {
+    const byFile = new Map<string, Chunk[]>(); for (const c of idx.chunks) (byFile.get(c.file) ?? byFile.set(c.file, []).get(c.file)!).push(c);
+    const floor = corpus.semanticMin ?? 0.30;   // below it a nearest-neighbour is noise, not a match (negatives topped out at 0.24, real hits >= 0.32)
+    // One sgrep run PER corpus folder (a common parent of two distant folders would make sgrep index everything between them), each asked
+    // for more than we keep and re-sorted here: the incremental sgrep build returns new / changed files as a second sorted run, so a small
+    // -n could cut the hits of exactly the files that just changed.
+    const ASK = Math.max(SEM * 5, 40);
+    const semHits = corpus.paths.flatMap((root) => sgrepSearch(query, root, ASK, path.join(storeDir, '.sgrep-cache'), env));
+    rankSemantic(semHits, floor, SEM).forEach((h, i) => {
+      const cs = byFile.get(h.file); if (!cs) return;
+      const best = cs.find((c) => h.start <= c.end && h.end >= c.start) ?? cs[0]!; add(best, i + 1, 'semantic', h.score);
+    });
+  }
+  const wt = (file: string): number => {
+    let m = 1; const base = path.basename(file);
+    for (const x of corpus.weights ?? []) { try { if (new RegExp(x.match).test(base)) { m = x.w; break; } } catch { /* bad pattern: ignored */ } }
+    if (corpus.demoteHeader) { try { if (headerMatches(file, corpus.demoteHeader.pattern)) m *= corpus.demoteHeader.w; } catch { /* unreadable */ } }
+    return m;
+  };
+  const roots = corpus.paths;
+  const semOnlyMin = corpus.semanticOnlyMin ?? Number(env['LIBRARIAN_SEM_ONLY_MIN'] ?? 0.50);   // a neighbour the words do not also support must clear a higher bar (off-topic questions topped out at 0.325 on the lever reference)
+  return [...score.values()].filter((e) => e.via.has('bm25') || e.sem >= semOnlyMin).map((e) => ({ ...e, s: e.s * wt(e.chunk.file) })).sort((a, b) => b.s - a.s).slice(0, k).map((e, i) => ({
+    n: i + 1, corpus: corpus.id, file: e.chunk.file, rel: relTo(roots, e.chunk.file), heading: e.chunk.heading, start: e.chunk.start, end: e.chunk.end,
+    text: e.chunk.text, score: Math.round(e.s * 1e5) / 1e5, via: [...e.via],
+  }));
+}
+
+/** Semantic hits above the floor, best first, one per (file, line range), cut to `keep`. Exported for tests. */
+export function rankSemantic<T extends { file: string; start: number; end: number; score: number }>(hits: T[], floor: number, keep: number): T[] {
+  const seen = new Set<string>();
+  return hits.filter((h) => h.score >= floor).sort((a, b) => b.score - a.score)
+    .filter((h) => { const k = `${h.file}:${h.start}:${h.end}`; if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, keep);
+}
+
+const relTo = (roots: string[], f: string): string => { for (const r of roots) { const x = path.relative(r, f); if (!x.startsWith('..')) return x; } return f; };

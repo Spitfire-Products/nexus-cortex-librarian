@@ -1,0 +1,20 @@
+# Report cases for the built-in cortex-docs corpus (written from the docs; NOT a tuning target). query<TAB>expected file basenames joined by | (or - for none)
+how do I stop hooks from running	hooks.md
+which hook events can I use	hooks.md
+how do I run a scheduled job every day	schedule.md|commands.md|user-guide.md
+where is the encrypted secrets vault file kept	secrets.md
+how do I import browser cookies for a site	saved-signins.md
+how do I set up Claude OAuth	authentication.md
+how do I install nexus-cortex	README.md|user-guide.md|nexus-cortex.md
+how do I start the HTTP server	user-guide.md|server.md
+why is the canon store append-only	CANON.md
+how do I add a new harness to the canon store	HARNESS_ONBOARDING.md
+how do I reproduce the Terminal-Bench results	REPRODUCING_BENCH_RESULTS.md
+which model is the default	configuration.md|levers.md
+what does cortex secrets exec do	commands.md|secrets.md
+how do I change the update policy	levers.md|configuration.md
+what order are the monorepo packages built in	architecture.md
+how do I run autoresearch	AUTORESEARCH.md|commands.md
+recipe for sourdough bread with rye flour	-
+capital city of australia	-
+who won the world cup in 1998	-

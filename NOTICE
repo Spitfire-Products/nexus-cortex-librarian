@@ -1,0 +1,13 @@
+@nexus-cortex/librarian
+Copyright (c) 2025-2026 Spitfire Products.
+
+Licensed under the GNU Affero General Public License v3.0 only (see LICENSE), or under a commercial license from
+Spitfire Products (see LICENSE-COMMERCIAL.md). SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Spitfire-Commercial
+
+Librarian: cited answers over document corpora. This package bundles no third-party code: dist/ is compiled from this package's own sources only.
+
+Installed separately as peer dependencies (not distributed in this package), each under its own license:
+zod (MIT) and @modelcontextprotocol/sdk (MIT).
+
+Used when present on the user's machine, never distributed in this package: the `sgrep` semantic search binary (MIT), which the nexus-cortex
+harness installs under ~/.cortex/bin.

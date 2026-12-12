@@ -1,0 +1,303 @@
+{
+  "corpus": "cortex-docs",
+  "generator": "build-cortex-docs",
+  "generatorVersion": 1,
+  "nexusCortexVersion": "4.141.31",
+  "counts": {
+    "docs": 23,
+    "settings": 498,
+    "slashCommands": 45,
+    "cliCommands": 124
+  },
+  "sources": [
+    {
+      "path": "packages/cli/bin/cortex.js",
+      "as": "commands.md",
+      "sha256": "2f3ef1a1ff219d931966b882d459544fab777772ffd7ed799442ce59f2a15129",
+      "bytes": 43489
+    },
+    {
+      "path": "packages/cli/src/index.ts",
+      "as": "commands.md",
+      "sha256": "62483eaa3f7fa3cd03a122b3a98e41ac6e28d5d225d7ceeb2b9c5b636dea831b",
+      "bytes": 76160
+    },
+    {
+      "path": "packages/core/src/commands/SlashCommandRegistry.ts",
+      "as": "commands.md",
+      "sha256": "0004cd7fd1436397614d9763a4947ecec85e5ee9c48732702ec3a908d7e9dfc0",
+      "bytes": 29039
+    },
+    {
+      "path": "docs/architecture.md",
+      "as": "docs/architecture.md",
+      "sha256": "958605c385335547ae8d3d1f1258b20dc788fc119cc47820e4f997650e11161b",
+      "bytes": 10087
+    },
+    {
+      "path": "docs/authentication.md",
+      "as": "docs/authentication.md",
+      "sha256": "4ccaf07ba86779f7a6ae43d54010a64fd3976b196c7a1ecce306afe2a00d108e",
+      "bytes": 3821
+    },
+    {
+      "path": "docs/AUTORESEARCH.md",
+      "as": "docs/AUTORESEARCH.md",
+      "sha256": "3671e394bbdbe62db77ff90cbd6597c836a33fca27405f4b2b248d96f26dd381",
+      "bytes": 39857
+    },
+    {
+      "path": "docs/browser.md",
+      "as": "docs/browser.md",
+      "sha256": "501f1a5992481bb8f4c2b5b8dd55115a5a3505367dc433f473b2954970f72a53",
+      "bytes": 8549
+    },
+    {
+      "path": "docs/CANON.md",
+      "as": "docs/CANON.md",
+      "sha256": "b813e2e6d08d4d52e9dc4f210e2ff2b1e34c5cb4935b751eaf1eb80dd1f04beb",
+      "bytes": 28115
+    },
+    {
+      "path": "docs/configuration.md",
+      "as": "docs/configuration.md",
+      "sha256": "5880a18189f8e0fbd4dfbf6b0621af9cb32a20d516f5bc82c553270bd27ab122",
+      "bytes": 17733
+    },
+    {
+      "path": "docs/HARNESS_ONBOARDING.md",
+      "as": "docs/HARNESS_ONBOARDING.md",
+      "sha256": "2d8d7e99d16d0b7c79c5ebf51d1577d2dcd655fb78344d9f7a2b971a34f0f5a9",
+      "bytes": 13144
+    },
+    {
+      "path": "docs/hooks.md",
+      "as": "docs/hooks.md",
+      "sha256": "3169cc396d3e616a5597d912976ba8cbf2b4074213d482d22e32cea18ac7cf14",
+      "bytes": 10685
+    },
+    {
+      "path": "docs/library-and-data.md",
+      "as": "docs/library-and-data.md",
+      "sha256": "2e0ce6a3ec77811a9d7f8e722d9c43f5dd4a4190628caf8d7686b6ba90312d23",
+      "bytes": 37199
+    },
+    {
+      "path": "docs/REPRODUCING_BENCH_RESULTS.md",
+      "as": "docs/REPRODUCING_BENCH_RESULTS.md",
+      "sha256": "0f5bd392e3bfe541e18e41c4cea321fb8226c553696b5cb3cc9ac76cfd0889b3",
+      "bytes": 5155
+    },
+    {
+      "path": "docs/saved-signins.md",
+      "as": "docs/saved-signins.md",
+      "sha256": "b216458d2d82ebf90f7be3d5a61f05b1ea7d9461e7d006c2894391d1840a4d23",
+      "bytes": 7317
+    },
+    {
+      "path": "docs/schedule.md",
+      "as": "docs/schedule.md",
+      "sha256": "b7fb8fa2af2a8b3ac9ec5e24311d6a0e38e46a80b010afe10663f975afd356be",
+      "bytes": 3435
+    },
+    {
+      "path": "docs/secrets.md",
+      "as": "docs/secrets.md",
+      "sha256": "5b5493268201494fdab7495e6f882523161cd4d83461d3c683fc966615343172",
+      "bytes": 6558
+    },
+    {
+      "path": "docs/user-guide.md",
+      "as": "docs/user-guide.md",
+      "sha256": "8fe16b744932c5b8b151940515c5ee3e264dfc903672cdf376c215b2d83ad366",
+      "bytes": 17333
+    },
+    {
+      "path": ".env.defaults",
+      "as": "levers.md",
+      "sha256": "0c455b723f5d05e677f6b7d89d1bfd63b49a567b8625ea75b09c5e2553eb24f0",
+      "bytes": 375011
+    },
+    {
+      "path": "packages/canon/README.md",
+      "as": "packages/canon.md",
+      "sha256": "f61bbeb1fe1fd1ac280da5ddb10382c2a1ac05305d5f879033c37300e1b6877f",
+      "bytes": 4990
+    },
+    {
+      "path": "packages/cli/README.md",
+      "as": "packages/cli.md",
+      "sha256": "c9f450d5ed8ccc23c0f50aa92d30ee8544e1ad77888978c0c10fa4d03884ec4c",
+      "bytes": 476
+    },
+    {
+      "path": "packages/core/README.md",
+      "as": "packages/core.md",
+      "sha256": "1a8b43369165e24b2b9cd284a06bcb7e80b72c66fe19e03664fb768ff5fa51bc",
+      "bytes": 537
+    },
+    {
+      "path": "packages/executors/README.md",
+      "as": "packages/executors.md",
+      "sha256": "91513de9d624b916702fa602b2b2b3fb609fd4598aacb462a2d2fff727559794",
+      "bytes": 451
+    },
+    {
+      "path": "packages/meta/README.md",
+      "as": "packages/nexus-cortex.md",
+      "sha256": "82be4cf852acb96974fb0fbcdab7759b509d47203929fe93bc3f50fd23162eef",
+      "bytes": 1860
+    },
+    {
+      "path": "packages/server/README.md",
+      "as": "packages/server.md",
+      "sha256": "c72c75e24aff86f4b6d668ee2145598a087873b16a22a66825ed3a97fa240229",
+      "bytes": 465
+    },
+    {
+      "path": "packages/tui/README.md",
+      "as": "packages/tui.md",
+      "sha256": "003a2170b0ce8b8f9ecf8b37b1585bcad96a4ff016e57a7793dddd9dc6bf0759",
+      "bytes": 510
+    },
+    {
+      "path": "packages/types/README.md",
+      "as": "packages/types.md",
+      "sha256": "6d0301164d5c892e04cf959025d17ac6ba93d770c320237f909329fd2d371572",
+      "bytes": 502
+    },
+    {
+      "path": "README.md",
+      "as": "README.md",
+      "sha256": "efe57010a831cb5943dea8b0112823536e9263d76a2a00e3de1b4d82b25507aa",
+      "bytes": 13231
+    }
+  ],
+  "files": [
+    {
+      "path": "commands.md",
+      "sha256": "9bce511800df455d0c767e0f841f7bdf83c033e546142c538314e44360354fe7",
+      "bytes": 63928
+    },
+    {
+      "path": "docs/architecture.md",
+      "sha256": "958605c385335547ae8d3d1f1258b20dc788fc119cc47820e4f997650e11161b",
+      "bytes": 10087
+    },
+    {
+      "path": "docs/authentication.md",
+      "sha256": "4ccaf07ba86779f7a6ae43d54010a64fd3976b196c7a1ecce306afe2a00d108e",
+      "bytes": 3821
+    },
+    {
+      "path": "docs/AUTORESEARCH.md",
+      "sha256": "3671e394bbdbe62db77ff90cbd6597c836a33fca27405f4b2b248d96f26dd381",
+      "bytes": 39857
+    },
+    {
+      "path": "docs/browser.md",
+      "sha256": "501f1a5992481bb8f4c2b5b8dd55115a5a3505367dc433f473b2954970f72a53",
+      "bytes": 8549
+    },
+    {
+      "path": "docs/CANON.md",
+      "sha256": "b813e2e6d08d4d52e9dc4f210e2ff2b1e34c5cb4935b751eaf1eb80dd1f04beb",
+      "bytes": 28115
+    },
+    {
+      "path": "docs/configuration.md",
+      "sha256": "5880a18189f8e0fbd4dfbf6b0621af9cb32a20d516f5bc82c553270bd27ab122",
+      "bytes": 17733
+    },
+    {
+      "path": "docs/HARNESS_ONBOARDING.md",
+      "sha256": "2d8d7e99d16d0b7c79c5ebf51d1577d2dcd655fb78344d9f7a2b971a34f0f5a9",
+      "bytes": 13144
+    },
+    {
+      "path": "docs/hooks.md",
+      "sha256": "3169cc396d3e616a5597d912976ba8cbf2b4074213d482d22e32cea18ac7cf14",
+      "bytes": 10685
+    },
+    {
+      "path": "docs/library-and-data.md",
+      "sha256": "2e0ce6a3ec77811a9d7f8e722d9c43f5dd4a4190628caf8d7686b6ba90312d23",
+      "bytes": 37199
+    },
+    {
+      "path": "docs/REPRODUCING_BENCH_RESULTS.md",
+      "sha256": "0f5bd392e3bfe541e18e41c4cea321fb8226c553696b5cb3cc9ac76cfd0889b3",
+      "bytes": 5155
+    },
+    {
+      "path": "docs/saved-signins.md",
+      "sha256": "b216458d2d82ebf90f7be3d5a61f05b1ea7d9461e7d006c2894391d1840a4d23",
+      "bytes": 7317
+    },
+    {
+      "path": "docs/schedule.md",
+      "sha256": "b7fb8fa2af2a8b3ac9ec5e24311d6a0e38e46a80b010afe10663f975afd356be",
+      "bytes": 3435
+    },
+    {
+      "path": "docs/secrets.md",
+      "sha256": "5b5493268201494fdab7495e6f882523161cd4d83461d3c683fc966615343172",
+      "bytes": 6558
+    },
+    {
+      "path": "docs/user-guide.md",
+      "sha256": "8fe16b744932c5b8b151940515c5ee3e264dfc903672cdf376c215b2d83ad366",
+      "bytes": 17333
+    },
+    {
+      "path": "levers.md",
+      "sha256": "25284b310af9f9ca91e31e3abb6a46a879ba4c4fea6d2ec89e7a10b66f4d9442",
+      "bytes": 226035
+    },
+    {
+      "path": "packages/canon.md",
+      "sha256": "f61bbeb1fe1fd1ac280da5ddb10382c2a1ac05305d5f879033c37300e1b6877f",
+      "bytes": 4990
+    },
+    {
+      "path": "packages/cli.md",
+      "sha256": "c9f450d5ed8ccc23c0f50aa92d30ee8544e1ad77888978c0c10fa4d03884ec4c",
+      "bytes": 476
+    },
+    {
+      "path": "packages/core.md",
+      "sha256": "1a8b43369165e24b2b9cd284a06bcb7e80b72c66fe19e03664fb768ff5fa51bc",
+      "bytes": 537
+    },
+    {
+      "path": "packages/executors.md",
+      "sha256": "91513de9d624b916702fa602b2b2b3fb609fd4598aacb462a2d2fff727559794",
+      "bytes": 451
+    },
+    {
+      "path": "packages/nexus-cortex.md",
+      "sha256": "82be4cf852acb96974fb0fbcdab7759b509d47203929fe93bc3f50fd23162eef",
+      "bytes": 1860
+    },
+    {
+      "path": "packages/server.md",
+      "sha256": "c72c75e24aff86f4b6d668ee2145598a087873b16a22a66825ed3a97fa240229",
+      "bytes": 465
+    },
+    {
+      "path": "packages/tui.md",
+      "sha256": "003a2170b0ce8b8f9ecf8b37b1585bcad96a4ff016e57a7793dddd9dc6bf0759",
+      "bytes": 510
+    },
+    {
+      "path": "packages/types.md",
+      "sha256": "6d0301164d5c892e04cf959025d17ac6ba93d770c320237f909329fd2d371572",
+      "bytes": 502
+    },
+    {
+      "path": "README.md",
+      "sha256": "efe57010a831cb5943dea8b0112823536e9263d76a2a00e3de1b4d82b25507aa",
+      "bytes": 13231
+    }
+  ]
+}

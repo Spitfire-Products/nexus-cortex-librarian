@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Spitfire-Commercial
+// Copyright (c) 2025-2026 Spitfire Products. See LICENSE and LICENSE-COMMERCIAL.md.
+/** Answers: extractive (no model, no network — the best sentences with [n] citations) or any OpenAI-compatible /chat/completions endpoint (Ollama, vLLM, llama.cpp, hosted). Provider failure falls back to extractive. */
+import { tokenize } from './bm25.js';
+import type { AnswerConfig } from './config.js';
+import type { Hit } from './retrieve.js';
+
+export interface Answer { text: string; mode: 'extractive' | 'model'; sources: Array<{ n: number; rel: string; heading: string; start: number; end: number }>; note?: string; }
+const sources = (hits: Hit[]): Answer['sources'] => hits.map((h) => ({ n: h.n, rel: h.rel, heading: h.heading, start: h.start, end: h.end }));
+
+export function extractiveAnswer(query: string, hits: Hit[]): Answer {
+  if (!hits.length) return { text: 'No passage in the library matches that question.', mode: 'extractive', sources: [] };
+  const q = new Set(tokenize(query)); const lines: string[] = [];
+  // only passages comparable to the best one speak in the answer (found on a customer SOP corpus: a weak 3rd hit put an unrelated sentence in the answer)
+  const top = hits[0]!.score;
+  for (const h of hits.slice(0, 3).filter((x, i) => i === 0 || x.score >= top * 0.5)) {
+    const sentences = h.text.replace(/\s+/g, ' ').split(/(?<=[.!?])\s+/).filter((s) => s.length > 20);
+    const ranked = sentences.map((s, i) => ({ s, i, hit: tokenize(s).filter((t) => q.has(t)).length })).sort((a, b) => b.hit - a.hit || a.i - b.i);
+    const take = ranked.filter((r) => r.hit > 0).slice(0, 2).sort((a, b) => a.i - b.i).map((r) => r.s);
+    const body = (take.length ? take : sentences.slice(0, 1)).join(' ').slice(0, 420);
+    if (body) lines.push(`${body} [${h.n}]`);
+  }
+  return { text: lines.join('\n\n'), mode: 'extractive', sources: sources(hits) };
+}
+
+export async function answer(query: string, hits: Hit[], cfg: AnswerConfig | undefined, env: NodeJS.ProcessEnv = process.env, fetchFn: typeof fetch = fetch): Promise<Answer> {
+  const base = extractiveAnswer(query, hits);
+  if (!hits.length || cfg?.provider !== 'openai-compatible' || !cfg.baseUrl || !cfg.model) return base;
+  const max = cfg.maxContextChars ?? 9000; let used = 0; const ctx: string[] = [];
+  for (const h of hits) { const block = `[${h.n}] ${h.rel}${h.heading ? ' › ' + h.heading : ''}\n${h.text}`; if (used + block.length > max) break; ctx.push(block); used += block.length; }
+  try {
+    const key = cfg.apiKeyEnv ? env[cfg.apiKeyEnv] : undefined;
+    const res = await fetchFn(cfg.baseUrl.replace(/\/+$/, '') + '/chat/completions', {
+      method: 'POST', signal: AbortSignal.timeout(60_000),
+      headers: { 'content-type': 'application/json', ...(key ? { authorization: `Bearer ${key}` } : {}) },
+      body: JSON.stringify({ model: cfg.model, temperature: 0.1, messages: [
+        { role: 'system', content: 'Answer the question using ONLY the numbered passages. Cite every claim as [n]. If the passages do not contain the answer, say so. Be brief.' },
+        { role: 'user', content: `Passages:\n\n${ctx.join('\n\n')}\n\nQuestion: ${query}` } ] }),
+    });
+    if (!res.ok) return { ...base, note: `answer model returned HTTP ${res.status}; showing the extracted passages` };
+    const body = await res.json() as { choices?: Array<{ message?: { content?: string } }> };
+    const text = body.choices?.[0]?.message?.content?.trim();
+    return text ? { text, mode: 'model', sources: sources(hits) } : { ...base, note: 'answer model returned no text; showing the extracted passages' };
+  } catch (e: any) { return { ...base, note: `answer model unreachable (${String(e?.message ?? e).slice(0, 80)}); showing the extracted passages` }; }
+}

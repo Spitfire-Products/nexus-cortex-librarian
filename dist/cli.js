@@ -1,0 +1,146 @@
+#!/usr/bin/env node
+import {
+  doctorExitCode,
+  doctorReport,
+  evaluate,
+  formatDoctor,
+  loadCases
+} from "./chunk-OALOLGNE.js";
+import {
+  SetupError,
+  addCorpus,
+  describeScope,
+  formatRefresh,
+  formatScope,
+  formatSetupSummary,
+  refreshCorpus,
+  removeCorpus
+} from "./chunk-UTFCECJ4.js";
+import {
+  buildIndex,
+  formatAnswer,
+  openLibrary,
+  storeRoot
+} from "./chunk-47MLTDBR.js";
+
+// src/cli.ts
+var args = process.argv.slice(2);
+var cmd = args[0];
+var flag = (n) => {
+  const i = args.indexOf(n);
+  return i >= 0 ? args[i + 1] : void 0;
+};
+var has = (n) => args.includes(n);
+var VALUE_FLAGS = ["--corpus", "-k", "--per-file", "--id", "--title", "--ext", "--exclude"];
+var positional = args.slice(1).filter((a, i, all2) => !a.startsWith("-") && !VALUE_FLAGS.includes(all2[i - 1] ?? ""));
+var lib = openLibrary();
+var corpus = flag("--corpus");
+var k = Number(flag("-k") ?? 6);
+var perFile = flag("--per-file") ? Number(flag("--per-file")) : void 0;
+var all = has("--all");
+var usage = () => {
+  console.error("usage: nexus-librarian list | index [corpus] | search <query> | ask <query> | eval <cases.tsv> [-k N] [--corpus ID] [--all] [--json]\n       nexus-librarian doctor [--corpus ID] [--all] [--json]   (is semantic search answering? exit 0 = ok or off by choice, 1 = degraded: word matching only)\n       nexus-librarian add <dir> [--id x] [--title t] [--ext .md,.txt] [--exclude a,b] [--project] [--everywhere] [--dry-run] [--force] [--json] | remove <id> [--delete-index] | refresh [id] [--force] | scope");
+  return process.exit(2);
+};
+async function setupCommand() {
+  const json = has("--json");
+  const say = (human, data) => console.log(json ? JSON.stringify(data, null, 2) : human);
+  try {
+    switch (cmd) {
+      case "add": {
+        const dir = positional[0];
+        if (!dir) usage();
+        const s = await addCorpus({ path: dir, ...flag("--id") ? { id: flag("--id") } : {}, ...flag("--title") ? { title: flag("--title") } : {}, ...flag("--ext") ? { extensions: flag("--ext") } : {}, ...flag("--exclude") ? { exclude: flag("--exclude") } : {}, ...has("--project") ? { scope: "project" } : {}, ...has("--everywhere") ? { everywhere: true } : {}, ...has("--dry-run") ? { dryRun: true } : {}, ...has("--force") ? { force: true } : {} });
+        say(formatSetupSummary(s), s);
+        if (s.overCap) process.exitCode = 3;
+        return true;
+      }
+      case "remove": {
+        const id = positional[0];
+        if (!id) usage();
+        const r = await removeCorpus(id, has("--delete-index") ? { deleteIndex: true } : {});
+        say(`Removed corpus "${r.id}" from ${r.removedFrom.join(", ")}${r.indexDeleted ? "; its index was deleted" : ""}. Your documents were not touched.`, r);
+        return true;
+      }
+      case "refresh": {
+        const r = await refreshCorpus(positional[0], has("--force") ? { force: true } : {});
+        say(r.map(formatRefresh).join("\n") || "Nothing to refresh.", r);
+        if (r.some((x) => x.error)) process.exitCode = 3;
+        return true;
+      }
+      case "scope": {
+        const d = describeScope();
+        say(formatScope(d), d);
+        return true;
+      }
+      default:
+        return false;
+    }
+  } catch (e) {
+    if (e instanceof SetupError) {
+      console.error(json ? JSON.stringify({ error: e.code, message: e.message }) : e.message);
+      process.exit(3);
+    }
+    throw e;
+  }
+}
+if (await setupCommand()) process.exit(process.exitCode ?? 0);
+if (!lib.cfg.corpora.length && cmd !== void 0) {
+  console.error('No corpora configured (the built-in cortex-docs corpus is missing or switched off with "builtin": false). Create ~/.cortex/corpora.json (see the package README) or set LIBRARIAN_CONFIG.');
+  process.exit(3);
+}
+var unknownCorpus = () => {
+  if (corpus && !lib.cfg.corpora.some((c) => c.id === corpus)) {
+    console.error(`No library "${corpus}". Known: ${lib.cfg.corpora.map((c) => c.id).join(", ")}.`);
+    process.exit(3);
+  }
+};
+switch (cmd) {
+  case "list":
+    console.log(JSON.stringify(lib.list(), null, 2));
+    break;
+  case "index":
+    for (const c of lib.cfg.corpora.filter((x) => !positional[0] || x.id === positional[0])) {
+      const r = buildIndex(c, storeRoot(lib.cfg));
+      console.log(`${c.id}: ${r.chunks.length} chunks (${r.reparsed} files parsed, ${r.reused} reused, ${r.removed} removed)`);
+    }
+    break;
+  case "search": {
+    const q = positional.join(" ");
+    if (!q) usage();
+    unknownCorpus();
+    const hits = lib.search(q, { ...corpus ? { corpus } : {}, k, ...perFile ? { perFile } : {}, ...all ? { all } : {} });
+    console.log(has("--json") ? JSON.stringify(hits, null, 2) : hits.map((h) => `[${h.n}] ${h.rel}${h.heading ? " \u203A " + h.heading : ""}:${h.start}-${h.end}  (${h.score}, ${h.via.join("+")})
+    ${h.text.replace(/\s+/g, " ").slice(0, 200)}`).join("\n") || "No matches.");
+    break;
+  }
+  case "ask": {
+    const q = positional.join(" ");
+    if (!q) usage();
+    unknownCorpus();
+    const r = await lib.ask(q, { ...corpus ? { corpus } : {}, k, ...all ? { all } : {} });
+    console.log(has("--json") ? JSON.stringify(r, null, 2) : formatAnswer(r.answer));
+    break;
+  }
+  case "eval": {
+    const f = positional[0];
+    if (!f) usage();
+    const r = evaluate(loadCases(f), (q) => lib.search(q, { ...corpus ? { corpus } : {}, k, ...perFile ? { perFile } : {} }), k);
+    console.log(`cases=${r.cases} positives=${r.positives} hit@1=${r.hitAt1}/${r.positives} hit@${k}=${r.hitAtK}/${r.positives} negatives-that-fired=${r.negFire}/${r.negatives}`);
+    for (const m of r.misses) console.log("MISS", m.query.slice(0, 70), "| want", m.expected.join("|"), "| got", m.got.join(", "));
+    break;
+  }
+  case "doctor": {
+    if (corpus && !lib.cfg.corpora.some((c) => c.id === corpus)) {
+      console.error(`No corpus "${corpus}". Known: ${lib.cfg.corpora.map((c) => c.id).join(", ")}.`);
+      process.exit(3);
+    }
+    const r = doctorReport(lib.cfg, { ...corpus ? { corpus } : {}, ...all ? { all } : {} });
+    console.log(has("--json") ? JSON.stringify(r, null, 2) : formatDoctor(r));
+    process.exitCode = doctorExitCode(r);
+    break;
+  }
+  default:
+    usage();
+}
+//# sourceMappingURL=cli.js.map
