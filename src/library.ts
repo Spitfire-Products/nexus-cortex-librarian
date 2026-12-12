@@ -3,14 +3,15 @@
 /** The core every face (CLI, MCP, later HTTP and the TUI /ask) calls: pick corpora, search, answer. No presentation here. */
 import fs from 'node:fs';
 import path from 'node:path';
-import { answer as makeAnswer, type Answer } from './answer.js';
+import { answer as makeAnswer, isPrivateEndpoint, type Answer } from './answer.js';
 import { loadConfig, storeRoot, type CorpusConfig, type LibrarianConfig } from './config.js';
 import { search as searchCorpus, type Hit } from './retrieve.js';
+import { buildIndex } from './store.js';
 
 export interface ListedCorpus { id: string; title: string; paths: string[]; builtin?: true; /** only when the configuration has set-up corpora (any `root`): the directory this corpus was made from */ root?: string; /** only when the configuration has set-up corpora: is it searched by default from the current directory? */ inScope?: boolean; /** only when the configuration has set-up corpora: true = searched from every directory (added with --everywhere / `scope <id> --everywhere`) */ everywhere?: boolean; }
 export interface SearchOptions { corpus?: string; k?: number; perFile?: number; /** words only: no semantic leg, no sgrep process (fast, deterministic) */ lexical?: boolean; /** search every corpus the default rule would reach, whatever the directory */ all?: boolean; /** the working directory to scope from (default: process.cwd() at call time) */ cwd?: string; }
 export interface Better { corpus: string; title: string; rel: string; /** share of the question's rarity mass its words cover there */ cover: number; /** true = not a BETTER match: the out-of-scope built-in docs match the question about as well as what was searched (named so a user library never hides them) */ also?: true }
-export interface Library { cfg: LibrarianConfig; list(opts?: { cwd?: string }): ListedCorpus[]; search(query: string, opts?: SearchOptions): Hit[]; /** which libraries a search with these options reads, and which registered ones it does not (scope) */ plan(opts?: { corpus?: string; all?: boolean; cwd?: string }): SearchPlan; /** when the passages found are weak and a library that was NOT searched here (the built-in docs included) matches the question clearly better: where to ask instead */ better(query: string, hits: Hit[], plan: SearchPlan): Better | null; ask(query: string, opts?: Omit<SearchOptions, 'perFile'>): Promise<{ answer: Answer; hits: Hit[]; plan: SearchPlan; better: Better | null }>; }
+export interface Library { cfg: LibrarianConfig; list(opts?: { cwd?: string }): ListedCorpus[]; search(query: string, opts?: SearchOptions): Hit[]; /** which libraries a search with these options reads, and which registered ones it does not (scope) */ plan(opts?: { corpus?: string; all?: boolean; cwd?: string }): SearchPlan; /** when the passages found are weak and a library that was NOT searched here (the built-in docs included) matches the question clearly better: where to ask instead */ better(query: string, hits: Hit[], plan: SearchPlan): Better | null; /** the searched libraries that hold document files (docx, xlsx, pdf, csv) with no up-to-date extraction yet: a search never extracts them, `nexus-librarian index` does */ pending(plan: SearchPlan): PendingExtraction[]; ask(query: string, opts?: Omit<SearchOptions, 'perFile'>): Promise<{ answer: Answer; hits: Hit[]; plan: SearchPlan; better: Better | null }>; }
 
 /** The real path when it can be resolved, else the lexical one (a vanished root must not throw). */
 const canon = (p: string): string => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
@@ -34,6 +35,9 @@ export function resolveScope(cfg: LibrarianConfig, cwd: string = process.cwd(), 
   return scoped.length ? { corpora: scoped, reason: 'directory' } : { corpora: cfg.corpora.filter((c) => c.builtin), reason: 'builtin' };
 }
 
+/** Document files of a library that a search could not read because `index` has not extracted them yet. */
+export interface PendingExtraction { corpus: string; pending: number; total: number }
+
 /** One library in a search plan. */
 export interface PlanEntry { id: string; title: string; root?: string; builtin?: true; everywhere?: true }
 /** What one search reads (`searched`) and which registered libraries it does NOT read because they are out of scope here (`notSearched`; the built-in docs are listed too, marked built-in). */
@@ -48,7 +52,7 @@ export function planSearch(cfg: LibrarianConfig, opts: { corpus?: string; all?: 
 }
 
 /** The plain lines that say what a search read and what it did not, in the wording of the face that shows them ('cli' = flags, 'tool' = the MCP arguments). Nothing to say about libraries that were not left out: one line. */
-export function describePlan(plan: SearchPlan, how: 'cli' | 'tool' = 'cli', better: Better | null = null): string[] {
+export function describePlan(plan: SearchPlan, how: 'cli' | 'tool' = 'cli', better: Better | null = null, pending: PendingExtraction[] = []): string[] {
   const ids = plan.searched.map((c) => c.id);
   const lines = [ids.length ? `Searched: ${ids.join(', ')}.` : 'Searched: nothing (no library covers this directory).'];
   if (plan.notSearched.length) {
@@ -58,6 +62,7 @@ export function describePlan(plan: SearchPlan, how: 'cli' | 'tool' = 'cli', bett
       ? `Not searched from here (out of scope): ${names}. Include them with --all, or name one with --corpus <id>${userOnes.length ? '; to search one from every directory: nexus-librarian scope <id> --everywhere' : ''}.`
       : `Not searched from here (out of scope): ${names}. Pass all: true to include every library, or corpus: "${first}" to name one${userOnes.length ? '; corpus_scope with everywhere: true makes one searchable from every directory (ask the user first)' : ''}.`);
   }
+  for (const p of pending) lines.push(`${p.pending} of ${p.total} document files in ${p.corpus} are not extracted yet, so a search cannot find what is in them: ${how === 'cli' ? `run \`nexus-librarian index ${p.corpus}\`` : `run corpus_refresh with id: "${p.corpus}" (or \`nexus-librarian index ${p.corpus}\` in a terminal)`}.`);
   if (better) lines.push(better.also
     ? (how === 'cli' ? `The built-in nexus-cortex docs also match this question (${better.rel}): ask them with --corpus ${better.corpus}.` : `The built-in nexus-cortex docs also match this question (${better.rel}): ask again with corpus: "${better.corpus}".`)
     : how === 'cli' ? `A better match for this question may be in ${better.corpus} (${better.rel}): ask it with --corpus ${better.corpus}.` : `A better match for this question may be in ${better.corpus} (${better.rel}): ask again with corpus: "${better.corpus}".`);
@@ -117,11 +122,15 @@ export function openLibrary(cfg: LibrarianConfig = loadConfig(), env: NodeJS.Pro
     search,
     plan: (opts = {}) => planSearch(cfg, opts),
     better: (query, hits, plan) => betterElsewhere(cfg, store, env, query, hits, plan),
-    ask: async (query, opts) => { const hits = search(query, opts); const plan = planSearch(cfg, opts ?? {}); const better = betterElsewhere(cfg, store, env, query, hits, plan); return { hits, plan, better, answer: await makeAnswer(query, hits, cfg.answer, env, fetch, plan.searched.map((c) => c.id)) }; },
+    pending: (plan) => plan.searched.flatMap((p) => { const c = cfg.corpora.find((x) => x.id === p.id); if (!c) return []; const idx = buildIndex(c, store); return idx.pending > 0 ? [{ corpus: c.id, pending: idx.pending, total: idx.extractTotal }] : []; }),
+    ask: async (query, opts) => { const hits = search(query, opts); const plan = planSearch(cfg, opts ?? {}); const better = betterElsewhere(cfg, store, env, query, hits, plan); // a library marked `sensitive` never sends a passage to an answer model that is not on this machine or a private network: the answer stays extractive and says so
+      const sens = plan.searched.some((p) => cfg.corpora.find((c) => c.id === p.id)?.sensitive === true); const blocked = sens && cfg.answer?.provider === 'openai-compatible' && !isPrivateEndpoint(cfg.answer.baseUrl);
+      const answer = await makeAnswer(query, hits, blocked ? { ...cfg.answer, provider: 'extractive' } : cfg.answer, env, fetch, plan.searched.map((c) => c.id));
+      return { hits, plan, better, answer: blocked ? { ...answer, note: 'a library searched here is marked sensitive and the answer model is not on this machine or a private network, so no passage was sent to it; showing the extracted passages' } : answer }; },
   };
 }
 
 export function formatAnswer(a: Answer): string {
-  const src = a.sources.map((s) => `[${s.n}] ${s.rel}${s.heading ? ' › ' + s.heading : ''}:${s.start}-${s.end}`).join('\n');
+  const src = a.sources.map((s) => (s.cite ? `[${s.n}] ${s.cite}` : `[${s.n}] ${s.rel}${s.heading ? ' › ' + s.heading : ''}:${s.start}-${s.end}`)).join('\n');
   return `${a.text}${a.note ? `\n\n(${a.note})` : ''}${src ? `\n\nSources\n${src}` : ''}`;
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Spitfire-Commercial
 // Copyright (c) 2025-2026 Spitfire Products. See LICENSE and LICENSE-COMMERCIAL.md.
-/** nexus-librarian list | index [corpus] | search <q> | ask <q> | eval <cases.tsv> [-k N] | doctor  (--corpus ID, --all, --json)
+/** nexus-librarian list | index [corpus] [--force] | search <q> | ask <q> | eval <cases.tsv> [-k N] | doctor  (--corpus ID, --all, --json)
  *  doctor: is the semantic leg answering? Indexes each corpus in scope, runs one probe search per folder; exit 0 = ok or off by choice, 1 = a leg is degraded (word matching only)
  *  status [--json]: every registered library (root, in scope here, everywhere, files, last indexed)
  *  set up:  add <dir> [--id x] [--title t] [--ext .md,.txt] [--exclude a,b] [--project] [--everywhere] [--dry-run] [--force] [--json] | remove <id> [--delete-index] | refresh [id] [--force] | scope | scope <id> --everywhere|--local
@@ -11,6 +11,7 @@ import { HELP, NO_LIBRARY } from './help.js';
 import { VERSION } from './version.js';
 import { describePlan, formatAnswer, openLibrary, planJson } from './library.js';
 import { buildIndex } from './store.js';
+import { extractCorpus, formatExtractSummary } from './extractPhase.js';
 import { doctorExitCode, doctorReport, formatDoctor } from './doctor.js';
 import { storeRoot } from './config.js';
 import { addCorpus, describeScope, formatRefresh, formatScope, formatScopeChange, formatSetupSummary, refreshCorpus, removeCorpus, scopeNote, setCorpusScope, SetupError } from './setup.js';
@@ -25,7 +26,7 @@ const VALUE_FLAGS = ['--corpus', '-k', '--per-file', '--id', '--title', '--ext',
 const positional = args.slice(1).filter((a, i, all) => !a.startsWith('-') && !VALUE_FLAGS.includes(all[i - 1] ?? ''));
 const lib = openLibrary(); const corpus = flag('--corpus'); const k = Number(flag('-k') ?? 6); const perFile = flag('--per-file') ? Number(flag('--per-file')) : undefined;
 const all = has('--all');
-const usage = (): never => { console.error('(nexus-librarian --help shows every command with an example)\nusage: nexus-librarian list | index [corpus] | search <query> | ask <query> | eval <cases.tsv> [-k N] [--corpus ID] [--all] [--json]\n       nexus-librarian doctor [--corpus ID] [--all] [--json]   (is semantic search answering? exit 0 = ok or off by choice, 1 = degraded: word matching only)\n       nexus-librarian add <dir> [--id x] [--title t] [--ext .md,.txt] [--exclude a,b] [--project] [--everywhere] [--dry-run] [--force] [--json] | remove <id> [--delete-index] | refresh [id] [--force] | scope | scope <id> --everywhere|--local\n       nexus-librarian status [--json]   (every registered library: root, in scope here, everywhere, files, last indexed)'); return process.exit(2); };
+const usage = (): never => { console.error('(nexus-librarian --help shows every command with an example)\nusage: nexus-librarian list | index [corpus] [--force] | search <query> | ask <query> | eval <cases.tsv> [-k N] [--corpus ID] [--all] [--json]\n       nexus-librarian doctor [--corpus ID] [--all] [--json]   (is semantic search answering? exit 0 = ok or off by choice, 1 = degraded: word matching only)\n       nexus-librarian add <dir> [--id x] [--title t] [--ext .md,.txt] [--exclude a,b] [--project] [--everywhere] [--dry-run] [--force] [--json] | remove <id> [--delete-index] | refresh [id] [--force] | scope | scope <id> --everywhere|--local\n       nexus-librarian status [--json]   (every registered library: root, in scope here, everywhere, files, last indexed)'); return process.exit(2); };
 
 /** The set-up commands: they work with nothing configured yet (that is what they are for). */
 async function setupCommand(): Promise<boolean> {
@@ -63,12 +64,17 @@ if (!lib.cfg.corpora.length && cmd !== 'doctor') { console.error(`${NO_LIBRARY}\
 const unknownCorpus = (): void => { if (corpus && !lib.cfg.corpora.some((c) => c.id === corpus)) { console.error(`No library "${corpus}". Known: ${lib.cfg.corpora.map((c) => c.id).join(', ')}.`); process.exit(3); } };
 switch (cmd) {
   case 'list': console.log(JSON.stringify(lib.list(), null, 2)); break;
-  case 'index': for (const c of lib.cfg.corpora.filter((x) => !positional[0] || x.id === positional[0])) { const r = buildIndex(c, storeRoot(lib.cfg)); console.log(`${c.id}: ${r.chunks.length} chunks (${r.reparsed} files parsed, ${r.reused} reused, ${r.removed} removed)`); } break;
+  case 'index': for (const c of lib.cfg.corpora.filter((x) => !positional[0] || x.id === positional[0])) {
+    // the extraction phase: Word / Excel / PDF / CSV files are read HERE (with progress on stderr), never during a search; text files are read by the index build as before
+    const x = await extractCorpus(c, storeRoot(lib.cfg), { ...(has('--force') ? { force: true } : {}), onProgress: (p) => { if (p.total <= 200 || p.done % 10 === 0 || (p.status !== 'ok' && p.status !== 'partial') || p.done === p.total) console.error(`  [${p.done}/${p.total}] ${p.rel}  ${p.status}${p.cached ? ' (unchanged or cached)' : ` (${p.ms} ms)`}`); } });
+    if (x.total) console.log(formatExtractSummary(x));
+    const r = buildIndex(c, storeRoot(lib.cfg)); console.log(`${c.id}: ${r.chunks.length} chunks (${r.reparsed} files parsed, ${r.reused} reused, ${r.removed} removed)`);
+  } break;
   case 'search': { const q = positional.join(' '); if (!q) usage(); unknownCorpus(); const hits = lib.search(q, { ...(corpus ? { corpus } : {}), k, ...(perFile ? { perFile } : {}), ...(all ? { all } : {}) });
-    const plan = lib.plan({ ...(corpus ? { corpus } : {}), ...(all ? { all } : {}) }); const better = lib.better(q, hits, plan);
+    const plan = lib.plan({ ...(corpus ? { corpus } : {}), ...(all ? { all } : {}) }); const better = lib.better(q, hits, plan); const pend = lib.pending(plan);
     // --json: ONE object (0.1.2; 0.1.0/0.1.1 printed a bare array of hits): the passages plus which libraries were and were not read, the same keys `ask --json` and the corpus_search tool carry
-    console.log(has('--json') ? JSON.stringify({ hits, ...planJson(plan), ...(better ? { better: { corpus: better.corpus, file: better.rel } } : {}) }, null, 2) : `${hits.map((h) => `[${h.n}] ${h.rel}${h.heading ? ' › ' + h.heading : ''}:${h.start}-${h.end}  (${h.score}, ${h.via.join('+')})\n    ${h.text.replace(/\s+/g, ' ').slice(0, 200)}`).join('\n') || 'No matches.'}\n\n${describePlan(plan, 'cli', better).join('\n')}`); break; }
-  case 'ask': { const q = positional.join(' '); if (!q) usage(); unknownCorpus(); const r = await lib.ask(q, { ...(corpus ? { corpus } : {}), k, ...(all ? { all } : {}) }); console.log(has('--json') ? JSON.stringify({ answer: r.answer, sources: r.answer.sources, hits: r.hits, ...planJson(r.plan), ...(r.better ? { better: { corpus: r.better.corpus, file: r.better.rel } } : {}) }, null, 2) : `${formatAnswer(r.answer)}\n\n${describePlan(r.plan, 'cli', r.better).join('\n')}`); break; }
+    console.log(has('--json') ? JSON.stringify({ hits, ...planJson(plan), ...(pend.length ? { notExtracted: pend } : {}), ...(better ? { better: { corpus: better.corpus, file: better.rel } } : {}) }, null, 2) : `${hits.map((h) => `[${h.n}] ${h.cite ?? `${h.rel}${h.heading ? ' › ' + h.heading : ''}:${h.start}-${h.end}`}  (${h.score}, ${h.via.join('+')})\n    ${h.text.replace(/\s+/g, ' ').slice(0, 200)}`).join('\n') || 'No matches.'}\n\n${describePlan(plan, 'cli', better, pend).join('\n')}`); break; }
+  case 'ask': { const q = positional.join(' '); if (!q) usage(); unknownCorpus(); const r = await lib.ask(q, { ...(corpus ? { corpus } : {}), k, ...(all ? { all } : {}) }); console.log(has('--json') ? JSON.stringify({ answer: r.answer, sources: r.answer.sources, hits: r.hits, ...planJson(r.plan), ...(lib.pending(r.plan).length ? { notExtracted: lib.pending(r.plan) } : {}), ...(r.better ? { better: { corpus: r.better.corpus, file: r.better.rel } } : {}) }, null, 2) : `${formatAnswer(r.answer)}\n\n${describePlan(r.plan, 'cli', r.better, lib.pending(r.plan)).join('\n')}`); break; }
   case 'eval': { const f = positional[0]; if (!f) usage(); const r = evaluate(loadCases(f!), (q) => lib.search(q, { ...(corpus ? { corpus } : {}), k, ...(perFile ? { perFile } : {}) }), k);
     console.log(`cases=${r.cases} positives=${r.positives} hit@1=${r.hitAt1}/${r.positives} hit@${k}=${r.hitAtK}/${r.positives} negatives-that-fired=${r.negFire}/${r.negatives}`); for (const m of r.misses) console.log('MISS', m.query.slice(0, 70), '| want', m.expected.join('|'), '| got', m.got.join(', ')); break; }
   case 'doctor': {

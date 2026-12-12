@@ -7,7 +7,8 @@ import type { CorpusConfig, LibrarianConfig } from './config.js';
 import { resolveScope } from './library.js';
 import { sgrepBinary, sgrepSearch, sgrepTimeoutMs, semanticHealth, type SemanticState } from './sgrep.js';
 import { NO_LIBRARY } from './help.js';
-import { SETUP_DEFAULT_EXTENSIONS, scanDirectory } from './scan.js';
+import { LEGACY_SETUP_EXTENSIONS, scanDirectory } from './scan.js';
+import { extractionCoverage, formatCoverage, type ExtractionCoverage } from './coverage.js';
 import { formatOtherTypes } from './setup.js';
 import { buildIndex } from './store.js';
 import fs from 'node:fs';
@@ -30,6 +31,8 @@ export interface DoctorCorpus {
   folders: DoctorFolder[];
   /** files left out only because of their type (extension -> count) */
   otherTypes?: Record<string, number>;
+  /** only when the library holds document files (docx, xlsx, pdf, csv): extracted / failed / protected / skipped / pending per type, and the unindexed pages */
+  extraction?: ExtractionCoverage;
 }
 /** One line per REGISTERED library, checked or not. state: ok | absent | timeout | error (the semantic leg's outcome) | off (switched off for the library, by choice) | not-checked (out of scope here, or not the one --corpus named). */
 export type DoctorState = SemanticState | 'off' | 'not-checked';
@@ -66,11 +69,12 @@ export function doctorReport(cfg: LibrarianConfig, o: DoctorOptions = {}): Docto
       }
     }
     const bad = worst(folders.map((f) => f.state));
-    let otherTypes: Record<string, number> | undefined; if (c.root && !c.builtin) { try { const t = scanDirectory(c.root, { extensions: c.extensions ?? SETUP_DEFAULT_EXTENSIONS, exclude: c.exclude ?? [], enforceCaps: true }).otherTypes; if (Object.keys(t).length) otherTypes = t; } catch { /* folder gone */ } }
+    let otherTypes: Record<string, number> | undefined; if (c.root && !c.builtin) { try { const t = scanDirectory(c.root, { extensions: c.extensions ?? LEGACY_SETUP_EXTENSIONS, exclude: c.exclude ?? [], enforceCaps: true, ...(c.extract ? { extract: c.extract } : {}) }).otherTypes; if (Object.keys(t).length) otherTypes = t; } catch { /* folder gone */ } }
+    let extraction: ExtractionCoverage | undefined; try { extraction = extractionCoverage(c, store); } catch { /* none */ }
     return {
       id: c.id, title: c.title ?? c.id, inScope: inScope.has(c.id),
       files: idx.reused + idx.reparsed, chunks: idx.chunks.length, index: { rebuilt: idx.reparsed > 0 || idx.removed > 0, reused: idx.reused, reparsed: idx.reparsed, removed: idx.removed },
-      semantic: c.semantic !== false, status: c.semantic === false ? 'off' : bad ? 'degraded' : 'ok', ...(bad ? { degraded: bad } : {}), folders, ...(otherTypes ? { otherTypes } : {}),
+      semantic: c.semantic !== false, status: c.semantic === false ? 'off' : bad ? 'degraded' : 'ok', ...(bad ? { degraded: bad } : {}), folders, ...(otherTypes ? { otherTypes } : {}), ...(extraction ? { extraction } : {}),
     };
   });
   const checkedIds = new Map(corpora.map((c) => [c.id, c]));
@@ -105,6 +109,7 @@ export function formatDoctor(r: DoctorReport): string {
       const idx = c.index.rebuilt ? `rebuilt now (${c.index.reparsed} re-read, ${c.index.reused} reused, ${c.index.removed} gone)` : `reused (${c.index.reused} files unchanged)`;
       lines.push('', `${c.id.padEnd(idW)}  ${String(c.files).padStart(filesW)} files  index ${idx}`);
       { const ot = formatOtherTypes(c.otherTypes); if (ot) lines.push(`  ${ot}`); }
+      if (c.extraction) lines.push(...formatCoverage(c.extraction, '  '));
       if (!c.semantic) { lines.push(`  semantic search off for this library`); continue; }
       const pathW = Math.max(...c.folders.map((f) => f.path.length));
       for (const f of c.folders) lines.push(`  semantic ${f.state.padEnd(7)} ${String(f.ms).padStart(6)} ms  ${String(f.hits).padStart(3)} hits  ${f.path.padEnd(pathW)}`.trimEnd());

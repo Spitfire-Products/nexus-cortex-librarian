@@ -1,6 +1,6 @@
 # @nexus-cortex/librarian
 
-Cited answers over a document set — for AI agents and for people. Point it at the nexus-cortex docs, a company SOP folder, any directory of Markdown / text / HTML.
+Cited answers over a document set — for AI agents and for people. Point it at the nexus-cortex docs, a company SOP folder, any directory of Markdown / text / HTML and, from 0.2.0, Word, Excel, PDF and CSV files.
 Local by default (no telemetry, nothing uploaded); an answer needs no model unless you configure one.
 
 **Nothing to configure for the nexus-cortex docs.** The package ships a built-in corpus, `cortex-docs`: a snapshot of the nexus-cortex user documentation (the user guide, configuration, hooks, secrets, saved sign-ins, scheduling, architecture, canon and autoresearch guides, the package READMEs, a generated settings reference `levers.md` with one section per environment variable, and a generated `commands.md` with every slash command and `cortex` subcommand). With no `corpora.json` at all:
@@ -17,9 +17,46 @@ It is public text only (the build refuses any file naming a developer machine, a
   "corpora": [ { "id": "sops", "title": "Company SOPs", "paths": ["/srv/sops"], "extensions": [".md", ".txt", ".html"] } ],
   "answer":  { "provider": "openai-compatible", "baseUrl": "http://localhost:11434/v1", "model": "llama3.1:8b" } }   // optional; default = extractive
 
-nexus-librarian status | list | index | search "<q>" [--all] | ask "<q>" [--all] | eval cases.tsv -k 4 | doctor [--all]    (nexus-librarian --help lists every command with an example; --version prints 0.1.1)
+nexus-librarian status | list | index | search "<q>" [--all] | ask "<q>" [--all] | eval cases.tsv -k 4 | doctor [--all]    (nexus-librarian --help lists every command with an example; --version prints the version)
 claude mcp add nexus-librarian -- nexus-librarian-mcp        # tools: corpus_list, corpus_search, corpus_answer
 ```
+## 0.2.0: Word, Excel, PDF and CSV files
+
+Supported formats: **.docx** (also .docm, .dotx, .dotm; macros are never read or run), **.xlsx** (also .xlsm, .xltx, .xltm), **.pdf with a text layer**, **.csv / .tsv**. Plus the text formats of 0.1 (Markdown, text, HTML, reStructuredText, AsciiDoc), which behave exactly as before. Old binary Office files (.doc, .xls, .ppt) and .pptx are not read; they are reported by name (save them as .docx / .xlsx / .pdf).
+
+**No OCR in this version.** A scanned PDF page has no text layer and is NOT indexed. `status` and `doctor` count those pages ("unindexed pages: 412 (no text layer; OCR not available in this version)") and say `coverage is NOT complete` whenever a page or file was left out, so a missing answer is never mistaken for "the library says nothing". Password-protected files are reported as protected and never opened; corrupt files are reported with their reason; neither stops the run.
+
+**PDF reading needs Node.js 22 or newer.** On Node.js 20 Word, Excel, CSV and text files are read as usual and every PDF is reported as `unsupported` (never as corrupt); after a Node upgrade the next `index` run reads them.
+
+**The `index` step.** Documents are read once, by `nexus-librarian index [id]` (and by `add` and `refresh`), with progress per file, a per-file time limit and a cache keyed by the file's content, so an interrupted run resumes where it stopped and a renamed or re-saved identical file is not read again. **A search never extracts.** If files are new or changed and not yet extracted, the search answers from what exists and its note says so: `4 of 9 document files in sops are not extracted yet ... run nexus-librarian index sops` (JSON: `notExtracted`). The first `index` of a large folder can take minutes; extraction runs in the calling process. `index --force` re-reads everything (the content cache still answers when the bytes are unchanged).
+
+**Citations.** A passage from an extracted file carries the place in the original, not a line range of extracted text:
+
+```
+Quality Manual.pdf, p.7                     (p.7-8 when the passage runs across a page break)
+Work Instruction 14.docx › 4 Calibration › 4.2 Gauges (p.5 approx.)     (the page is shown only when the file records one)
+Parts List.xlsx › Parts!A12:F18             (sheet and cell range; CSV: the file name is the sheet)
+```
+`search --json` hits and the `corpus_search` tool add `loc` (`page`, `pageEnd`, `headingPath`, `sheet`, `range`, `src`), `cite` and `open` (`path`, `page` or `sheet` + `range`, `hint`); `ask` sources carry `loc` and `cite`. Text passages are unchanged: `file › heading:start-end`, no new keys. For extracted files `lines` index the extracted text under `~/.cortex/librarian/<id>/mirror/`.
+
+**New libraries** made by `add` list `.docx .xlsx .pdf .csv .tsv` by default in addition to the 0.1 types; a library that is already registered keeps its own list (add the extensions to its `corpora.json` entry, then run `index`). Files over `extract.maxFileMB` (100) are skipped without being opened; extracted text per file is cut at `maxTextKB` (2000) with a marker; the 200 MB candidate cap applies to extracted text.
+
+```
+{ "id": "sops", "paths": ["/srv/sops"], "extensions": [".md", ".docx", ".xlsx", ".pdf", ".csv"],
+  "extract": { "docx": true, "xlsx": true, "pdf": true, "csv": true, "maxFileMB": 100, "maxPages": 400, "maxTextKB": 2000, "timeoutSec": 120 },
+  "sensitive": false }       // "ocr" and "vision" blocks are accepted and ignored in this version
+```
+`"sensitive": true` keeps passages off any answer model that is not on this machine or a private network (the answer stays extractive and says so). Upgrading from 0.1.x: the stored index is rebuilt once on the next search or `index` (text files are re-read, nothing is lost).
+
+## 0.2.0 (Word, Excel and PDF files)
+
+- Word (`.docx`, `.docm`, `.dotx`), Excel (`.xlsx`, `.xlsm`), text PDFs and `.csv` / `.tsv` files are read. They are extracted once, by `nexus-librarian index <id>` (also on `add` and `refresh`), never during a search; a search that meets files not yet extracted says how many and names the command.
+- Citations name the place in the original: `Quality Manual.pdf, p.7`, `Work Instruction 14.docx › 4 Calibration › 4.2 Gauges`, `Parts List.xlsx › Parts!A12:F18`. Search and answer JSON gain `loc`, `cite`, `open` and `notExtracted`; nothing was removed.
+- `status` and `doctor` show coverage per format (extracted, protected, failed with the reason, pages without a text layer) and never call coverage complete when something was skipped.
+- Limits of this version: no OCR (scanned pages are counted, not read); a two-column PDF page is read across both columns; tables inside PDFs are not detected; legacy `.doc` / `.xls` / `.ppt` and `.pptx` are not read; PDF reading needs Node.js 22 or newer.
+- Upgrading from 0.1.x: the stored index is rebuilt once. Existing libraries keep their file-type lists: to add the new types, `remove <id>` and `add <folder> --id <id> --ext .md,.txt,.docx,.xlsx,.pdf` (only the index is rebuilt; documents are never touched). New libraries include them by default.
+- Untrusted files: archives are size-, count- and ratio-limited while they are unpacked, entity expansion is off, macros are never read, password-protected files are reported and never opened.
+
 ## 0.1.2 (field fixes)
 
 - `ask --json` and `search --json` print ONE JSON object: `ask` → `{ answer, sources, hits, searched, notSearched, better? }`, `search` → `{ hits, searched, notSearched, better? }` (0.1.0 / 0.1.1 printed a bare array for `search`; through `cortex ask --json` the flag used to be swallowed and plain text printed).
@@ -37,7 +74,7 @@ nexus-librarian scope <id> --everywhere           # change where an EXISTING lib
 nexus-librarian status [--json]                   # every library: root, in scope here, everywhere, files, last indexed, file types left out
 nexus-librarian refresh [id]                      # incremental re-index        nexus-librarian remove <id> [--delete-index]
 ```
-Options of `add`: `--id x` (default: the directory name in kebab-case, made unique), `--title t`, `--ext .md,.txt` (default `.md .mdx .txt .rst .adoc .html .htm`), `--exclude a,b` (names, relative paths or `*` globs), `--project` (register in `<dir>/.cortex/corpora.json`, read when you work from that directory, instead of the global file), `--everywhere` (answer from every directory, not only from inside this one: a company-wide library such as SOPs; MCP: `everywhere: true`), `--dry-run`, `--force`, `--json`. The agent does the same through the MCP tools `corpus_add` / `corpus_remove` / `corpus_refresh` (it is told to call `corpus_add` with `dry_run: true` first and show you the counts). The setup functions (`addCorpus`, `removeCorpus`, `refreshCorpus`, `describeScope`) are exported from the package.
+Options of `add`: `--id x` (default: the directory name in kebab-case, made unique), `--title t`, `--ext .md,.txt` (default `.md .mdx .txt .rst .adoc .html .htm .docx .xlsx .pdf .csv .tsv`), `--exclude a,b` (names, relative paths or `*` globs), `--project` (register in `<dir>/.cortex/corpora.json`, read when you work from that directory, instead of the global file), `--everywhere` (answer from every directory, not only from inside this one: a company-wide library such as SOPs; MCP: `everywhere: true`), `--dry-run`, `--force`, `--json`. The agent does the same through the MCP tools `corpus_add` / `corpus_remove` / `corpus_refresh` (it is told to call `corpus_add` with `dry_run: true` first and show you the counts). The setup functions (`addCorpus`, `removeCorpus`, `refreshCorpus`, `describeScope`) are exported from the package.
 
 **It only ever reads your documents and writes its own registry (`corpora.json`, replaced atomically; a corrupt file is never overwritten) and its own index (`~/.cortex/librarian/<id>/`).** Refused as a directory: a missing or unreadable path, a file, the filesystem root, your home directory itself (or a directory containing it), `~/.ssh ~/.gnupg ~/.aws ~/.kube ~/.docker ~/.azure ~/.password-store ~/.config/gcloud ~/.cortex`, and system directories (`/etc /proc /sys /dev /boot /bin /sbin /lib* /run /root /usr/bin /usr/lib* /var/lib …`, the bare `/usr /var /opt /tmp /mnt /srv /home …`, the Windows system and program directories). Skipped while indexing: dot-directories, `node_modules .git dist build .venv venv __pycache__ .cortex`, whatever `--exclude` names, everything a git work tree ignores (`.gitignore` files from the work-tree top down plus `.git/info/exclude`, read in pure Node — git is never run; no global excludes file, no negation inside an ignored folder), symlinks (never followed), files over 2 MB, and secret-looking files whatever the extension list says (`.env*`, `*.env`, `*.pem`, `*.key`, `id_rsa*`/`id_ed25519*`, `credentials*`, `secrets*`, `*.p12 *.pfx *.kdbx`, `.netrc` …) — the counts are in the summary. More than 5,000 candidate files or 200 MB of text is refused without `--force`.
 
@@ -66,6 +103,6 @@ nexus-librarian doctor [--corpus ID] [--all] [--json]
 A degraded library gets a plain sentence (what it means and what to do); results from it use word matching only. **Exit code 0** when every library is ok or off by choice, **1** when any library is degraded (3 for an unknown `--corpus`), so a script can gate on it. `cortex librarian status` shows the same verdict as one line. `LIBRARIAN_SGREP_TIMEOUT_MS` (default `8000`) sets the limit for one sgrep run, in searches and in `doctor` alike (a package-level variable, not a harness lever). `corpus_search` / `corpus_answer` and `search --json` keep their output exactly as before; `doctor` is the one place the leg's state is reported (the worker thread that serves the MCP tools keeps its own record, which `doctor` does not read: it runs its own probe in the calling process).
 
 Retrieval = BM25 (pure TypeScript) fused with the harness's `sgrep` semantic search when installed, with floors so an unrelated question returns nothing instead of a stray hit.
-Answers cite the passages they came from (`[n]` → file › heading : lines). Status: 0.1.2.
+Answers cite the passages they came from (`[n]` → file › heading : lines). Status: 0.2.0.
 
 License: AGPL-3.0-only OR a Spitfire commercial licence (see LICENSE, LICENSE-COMMERCIAL.md) — the same terms as `@nexus-cortex/browser` and `@nexus-cortex/desktop`.

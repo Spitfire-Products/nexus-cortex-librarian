@@ -4,10 +4,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { Bm25, stripAnswerInstruction } from './bm25.js';
-import type { Chunk } from './chunk.js';
+import { formatCite } from './cite.js';
+import type { Chunk, ChunkLoc } from './chunk.js';
 import type { CorpusConfig } from './config.js';
 import { sgrepSearch } from './sgrep.js';
-import { buildIndex, perf } from './store.js';
+import { buildIndex, indexPath, perf } from './store.js';
 
 const headCache = new Map<string, boolean>();
 function headerMatches(file: string, pattern: string): boolean {
@@ -22,7 +23,7 @@ function bm25For(chunks: Chunk[], corpus: CorpusConfig): Bm25 {
   const b = new Bm25(chunks, 1.2, 0.75, corpus.minMass, corpus.stem === true); m.set(k, b); perf.bm25Builds++; return b;
 }
 
-export interface Hit { n: number; corpus: string; file: string; rel: string; heading: string; start: number; end: number; text: string; score: number; via: Array<'bm25' | 'semantic'>; /** share (0..1) of the question's rarity mass the passage's own words cover (0 = found by meaning only) */ cover: number; }
+export interface Hit { n: number; corpus: string; file: string; rel: string; heading: string; start: number; end: number; text: string; score: number; via: Array<'bm25' | 'semantic'>; /** share (0..1) of the question's rarity mass the passage's own words cover (0 = found by meaning only) */ cover: number; /** only a passage of an extracted document (docx, xlsx, pdf, csv): page / sheet range / heading path in the original; `file` is then the original and start/end are lines of its extracted text */ loc?: ChunkLoc; /** only with `loc`: the citation to show, e.g. `Quality Manual.pdf, p.7` */ cite?: string; }
 const RRF_K = 60;
 
 export function search(corpus: CorpusConfig, query: string, k: number, storeDir: string, env: NodeJS.ProcessEnv = process.env): Hit[] {
@@ -43,23 +44,26 @@ export function search(corpus: CorpusConfig, query: string, k: number, storeDir:
     // for more than we keep and re-sorted here: the incremental sgrep build returns new / changed files as a second sorted run, so a small
     // -n could cut the hits of exactly the files that just changed.
     const ASK = Math.max(SEM * 5, 40);
-    const semHits = corpus.paths.flatMap((root) => sgrepSearch(query, root, ASK, path.join(storeDir, '.sgrep-cache'), env));
+    // extracted documents are searched through their text copies: the mirror folder is one more root (it exists only after `index` extracted something)
+    const mirror = path.join(path.dirname(indexPath(storeDir, corpus.id)), 'mirror'); const semRoots = fs.existsSync(mirror) ? [...corpus.paths, mirror] : corpus.paths;
+    const semHits = semRoots.flatMap((root) => sgrepSearch(query, root, ASK, path.join(storeDir, '.sgrep-cache'), env));
     rankSemantic(semHits, floor, SEM).forEach((h, i) => {
       const cs = byFile.get(h.file); if (!cs) return;
       const best = cs.find((c) => h.start <= c.end && h.end >= c.start) ?? cs[0]!; add(best, i + 1, 'semantic', h.score);
     });
   }
-  const wt = (file: string): number => {
-    let m = 1; const base = path.basename(file);
+  const wt = (c: Chunk): number => {
+    let m = 1; const file = c.file; const base = path.basename(c.loc?.src ?? file);
     for (const x of corpus.weights ?? []) { try { if (new RegExp(x.match).test(base)) { m = x.w; break; } } catch { /* bad pattern: ignored */ } }
     if (corpus.demoteHeader) { try { if (headerMatches(file, corpus.demoteHeader.pattern)) m *= corpus.demoteHeader.w; } catch { /* unreadable */ } }
     return m;
   };
   const roots = corpus.paths;
   const semOnlyMin = corpus.semanticOnlyMin ?? Number(env['LIBRARIAN_SEM_ONLY_MIN'] ?? 0.50);   // a neighbour the words do not also support must clear a higher bar (off-topic questions topped out at 0.325 on the lever reference)
-  return [...score.values()].filter((e) => e.via.has('bm25') || e.sem >= semOnlyMin).map((e) => ({ ...e, s: e.s * wt(e.chunk.file) })).sort((a, b) => b.s - a.s).slice(0, k).map((e, i) => ({
-    n: i + 1, corpus: corpus.id, file: e.chunk.file, rel: relTo(roots, e.chunk.file), heading: e.chunk.heading, start: e.chunk.start, end: e.chunk.end,
+  return [...score.values()].filter((e) => e.via.has('bm25') || e.sem >= semOnlyMin).map((e) => ({ ...e, s: e.s * wt(e.chunk) })).sort((a, b) => b.s - a.s).slice(0, k).map((e, i) => ({
+    n: i + 1, corpus: corpus.id, file: e.chunk.loc?.src ?? e.chunk.file, rel: relTo(roots, e.chunk.loc?.src ?? e.chunk.file), heading: e.chunk.heading, start: e.chunk.start, end: e.chunk.end,
     text: e.chunk.text, score: Math.round(e.s * 1e5) / 1e5, via: [...e.via], cover: e.cover,
+    ...(e.chunk.loc ? { loc: e.chunk.loc, cite: formatCite(relTo(roots, e.chunk.loc.src), e.chunk.loc) } : {}),
   }));
 }
 

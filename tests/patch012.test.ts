@@ -85,11 +85,11 @@ describe('rows 22, 25, 41: the built-in docs are part of --all, of notSearched a
 
 describe('row 36: one phrase for the nothing-indexable outcome', () => {
   it('dry run and real add both say NOTHING TO INDEX and exit 3', () => {
-    const d = path.join(home, 'office'); w(path.join(d, 'a.docx'), 'x');
+    const d = path.join(home, 'office'); w(path.join(d, 'a.doc'), 'x');
     const dry = run(['add', d, '--dry-run']); expect(dry.status).toBe(3); expect(dry.stdout).toContain('NOTHING TO INDEX');
     const real = run(['add', d]); expect(real.status).toBe(3); expect(real.stderr).toContain('NOTHING TO INDEX'); expect(real.stderr).toMatch(/no empty library was registered/);
   });
-  it('a forced empty add still prints the line in the summary', async () => { const d = path.join(home, 'office2'); w(path.join(d, 'a.docx'), 'x'); expect(formatSetupSummary(await addCorpus({ path: d, force: true, env, builtinDir: null, cwd: home }))).toContain('NOTHING TO INDEX'); });
+  it('a forced empty add still prints the line in the summary', async () => { const d = path.join(home, 'office2'); w(path.join(d, 'a.doc'), 'x'); expect(formatSetupSummary(await addCorpus({ path: d, force: true, env, builtinDir: null, cwd: home }))).toContain('NOTHING TO INDEX'); });
 });
 
 describe('row 37: a config file reached by two paths is listed once', () => {

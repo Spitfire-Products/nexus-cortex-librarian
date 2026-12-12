@@ -1,9 +1,65 @@
+import {
+  locForLine,
+  locForRange
+} from "./chunk-2SEP6XPP.js";
+
 // src/config.ts
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+// src/extractFormats.ts
+var EXTRACT_EXTENSIONS = [".docx", ".docm", ".dotx", ".dotm", ".xlsx", ".xlsm", ".xltx", ".xltm", ".pdf", ".csv", ".tsv"];
+var REPORT_ONLY_EXTENSIONS = [".doc", ".xls", ".ppt", ".pptx"];
+function formatOfExt(ext) {
+  const e = ext.toLowerCase();
+  if ([".docx", ".docm", ".dotx", ".dotm"].includes(e)) return "docx";
+  if ([".xlsx", ".xlsm", ".xltx", ".xltm"].includes(e)) return "xlsx";
+  if (e === ".pdf") return "pdf";
+  if (e === ".csv" || e === ".tsv") return "csv";
+  return null;
+}
+function isExtractExt(ext) {
+  const e = ext.toLowerCase();
+  return EXTRACT_EXTENSIONS.includes(e) || REPORT_ONLY_EXTENSIONS.includes(e);
+}
+var DEFAULT_EXTRACT_SETTINGS = { maxFileMB: 100, maxPages: 400, maxTextKB: 2e3, timeoutSec: 120, concurrency: 2 };
+var posNum = (v) => typeof v === "number" && Number.isFinite(v) && v > 0 ? v : void 0;
+function cleanExtractSettings(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return void 0;
+  const r = raw;
+  const out = {};
+  for (const f of ["docx", "xlsx", "pdf", "csv"]) if (typeof r[f] === "boolean") out[f] = r[f];
+  for (const n of ["maxFileMB", "maxPages", "maxTextKB", "timeoutSec", "concurrency"]) {
+    const v = posNum(r[n]);
+    if (v !== void 0) out[n] = v;
+  }
+  return out;
+}
+function resolveExtractConfig(corpus) {
+  const s = corpus.extract ?? {};
+  return {
+    maxFileMB: s.maxFileMB ?? DEFAULT_EXTRACT_SETTINGS.maxFileMB,
+    maxPages: s.maxPages ?? DEFAULT_EXTRACT_SETTINGS.maxPages,
+    maxTextKB: s.maxTextKB ?? DEFAULT_EXTRACT_SETTINGS.maxTextKB,
+    timeoutSec: s.timeoutSec ?? DEFAULT_EXTRACT_SETTINGS.timeoutSec,
+    maxRows: 5e4,
+    maxGroupChars: 1e3,
+    concurrency: s.concurrency ?? DEFAULT_EXTRACT_SETTINGS.concurrency,
+    ...s.docx !== void 0 ? { docx: s.docx } : {},
+    ...s.xlsx !== void 0 ? { xlsx: s.xlsx } : {},
+    ...s.pdf !== void 0 ? { pdf: s.pdf } : {},
+    ...s.csv !== void 0 ? { csv: s.csv } : {}
+  };
+}
+function formatSwitchedOff(ext, corpus) {
+  const f = formatOfExt(ext);
+  return f !== null && corpus.extract?.[f] === false;
+}
+
+// src/config.ts
 var DEFAULT_EXTENSIONS = [".md", ".mdx", ".txt", ".rst", ".html", ".htm"];
 function readJson(file) {
   try {
@@ -68,7 +124,11 @@ function loadConfig(env = process.env, cwd = process.cwd(), builtinDir = void 0)
     for (const corpus of c.corpora ?? []) {
       if (!corpus || typeof corpus.id !== "string" || !Array.isArray(corpus.paths)) continue;
       const prose = typeof corpus.root === "string" && corpus.root ? { ...corpus.stem === void 0 ? { stem: true } : {}, ...corpus.minMass === void 0 ? { minMass: 0.35 } : {} } : {};
-      byId.set(corpus.id, { ...prose, ...corpus, paths: corpus.paths.map((p) => path.resolve(path.dirname(f), p)), ...typeof corpus.root === "string" && corpus.root ? { root: path.resolve(path.dirname(f), corpus.root) } : {} });
+      const extract = cleanExtractSettings(corpus.extract);
+      const { extract: _x, sensitive: _s, ...rest } = corpus;
+      void _x;
+      void _s;
+      byId.set(corpus.id, { ...prose, ...rest, ...extract ? { extract } : {}, ...corpus.sensitive === true ? { sensitive: true } : {}, paths: corpus.paths.map((p) => path.resolve(path.dirname(f), p)), ...typeof corpus.root === "string" && corpus.root ? { root: path.resolve(path.dirname(f), corpus.root) } : {} });
     }
     if (c.answer) answer2 = { ...answer2, ...c.answer };
     if (c.storeDir) storeDir = c.storeDir;
@@ -84,13 +144,14 @@ function storeRoot(cfg, env = process.env) {
 }
 
 // src/chunk.ts
+var MARKER_LINE = /^<!-- (?:p:(?:\d+|-)(?: ocr)?|sheet:.* range:[A-Za-z]+\d+(?::[A-Za-z]+\d+)?|truncated:.*) -->$/;
 var MAX = 1200;
 var MD_HEADING = /^(#{1,6})\s+(.*\S)\s*#*\s*$/;
 var ADOC_HEADING = /^(={1,6})\s+(.*\S)\s*$/;
 function stripHtml(src) {
   return src.replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<style[\s\S]*?<\/style>/gi, " ").replace(/<h([1-6])[^>]*>([\s\S]*?)<\/h\1>/gi, (_m, l, t) => "\n" + "#".repeat(Number(l)) + " " + String(t).replace(/<[^>]+>/g, "") + "\n").replace(/<\/(p|div|li|tr|br)>/gi, "\n").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/[ \t]+/g, " ");
 }
-function chunkText(file, raw, ext = ".md", maxChars = MAX) {
+function chunkText(file, raw, ext = ".md", maxChars = MAX, opts = {}) {
   const src = ext === ".html" || ext === ".htm" ? stripHtml(raw) : raw;
   const lines = src.split(/\r?\n/);
   const out = [];
@@ -110,7 +171,7 @@ function chunkText(file, raw, ext = ".md", maxChars = MAX) {
     let curStart = start;
     let used = 0;
     const push = () => {
-      if (cur.trim()) out.push({ id: "", file, heading, start: curStart, end: Math.min(endLine, curStart + cur.split("\n").length - 1 + used), text: cur.trim() });
+      if (cur.trim()) out.push({ id: "", file, heading, start: curStart, end: Math.min(endLine, curStart + cur.split("\n").length - 1 + (opts.src === void 0 ? used : 0)), text: cur.trim() });
     };
     for (const p of paras) {
       if (cur && cur.length + p.length + 2 > maxChars) {
@@ -136,7 +197,18 @@ function chunkText(file, raw, ext = ".md", maxChars = MAX) {
     buf.push(line);
   });
   flush(lines.length);
-  return out.map((c, n) => ({ ...c, id: file + "#" + n }));
+  if (opts.src === void 0) return out.map((c, n) => ({ ...c, id: file + "#" + n }));
+  const locs = locForLine(src);
+  const srcFile = opts.src;
+  const stamped = [];
+  for (const c of out) {
+    const text = c.text.split("\n").filter((l2) => !MARKER_LINE.test(l2)).join("\n").trim();
+    if (text.length < 20) continue;
+    const l = locForRange(locs, c.start, c.end);
+    const loc = { ...l.page !== void 0 ? { page: l.page } : {}, ...l.pageEnd !== void 0 ? { pageEnd: l.pageEnd } : {}, ...l.headingPath?.length ? { headingPath: l.headingPath } : {}, ...l.sheet !== void 0 ? { sheet: l.sheet } : {}, ...l.range ? { range: l.range } : {}, ...l.ocr ? { ocr: true } : {}, src: srcFile };
+    stamped.push({ ...c, text, loc });
+  }
+  return stamped.map((c, n) => ({ ...c, id: file + "#" + n }));
 }
 
 // src/bm25.ts
@@ -229,7 +301,8 @@ var MAX_CANDIDATE_BYTES = 200 * 1024 * 1024;
 var MAX_WALK_ENTRIES = 25e4;
 var MAX_WALK_DEPTH = 40;
 var DEFAULT_EXCLUDES = ["node_modules", ".git", "dist", "build", ".venv", "venv", "__pycache__", ".cortex"];
-var SETUP_DEFAULT_EXTENSIONS = [".md", ".mdx", ".txt", ".rst", ".adoc", ".html", ".htm"];
+var LEGACY_SETUP_EXTENSIONS = [".md", ".mdx", ".txt", ".rst", ".adoc", ".html", ".htm"];
+var SETUP_DEFAULT_EXTENSIONS = [...LEGACY_SETUP_EXTENSIONS, ".docx", ".xlsx", ".pdf", ".csv", ".tsv"];
 var SECRET_NAME_PATTERNS = [
   /^\.env/i,
   /\.env$/i,
@@ -396,21 +469,26 @@ function scanDirectory(root, opts) {
   const exts = new Set(opts.extensions.map((e) => e.toLowerCase()));
   const excl = [...DEFAULT_EXCLUDES, ...opts.exclude ?? []];
   const enforce = opts.enforceCaps !== false;
-  const skipped = { ignored: 0, secretLike: 0, tooLarge: 0, symlinks: 0, unreadable: 0 };
+  const skipped = { ignored: 0, secretLike: 0, tooLarge: 0, symlinks: 0, unreadable: 0, sourceTooLarge: 0 };
   const files = [];
   let bytes = 0;
   let visited = 0;
   let overCap;
   const otherTypes = {};
+  const extractable = {};
+  const switchedOff = {};
+  let extractBytes = 0;
+  const maxSourceBytes = resolveExtractConfig({ ...opts.extract ? { extract: opts.extract } : {} }).maxFileMB * 1024 * 1024;
+  const empty = () => ({ files, bytes, skipped, otherTypes, extractable, extractBytes, switchedOff, gitWorkTree: false });
   const { layers: top, gitTop } = initialIgnoreLayers(root);
   try {
     if (fs2.lstatSync(root).isSymbolicLink()) {
       skipped.symlinks++;
-      return { files, bytes, skipped, otherTypes, gitWorkTree: false };
+      return empty();
     }
   } catch {
     skipped.unreadable++;
-    return { files, bytes, skipped, otherTypes, gitWorkTree: false };
+    return empty();
   }
   const walk = (dir, layers, depth) => {
     if (overCap) return;
@@ -475,6 +553,29 @@ function scanDirectory(root, opts) {
         skipped.unreadable++;
         continue;
       }
+      const ext = path2.extname(e.name).toLowerCase();
+      if (isExtractExt(ext)) {
+        if (opts.extract && formatSwitchedOff(ext, { extract: opts.extract })) {
+          switchedOff[ext] = (switchedOff[ext] ?? 0) + 1;
+          continue;
+        }
+        if (formatOfExt(ext) === null) {
+          otherTypes[ext] = (otherTypes[ext] ?? 0) + 1;
+          continue;
+        }
+        if (st.size > maxSourceBytes) {
+          skipped.sourceTooLarge++;
+          continue;
+        }
+        files.push(abs);
+        extractBytes += st.size;
+        extractable[ext] = (extractable[ext] ?? 0) + 1;
+        if (enforce && files.length > MAX_CANDIDATE_FILES) {
+          overCap = `more than ${MAX_CANDIDATE_FILES.toLocaleString("en-US")} files`;
+          return;
+        }
+        continue;
+      }
       if (st.size > MAX_FILE_BYTES) {
         skipped.tooLarge++;
         continue;
@@ -492,15 +593,16 @@ function scanDirectory(root, opts) {
     }
   };
   walk(root, top, 0);
-  return { files, bytes, skipped, otherTypes, ...overCap ? { overCap } : {}, gitWorkTree: gitTop !== null };
+  return { files, bytes, skipped, otherTypes, extractable, extractBytes, switchedOff, ...overCap ? { overCap } : {}, gitWorkTree: gitTop !== null };
 }
 
 // src/store.ts
 import fs3 from "node:fs";
 import path3 from "node:path";
+var INDEX_VERSION = 2;
 var SKIP_DIRS = /* @__PURE__ */ new Set(["node_modules", ".git", ".hg", ".svn", "dist", ".cache"]);
 function listFiles(corpus) {
-  if (corpus.root) return scanDirectory(corpus.root, { extensions: corpus.extensions ?? SETUP_DEFAULT_EXTENSIONS, exclude: corpus.exclude ?? [], enforceCaps: false }).files;
+  if (corpus.root) return scanDirectory(corpus.root, { extensions: corpus.extensions ?? LEGACY_SETUP_EXTENSIONS, exclude: corpus.exclude ?? [], enforceCaps: false, ...corpus.extract ? { extract: corpus.extract } : {} }).files;
   const exts = new Set((corpus.extensions ?? DEFAULT_EXTENSIONS).map((e) => e.toLowerCase()));
   const excl = (corpus.exclude ?? []).map((e) => e.toLowerCase());
   const out = [];
@@ -520,7 +622,7 @@ function listFiles(corpus) {
         return;
       }
       for (const n of names) walk(path3.join(p, n));
-    } else if (st.isFile() && st.size <= MAX_FILE_BYTES && exts.has(path3.extname(p).toLowerCase())) {
+    } else if (st.isFile() && exts.has(path3.extname(p).toLowerCase()) && (isExtractExt(path3.extname(p)) ? st.size <= resolveExtractConfig(corpus).maxFileMB * 1024 * 1024 && !formatSwitchedOff(path3.extname(p), corpus) : st.size <= MAX_FILE_BYTES)) {
       const low = p.toLowerCase();
       if (!excl.some((e) => low.includes(path3.sep + e + path3.sep) || low.endsWith(path3.sep + e))) out.push(p);
     }
@@ -533,11 +635,28 @@ function indexPath(storeDir, corpusId) {
 }
 var perf = { indexReads: 0, indexWrites: 0, bm25Builds: 0 };
 var memo = /* @__PURE__ */ new Map();
+function forgetIndex(storeDir, corpusId) {
+  memo.delete(indexPath(storeDir, corpusId));
+}
 function resetCaches() {
   memo.clear();
   perf.indexReads = 0;
   perf.indexWrites = 0;
   perf.bm25Builds = 0;
+}
+function readIndexFile(file) {
+  try {
+    const j = JSON.parse(fs3.readFileSync(file, "utf8"));
+    return j && j.version === INDEX_VERSION && j.files && typeof j.files === "object" ? j : null;
+  } catch {
+    return null;
+  }
+}
+function writeIndexFile(file, corpus, files) {
+  fs3.mkdirSync(path3.dirname(file), { recursive: true });
+  const tmp = file + ".tmp";
+  fs3.writeFileSync(tmp, JSON.stringify({ version: INDEX_VERSION, corpus: corpus.id, builtAt: Date.now(), files, ...corpus.indexKey ? { key: corpus.indexKey } : {} }), { mode: 384 });
+  fs3.renameSync(tmp, file);
 }
 function* buildSteps(corpus, storeDir) {
   const file = indexPath(storeDir, corpus.id);
@@ -552,22 +671,41 @@ function* buildSteps(corpus, storeDir) {
     } catch {
     }
   }
-  const sig = [...stats].map(([f, st]) => `${f}|${st.mtimeMs}|${st.size}`).join("\n") + "\n#" + JSON.stringify([corpus.paths, corpus.extensions, corpus.exclude, corpus.indexKey ?? null]);
+  const isX = (f) => isExtractExt(path3.extname(f));
+  const extractTotal = [...stats.keys()].filter(isX).length;
+  const sigBase = [...stats].map(([f, st]) => `${f}|${st.mtimeMs}|${st.size}`).join("\n") + "\n#" + JSON.stringify([corpus.paths, corpus.extensions, corpus.exclude, corpus.indexKey ?? null]);
+  const ixSig = () => {
+    if (!extractTotal) return "";
+    try {
+      return "|ix" + fs3.statSync(file).mtimeMs;
+    } catch {
+      return "|ix-";
+    }
+  };
+  const sig = sigBase + ixSig();
   const hit = memo.get(key);
-  if (hit && hit.sig === sig) return { ...hit.index, reused: hit.index.chunks.length ? stats.size : 0, reparsed: 0, removed: 0 };
-  let prev = null;
-  try {
-    prev = JSON.parse(fs3.readFileSync(file, "utf8"));
-    perf.indexReads++;
-  } catch {
-  }
+  if (hit && hit.sig === sig) return { ...hit.index, reused: hit.index.chunks.length ? stats.size - hit.index.pending : 0, reparsed: 0, removed: 0 };
+  let prev = readIndexFile(file);
+  if (prev) perf.indexReads++;
   if (prev && corpus.indexKey && prev.key !== corpus.indexKey) prev = null;
   const files = {};
+  const stale = /* @__PURE__ */ new Set();
   let reused = 0;
   let reparsed = 0;
   for (const [f, st] of stats) {
     const old = prev?.files[f];
-    if (old && old.mtimeMs === st.mtimeMs && old.size === st.size) {
+    const current = !!old && old.mtimeMs === st.mtimeMs && old.size === st.size;
+    if (isX(f)) {
+      if (current) {
+        files[f] = old;
+        reused++;
+      } else if (old) {
+        files[f] = old;
+        stale.add(f);
+      }
+      continue;
+    }
+    if (current) {
       files[f] = old;
       reused++;
       continue;
@@ -584,14 +722,13 @@ function* buildSteps(corpus, storeDir) {
   }
   const removed = prev ? Object.keys(prev.files).filter((f) => !(f in files)).length : 0;
   if (!prev || reparsed > 0 || removed > 0) {
-    fs3.mkdirSync(path3.dirname(file), { recursive: true });
-    const tmp = file + ".tmp";
-    fs3.writeFileSync(tmp, JSON.stringify({ version: 1, corpus: corpus.id, builtAt: Date.now(), files, ...corpus.indexKey ? { key: corpus.indexKey } : {} }));
-    fs3.renameSync(tmp, file);
+    writeIndexFile(file, corpus, files);
     perf.indexWrites++;
   }
-  const index = { corpus, chunks: Object.values(files).flatMap((e) => e.chunks), reused, reparsed, removed };
-  memo.set(key, { sig, index });
+  const pending = [...stats.keys()].filter((f) => isX(f) && !(f in files && !stale.has(f))).length;
+  const chunks = Object.entries(files).filter(([f]) => !stale.has(f)).flatMap(([, e]) => e.chunks);
+  const index = { corpus, chunks, reused, reparsed, removed, extractTotal, pending };
+  memo.set(key, { sig: sigBase + ixSig(), index });
   return index;
 }
 function buildIndex(corpus, storeDir) {
@@ -698,7 +835,27 @@ function sgrepSearch(query, root, k, cacheDir, env = process.env) {
 
 // src/retrieve.ts
 import fs5 from "node:fs";
+import path6 from "node:path";
+
+// src/cite.ts
 import path5 from "node:path";
+var isPdf = (loc) => path5.extname(loc.src).toLowerCase() === ".pdf";
+function formatCite(rel, loc) {
+  if (loc.sheet !== void 0) return `${rel} \u203A ${loc.sheet}${loc.range ? "!" + loc.range : ""}`;
+  if (isPdf(loc) && loc.page !== void 0) return `${rel}, p.${loc.page}${loc.pageEnd !== void 0 && loc.pageEnd > loc.page ? "-" + loc.pageEnd : ""}${loc.ocr ? " (OCR)" : ""}`;
+  const trail = (loc.headingPath ?? []).filter(Boolean);
+  return `${rel}${trail.length ? " \u203A " + trail.join(" \u203A ") : ""}${loc.page !== void 0 ? ` (p.${loc.page} approx.)` : ""}`;
+}
+function openAt(loc) {
+  const name = path5.basename(loc.src);
+  if (loc.sheet !== void 0) return { path: loc.src, sheet: loc.sheet, ...loc.range ? { range: loc.range } : {}, hint: `Open ${name}, go to sheet "${loc.sheet}"${loc.range ? ` and select ${loc.range} (Ctrl+G / Go To)` : ""}.` };
+  if (isPdf(loc) && loc.page !== void 0) return { path: loc.src, page: loc.page, hint: `Open ${name} at page ${loc.page}${loc.pageEnd !== void 0 && loc.pageEnd > loc.page ? ` (the passage continues to page ${loc.pageEnd})` : ""}.` };
+  const trail = (loc.headingPath ?? []).filter(Boolean);
+  const last = trail[trail.length - 1];
+  return { path: loc.src, ...loc.page !== void 0 ? { page: loc.page } : {}, hint: `Open ${name}${last ? ` and find the heading "${last}"` : ""}${loc.page !== void 0 ? ` (around page ${loc.page}; page numbers in Word documents are approximate)` : ""}.` };
+}
+
+// src/retrieve.ts
 var headCache = /* @__PURE__ */ new Map();
 function headerMatches(file, pattern) {
   const k = file + "|" + pattern;
@@ -753,7 +910,9 @@ function search(corpus, query, k, storeDir, env = process.env) {
     for (const c of idx.chunks) (byFile.get(c.file) ?? byFile.set(c.file, []).get(c.file)).push(c);
     const floor = corpus.semanticMin ?? 0.3;
     const ASK = Math.max(SEM * 5, 40);
-    const semHits = corpus.paths.flatMap((root) => sgrepSearch(query, root, ASK, path5.join(storeDir, ".sgrep-cache"), env));
+    const mirror = path6.join(path6.dirname(indexPath(storeDir, corpus.id)), "mirror");
+    const semRoots = fs5.existsSync(mirror) ? [...corpus.paths, mirror] : corpus.paths;
+    const semHits = semRoots.flatMap((root) => sgrepSearch(query, root, ASK, path6.join(storeDir, ".sgrep-cache"), env));
     rankSemantic(semHits, floor, SEM).forEach((h, i) => {
       const cs = byFile.get(h.file);
       if (!cs) return;
@@ -761,9 +920,10 @@ function search(corpus, query, k, storeDir, env = process.env) {
       add(best, i + 1, "semantic", h.score);
     });
   }
-  const wt = (file) => {
+  const wt = (c) => {
     let m = 1;
-    const base = path5.basename(file);
+    const file = c.file;
+    const base = path6.basename(c.loc?.src ?? file);
     for (const x of corpus.weights ?? []) {
       try {
         if (new RegExp(x.match).test(base)) {
@@ -783,18 +943,19 @@ function search(corpus, query, k, storeDir, env = process.env) {
   };
   const roots = corpus.paths;
   const semOnlyMin = corpus.semanticOnlyMin ?? Number(env["LIBRARIAN_SEM_ONLY_MIN"] ?? 0.5);
-  return [...score.values()].filter((e) => e.via.has("bm25") || e.sem >= semOnlyMin).map((e) => ({ ...e, s: e.s * wt(e.chunk.file) })).sort((a, b) => b.s - a.s).slice(0, k).map((e, i) => ({
+  return [...score.values()].filter((e) => e.via.has("bm25") || e.sem >= semOnlyMin).map((e) => ({ ...e, s: e.s * wt(e.chunk) })).sort((a, b) => b.s - a.s).slice(0, k).map((e, i) => ({
     n: i + 1,
     corpus: corpus.id,
-    file: e.chunk.file,
-    rel: relTo(roots, e.chunk.file),
+    file: e.chunk.loc?.src ?? e.chunk.file,
+    rel: relTo(roots, e.chunk.loc?.src ?? e.chunk.file),
     heading: e.chunk.heading,
     start: e.chunk.start,
     end: e.chunk.end,
     text: e.chunk.text,
     score: Math.round(e.s * 1e5) / 1e5,
     via: [...e.via],
-    cover: e.cover
+    cover: e.cover,
+    ...e.chunk.loc ? { loc: e.chunk.loc, cite: formatCite(relTo(roots, e.chunk.loc.src), e.chunk.loc) } : {}
   }));
 }
 function rankSemantic(hits, floor, keep) {
@@ -808,14 +969,29 @@ function rankSemantic(hits, floor, keep) {
 }
 var relTo = (roots, f) => {
   for (const r of roots) {
-    const x = path5.relative(r, f);
+    const x = path6.relative(r, f);
     if (!x.startsWith("..")) return x;
   }
   return f;
 };
 
 // src/answer.ts
-var sources = (hits) => hits.map((h) => ({ n: h.n, rel: h.rel, heading: h.heading, start: h.start, end: h.end }));
+function isPrivateEndpoint(baseUrl) {
+  let h;
+  try {
+    h = new URL(baseUrl ?? "").hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  } catch {
+    return false;
+  }
+  if (h === "localhost" || h === "::1" || h.endsWith(".localhost") || h.endsWith(".local")) return true;
+  const m = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(h);
+  if (m) {
+    const a = Number(m[1]), b = Number(m[2]);
+    return a === 127 || a === 10 || a === 192 && b === 168 || a === 172 && b >= 16 && b <= 31 || a === 169 && b === 254;
+  }
+  return /^f[cd][0-9a-f]{2}:/.test(h) || /^fe80:/.test(h);
+}
+var sources = (hits) => hits.map((h) => ({ n: h.n, rel: h.rel, heading: h.heading, start: h.start, end: h.end, ...h.loc ? { loc: h.loc } : {}, ...h.cite ? { cite: h.cite } : {} }));
 function extractiveAnswer(query, hits, searched) {
   if (!hits.length) return { text: searched?.length ? `No passage in ${searched.join(", ")} matches that question. The search matches the question's own words and close meanings, so try other words; a passages-only search uses the same engine.` : "No passage in the library matches that question.", mode: "extractive", sources: [] };
   const q = new Set(tokenize(query));
@@ -837,7 +1013,7 @@ async function answer(query, hits, cfg, env = process.env, fetchFn = fetch, sear
   let used = 0;
   const ctx = [];
   for (const h of hits) {
-    const block = `[${h.n}] ${h.rel}${h.heading ? " \u203A " + h.heading : ""}
+    const block = `[${h.n}] ${h.cite ?? `${h.rel}${h.heading ? " \u203A " + h.heading : ""}`}
 ${h.text}`;
     if (used + block.length > max) break;
     ctx.push(block);
@@ -869,17 +1045,17 @@ Question: ${query}` }
 
 // src/library.ts
 import fs6 from "node:fs";
-import path6 from "node:path";
+import path7 from "node:path";
 var canon = (p) => {
   try {
     return fs6.realpathSync(p);
   } catch {
-    return path6.resolve(p);
+    return path7.resolve(p);
   }
 };
 function isInside(outer, inner) {
-  const rel = path6.relative(outer, inner);
-  return rel === "" || !rel.startsWith("..") && !path6.isAbsolute(rel);
+  const rel = path7.relative(outer, inner);
+  return rel === "" || !rel.startsWith("..") && !path7.isAbsolute(rel);
 }
 function resolveScope(cfg, cwd = process.cwd(), all = false) {
   const own = cfg.corpora.filter((c) => !c.builtin);
@@ -896,7 +1072,7 @@ function planSearch(cfg, opts = {}) {
   const ids = new Set(scope.corpora.map((c) => c.id));
   return { searched: scope.corpora.map(entry), notSearched: cfg.corpora.filter((c) => !ids.has(c.id)).map(entry), reason: scope.reason };
 }
-function describePlan(plan, how = "cli", better = null) {
+function describePlan(plan, how = "cli", better = null, pending = []) {
   const ids = plan.searched.map((c) => c.id);
   const lines = [ids.length ? `Searched: ${ids.join(", ")}.` : "Searched: nothing (no library covers this directory)."];
   if (plan.notSearched.length) {
@@ -905,6 +1081,7 @@ function describePlan(plan, how = "cli", better = null) {
     const first = (userOnes[0] ?? plan.notSearched[0]).id;
     lines.push(how === "cli" ? `Not searched from here (out of scope): ${names}. Include them with --all, or name one with --corpus <id>${userOnes.length ? "; to search one from every directory: nexus-librarian scope <id> --everywhere" : ""}.` : `Not searched from here (out of scope): ${names}. Pass all: true to include every library, or corpus: "${first}" to name one${userOnes.length ? "; corpus_scope with everywhere: true makes one searchable from every directory (ask the user first)" : ""}.`);
   }
+  for (const p of pending) lines.push(`${p.pending} of ${p.total} document files in ${p.corpus} are not extracted yet, so a search cannot find what is in them: ${how === "cli" ? `run \`nexus-librarian index ${p.corpus}\`` : `run corpus_refresh with id: "${p.corpus}" (or \`nexus-librarian index ${p.corpus}\` in a terminal)`}.`);
   if (better) lines.push(better.also ? how === "cli" ? `The built-in nexus-cortex docs also match this question (${better.rel}): ask them with --corpus ${better.corpus}.` : `The built-in nexus-cortex docs also match this question (${better.rel}): ask again with corpus: "${better.corpus}".` : how === "cli" ? `A better match for this question may be in ${better.corpus} (${better.rel}): ask it with --corpus ${better.corpus}.` : `A better match for this question may be in ${better.corpus} (${better.rel}): ask again with corpus: "${better.corpus}".`);
   return lines;
 }
@@ -958,16 +1135,25 @@ function openLibrary(cfg = loadConfig(), env = process.env) {
     search: search2,
     plan: (opts = {}) => planSearch(cfg, opts),
     better: (query, hits, plan) => betterElsewhere(cfg, store, env, query, hits, plan),
+    pending: (plan) => plan.searched.flatMap((p) => {
+      const c = cfg.corpora.find((x) => x.id === p.id);
+      if (!c) return [];
+      const idx = buildIndex(c, store);
+      return idx.pending > 0 ? [{ corpus: c.id, pending: idx.pending, total: idx.extractTotal }] : [];
+    }),
     ask: async (query, opts) => {
       const hits = search2(query, opts);
       const plan = planSearch(cfg, opts ?? {});
       const better = betterElsewhere(cfg, store, env, query, hits, plan);
-      return { hits, plan, better, answer: await answer(query, hits, cfg.answer, env, fetch, plan.searched.map((c) => c.id)) };
+      const sens = plan.searched.some((p) => cfg.corpora.find((c) => c.id === p.id)?.sensitive === true);
+      const blocked = sens && cfg.answer?.provider === "openai-compatible" && !isPrivateEndpoint(cfg.answer.baseUrl);
+      const answer2 = await answer(query, hits, blocked ? { ...cfg.answer, provider: "extractive" } : cfg.answer, env, fetch, plan.searched.map((c) => c.id));
+      return { hits, plan, better, answer: blocked ? { ...answer2, note: "a library searched here is marked sensitive and the answer model is not on this machine or a private network, so no passage was sent to it; showing the extracted passages" } : answer2 };
     }
   };
 }
 function formatAnswer(a) {
-  const src = a.sources.map((s) => `[${s.n}] ${s.rel}${s.heading ? " \u203A " + s.heading : ""}:${s.start}-${s.end}`).join("\n");
+  const src = a.sources.map((s) => s.cite ? `[${s.n}] ${s.cite}` : `[${s.n}] ${s.rel}${s.heading ? " \u203A " + s.heading : ""}:${s.start}-${s.end}`).join("\n");
   return `${a.text}${a.note ? `
 
 (${a.note})` : ""}${src ? `
@@ -977,6 +1163,8 @@ ${src}` : ""}`;
 }
 
 export {
+  isExtractExt,
+  resolveExtractConfig,
   configFiles,
   BUILTIN_CORPUS_ID,
   packageDir,
@@ -991,15 +1179,20 @@ export {
   MAX_CANDIDATE_FILES,
   MAX_CANDIDATE_BYTES,
   DEFAULT_EXCLUDES,
+  LEGACY_SETUP_EXTENSIONS,
   SETUP_DEFAULT_EXTENSIONS,
   isSecretLike,
   compileGitignore,
   scanDirectory,
   listFiles,
   indexPath,
+  forgetIndex,
   resetCaches,
+  readIndexFile,
+  writeIndexFile,
   buildIndex,
   buildIndexAsync,
+  openAt,
   sgrepBinary,
   semanticHealth,
   resetSemanticHealth,
@@ -1017,4 +1210,4 @@ export {
   openLibrary,
   formatAnswer
 };
-//# sourceMappingURL=chunk-WGBHK4HW.js.map
+//# sourceMappingURL=chunk-4YOHSHEH.js.map

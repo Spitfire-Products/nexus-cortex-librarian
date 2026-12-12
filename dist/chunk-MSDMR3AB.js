@@ -1,13 +1,16 @@
 import {
   VERSION,
   formatOtherTypes
-} from "./chunk-VFBR7PST.js";
+} from "./chunk-C4YMCQTZ.js";
 import {
-  SETUP_DEFAULT_EXTENSIONS,
+  LEGACY_SETUP_EXTENSIONS,
   buildIndex,
   configFiles,
   indexPath,
+  isExtractExt,
+  listFiles,
   loadConfig,
+  readIndexFile,
   resolveScope,
   scanDirectory,
   semanticHealth,
@@ -15,7 +18,7 @@ import {
   sgrepSearch,
   sgrepTimeoutMs,
   storeRoot
-} from "./chunk-WGBHK4HW.js";
+} from "./chunk-4YOHSHEH.js";
 
 // src/eval.ts
 import fs from "node:fs";
@@ -46,11 +49,97 @@ function evaluate(cases, run, k, minScore = 0) {
 var loadCases = (file) => parseCases(fs.readFileSync(file, "utf8"));
 
 // src/status.ts
+import fs3 from "node:fs";
+
+// src/coverage.ts
 import fs2 from "node:fs";
+import path2 from "node:path";
+function extractionCoverage(corpus, storeDir) {
+  const idx = readIndexFile(indexPath(storeDir, corpus.id));
+  const listed = listFiles(corpus).filter((f) => isExtractExt(path2.extname(f)));
+  let sourceTooLarge = 0;
+  let switchedOff = 0;
+  if (corpus.root && !corpus.builtin) {
+    try {
+      const sc = scanDirectory(corpus.root, { extensions: corpus.extensions ?? [], exclude: corpus.exclude ?? [], enforceCaps: false, ...corpus.extract ? { extract: corpus.extract } : {} });
+      sourceTooLarge = sc.skipped.sourceTooLarge;
+      switchedOff = Object.values(sc.switchedOff).reduce((a, b) => a + b, 0);
+    } catch {
+    }
+  }
+  if (!listed.length && !sourceTooLarge && !switchedOff) return void 0;
+  const by = /* @__PURE__ */ new Map();
+  const fmt = (ext) => {
+    let f = by.get(ext);
+    if (!f) {
+      f = { ext, files: 0, extracted: 0, partial: 0, empty: 0, protected: 0, failed: {}, skipped: {}, timedOut: 0, pending: 0, pagesNoText: 0, pagesCut: 0 };
+      by.set(ext, f);
+    }
+    return f;
+  };
+  for (const f of listed) {
+    const ext = path2.extname(f).toLowerCase();
+    const c = fmt(ext);
+    c.files++;
+    let st = null;
+    try {
+      st = fs2.statSync(f);
+    } catch {
+    }
+    const e = idx?.files[f];
+    if (!e || !e.status || !st || e.mtimeMs !== st.mtimeMs || e.size !== st.size) {
+      c.pending++;
+      continue;
+    }
+    const s = e.status;
+    if (s === "ok" || s === "partial") {
+      c.extracted++;
+      if (s === "partial") c.partial++;
+    } else if (s === "empty") c.empty++;
+    else if (s === "protected") c.protected++;
+    else if (s === "timeout") c.timedOut++;
+    else if (s.startsWith("failed")) c.failed[s] = (c.failed[s] ?? 0) + 1;
+    else c.skipped[s] = (c.skipped[s] ?? 0) + 1;
+    if (e.pages) {
+      c.pagesNoText += e.pages.noText;
+      c.pagesCut += e.pages.cut ?? 0;
+    }
+  }
+  const formats = [...by.values()].sort((a, b) => a.ext < b.ext ? -1 : 1);
+  const unindexedPages = formats.reduce((n, f) => n + f.pagesNoText + f.pagesCut, 0);
+  const left = formats.some((f) => f.pending || f.protected || f.empty || f.timedOut || f.partial || Object.keys(f.failed).length || Object.keys(f.skipped).length);
+  return { formats, unindexedPages, sourceTooLarge, switchedOff, complete: !left && unindexedPages === 0 && sourceTooLarge === 0 };
+}
+var sum = (r) => Object.values(r).reduce((a, b) => a + b, 0);
+var list = (r) => Object.entries(r).map(([k, n]) => `${n} ${k}`).join(", ");
+function formatCoverage(c, indent = "  ") {
+  const lines = [];
+  for (const f of c.formats) {
+    const bits = [`${f.extracted} extracted${f.partial ? ` (${f.partial} partial)` : ""}`];
+    if (f.empty) bits.push(`${f.empty} with no text`);
+    if (f.protected) bits.push(`${f.protected} password-protected (never opened)`);
+    if (sum(f.failed)) bits.push(`${sum(f.failed)} failed (${list(f.failed)})`);
+    if (sum(f.skipped)) bits.push(`${sum(f.skipped)} skipped (${list(f.skipped)})`);
+    if (f.timedOut) bits.push(`${f.timedOut} stopped at the time limit`);
+    if (f.pending) bits.push(`${f.pending} not yet extracted`);
+    lines.push(`${indent}${f.ext} ${f.files} ${f.files === 1 ? "file" : "files"}: ${bits.join(", ")}`);
+  }
+  if (c.sourceTooLarge) lines.push(`${indent}skipped: ${c.sourceTooLarge} over the source size limit (extract.maxFileMB), never opened`);
+  if (c.switchedOff) lines.push(`${indent}skipped: ${c.switchedOff} of a format switched off in the configuration (extract.<format>: false)`);
+  const noText = c.formats.reduce((n, f) => n + f.pagesNoText, 0);
+  const cut = c.formats.reduce((n, f) => n + f.pagesCut, 0);
+  if (noText) lines.push(`${indent}unindexed pages: ${noText} (no text layer; OCR not available in this version)`);
+  if (cut) lines.push(`${indent}unindexed pages: ${cut} (beyond extract.maxPages; raise it to read them)`);
+  const pend = c.formats.reduce((n, f) => n + f.pending, 0);
+  lines.push(c.complete ? `${indent}coverage: every document file and page is indexed` : `${indent}coverage is NOT complete: ${pend ? `${pend} file${pend === 1 ? "" : "s"} not yet extracted (run nexus-librarian index); ` : ""}answers come only from what was extracted`);
+  return lines;
+}
+
+// src/status.ts
 function indexInfo(file) {
   try {
-    const st = fs2.statSync(file);
-    const j = JSON.parse(fs2.readFileSync(file, "utf8"));
+    const st = fs3.statSync(file);
+    const j = JSON.parse(fs3.readFileSync(file, "utf8"));
     const entries = Object.values(j.files ?? {});
     return { files: entries.length, passages: entries.reduce((n, e) => n + (Array.isArray(e?.chunks) ? e.chunks.length : 0), 0), lastIndexed: new Date(typeof j.builtAt === "number" ? j.builtAt : st.mtimeMs).toISOString() };
   } catch {
@@ -67,12 +156,17 @@ function libraryStatus(cwd = process.cwd(), o = {}, cfg) {
     let otherTypes;
     if (x.root && !x.builtin) {
       try {
-        const t = scanDirectory(x.root, { extensions: x.extensions ?? SETUP_DEFAULT_EXTENSIONS, exclude: x.exclude ?? [], enforceCaps: true }).otherTypes;
+        const t = scanDirectory(x.root, { extensions: x.extensions ?? LEGACY_SETUP_EXTENSIONS, exclude: x.exclude ?? [], enforceCaps: true, ...x.extract ? { extract: x.extract } : {} }).otherTypes;
         if (Object.keys(t).length) otherTypes = t;
       } catch {
       }
     }
-    return { id: x.id, title: x.title ?? x.id, ...x.root ? { root: x.root } : {}, ...x.builtin ? { builtin: true } : {}, inScope: here.has(x.id), everywhere: !x.builtin && (x.everywhere === true || !x.root), files: idx?.files ?? null, passages: idx?.passages ?? null, lastIndexed: idx?.lastIndexed ?? null, ...otherTypes ? { otherTypes } : {} };
+    let extraction;
+    try {
+      extraction = extractionCoverage(x, store);
+    } catch {
+    }
+    return { id: x.id, title: x.title ?? x.id, ...x.root ? { root: x.root } : {}, ...x.builtin ? { builtin: true } : {}, inScope: here.has(x.id), everywhere: !x.builtin && (x.everywhere === true || !x.root), files: idx?.files ?? null, passages: idx?.passages ?? null, lastIndexed: idx?.lastIndexed ?? null, ...otherTypes ? { otherTypes } : {}, ...extraction ? { extraction } : {} };
   });
   return { cwd, registered: libraries.length, searchedHere: libraries.filter((l) => l.inScope).length, libraries };
 }
@@ -86,6 +180,7 @@ function formatStatus(r) {
     const idx = l.files === null ? "not indexed yet (built on the first search)" : `${l.files} files, ${l.passages} passages, indexed ${l.lastIndexed}`;
     const ot = formatOtherTypes(l.otherTypes);
     lines.push(`  ${l.id.padEnd(idW)}  in scope here: ${l.inScope ? "yes" : "no "}  everywhere: ${l.builtin ? "no " : l.everywhere ? "yes" : "no "}  ${idx}  (${where})`);
+    if (l.extraction) lines.push(...formatCoverage(l.extraction, "    "));
     if (ot) lines.push(`    ${ot}`);
   }
   const out = r.libraries.filter((l) => !l.inScope && !l.builtin).map((l) => l.id);
@@ -94,7 +189,7 @@ function formatStatus(r) {
 }
 
 // src/help.ts
-var HELP = `nexus-librarian ${VERSION} \u2014 cited answers over your document libraries (folders of Markdown, text and HTML), searched on this machine.
+var HELP = `nexus-librarian ${VERSION} \u2014 cited answers over your document libraries (folders of Markdown, text, HTML, Word, Excel, PDF and CSV files), searched on this machine.
 
 Set up a library (nothing is changed in your documents; the index lives under ~/.cortex/librarian):
   add <folder> [--id x] [--title t] [--ext .md,.txt] [--exclude a,b] [--project] [--everywhere] [--dry-run] [--force]
@@ -115,7 +210,7 @@ Look:
   status [--json]             nexus-librarian status        every library: root, in scope here, everywhere, files, last indexed
   list                        nexus-librarian list          the libraries as JSON
   doctor [--all] [--corpus id]  nexus-librarian doctor --all  is semantic search answering? (exit 1 = word matching only)
-  index [id]                  nexus-librarian index handbook    build or update an index now
+  index [id] [--force]        nexus-librarian index handbook    extract Word / Excel / PDF / CSV files and build or update the index (a search never extracts: run this after adding or changing such files)
   eval <cases.tsv> [-k N]     nexus-librarian eval cases.tsv    measure retrieval on your own questions
 
 Other: --version (-v), --help (-h). The agent server is nexus-librarian-mcp. From the nexus-cortex harness the same commands are: cortex librarian add|scope|status|\u2026, cortex ask "\u2026".
@@ -124,8 +219,8 @@ Exit codes: 0 ok \xB7 1 error (doctor: semantic search degraded) \xB7 2 usage \x
 var NO_LIBRARY = "No library is set up yet. Add a folder of documents with one command: nexus-librarian add <folder>   (from the harness: cortex librarian add <folder>). Preview first with --dry-run.";
 
 // src/doctor.ts
-import path2 from "node:path";
-import fs3 from "node:fs";
+import path3 from "node:path";
+import fs4 from "node:fs";
 var PROBE_QUERY = "overview of the main topics";
 function doctorScope(cfg, o = {}) {
   if (o.corpus) return cfg.corpora.filter((c) => c.id === o.corpus);
@@ -147,7 +242,7 @@ function doctorReport(cfg, o = {}) {
     const folders = [];
     if (c.semantic !== false) {
       for (const root of c.paths) {
-        sgrepSearch(PROBE_QUERY, root, 5, path2.join(store, ".sgrep-cache"), env);
+        sgrepSearch(PROBE_QUERY, root, 5, path3.join(store, ".sgrep-cache"), env);
         const h = semanticHealth()[root];
         folders.push({ path: root, state: h?.state ?? "error", ms: h?.ms ?? 0, hits: h?.hits ?? 0 });
       }
@@ -156,10 +251,15 @@ function doctorReport(cfg, o = {}) {
     let otherTypes;
     if (c.root && !c.builtin) {
       try {
-        const t = scanDirectory(c.root, { extensions: c.extensions ?? SETUP_DEFAULT_EXTENSIONS, exclude: c.exclude ?? [], enforceCaps: true }).otherTypes;
+        const t = scanDirectory(c.root, { extensions: c.extensions ?? LEGACY_SETUP_EXTENSIONS, exclude: c.exclude ?? [], enforceCaps: true, ...c.extract ? { extract: c.extract } : {} }).otherTypes;
         if (Object.keys(t).length) otherTypes = t;
       } catch {
       }
+    }
+    let extraction;
+    try {
+      extraction = extractionCoverage(c, store);
+    } catch {
     }
     return {
       id: c.id,
@@ -172,7 +272,8 @@ function doctorReport(cfg, o = {}) {
       status: c.semantic === false ? "off" : bad ? "degraded" : "ok",
       ...bad ? { degraded: bad } : {},
       folders,
-      ...otherTypes ? { otherTypes } : {}
+      ...otherTypes ? { otherTypes } : {},
+      ...extraction ? { extraction } : {}
     };
   });
   const checkedIds = new Map(corpora.map((c) => [c.id, c]));
@@ -184,7 +285,7 @@ function doctorReport(cfg, o = {}) {
   });
   return { sgrep: { binary: sgrepBinary(env), timeoutMs: sgrepTimeoutMs(env) }, probe: PROBE_QUERY, corpora, libraries, ok: corpora.every((c) => c.status !== "degraded"), selected, configRead: configFiles(env, o.cwd ?? process.cwd()).filter((f) => {
     try {
-      return fs3.statSync(f).isFile();
+      return fs4.statSync(f).isFile();
     } catch {
       return false;
     }
@@ -215,6 +316,7 @@ function formatDoctor(r) {
         const ot = formatOtherTypes(c.otherTypes);
         if (ot) lines.push(`  ${ot}`);
       }
+      if (c.extraction) lines.push(...formatCoverage(c.extraction, "  "));
       if (!c.semantic) {
         lines.push(`  semantic search off for this library`);
         continue;
@@ -255,4 +357,4 @@ export {
   degradedSentence,
   formatDoctor
 };
-//# sourceMappingURL=chunk-ZUZSTBPD.js.map
+//# sourceMappingURL=chunk-MSDMR3AB.js.map

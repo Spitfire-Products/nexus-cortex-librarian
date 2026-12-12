@@ -9,12 +9,14 @@ import {
   formatStatus,
   libraryStatus,
   loadCases
-} from "./chunk-ZUZSTBPD.js";
+} from "./chunk-MSDMR3AB.js";
 import {
   SetupError,
   VERSION,
   addCorpus,
   describeScope,
+  extractCorpus,
+  formatExtractSummary,
   formatRefresh,
   formatScope,
   formatScopeChange,
@@ -23,7 +25,7 @@ import {
   removeCorpus,
   scopeNote,
   setCorpusScope
-} from "./chunk-VFBR7PST.js";
+} from "./chunk-C4YMCQTZ.js";
 import {
   buildIndex,
   describePlan,
@@ -31,7 +33,9 @@ import {
   openLibrary,
   planJson,
   storeRoot
-} from "./chunk-WGBHK4HW.js";
+} from "./chunk-4YOHSHEH.js";
+import "./chunk-2SEP6XPP.js";
+import "./chunk-B3UDNYKL.js";
 
 // src/cli.ts
 var args = process.argv.slice(2);
@@ -57,7 +61,7 @@ var k = Number(flag("-k") ?? 6);
 var perFile = flag("--per-file") ? Number(flag("--per-file")) : void 0;
 var all = has("--all");
 var usage = () => {
-  console.error("(nexus-librarian --help shows every command with an example)\nusage: nexus-librarian list | index [corpus] | search <query> | ask <query> | eval <cases.tsv> [-k N] [--corpus ID] [--all] [--json]\n       nexus-librarian doctor [--corpus ID] [--all] [--json]   (is semantic search answering? exit 0 = ok or off by choice, 1 = degraded: word matching only)\n       nexus-librarian add <dir> [--id x] [--title t] [--ext .md,.txt] [--exclude a,b] [--project] [--everywhere] [--dry-run] [--force] [--json] | remove <id> [--delete-index] | refresh [id] [--force] | scope | scope <id> --everywhere|--local\n       nexus-librarian status [--json]   (every registered library: root, in scope here, everywhere, files, last indexed)");
+  console.error("(nexus-librarian --help shows every command with an example)\nusage: nexus-librarian list | index [corpus] [--force] | search <query> | ask <query> | eval <cases.tsv> [-k N] [--corpus ID] [--all] [--json]\n       nexus-librarian doctor [--corpus ID] [--all] [--json]   (is semantic search answering? exit 0 = ok or off by choice, 1 = degraded: word matching only)\n       nexus-librarian add <dir> [--id x] [--title t] [--ext .md,.txt] [--exclude a,b] [--project] [--everywhere] [--dry-run] [--force] [--json] | remove <id> [--delete-index] | refresh [id] [--force] | scope | scope <id> --everywhere|--local\n       nexus-librarian status [--json]   (every registered library: root, in scope here, everywhere, files, last indexed)");
   return process.exit(2);
 };
 async function setupCommand() {
@@ -141,6 +145,10 @@ switch (cmd) {
     break;
   case "index":
     for (const c of lib.cfg.corpora.filter((x) => !positional[0] || x.id === positional[0])) {
+      const x = await extractCorpus(c, storeRoot(lib.cfg), { ...has("--force") ? { force: true } : {}, onProgress: (p) => {
+        if (p.total <= 200 || p.done % 10 === 0 || p.status !== "ok" && p.status !== "partial" || p.done === p.total) console.error(`  [${p.done}/${p.total}] ${p.rel}  ${p.status}${p.cached ? " (unchanged or cached)" : ` (${p.ms} ms)`}`);
+      } });
+      if (x.total) console.log(formatExtractSummary(x));
       const r = buildIndex(c, storeRoot(lib.cfg));
       console.log(`${c.id}: ${r.chunks.length} chunks (${r.reparsed} files parsed, ${r.reused} reused, ${r.removed} removed)`);
     }
@@ -152,10 +160,11 @@ switch (cmd) {
     const hits = lib.search(q, { ...corpus ? { corpus } : {}, k, ...perFile ? { perFile } : {}, ...all ? { all } : {} });
     const plan = lib.plan({ ...corpus ? { corpus } : {}, ...all ? { all } : {} });
     const better = lib.better(q, hits, plan);
-    console.log(has("--json") ? JSON.stringify({ hits, ...planJson(plan), ...better ? { better: { corpus: better.corpus, file: better.rel } } : {} }, null, 2) : `${hits.map((h) => `[${h.n}] ${h.rel}${h.heading ? " \u203A " + h.heading : ""}:${h.start}-${h.end}  (${h.score}, ${h.via.join("+")})
+    const pend = lib.pending(plan);
+    console.log(has("--json") ? JSON.stringify({ hits, ...planJson(plan), ...pend.length ? { notExtracted: pend } : {}, ...better ? { better: { corpus: better.corpus, file: better.rel } } : {} }, null, 2) : `${hits.map((h) => `[${h.n}] ${h.cite ?? `${h.rel}${h.heading ? " \u203A " + h.heading : ""}:${h.start}-${h.end}`}  (${h.score}, ${h.via.join("+")})
     ${h.text.replace(/\s+/g, " ").slice(0, 200)}`).join("\n") || "No matches."}
 
-${describePlan(plan, "cli", better).join("\n")}`);
+${describePlan(plan, "cli", better, pend).join("\n")}`);
     break;
   }
   case "ask": {
@@ -163,9 +172,9 @@ ${describePlan(plan, "cli", better).join("\n")}`);
     if (!q) usage();
     unknownCorpus();
     const r = await lib.ask(q, { ...corpus ? { corpus } : {}, k, ...all ? { all } : {} });
-    console.log(has("--json") ? JSON.stringify({ answer: r.answer, sources: r.answer.sources, hits: r.hits, ...planJson(r.plan), ...r.better ? { better: { corpus: r.better.corpus, file: r.better.rel } } : {} }, null, 2) : `${formatAnswer(r.answer)}
+    console.log(has("--json") ? JSON.stringify({ answer: r.answer, sources: r.answer.sources, hits: r.hits, ...planJson(r.plan), ...lib.pending(r.plan).length ? { notExtracted: lib.pending(r.plan) } : {}, ...r.better ? { better: { corpus: r.better.corpus, file: r.better.rel } } : {} }, null, 2) : `${formatAnswer(r.answer)}
 
-${describePlan(r.plan, "cli", r.better).join("\n")}`);
+${describePlan(r.plan, "cli", r.better, lib.pending(r.plan)).join("\n")}`);
     break;
   }
   case "eval": {

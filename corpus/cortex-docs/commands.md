@@ -1,6 +1,6 @@
 # nexus-cortex commands reference (slash commands and the cortex command line)
 
-Two groups: 45 slash commands you type inside the interactive terminal UIs (neoncortex, fuzzycortex), and 124 subcommands of the `cortex` command line. Generated from the harness's own command registries, so it lists every registered command.
+Two groups: 45 slash commands you type inside the interactive terminal UIs (neoncortex, fuzzycortex), and 125 subcommands of the `cortex` command line. Generated from the harness's own command registries, so it lists every registered command.
 
 ## Slash commands
 
@@ -1042,6 +1042,18 @@ Options:
 - `--sandbox` — install: add the sandbox backend — real Chrome on a virtual display (Linux only; default on there)
 - `--no-sandbox` — install: leave out the sandbox backend
 - `--json` — status: machine-readable output
+
+### cortex skills
+
+List the skills an agent can load (project, personal and built-in), or show where one lives — read-only, starts no agent
+
+Usage: `cortex skills [name] [options]`
+
+Alias: `skill`
+
+Options:
+
+- `--json` — machine-readable output
 
 ### cortex desktop
 

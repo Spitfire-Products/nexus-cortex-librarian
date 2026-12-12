@@ -152,7 +152,7 @@ describe('addCorpus: preview, registry, atomic write', () => {
     const d = docs(); const s = await add({ path: d, title: 'Company SOPs', exclude: 'archive,*.draft.md' });
     expect(s).toMatchObject({ id: 'sops', title: 'Company SOPs', dryRun: false, files: 2, root: d }); expect(s.registry).toBe(path.join(home, '.cortex', 'corpora.json')); expect(s.ms).toBeGreaterThanOrEqual(0);
     const reg = JSON.parse(fs.readFileSync(s.registry, 'utf8')); const e = reg.corpora[0];
-    expect(e).toMatchObject({ id: 'sops', title: 'Company SOPs', paths: [d], root: d }); expect(e.extensions).toEqual(['.md', '.mdx', '.txt', '.rst', '.adoc', '.html', '.htm']); expect(e.exclude).toEqual(expect.arrayContaining(['node_modules', '.git', 'dist', 'build', '.venv', 'venv', '__pycache__', '.cortex', 'archive', '*.draft.md'])); expect(Date.parse(e.addedAt)).toBeGreaterThan(0);
+    expect(e).toMatchObject({ id: 'sops', title: 'Company SOPs', paths: [d], root: d }); expect(e.extensions).toEqual(['.md', '.mdx', '.txt', '.rst', '.adoc', '.html', '.htm', '.docx', '.xlsx', '.pdf', '.csv', '.tsv']);   // 0.2.0: new corpora also list the extracted types expect(e.exclude).toEqual(expect.arrayContaining(['node_modules', '.git', 'dist', 'build', '.venv', 'venv', '__pycache__', '.cortex', 'archive', '*.draft.md'])); expect(Date.parse(e.addedAt)).toBeGreaterThan(0);
     expect(fs.existsSync(path.join(home, '.cortex', 'librarian', 'sops', 'index.json'))).toBe(true);
     expect(fs.readFileSync(path.join(d, '.env'), 'utf8')).toBe('K=V'); expect(tree(d).length).toBe(3);   // the documents folder is untouched
   });

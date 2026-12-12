@@ -1,6 +1,6 @@
 {
   "name": "@nexus-cortex/librarian",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "Cited answers over a corpus for AI agents and people: point it at the nexus-cortex docs, a company SOP folder or any document set. MCP server (corpus_list / corpus_search / corpus_answer), CLI (`nexus-librarian ask`), and the `/ask` verb. Local by default; extractive answers need no model.",
   "type": "module",
   "main": "./dist/index.js",
@@ -48,5 +48,11 @@
   "bin": {
     "nexus-librarian": "./dist/cli.js",
     "nexus-librarian-mcp": "./dist/server.js"
+  },
+  "dependencies": {
+    "fast-xml-parser": "^5.12.1",
+    "fflate": "^0.8.4",
+    "mammoth": "^1.13.1",
+    "unpdf": "^3.1.0"
   }
 }

@@ -62,32 +62,32 @@ describe('an answer from the wrong library points at the right one', () => {
 });
 
 describe('files left out because of their type are counted at add / refresh / status', () => {
-  const folder = () => { const d = path.join(tmp, 'mixed'); w(path.join(d, 'a.md'), BEND); w(path.join(d, 'b.pdf'), 'x'); w(path.join(d, 'c.pdf'), 'x'); w(path.join(d, 'd.docx'), 'x'); w(path.join(d, 'sub', 'e.xlsx'), 'x'); w(path.join(d, '.DS_Store'), 'x'); return d; };
+  const folder = () => { const d = path.join(tmp, 'mixed'); w(path.join(d, 'a.md'), BEND); w(path.join(d, 'b.ppt'), 'x'); w(path.join(d, 'c.ppt'), 'x'); w(path.join(d, 'd.doc'), 'x'); w(path.join(d, 'sub', 'e.xls'), 'x'); w(path.join(d, '.DS_Store'), 'x'); return d; };
   it('add (dry run and real) lists them by extension, with the plain statement about PDF / Word / Excel', async () => {
-    const d = folder(); const dry = await addIt(d, { dryRun: true }); expect(dry.otherTypes).toEqual({ '.pdf': 2, '.docx': 1, '.xlsx': 1 });
-    const t = formatSetupSummary(await addIt(d)); expect(t).toMatch(/not indexed — unsupported type: 2 \.pdf, 1 \.docx, 1 \.xlsx; this version reads \.md \.mdx \.txt \.rst \.adoc \.html \.htm \(PDF, Word and Excel text is not extracted yet/);
+    const d = folder(); const dry = await addIt(d, { dryRun: true }); expect(dry.otherTypes).toEqual({ '.ppt': 2, '.doc': 1, '.xls': 1 });
+    const t = formatSetupSummary(await addIt(d)); expect(t).toMatch(/not indexed — unsupported type: 2 \.ppt, 1 \.doc, 1 \.xls; this version reads \.md \.mdx \.txt \.rst \.adoc \.html \.htm \.docx \.xlsx \.pdf \.csv \.tsv \(legacy Office, PowerPoint and OpenDocument files are not read/);
   });
   it('refresh and status repeat it; a folder with only markdown prints nothing of the kind', async () => {
-    const d = folder(); await addIt(d); expect(formatRefresh((await refreshCorpus('mixed', { env, builtinDir: null, cwd: tmp }))[0]!)).toMatch(/2 \.pdf, 1 \.docx/);
-    const st = libraryStatus(tmp, { env, builtinDir: null }); expect(st.libraries[0]!.otherTypes).toEqual({ '.pdf': 2, '.docx': 1, '.xlsx': 1 }); expect(formatStatus(st)).toMatch(/not indexed — unsupported type/);
+    const d = folder(); await addIt(d); expect(formatRefresh((await refreshCorpus('mixed', { env, builtinDir: null, cwd: tmp }))[0]!)).toMatch(/2 \.ppt, 1 \.doc/);
+    const st = libraryStatus(tmp, { env, builtinDir: null }); expect(st.libraries[0]!.otherTypes).toEqual({ '.ppt': 2, '.doc': 1, '.xls': 1 }); expect(formatStatus(st)).toMatch(/not indexed — unsupported type/);
     const plain = sop(); expect(formatSetupSummary(await addIt(plain))).not.toMatch(/not indexed/);
   });
 });
 
 describe('a folder of unsupported files is never a silent "0 files"', () => {
-  const office = () => { const d = path.join(tmp, 'office'); for (const n of ['a.docx', 'b.docx', 'c.pdf', 'd.xlsx', '~$a.docx', '~$tmp.xlsx']) w(path.join(d, n), 'x'); return d; };
+  const office = () => { const d = path.join(tmp, 'office'); for (const n of ['a.doc', 'b.doc', 'c.ppt', 'd.xls', '~$a.doc', '~$tmp.xls']) w(path.join(d, n), 'x'); return d; };
   it('dry run: lists the types, says NOTHING TO INDEX, Office lock files (~$…) are not counted as anything', async () => {
-    const s = await addIt(office(), { dryRun: true }); expect(s.files).toBe(0); expect(s.otherTypes).toEqual({ '.docx': 2, '.pdf': 1, '.xlsx': 1 });
-    const t = formatSetupSummary(s); expect(t).toMatch(/not indexed — unsupported type: 2 \.docx, 1 \.pdf, 1 \.xlsx; this version reads/); expect(t).toMatch(/NOTHING TO INDEX: this folder holds no .* files \(every file in it is of an unsupported type/); expect(t).toMatch(/nothing is registered unless you use --force/);
+    const s = await addIt(office(), { dryRun: true }); expect(s.files).toBe(0); expect(s.otherTypes).toEqual({ '.doc': 2, '.ppt': 1, '.xls': 1 });
+    const t = formatSetupSummary(s); expect(t).toMatch(/not indexed — unsupported type: 2 \.doc, 1 \.ppt, 1 \.xls; this version reads/); expect(t).toMatch(/NOTHING TO INDEX: this folder holds no .* files \(every file in it is of an unsupported type/); expect(t).toMatch(/nothing is registered unless you use --force/);
   });
   it('real add: refused (SetupError bad-argument), nothing registered, the message carries the types; --force registers it empty', async () => {
-    const d = office(); await expect(addIt(d)).rejects.toMatchObject({ code: 'bad-argument', message: expect.stringMatching(/not indexed — unsupported type: 2 \.docx.*no empty library was registered/s) });
+    const d = office(); await expect(addIt(d)).rejects.toMatchObject({ code: 'bad-argument', message: expect.stringMatching(/not indexed — unsupported type: 2 \.doc.*no empty library was registered/s) });
     expect(fs.existsSync(path.join(home, '.cortex', 'corpora.json'))).toBe(false);
     const forced = await addIt(d, { force: true }); expect(forced.files).toBe(0); expect(JSON.parse(fs.readFileSync(path.join(home, '.cortex', 'corpora.json'), 'utf8')).corpora).toHaveLength(1);
   });
   it('doctor prints the unsupported types per checked library; the CLI exits 3 for the empty dry run', async () => {
-    const d = path.join(tmp, 'mixed2'); w(path.join(d, 'a.md'), BEND); w(path.join(d, 'b.pdf'), 'x'); await addIt(d);
-    const { doctorReport, formatDoctor } = await import('../src/doctor.js'); expect(formatDoctor(doctorReport(loadConfig(env, d, null), { env, cwd: d }))).toMatch(/not indexed — unsupported type: 1 \.pdf/);
+    const d = path.join(tmp, 'mixed2'); w(path.join(d, 'a.md'), BEND); w(path.join(d, 'b.ppt'), 'x'); await addIt(d);
+    const { doctorReport, formatDoctor } = await import('../src/doctor.js'); expect(formatDoctor(doctorReport(loadConfig(env, d, null), { env, cwd: d }))).toMatch(/not indexed — unsupported type: 1 \.ppt/);
   });
 });
 

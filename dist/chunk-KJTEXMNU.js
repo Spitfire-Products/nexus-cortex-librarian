@@ -9,15 +9,15 @@ import {
   removeCorpus,
   scopeNote,
   setCorpusScope
-} from "./chunk-VFBR7PST.js";
+} from "./chunk-C4YMCQTZ.js";
 import {
   runConfigured,
   runReadOp
-} from "./chunk-2JCUQEAJ.js";
+} from "./chunk-BLOWGZY4.js";
 import {
   loadConfig,
   openLibrary
-} from "./chunk-WGBHK4HW.js";
+} from "./chunk-4YOHSHEH.js";
 
 // src/mcp.ts
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -251,16 +251,16 @@ function createLibrarianMCP(lib, opts = {}) {
     async ({ cwd }) => json(library(cwd).list(cwd ? { cwd } : {}).map((c) => c.inScope === false && !c.builtin ? { ...c, reach: `Not searched from here. Pass corpus: "${c.id}" for one search, all: true to include every library, or corpus_scope with everywhere: true to search it from every directory (ask the user first).` } : c))
   );
   server.registerTool("corpus_search", {
-    description: `Find the passages (file, heading, line range, score) in the user's document libraries that cover a topic. Use for "where is X documented / which file says Y", or when you want the raw passages to read yourself; use corpus_answer instead when the user wants a cited answer. Searches the libraries that cover the working directory by default. The result is { searched, notSearched, note, hits }: notSearched names registered libraries that were out of scope here (pass all: true, or corpus: "<id>", to reach them). Quote the file and lines you rely on.`,
+    description: `Find the passages (file, heading, line range, score) in the user's document libraries that cover a topic. A passage from a Word, Excel, PDF or CSV file also carries cite (for example "Manual.pdf, p.7" or "Parts.xlsx \u203A Parts!A12:F18"), loc (page, sheet, cell range, heading path) and open (the original file and where to open it); cite the page or sheet range, not the line range, for those. Use for "where is X documented / which file says Y", or when you want the raw passages to read yourself; use corpus_answer instead when the user wants a cited answer. Searches the libraries that cover the working directory by default. The result is { searched, notSearched, note, hits }: notSearched names registered libraries that were out of scope here (pass all: true, or corpus: "<id>", to reach them). Quote the file and lines you rely on.`,
     inputSchema: { query: z.string().min(2), corpus: z.string().optional(), k: z.number().int().min(1).max(20).optional(), all: allField, cwd: cwdField, lexical: z.boolean().optional().describe("Match on words only (faster; skips the semantic search). Default false") }
   }, async ({ query, corpus, k, all, cwd, lexical }) => json(await readOp("search", { query, ...corpus ? { corpus } : {}, ...k ? { k } : {}, ...all ? { all } : {}, ...cwd ? { cwd } : {}, ...lexical ? { lexical } : {} })));
   server.registerTool("corpus_answer", {
-    description: `Answer a question about the user's own documents (their SOPs, notes, project docs, the nexus-cortex docs) with numbered citations to source files and lines. Use it FIRST for any "what do our documents say about X" question, before grepping files. The answer ends with the libraries searched and not searched (out of scope here: pass all: true, or corpus: "<id>"). Relay the [n] sources; if nothing matches, say which libraries were searched.`,
+    description: `Answer a question about the user's own documents (their SOPs, notes, project docs, the nexus-cortex docs) with numbered citations to source files and lines; for Word, Excel and PDF files the citation is the page or the sheet and cell range ("Manual.pdf, p.7", "Parts.xlsx \u203A Parts!A12:F18"). Use it FIRST for any "what do our documents say about X" question, before grepping files. The answer ends with the libraries searched and not searched (out of scope here: pass all: true, or corpus: "<id>"). Relay the [n] sources; if nothing matches, say which libraries were searched.`,
     inputSchema: { query: z.string().min(2), corpus: z.string().optional(), k: z.number().int().min(1).max(20).optional(), all: allField, cwd: cwdField }
   }, async ({ query, corpus, k, all, cwd }) => json(await readOp("answer", { query, ...corpus ? { corpus } : {}, ...k ? { k } : {}, ...all ? { all } : {}, ...cwd ? { cwd } : {} })));
   if (readOnly) return server;
   server.registerTool("corpus_add", {
-    description: "Add a document library: set up a library on a folder (directory) the user names, so corpus_search and corpus_answer can use its Markdown, text and HTML files. ALWAYS call it first with dry_run: true and show the user the counts (files, passages, what was skipped), and only add it for real after they agree. It only reads documents and writes the librarian's own config and index (secret-looking files, symlinks and ignored folders are skipped). The result's scopeNote says where the library will be searched from (by default only when the user works inside that directory): relay it to the user.",
+    description: "Add a document library: set up a library on a folder (directory) the user names, so corpus_search and corpus_answer can use its Markdown, text and HTML files and, once extracted, its Word (.docx), Excel (.xlsx), PDF and CSV files (a PDF scan without a text layer is not read: OCR is not available in this version). ALWAYS call it first with dry_run: true and show the user the counts (files, passages, what was skipped), and only add it for real after they agree. It only reads documents and writes the librarian's own config and index (secret-looking files, symlinks and ignored folders are skipped). The result's scopeNote says where the library will be searched from (by default only when the user works inside that directory): relay it to the user.",
     inputSchema: {
       path: z.string().min(1).describe("The directory that holds the documents (absolute, or relative to the working directory)"),
       id: z.string().optional().describe("Short id for the corpus (default: derived from the directory name)"),
@@ -293,7 +293,7 @@ function createLibrarianMCP(lib, opts = {}) {
     }
   });
   server.registerTool("corpus_refresh", {
-    description: "Re-index one corpus (or every corpus when id is omitted) after its documents changed; only changed files are re-read. It only reads documents and writes the librarian's own index.",
+    description: "Re-index one corpus (or every corpus when id is omitted) after its documents changed; only changed files are re-read, and new or changed Word, Excel, PDF and CSV files are extracted (a search never extracts them; this can take minutes on a large folder). It only reads documents and writes the librarian's own index.",
     inputSchema: { id: z.string().optional() }
   }, async ({ id }) => {
     try {
@@ -323,4 +323,4 @@ function createLibrarianMCP(lib, opts = {}) {
 export {
   createLibrarianMCP
 };
-//# sourceMappingURL=chunk-YQ7BBPU4.js.map
+//# sourceMappingURL=chunk-KJTEXMNU.js.map

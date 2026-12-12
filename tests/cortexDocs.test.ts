@@ -154,7 +154,8 @@ describe.skipIf(!haveRepo)('commands.md generator (static compile of the registr
     const block = /COMMANDER_SUBCOMMANDS = new Set\(\[([\s\S]*?)\]\);/.exec(bin)![1]!;
     const listed = [...block.replace(/\/\/.*$/gm, '').matchAll(/'([a-z-]+)'/g)].map((m) => m[1]!);
     const cli = await loadCliProgram(repoRoot);
-    expect(cli.commands.map((c) => c.name).sort()).toEqual([...listed].sort());
+    // names AND aliases: the allow-list must carry every word commander answers to (e.g. `skills` and its alias `skill`)
+    expect(cli.commands.flatMap((c) => [c.name, ...(c.aliases ?? [])]).sort()).toEqual([...listed].sort());
   });
 });
 

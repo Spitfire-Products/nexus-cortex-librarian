@@ -5,6 +5,7 @@
  *  Hand-written corpora (no `root`) keep the older walker in store.ts byte-for-byte. Node built-ins only; git is never spawned. */
 import fs from 'node:fs';
 import path from 'node:path';
+import { formatOfExt, formatSwitchedOff, isExtractExt, resolveExtractConfig, type ExtractSettings } from './extractFormats.js';
 
 /** A single file larger than this is not indexed (counted as `tooLarge`). Shared with the older walker in store.ts. */
 export const MAX_FILE_BYTES = 2_000_000;
@@ -17,8 +18,10 @@ export const MAX_WALK_DEPTH = 40;
 
 /** Directory names never entered (in addition to every directory whose name starts with a dot). Matched case-insensitively. */
 export const DEFAULT_EXCLUDES = ['node_modules', '.git', 'dist', 'build', '.venv', 'venv', '__pycache__', '.cortex'];
-/** The default file types of a set-up corpus. `.mdx` is markdown; `.adoc` gets `= Heading` sections in chunk.ts; `.rst` is chunked by paragraph (its underlined headings are not detected). */
-export const SETUP_DEFAULT_EXTENSIONS = ['.md', '.mdx', '.txt', '.rst', '.adoc', '.html', '.htm'];
+/** The 0.1.x default file types of a set-up corpus. A corpus entry that carries no `extensions` list keeps reading exactly these (existing corpora keep their lists). */
+export const LEGACY_SETUP_EXTENSIONS = ['.md', '.mdx', '.txt', '.rst', '.adoc', '.html', '.htm'];
+/** The default file types of a NEW set-up corpus (0.2.0): the text types plus the extracted ones. `.mdx` is markdown; `.adoc` gets `= Heading` sections in chunk.ts; `.rst` is chunked by paragraph (its underlined headings are not detected). */
+export const SETUP_DEFAULT_EXTENSIONS = [...LEGACY_SETUP_EXTENSIONS, '.docx', '.xlsx', '.pdf', '.csv', '.tsv'];
 
 /** Secret-looking file names (matched on the basename, case-insensitive): skipped whatever the extension list says. */
 const SECRET_NAME_PATTERNS: RegExp[] = [
@@ -125,8 +128,11 @@ export interface ScanOptions {
   exclude?: string[];
   /** Stop and report `overCap` as soon as a cap is crossed (default true). `force` callers pass false. */
   enforceCaps?: boolean;
+  /** The corpus's `extract` block: sets the source size limit of extracted types (maxFileMB) and which of them are switched off. */
+  extract?: ExtractSettings;
 }
-export interface ScanSkipped { ignored: number; secretLike: number; tooLarge: number; symlinks: number; unreadable: number; }
+/** `tooLarge`: a TEXT file over 2 MB. `sourceTooLarge`: an extracted type (docx, xlsx, pdf, csv) over `extract.maxFileMB` (default 100). */
+export interface ScanSkipped { ignored: number; secretLike: number; tooLarge: number; symlinks: number; unreadable: number; sourceTooLarge: number; }
 export interface ScanResult {
   /** Candidate files: absolute paths, sorted by directory then name. */
   files: string[];
@@ -135,6 +141,12 @@ export interface ScanResult {
   skipped: ScanSkipped;
   /** Files that were passed over only because their TYPE is not one this version reads (extension -> count; "(none)" = no extension). Dot-files are not counted. PDF, Word and Excel land here: they are not extracted in 0.1.x. */
   otherTypes: Record<string, number>;
+  /** Files of an extracted type that are candidates (extension -> count): they are read by the extraction phase (`index`), not by the scan. Their source bytes are NOT in `bytes` (the 200 MB cap applies to extracted text, checked while extracting). */
+  extractable: Record<string, number>;
+  /** Their total source size. */
+  extractBytes: number;
+  /** Files of an extracted type left out because the corpus switched that format off (`extract.<format>: false`). */
+  switchedOff: Record<string, number>;
   /** The walk stopped early because a cap was crossed; the numbers are then lower bounds. */
   overCap?: string;
   /** Whether the root is inside a git work tree whose ignore rules were applied. */
@@ -155,10 +167,12 @@ export function scanDirectory(root: string, opts: ScanOptions): ScanResult {
   const exts = new Set(opts.extensions.map((e) => e.toLowerCase()));
   const excl = [...DEFAULT_EXCLUDES, ...(opts.exclude ?? [])];
   const enforce = opts.enforceCaps !== false;
-  const skipped: ScanSkipped = { ignored: 0, secretLike: 0, tooLarge: 0, symlinks: 0, unreadable: 0 };
+  const skipped: ScanSkipped = { ignored: 0, secretLike: 0, tooLarge: 0, symlinks: 0, unreadable: 0, sourceTooLarge: 0 };
   const files: string[] = []; let bytes = 0; let visited = 0; let overCap: string | undefined; const otherTypes: Record<string, number> = {};
+  const extractable: Record<string, number> = {}; const switchedOff: Record<string, number> = {}; let extractBytes = 0; const maxSourceBytes = resolveExtractConfig({ ...(opts.extract ? { extract: opts.extract } : {}) }).maxFileMB * 1024 * 1024;
+  const empty = (): ScanResult => ({ files, bytes, skipped, otherTypes, extractable, extractBytes, switchedOff, gitWorkTree: false });
   const { layers: top, gitTop } = initialIgnoreLayers(root);
-  try { if (fs.lstatSync(root).isSymbolicLink()) { skipped.symlinks++; return { files, bytes, skipped, otherTypes, gitWorkTree: false }; } } catch { skipped.unreadable++; return { files, bytes, skipped, otherTypes, gitWorkTree: false }; }
+  try { if (fs.lstatSync(root).isSymbolicLink()) { skipped.symlinks++; return empty(); } } catch { skipped.unreadable++; return empty(); }
 
   const walk = (dir: string, layers: IgnoreLayer[], depth: number): void => {
     if (overCap) return;
@@ -182,6 +196,15 @@ export function scanDirectory(root: string, opts: ScanOptions): ScanResult {
       if (e.name.startsWith('~$')) continue;   // Office lock / owner files (~$report.docx): junk that exists only while a file is open — skipped silently, never counted as a document
       if (!exts.has(path.extname(e.name).toLowerCase())) { if (!e.name.startsWith('.')) { const x = path.extname(e.name).toLowerCase() || '(none)'; otherTypes[x] = (otherTypes[x] ?? 0) + 1; } continue; }
       let st: fs.Stats; try { st = fs.lstatSync(abs); } catch { skipped.unreadable++; continue; }
+      const ext = path.extname(e.name).toLowerCase();
+      if (isExtractExt(ext)) {   // an extracted type: its limit is on SOURCE bytes (extract.maxFileMB); the text it yields is capped later (2 MB per file, 200 MB per corpus)
+        if (opts.extract && formatSwitchedOff(ext, { extract: opts.extract })) { switchedOff[ext] = (switchedOff[ext] ?? 0) + 1; continue; }
+        if (formatOfExt(ext) === null) { otherTypes[ext] = (otherTypes[ext] ?? 0) + 1; continue; }   // .doc / .xls / .ppt(x): reported as not read, as before
+        if (st.size > maxSourceBytes) { skipped.sourceTooLarge++; continue; }
+        files.push(abs); extractBytes += st.size; extractable[ext] = (extractable[ext] ?? 0) + 1;
+        if (enforce && files.length > MAX_CANDIDATE_FILES) { overCap = `more than ${MAX_CANDIDATE_FILES.toLocaleString('en-US')} files`; return; }
+        continue;
+      }
       if (st.size > MAX_FILE_BYTES) { skipped.tooLarge++; continue; }
       files.push(abs); bytes += st.size;
       if (enforce && files.length > MAX_CANDIDATE_FILES) { overCap = `more than ${MAX_CANDIDATE_FILES.toLocaleString('en-US')} files`; return; }
@@ -189,5 +212,5 @@ export function scanDirectory(root: string, opts: ScanOptions): ScanResult {
     }
   };
   walk(root, top, 0);
-  return { files, bytes, skipped, otherTypes, ...(overCap ? { overCap } : {}), gitWorkTree: gitTop !== null };
+  return { files, bytes, skipped, otherTypes, extractable, extractBytes, switchedOff, ...(overCap ? { overCap } : {}), gitWorkTree: gitTop !== null };
 }

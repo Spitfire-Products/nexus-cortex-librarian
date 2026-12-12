@@ -10,10 +10,10 @@ import {
   libraryStatus,
   loadCases,
   parseCases
-} from "./chunk-ZUZSTBPD.js";
+} from "./chunk-MSDMR3AB.js";
 import {
   createLibrarianMCP
-} from "./chunk-YQ7BBPU4.js";
+} from "./chunk-KJTEXMNU.js";
 import {
   REFUSED_PATHS,
   SetupError,
@@ -31,8 +31,8 @@ import {
   scopeNote,
   setCorpusScope,
   validateRoot
-} from "./chunk-VFBR7PST.js";
-import "./chunk-2JCUQEAJ.js";
+} from "./chunk-C4YMCQTZ.js";
+import "./chunk-BLOWGZY4.js";
 import {
   BUILTIN_CORPUS_ID,
   Bm25,
@@ -71,7 +71,9 @@ import {
   sgrepTimeoutMs,
   storeRoot,
   tokenize
-} from "./chunk-WGBHK4HW.js";
+} from "./chunk-4YOHSHEH.js";
+import "./chunk-2SEP6XPP.js";
+import "./chunk-B3UDNYKL.js";
 export {
   BUILTIN_CORPUS_ID,
   Bm25,

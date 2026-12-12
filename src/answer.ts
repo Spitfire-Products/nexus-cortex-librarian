@@ -2,11 +2,20 @@
 // Copyright (c) 2025-2026 Spitfire Products. See LICENSE and LICENSE-COMMERCIAL.md.
 /** Answers: extractive (no model, no network — the best sentences with [n] citations) or any OpenAI-compatible /chat/completions endpoint (Ollama, vLLM, llama.cpp, hosted). Provider failure falls back to extractive. */
 import { tokenize } from './bm25.js';
+import type { ChunkLoc } from './chunk.js';
 import type { AnswerConfig } from './config.js';
 import type { Hit } from './retrieve.js';
 
-export interface Answer { text: string; mode: 'extractive' | 'model'; sources: Array<{ n: number; rel: string; heading: string; start: number; end: number }>; note?: string; }
-const sources = (hits: Hit[]): Answer['sources'] => hits.map((h) => ({ n: h.n, rel: h.rel, heading: h.heading, start: h.start, end: h.end }));
+/** loopback, link-local or private-network host (RFC 1918 / ULA): the only endpoints a `sensitive` library may send passages to. */
+export function isPrivateEndpoint(baseUrl: string | undefined): boolean {
+  let h: string; try { h = new URL(baseUrl ?? '').hostname.toLowerCase().replace(/^\[|\]$/g, ''); } catch { return false; }
+  if (h === 'localhost' || h === '::1' || h.endsWith('.localhost') || h.endsWith('.local')) return true;
+  const m = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(h); if (m) { const a = Number(m[1]), b = Number(m[2]); return a === 127 || a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31) || (a === 169 && b === 254); }
+  return /^f[cd][0-9a-f]{2}:/.test(h) || /^fe80:/.test(h);
+}
+
+export interface Answer { text: string; mode: 'extractive' | 'model'; sources: Array<{ n: number; rel: string; heading: string; start: number; end: number; /** only for an extracted document: page / sheet range / heading path, and the citation to show */ loc?: ChunkLoc; cite?: string }>; note?: string; }
+const sources = (hits: Hit[]): Answer['sources'] => hits.map((h) => ({ n: h.n, rel: h.rel, heading: h.heading, start: h.start, end: h.end, ...(h.loc ? { loc: h.loc } : {}), ...(h.cite ? { cite: h.cite } : {}) }));
 
 export function extractiveAnswer(query: string, hits: Hit[], searched?: string[]): Answer {
   // Say WHERE it looked: "nothing matched" must never read like "the library has nothing on this" (a field report: one phrasing declined while another returned passages).
@@ -28,7 +37,7 @@ export async function answer(query: string, hits: Hit[], cfg: AnswerConfig | und
   const base = extractiveAnswer(query, hits, searched);
   if (!hits.length || cfg?.provider !== 'openai-compatible' || !cfg.baseUrl || !cfg.model) return base;
   const max = cfg.maxContextChars ?? 9000; let used = 0; const ctx: string[] = [];
-  for (const h of hits) { const block = `[${h.n}] ${h.rel}${h.heading ? ' › ' + h.heading : ''}\n${h.text}`; if (used + block.length > max) break; ctx.push(block); used += block.length; }
+  for (const h of hits) { const block = `[${h.n}] ${h.cite ?? `${h.rel}${h.heading ? ' › ' + h.heading : ''}`}\n${h.text}`; if (used + block.length > max) break; ctx.push(block); used += block.length; }
   try {
     const key = cfg.apiKeyEnv ? env[cfg.apiKeyEnv] : undefined;
     const res = await fetchFn(cfg.baseUrl.replace(/\/+$/, '') + '/chat/completions', {

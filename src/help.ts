@@ -3,7 +3,7 @@
 import { VERSION } from './version.js';
 
 /** `nexus-librarian --help`: every verb with one example. Printed to stdout with exit 0 for --help / -h / no arguments; printed to stderr with exit 2 for an unknown verb. */
-export const HELP = `nexus-librarian ${VERSION} — cited answers over your document libraries (folders of Markdown, text and HTML), searched on this machine.
+export const HELP = `nexus-librarian ${VERSION} — cited answers over your document libraries (folders of Markdown, text, HTML, Word, Excel, PDF and CSV files), searched on this machine.
 
 Set up a library (nothing is changed in your documents; the index lives under ~/.cortex/librarian):
   add <folder> [--id x] [--title t] [--ext .md,.txt] [--exclude a,b] [--project] [--everywhere] [--dry-run] [--force]
@@ -24,7 +24,7 @@ Look:
   status [--json]             nexus-librarian status        every library: root, in scope here, everywhere, files, last indexed
   list                        nexus-librarian list          the libraries as JSON
   doctor [--all] [--corpus id]  nexus-librarian doctor --all  is semantic search answering? (exit 1 = word matching only)
-  index [id]                  nexus-librarian index handbook    build or update an index now
+  index [id] [--force]        nexus-librarian index handbook    extract Word / Excel / PDF / CSV files and build or update the index (a search never extracts: run this after adding or changing such files)
   eval <cases.tsv> [-k N]     nexus-librarian eval cases.tsv    measure retrieval on your own questions
 
 Other: --version (-v), --help (-h). The agent server is nexus-librarian-mcp. From the nexus-cortex harness the same commands are: cortex librarian add|scope|status|…, cortex ask "…".

@@ -10,10 +10,12 @@ import path from 'node:path';
 import { BUILTIN_CORPUS_ID, configFiles, loadConfig, storeRoot, type CorpusConfig, type LibrarianConfig } from './config.js';
 import { chunkText } from './chunk.js';
 import { isInside, resolveScope, type Scope } from './library.js';
-import { DEFAULT_EXCLUDES, MAX_CANDIDATE_BYTES, MAX_CANDIDATE_FILES, MAX_FILE_BYTES, SETUP_DEFAULT_EXTENSIONS, scanDirectory, type ScanResult, type ScanSkipped } from './scan.js';
+import { extractCorpus, formatExtractSummary, type ExtractPhaseSummary, type ExtractProgress } from './extractPhase.js';
+import { isExtractExt } from './extractFormats.js';
+import { DEFAULT_EXCLUDES, LEGACY_SETUP_EXTENSIONS, MAX_CANDIDATE_BYTES, MAX_CANDIDATE_FILES, MAX_FILE_BYTES, SETUP_DEFAULT_EXTENSIONS, scanDirectory, type ScanResult, type ScanSkipped } from './scan.js';
 import { buildIndexAsync, indexPath, resetCaches } from './store.js';
 
-export { DEFAULT_EXCLUDES, MAX_CANDIDATE_BYTES, MAX_CANDIDATE_FILES, MAX_FILE_BYTES, SETUP_DEFAULT_EXTENSIONS };
+export { DEFAULT_EXCLUDES, LEGACY_SETUP_EXTENSIONS, MAX_CANDIDATE_BYTES, MAX_CANDIDATE_FILES, MAX_FILE_BYTES, SETUP_DEFAULT_EXTENSIONS };
 
 export type SetupErrorCode = 'bad-path' | 'refused-path' | 'bad-argument' | 'id-in-use' | 'already-added' | 'too-large' | 'corrupt-registry' | 'read-only' | 'not-found' | 'builtin' | 'write-failed';
 /** Every failure of this module is one of these: a code to branch on and a message that is ready to show a person. */
@@ -172,13 +174,15 @@ export interface SetupSummary {
   files: number; chunks: number; bytes: number; ms: number;
   /** registered as searched from every directory (`--everywhere`) */ everywhere: boolean;
   skipped: ScanSkipped;
-  /** files left out only because of their type (extension -> count): PDF / Word / Excel are not read in 0.1.x */ otherTypes: Record<string, number>;
+  /** files left out only because of their type (extension -> count) */ otherTypes: Record<string, number>;
+  /** document files (docx, xlsx, pdf, csv) found, by extension: they are read by the extraction phase, not counted in `chunks` of a dry run */ extractable: Record<string, number>;
+  /** a real add: how the extraction of those went */ extraction?: ExtractPhaseSummary;
   /** only when this library is NOT searched from the directory `add` ran in: what a question there still searches */ fromHere?: { cwd: string; searches: string[] };
   extensions: string[]; exclude: string[]; gitWorkTree: boolean;
   /** Dry run only: the directory is over a cap; the numbers are lower bounds and a real add needs `force`. */
   overCap?: string;
 }
-export interface RefreshSummary { id: string; root?: string; files: number; chunks: number; reparsed: number; reused: number; removed: number; ms: number; skipped?: ScanSkipped; otherTypes?: Record<string, number>; error?: string; }
+export interface RefreshSummary { extraction?: ExtractPhaseSummary; id: string; root?: string; files: number; chunks: number; reparsed: number; reused: number; removed: number; ms: number; skipped?: ScanSkipped; otherTypes?: Record<string, number>; error?: string; }
 export interface RemoveSummary { id: string; removedFrom: string[]; indexDeleted: boolean; }
 
 interface Common { cwd?: string; env?: NodeJS.ProcessEnv; /** tests/embedders: the built-in snapshot to assume (null = none) */ builtinDir?: string | null; }
@@ -190,6 +194,7 @@ const capText = (): string => `${MAX_CANDIDATE_FILES.toLocaleString('en-US')} fi
 async function countChunks(files: string[]): Promise<number> {
   let n = 0; let t = Date.now();
   for (const f of files) {
+    if (isExtractExt(path.extname(f))) continue;   // document files are read by the extraction phase, never as text
     let raw = ''; try { raw = fs.readFileSync(f, 'utf8'); } catch { continue; }
     n += chunkText(f, raw, path.extname(f).toLowerCase()).length;
     if (Date.now() - t >= 20) { await new Promise<void>((r) => setImmediate(r)); t = Date.now(); }
@@ -210,6 +215,8 @@ export interface AddCorpusOptions extends Common {
   dryRun?: boolean;
   /** Allow a directory over the caps (5,000 files / 200 MB of text). */
   force?: boolean;
+  /** A real add extracts the document files (docx, xlsx, pdf, csv) first: called after each file. */
+  onProgress?: (p: ExtractProgress) => void;
 }
 
 export async function addCorpus(o: AddCorpusOptions): Promise<SetupSummary> {
@@ -221,7 +228,7 @@ export async function addCorpus(o: AddCorpusOptions): Promise<SetupSummary> {
   const taken = cfg.corpora.map((c) => c.id);
 
   const existing = cfg.corpora.find((c) => !c.builtin && c.root && same(canon(c.root), root));
-  if (existing) throw new SetupError('already-added', `${root} is already set up as "${existing.id}". Use refresh to re-index it, or remove it first.`);
+  if (existing) throw new SetupError('already-added', `${root} is already set up as "${existing.id}". Use refresh to re-index it, or remove it first. To change which file types it reads (for example to add .docx, .xlsx or .pdf): nexus-librarian remove ${existing.id}, then add the folder again with --id ${existing.id} --ext <list>; only the index is rebuilt, the documents are never touched.`);
 
   let id: string;
   if (o.id !== undefined && String(o.id).trim()) {
@@ -236,10 +243,11 @@ export async function addCorpus(o: AddCorpusOptions): Promise<SetupSummary> {
   const registry = registryPath(scope, root, env);
 
   const scan: ScanResult = scanDirectory(root, { extensions, exclude: userExclude, enforceCaps: o.force !== true });
+  const extractable = scan.extractable;
   const cwdHere = canon(o.cwd ?? process.cwd());
   const coversHere = o.everywhere === true || (scope === 'global' && inside(root, cwdHere));
   const fromHere = coversHere ? undefined : { cwd: cwdHere, searches: resolveScope(cfg, cwdHere).corpora.map((c) => c.id) };
-  const base = { id, title, root, scope, registry, extensions, exclude, gitWorkTree: scan.gitWorkTree, skipped: scan.skipped, otherTypes: scan.otherTypes, everywhere: o.everywhere === true, ...(fromHere ? { fromHere } : {}) };
+  const base = { id, title, root, scope, registry, extensions, exclude, gitWorkTree: scan.gitWorkTree, skipped: scan.skipped, otherTypes: scan.otherTypes, extractable, everywhere: o.everywhere === true, ...(fromHere ? { fromHere } : {}) };
 
   if (o.dryRun) {
     if (scan.overCap) return { ...base, dryRun: true, files: scan.files.length, chunks: 0, bytes: scan.bytes, ms: Date.now() - t0, overCap: `${scan.overCap} (limit ${capText()}); a real add needs force` };
@@ -253,7 +261,8 @@ export async function addCorpus(o: AddCorpusOptions): Promise<SetupSummary> {
   const entry: CorpusConfig = { id, title, paths: [root], root, ...(o.everywhere ? { everywhere: true } : {}), extensions, exclude, addedAt: new Date().toISOString() };
   const store = storeRoot(cfg, env); const indexDir = path.dirname(indexPath(store, id)); const hadIndex = fs.existsSync(indexDir);
   let idx;
-  try { idx = await buildIndexAsync(entry, store); } catch (e) { if (!hadIndex) fs.rmSync(indexDir, { recursive: true, force: true }); throw new SetupError('write-failed', `Could not build the index (${(e as Error).message}); nothing was registered.`); }
+  let extraction: ExtractPhaseSummary | undefined;
+  try { if (scan.files.some((f) => isExtractExt(path.extname(f)))) extraction = await extractCorpus(entry, store, o.onProgress ? { onProgress: o.onProgress } : {}); idx = await buildIndexAsync(entry, store); } catch (e) { if (!hadIndex) fs.rmSync(indexDir, { recursive: true, force: true }); throw new SetupError('write-failed', `Could not build the index (${(e as Error).message}); nothing was registered.`); }
   try {
     await updateRegistry(registry, (doc) => {
       const list = (doc.corpora ?? []) as unknown[];
@@ -261,7 +270,7 @@ export async function addCorpus(o: AddCorpusOptions): Promise<SetupSummary> {
       return { ...doc, corpora: [...list, entry] };
     });
   } catch (e) { if (!hadIndex) fs.rmSync(indexDir, { recursive: true, force: true }); resetCaches(); throw e; }
-  return { ...base, dryRun: false, files: scan.files.length, chunks: idx.chunks.length, bytes: scan.bytes, ms: Date.now() - t0 };
+  return { ...base, dryRun: false, files: scan.files.length, chunks: idx.chunks.length, bytes: scan.bytes, ms: Date.now() - t0, ...(extraction && extraction.total ? { extraction } : {}) };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -313,12 +322,13 @@ export async function refreshCorpus(id?: string, o: RefreshCorpusOptions = {}): 
       if (c.root) {
         let isDir = false; try { isDir = fs.statSync(c.root).isDirectory(); } catch { /* gone */ }
         if (!isDir) throw new SetupError('bad-path', `${c.root} no longer exists or is not a directory.`);
-        const scan = scanDirectory(c.root, { extensions: c.extensions ?? SETUP_DEFAULT_EXTENSIONS, exclude: c.exclude ?? [], enforceCaps: o.force !== true });
+        const scan = scanDirectory(c.root, { extensions: c.extensions ?? LEGACY_SETUP_EXTENSIONS, exclude: c.exclude ?? [], enforceCaps: o.force !== true, ...(c.extract ? { extract: c.extract } : {}) });
         if (scan.overCap) throw new SetupError('too-large', `${c.root} now holds ${scan.overCap} — over the limit of ${capText()}; confirm with force.`);
         skipped = scan.skipped; otherTypes = scan.otherTypes;
       }
+      const ex = await extractCorpus(c, store, o.force ? { force: true } : {});   // the extraction phase (docx, xlsx, pdf, csv); a search never does this
       const idx = await buildIndexAsync(c, store);
-      out.push({ id: c.id, ...(c.root ? { root: c.root } : {}), files: idx.reused + idx.reparsed, chunks: idx.chunks.length, reparsed: idx.reparsed, reused: idx.reused, removed: idx.removed, ms: Date.now() - t0, ...(skipped ? { skipped } : {}), ...(otherTypes ? { otherTypes } : {}) });
+      out.push({ ...(ex.total ? { extraction: ex } : {}), id: c.id, ...(c.root ? { root: c.root } : {}), files: idx.reused + idx.reparsed, chunks: idx.chunks.length, reparsed: idx.reparsed, reused: idx.reused, removed: idx.removed, ms: Date.now() - t0, ...(skipped ? { skipped } : {}), ...(otherTypes ? { otherTypes } : {}) });
     } catch (e) {
       if (want) throw e;   // a single named corpus: the caller gets the real error
       out.push({ id: c.id, files: 0, chunks: 0, reparsed: 0, reused: 0, removed: 0, ms: Date.now() - t0, error: (e as Error).message });
@@ -378,11 +388,14 @@ export async function setCorpusScope(id: string, everywhere: boolean, o: Common 
 // ---------------------------------------------------------------------------------------------------------------------------------
 const mb = (n: number): string => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 export function formatSetupSummary(s: SetupSummary): string {
-  const k = s.skipped; const skippedText = `${k.ignored} ignored, ${k.secretLike} secret-looking, ${k.tooLarge} over ${Math.round(MAX_FILE_BYTES / 1_000_000)} MB${k.symlinks ? `, ${k.symlinks} symlinks` : ''}${k.unreadable ? `, ${k.unreadable} unreadable` : ''}`;
+  const k = s.skipped; const skippedText = `${k.ignored} ignored, ${k.secretLike} secret-looking, ${k.tooLarge} over ${Math.round(MAX_FILE_BYTES / 1_000_000)} MB${k.sourceTooLarge ? `, ${k.sourceTooLarge} documents over the source size limit` : ''}${k.symlinks ? `, ${k.symlinks} symlinks` : ''}${k.unreadable ? `, ${k.unreadable} unreadable` : ''}`;
   const head = s.dryRun ? `Preview (nothing written): ${s.root} would become corpus "${s.id}"` : `Added corpus "${s.id}" from ${s.root}`;
   const lines = [head, `  ${s.files}${s.overCap ? '+' : ''} files, ${s.overCap ? '?' : s.chunks} passages, ${mb(s.bytes)}   (types ${s.extensions.join(' ')}${s.gitWorkTree ? '; git ignore rules applied' : ''})`, `  skipped: ${skippedText}`];
   if (s.overCap) lines.push(`  OVER THE LIMIT: ${s.overCap}`);
   lines.push(s.dryRun ? `  would register in ${s.registry} (${s.scope})` : `  registered in ${s.registry} (${s.scope}) in ${s.ms} ms`);
+  const ex = Object.entries(s.extractable ?? {}).sort((a, b) => b[1] - a[1]).map(([x, n]) => `${n} ${x}`).join(', ');
+  if (ex) lines.push(s.dryRun ? `  document files to extract: ${ex} (read once, on add or by nexus-librarian index; text only, no OCR: a scanned PDF page without a text layer is not indexed)` : `  document files: ${ex}`);
+  if (s.extraction) lines.push(`  ${formatExtractSummary(s.extraction)}`);
   const ot = formatOtherTypes(s.otherTypes, s.extensions); if (ot) lines.push(`  ${ot}`);
   if (s.files === 0 && !s.overCap) lines.push(`  NOTHING TO INDEX: this folder holds no ${s.extensions.join(' ')} files${Object.keys(s.otherTypes).length ? ' (every file in it is of an unsupported type, listed above)' : ''}. ${s.dryRun ? 'A real add would be refused' : 'The library was registered empty because of --force'}${s.dryRun ? ' (exit code 3); nothing is registered unless you use --force.' : '.'}`);
   lines.push(...scopeNote(s));
@@ -392,8 +405,9 @@ export function formatSetupSummary(s: SetupSummary): string {
 export function formatOtherTypes(t: Record<string, number> | undefined, readTypes: readonly string[] = SETUP_DEFAULT_EXTENSIONS): string {
   const e = Object.entries(t ?? {}).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)); if (!e.length) return '';
   const shown = e.slice(0, 6).map(([x, n]) => `${n} ${x}`).join(', ') + (e.length > 6 ? `, … +${e.length - 6} more types` : '');
-  const doc = e.some(([x]) => ['.pdf', '.doc', '.docx', '.xls', '.xlsx', '.xlsm', '.ppt', '.pptx', '.odt'].includes(x));
-  return `not indexed — unsupported type: ${shown}; this version reads ${readTypes.join(' ')}${doc ? ' (PDF, Word and Excel text is not extracted yet: export those to .md or .txt to include them)' : ''}`;
+  const readable = e.some(([x]) => isExtractExt(x) && !['.doc', '.xls', '.ppt', '.pptx'].includes(x)); const legacy = e.some(([x]) => ['.doc', '.xls', '.ppt', '.pptx', '.odt'].includes(x));
+  const hint = [readable ? 'Word, Excel, PDF and CSV files are read when their type is listed: add it with --ext, for example --ext .md,.txt,.docx,.pdf' : '', legacy ? 'legacy Office, PowerPoint and OpenDocument files are not read: save them as .docx, .xlsx or .pdf' : ''].filter(Boolean).join('; ');
+  return `not indexed — unsupported type: ${shown}; this version reads ${readTypes.join(' ')}${hint ? ` (${hint})` : ''}`;
 }
 /** The two plain lines every add ends with: where this library will be searched from, and the exact ways to reach it from elsewhere. */
 export function scopeNote(s: Pick<SetupSummary, 'id' | 'root' | 'scope' | 'everywhere' | 'dryRun' | 'fromHere'>): [string, string] {
@@ -403,7 +417,7 @@ export function scopeNote(s: Pick<SetupSummary, 'id' | 'root' | 'scope' | 'every
   if (s.scope === 'project') return [`  ${tense}: only when you work from ${s.root} itself (it is registered in that folder's own .cortex/corpora.json)${here}`, `  from elsewhere: re-add it with --everywhere (not --project), or name it per question with --corpus ${s.id}`];
   return [`  ${tense}: only from inside ${s.root} (a question asked from another directory skips it)${here}`, `  from elsewhere: --everywhere at add time (or later: nexus-librarian scope ${s.id} --everywhere), --corpus ${s.id} for one question, or --all`];
 }
-export function formatRefresh(r: RefreshSummary): string { const ot = formatOtherTypes(r.otherTypes, SETUP_DEFAULT_EXTENSIONS); return r.error ? `${r.id}: FAILED — ${r.error}` : `${r.id}: ${r.chunks} passages in ${r.files} files (${r.reparsed} re-read, ${r.reused} unchanged, ${r.removed} gone) in ${r.ms} ms${ot ? `\n  ${ot}` : ''}`; }
+export function formatRefresh(r: RefreshSummary): string { const ot = formatOtherTypes(r.otherTypes, SETUP_DEFAULT_EXTENSIONS); return r.error ? `${r.id}: FAILED — ${r.error}` : `${r.id}: ${r.chunks} passages in ${r.files} files (${r.reparsed} re-read, ${r.reused} unchanged, ${r.removed} gone) in ${r.ms} ms${r.extraction ? `\n  ${formatExtractSummary(r.extraction)}` : ''}${ot ? `\n  ${ot}` : ''}`; }
 export function formatScope(d: ScopeDescription): string {
   return [d.message, ...d.corpora.map((c) => `  ${c.inScope ? '*' : ' '} ${c.id}${c.builtin ? ' (built-in)' : ''}${c.root ? `  ${c.root}` : ''}${c.everywhere ? '  (searched from every directory)' : c.root && !c.builtin ? '  (only from inside that folder)' : !c.root && !c.builtin ? '  (hand-written entry: searched from every directory)' : ''}`)].join('\n');
 }

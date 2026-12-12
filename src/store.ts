@@ -5,17 +5,23 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { chunkText, type Chunk } from './chunk.js';
 import { DEFAULT_EXTENSIONS, type CorpusConfig } from './config.js';
-import { MAX_FILE_BYTES, SETUP_DEFAULT_EXTENSIONS, scanDirectory } from './scan.js';
+import { formatSwitchedOff, isExtractExt, resolveExtractConfig } from './extractFormats.js';
+import { LEGACY_SETUP_EXTENSIONS, MAX_FILE_BYTES, scanDirectory } from './scan.js';
 
-interface FileEntry { mtimeMs: number; size: number; chunks: Chunk[]; }
-interface IndexFile { version: 1; corpus: string; builtAt: number; files: Record<string, FileEntry>; key?: string; }
-export interface CorpusIndex { corpus: CorpusConfig; chunks: Chunk[]; reused: number; reparsed: number; removed: number; }
+/** One file of the index. A TEXT file has only (mtimeMs, size, chunks). A file of an extracted type (docx, xlsx, pdf, csv) is written by the extraction phase (extractPhase.ts, `nexus-librarian index`), never by a search, and also records how
+ *  the extraction went: `hash` = SHA-256 of the source bytes, `extractor` = who read it, `status` / `reason` = the outcome (ok, partial, empty, protected, failed:corrupt, ...), `mirror` = the text file sgrep sees, `pages` = PDF pages seen / without a text layer. */
+export interface FileEntry { mtimeMs: number; size: number; chunks: Chunk[]; extractor?: { id: string; version: string }; hash?: string; status?: string; reason?: string; mirror?: string; pages?: { total: number; noText: number; cut?: number }; textTruncated?: true; }
+/** Version 2 (0.2.0) added `extractor` and `hash` to FileEntry. A version 1 index is ignored and rebuilt; it is never an error. */
+export const INDEX_VERSION = 2;
+export interface IndexFile { version: 2; corpus: string; builtAt: number; files: Record<string, FileEntry>; key?: string; }
+export interface CorpusIndex { corpus: CorpusConfig; chunks: Chunk[]; reused: number; reparsed: number; removed: number;
+  /** files of an extracted type in the corpus, and how many of them have no up-to-date extraction yet (a search never extracts: `nexus-librarian index` does) */ extractTotal: number; pending: number; }
 
 const SKIP_DIRS = new Set(['node_modules', '.git', '.hg', '.svn', 'dist', '.cache']);
 
 export function listFiles(corpus: CorpusConfig): string[] {
   // A corpus SET UP by addCorpus (it has a root) is walked by the safe scanner: no symlinks, no dot-directories, no secret-looking files, git ignore rules.
-  if (corpus.root) return scanDirectory(corpus.root, { extensions: corpus.extensions ?? SETUP_DEFAULT_EXTENSIONS, exclude: corpus.exclude ?? [], enforceCaps: false }).files;
+  if (corpus.root) return scanDirectory(corpus.root, { extensions: corpus.extensions ?? LEGACY_SETUP_EXTENSIONS, exclude: corpus.exclude ?? [], enforceCaps: false, ...(corpus.extract ? { extract: corpus.extract } : {}) }).files;
   const exts = new Set((corpus.extensions ?? DEFAULT_EXTENSIONS).map((e) => e.toLowerCase()));
   const excl = (corpus.exclude ?? []).map((e) => e.toLowerCase());
   const out: string[] = [];
@@ -25,7 +31,7 @@ export function listFiles(corpus: CorpusConfig): string[] {
       if (SKIP_DIRS.has(path.basename(p))) return;
       let names: string[] = []; try { names = fs.readdirSync(p).sort(); } catch { return; }
       for (const n of names) walk(path.join(p, n));
-    } else if (st.isFile() && st.size <= MAX_FILE_BYTES && exts.has(path.extname(p).toLowerCase())) {
+    } else if (st.isFile() && exts.has(path.extname(p).toLowerCase()) && (isExtractExt(path.extname(p)) ? st.size <= resolveExtractConfig(corpus).maxFileMB * 1024 * 1024 && !formatSwitchedOff(path.extname(p), corpus) : st.size <= MAX_FILE_BYTES)) {
       const low = p.toLowerCase(); if (!excl.some((e) => low.includes(path.sep + e + path.sep) || low.endsWith(path.sep + e))) out.push(p);
     }
   };
@@ -39,33 +45,54 @@ export function indexPath(storeDir: string, corpusId: string): string { return p
 export const perf = { indexReads: 0, indexWrites: 0, bm25Builds: 0 };
 interface Cached { sig: string; index: CorpusIndex; }
 const memo = new Map<string, Cached>();
+/** Forget the in-memory index of one corpus (the extraction phase rewrote its index file). */
+export function forgetIndex(storeDir: string, corpusId: string): void { memo.delete(indexPath(storeDir, corpusId)); }
 export function resetCaches(): void { memo.clear(); perf.indexReads = 0; perf.indexWrites = 0; perf.bm25Builds = 0; }
 
 /** The index build as a generator: it yields after every file it had to re-chunk, so an async driver can give the event loop back (an in-process MCP server must not freeze the TUI). The sync buildIndex drives it to the end. */
+/** Read the stored index; null when there is none, it is unreadable, or it is not version 2 (a version 1 index from 0.1.x is rebuilt). */
+export function readIndexFile(file: string): IndexFile | null {
+  try { const j = JSON.parse(fs.readFileSync(file, 'utf8')) as IndexFile; return j && j.version === INDEX_VERSION && j.files && typeof j.files === 'object' ? j : null; } catch { return null; }
+}
+export function writeIndexFile(file: string, corpus: CorpusConfig, files: Record<string, FileEntry>): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = file + '.tmp'; fs.writeFileSync(tmp, JSON.stringify({ version: INDEX_VERSION, corpus: corpus.id, builtAt: Date.now(), files, ...(corpus.indexKey ? { key: corpus.indexKey } : {}) } satisfies IndexFile), { mode: 0o600 }); fs.renameSync(tmp, file);
+}
+
 function* buildSteps(corpus: CorpusConfig, storeDir: string): Generator<void, CorpusIndex, void> {
   const file = indexPath(storeDir, corpus.id); const key = file;
   // cheap signature of the corpus: (path, mtime, size) of every file — the only per-call disk work when nothing changed
   const list = listFiles(corpus); const stats = new Map<string, fs.Stats>();
   for (const f of list) { try { const st = corpus.root ? fs.lstatSync(f) : fs.statSync(f); if (corpus.root && !st.isFile()) continue; stats.set(f, st); } catch { /* vanished */ } }   // (a set-up corpus: a file swapped for a link after the scan is not read)
-  const sig = [...stats].map(([f, st]) => `${f}|${st.mtimeMs}|${st.size}`).join('\n') + '\n#' + JSON.stringify([corpus.paths, corpus.extensions, corpus.exclude, corpus.indexKey ?? null]);
-  const hit = memo.get(key); if (hit && hit.sig === sig) return { ...hit.index, reused: hit.index.chunks.length ? stats.size : 0, reparsed: 0, removed: 0 };
-  let prev: IndexFile | null = null; try { prev = JSON.parse(fs.readFileSync(file, 'utf8')) as IndexFile; perf.indexReads++; } catch { /* first build */ }
+  const isX = (f: string): boolean => isExtractExt(path.extname(f)); const extractTotal = [...stats.keys()].filter(isX).length;
+  const sigBase = [...stats].map(([f, st]) => `${f}|${st.mtimeMs}|${st.size}`).join('\n') + '\n#' + JSON.stringify([corpus.paths, corpus.extensions, corpus.exclude, corpus.indexKey ?? null]);
+  // a corpus with extracted types also depends on the index file itself: `nexus-librarian index` (another process) may have rewritten it
+  const ixSig = (): string => { if (!extractTotal) return ''; try { return '|ix' + fs.statSync(file).mtimeMs; } catch { return '|ix-'; } };
+  const sig = sigBase + ixSig();
+  const hit = memo.get(key); if (hit && hit.sig === sig) return { ...hit.index, reused: hit.index.chunks.length ? stats.size - hit.index.pending : 0, reparsed: 0, removed: 0 };
+  let prev: IndexFile | null = readIndexFile(file); if (prev) perf.indexReads++;
   if (prev && corpus.indexKey && prev.key !== corpus.indexKey) prev = null;   // content key changed (a new package version): ignore the stored index, mtimes inside node_modules cannot be trusted
-  const files: Record<string, FileEntry> = {}; let reused = 0; let reparsed = 0;
+  const files: Record<string, FileEntry> = {}; const stale = new Set<string>(); let reused = 0; let reparsed = 0;
   for (const [f, st] of stats) {
     const old = prev?.files[f];
-    if (old && old.mtimeMs === st.mtimeMs && old.size === st.size) { files[f] = old; reused++; continue; }
+    const current = !!old && old.mtimeMs === st.mtimeMs && old.size === st.size;
+    if (isX(f)) {   // an extracted type: a search never extracts. Up to date = used; changed or never extracted = pending (a stale entry stays in the file but its passages are not searched)
+      if (current) { files[f] = old!; reused++; } else if (old) { files[f] = old; stale.add(f); }
+      continue;
+    }
+    if (current) { files[f] = old!; reused++; continue; }
     let raw = ''; try { raw = fs.readFileSync(f, 'utf8'); } catch { continue; }
     files[f] = { mtimeMs: st.mtimeMs, size: st.size, chunks: chunkText(f, raw, path.extname(f).toLowerCase()) }; reparsed++;
     yield;
   }
   const removed = prev ? Object.keys(prev.files).filter((f) => !(f in files)).length : 0;
   if (!prev || reparsed > 0 || removed > 0) {   // rewrite only when something changed (a full-file write per query was the other half of the slowness)
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    const tmp = file + '.tmp'; fs.writeFileSync(tmp, JSON.stringify({ version: 1, corpus: corpus.id, builtAt: Date.now(), files, ...(corpus.indexKey ? { key: corpus.indexKey } : {}) } satisfies IndexFile)); fs.renameSync(tmp, file); perf.indexWrites++;
+    writeIndexFile(file, corpus, files); perf.indexWrites++;
   }
-  const index: CorpusIndex = { corpus, chunks: Object.values(files).flatMap((e) => e.chunks), reused, reparsed, removed };
-  memo.set(key, { sig, index }); return index;
+  const pending = [...stats.keys()].filter((f) => isX(f) && !(f in files && !stale.has(f))).length;
+  const chunks = Object.entries(files).filter(([f]) => !stale.has(f)).flatMap(([, e]) => e.chunks);
+  const index: CorpusIndex = { corpus, chunks, reused, reparsed, removed, extractTotal, pending };
+  memo.set(key, { sig: sigBase + ixSig(), index }); return index;
 }
 
 export function buildIndex(corpus: CorpusConfig, storeDir: string): CorpusIndex {

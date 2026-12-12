@@ -54,8 +54,8 @@ describe('add: two plain lines on where the library is searched from and how to 
   it('everywhere: says every directory and how to limit it', async () => { const t = formatSetupSummary(await add(handbook, { everywhere: true })); const last2 = t.split('\n').slice(-2); expect(last2[0]).toMatch(/searched from: every directory/); expect(last2[1]).toContain('scope handbook --local'); });
   it('project registry: says it is read only when you work from that folder itself', async () => { const t = formatSetupSummary(await add(handbook, { scope: 'project' })); expect(t).toMatch(/\.cortex\/corpora\.json/); expect(t.split('\n').slice(-2)[0]).toMatch(/only when you work from .*handbook/); });
   it('the CLI: an empty (unsupported-only) folder exits 3 on a dry run and on a real add, and registers nothing', () => {
-    const d = path.join(home, 'office'); w(path.join(d, 'a.docx'), 'x'); w(path.join(d, 'b.pdf'), 'x');
-    const dry = run(['add', d, '--dry-run']); expect(dry.status).toBe(3); expect(dry.stdout).toMatch(/NOTHING TO INDEX/); expect(dry.stdout).toMatch(/1 \.docx, 1 \.pdf|1 \.pdf, 1 \.docx/);
+    const d = path.join(home, 'office'); w(path.join(d, 'a.doc'), 'x'); w(path.join(d, 'b.ppt'), 'x');
+    const dry = run(['add', d, '--dry-run']); expect(dry.status).toBe(3); expect(dry.stdout).toMatch(/NOTHING TO INDEX/); expect(dry.stdout).toMatch(/1 \.doc, 1 \.ppt|1 \.ppt, 1 \.doc/);
     const real = run(['add', d]); expect(real.status).toBe(3); expect(real.stderr).toMatch(/no empty library was registered/); expect(JSON.parse(fs.readFileSync(path.join(home, '.cortex', 'corpora.json'), 'utf8')).corpora ?? []).toEqual([]);
   });
   it('the CLI add prints those lines too', async () => { const r = run(['add', handbook]); expect(r.status).toBe(0); expect(r.stdout.trim().split('\n').slice(-2)[0]).toMatch(/searched from: only from inside/); });
