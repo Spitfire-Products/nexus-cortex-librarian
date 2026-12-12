@@ -664,7 +664,7 @@ function weightedMedianSize(pages) {
 }
 var pdfExtractor = {
   id: "pdf-pdfjs",
-  version: "1",
+  version: "2",
   tier: 0,
   extensions: [".pdf"],
   sniff: (head) => latin1(head.subarray(0, 1024)).includes("%PDF-"),
@@ -718,7 +718,7 @@ var pdfExtractor = {
         }
         pageLines.push(lines);
         const chars = lines.reduce((n, l) => n + l.text.replace(/\s/g, "").length, 0);
-        status.push({ page: p, chars, status: chars < PDF_EMPTY_PAGE_CHARS ? "empty" : "text" });
+        status.push({ page: p, chars, status: chars === 0 ? "empty" : chars < PDF_EMPTY_PAGE_CHARS ? "sparse" : "text" });
       }
       const done = pageLines.length;
       const demote = /* @__PURE__ */ new Set();
@@ -780,6 +780,8 @@ var pdfExtractor = {
       }
       const empties = status.filter((s) => s.status === "empty").length;
       if (empties) warn(`${empties} of ${done} page(s) have no usable text layer (scanned or image-only; OCR is not part of this release): ${status.filter((s) => s.status === "empty").slice(0, 20).map((s) => s.page).join(", ")}${empties > 20 ? ", ..." : ""}`);
+      const sparse = status.filter((s) => s.status === "sparse");
+      if (sparse.length) warn(`${sparse.length} of ${done} page(s) have very little text (under ${PDF_EMPTY_PAGE_CHARS} characters; it is indexed; a scanned page that carries only a page number looks like this): ${sparse.slice(0, 20).map((s) => s.page).join(", ")}${sparse.length > 20 ? ", ..." : ""}`);
       const meta = { format: "pdf", pages: total };
       try {
         const md = await pdf.getMetadata();
@@ -1073,4 +1075,4 @@ export {
   hasEncryptedPackage,
   resolveExtractor
 };
-//# sourceMappingURL=chunk-QWP2UYJE.js.map
+//# sourceMappingURL=chunk-YUNSEKTK.js.map

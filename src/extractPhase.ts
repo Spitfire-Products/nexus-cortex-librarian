@@ -70,7 +70,7 @@ export async function extractCorpus(corpus: CorpusConfig, storeDir: string, o: E
       try { writePrivate(mirror, r.markdown); chunks = chunkText(mirror, r.markdown, '.md', undefined, { src: f }); } catch (e) { r.warnings.push('mirror write failed: ' + (e as Error).message.slice(0, 80)); mirror = undefined; }
     }
     textBytes += chunks.reduce((n, c) => n + c.text.length, 0) - (old ? entryBytes(old) : 0);
-    const ps = r.pageStatus; const pages = ps ? { total: r.meta?.pages ?? ps.length, noText: ps.filter((p) => p.status === 'empty').length, ...((r.meta?.pages ?? ps.length) > ps.length ? { cut: (r.meta?.pages ?? ps.length) - ps.length } : {}) } : undefined;
+    const ps = r.pageStatus; const pages = ps ? { total: r.meta?.pages ?? ps.length, noText: ps.filter((p) => p.status === 'empty').length, ...(ps.some((p) => p.status === 'sparse') ? { sparse: ps.filter((p) => p.status === 'sparse').length } : {}), ...((r.meta?.pages ?? ps.length) > ps.length ? { cut: (r.meta?.pages ?? ps.length) - ps.length } : {}) } : undefined;
     files[f] = { mtimeMs: st.mtimeMs, size: st.size, chunks, locv: LOC_RULE_VERSION, ...(r.extractor ? { extractor: r.extractor } : {}), ...(r.sha256 ? { hash: r.sha256 } : {}), status: r.status, ...(r.reason ? { reason: r.reason } : {}), ...(mirror ? { mirror } : {}), ...(pages ? { pages } : {}), ...(r.textTruncated ? { textTruncated: true as const } : {}) };
     summary.processed++; if (r.cached) summary.cacheHits++;
     report(f, r.status, r.cached, Date.now() - t1);

@@ -61,7 +61,8 @@ export type Block =
     rowNums?: number[];
   };
 
-export interface PageStatus { page: number; chars: number; status: 'text' | 'empty' }
+/** `empty` = no text at all (a scanned or image-only page: NOT indexed); `sparse` = 1 to 24 characters (indexed; a title page, or a scan that carries only a stamped page number). */
+export interface PageStatus { page: number; chars: number; status: 'text' | 'sparse' | 'empty' }
 
 export interface ExtractedDocument {
   meta: { title?: string; author?: string; created?: string; pages?: number; sheets?: string[]; format: string };

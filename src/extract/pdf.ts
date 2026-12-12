@@ -52,7 +52,7 @@ function weightedMedianSize(pages: Line[][]): number {
 }
 
 export const pdfExtractor: Extractor = {
-  id: 'pdf-pdfjs', version: '1', tier: 0, extensions: ['.pdf'],
+  id: 'pdf-pdfjs', version: '2', tier: 0, extensions: ['.pdf'],
   sniff: (head) => latin1(head.subarray(0, 1024)).includes('%PDF-'),
   available: () => ({ ok: true }),
   async extract(ctx: ExtractContext): Promise<ExtractedDocument> {
@@ -90,7 +90,7 @@ export const pdfExtractor: Extractor = {
         } catch (e) { warn(`page ${p} could not be read: ${oneLine(e)}`); }
         pageLines.push(lines);
         const chars = lines.reduce((n, l) => n + l.text.replace(/\s/g, '').length, 0);
-        status.push({ page: p, chars, status: chars < PDF_EMPTY_PAGE_CHARS ? 'empty' : 'text' });
+        status.push({ page: p, chars, status: chars === 0 ? 'empty' : chars < PDF_EMPTY_PAGE_CHARS ? 'sparse' : 'text' });
       }
 
       // repeated header / footer lines: the first or last two lines of a page that recur (digits ignored) on more than half the pages
@@ -127,6 +127,8 @@ export const pdfExtractor: Extractor = {
 
       const empties = status.filter((s) => s.status === 'empty').length;
       if (empties) warn(`${empties} of ${done} page(s) have no usable text layer (scanned or image-only; OCR is not part of this release): ${status.filter((s) => s.status === 'empty').slice(0, 20).map((s) => s.page).join(', ')}${empties > 20 ? ', ...' : ''}`);
+      const sparse = status.filter((s) => s.status === 'sparse');
+      if (sparse.length) warn(`${sparse.length} of ${done} page(s) have very little text (under ${PDF_EMPTY_PAGE_CHARS} characters; it is indexed; a scanned page that carries only a page number looks like this): ${sparse.slice(0, 20).map((s) => s.page).join(', ')}${sparse.length > 20 ? ', ...' : ''}`);
       const meta: ExtractedDocument['meta'] = { format: 'pdf', pages: total };
       try {
         const md: any = await pdf.getMetadata(); const info = md?.info ?? {};

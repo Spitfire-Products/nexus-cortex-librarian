@@ -24,10 +24,10 @@ import {
   scanDirectory,
   storeRoot,
   writeIndexFile
-} from "./chunk-YL3NGBXJ.js";
+} from "./chunk-VLF3M4W6.js";
 
 // src/version.ts
-var VERSION = "0.2.1";
+var VERSION = "0.2.2";
 
 // src/extractPhase.ts
 import fs from "node:fs";
@@ -82,8 +82,8 @@ async function extractCorpus(corpus, storeDir, o = {}) {
     const e = prev?.files[f];
     if (e) files[f] = e;
   }
-  const reg = await import("./registry-ZQAXRAMU.js");
-  const { extractFile } = await import("./extract-S3V4PUEV.js");
+  const reg = await import("./registry-5HDDGOQR.js");
+  const { extractFile } = await import("./extract-OL44KVGO.js");
   let textBytes = Object.entries(files).reduce((n, [, e]) => n + entryBytes(e), 0);
   const summary = { ...empty };
   const flushEvery = Math.max(1, o.flushEvery ?? 20);
@@ -143,7 +143,7 @@ async function extractCorpus(corpus, storeDir, o = {}) {
     }
     textBytes += chunks.reduce((n, c) => n + c.text.length, 0) - (old ? entryBytes(old) : 0);
     const ps = r.pageStatus;
-    const pages = ps ? { total: r.meta?.pages ?? ps.length, noText: ps.filter((p) => p.status === "empty").length, ...(r.meta?.pages ?? ps.length) > ps.length ? { cut: (r.meta?.pages ?? ps.length) - ps.length } : {} } : void 0;
+    const pages = ps ? { total: r.meta?.pages ?? ps.length, noText: ps.filter((p) => p.status === "empty").length, ...ps.some((p) => p.status === "sparse") ? { sparse: ps.filter((p) => p.status === "sparse").length } : {}, ...(r.meta?.pages ?? ps.length) > ps.length ? { cut: (r.meta?.pages ?? ps.length) - ps.length } : {} } : void 0;
     files[f] = { mtimeMs: st.mtimeMs, size: st.size, chunks, locv: LOC_RULE_VERSION, ...r.extractor ? { extractor: r.extractor } : {}, ...r.sha256 ? { hash: r.sha256 } : {}, status: r.status, ...r.reason ? { reason: r.reason } : {}, ...mirror ? { mirror } : {}, ...pages ? { pages } : {}, ...r.textTruncated ? { textTruncated: true } : {} };
     summary.processed++;
     if (r.cached) summary.cacheHits++;
@@ -668,4 +668,4 @@ export {
   formatScope,
   formatScopeChange
 };
-//# sourceMappingURL=chunk-KFAC2X4M.js.map
+//# sourceMappingURL=chunk-W43IIEEK.js.map

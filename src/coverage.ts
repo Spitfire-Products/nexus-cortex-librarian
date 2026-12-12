@@ -21,6 +21,7 @@ export interface FormatCoverage {
   /** the per-file time limit stopped it; the pages done are kept */ timedOut: number;
   /** no up-to-date extraction yet: run `nexus-librarian index` */ pending: number;
   /** PDF pages with no text layer, and pages beyond maxPages that were not read */ pagesNoText: number; pagesCut: number;
+  /** PDF pages with 1 to 24 characters of text: indexed, but possibly scans that carry only a page number */ pagesSparse: number;
 }
 export interface ExtractionCoverage {
   formats: FormatCoverage[];
@@ -37,7 +38,7 @@ export function extractionCoverage(corpus: CorpusConfig, storeDir: string): Extr
   if (corpus.root && !corpus.builtin) { try { const sc = scanDirectory(corpus.root, { extensions: corpus.extensions ?? [], exclude: corpus.exclude ?? [], enforceCaps: false, ...(corpus.extract ? { extract: corpus.extract } : {}) }); sourceTooLarge = sc.skipped.sourceTooLarge; switchedOff = Object.values(sc.switchedOff).reduce((a, b) => a + b, 0); } catch { /* folder gone */ } }
   if (!listed.length && !sourceTooLarge && !switchedOff) return undefined;
   const by = new Map<string, FormatCoverage>();
-  const fmt = (ext: string): FormatCoverage => { let f = by.get(ext); if (!f) { f = { ext, files: 0, extracted: 0, partial: 0, empty: 0, protected: 0, failed: {}, skipped: {}, timedOut: 0, pending: 0, pagesNoText: 0, pagesCut: 0 }; by.set(ext, f); } return f; };
+  const fmt = (ext: string): FormatCoverage => { let f = by.get(ext); if (!f) { f = { ext, files: 0, extracted: 0, partial: 0, empty: 0, protected: 0, failed: {}, skipped: {}, timedOut: 0, pending: 0, pagesNoText: 0, pagesCut: 0, pagesSparse: 0 }; by.set(ext, f); } return f; };
   for (const f of listed) {
     const ext = path.extname(f).toLowerCase(); const c = fmt(ext); c.files++;
     let st: fs.Stats | null = null; try { st = fs.statSync(f); } catch { /* vanished */ }
@@ -50,7 +51,7 @@ export function extractionCoverage(corpus: CorpusConfig, storeDir: string): Extr
     else if (s === 'timeout') c.timedOut++;
     else if (s.startsWith('failed')) c.failed[s] = (c.failed[s] ?? 0) + 1;
     else c.skipped[s] = (c.skipped[s] ?? 0) + 1;
-    if (e.pages) { c.pagesNoText += e.pages.noText; c.pagesCut += e.pages.cut ?? 0; }
+    if (e.pages) { c.pagesNoText += e.pages.noText; c.pagesCut += e.pages.cut ?? 0; c.pagesSparse += e.pages.sparse ?? 0; }
   }
   const formats = [...by.values()].sort((a, b) => (a.ext < b.ext ? -1 : 1));
   const unindexedPages = formats.reduce((n, f) => n + f.pagesNoText + f.pagesCut, 0);
@@ -79,6 +80,8 @@ export function formatCoverage(c: ExtractionCoverage, indent = '  '): string[] {
   const noText = c.formats.reduce((n, f) => n + f.pagesNoText, 0); const cut = c.formats.reduce((n, f) => n + f.pagesCut, 0);
   if (noText) lines.push(`${indent}unindexed pages: ${noText} (no text layer; OCR not available in this version)`);
   if (cut) lines.push(`${indent}unindexed pages: ${cut} (beyond extract.maxPages; raise it to read them)`);
+  const sparse = c.formats.reduce((n, f) => n + (f.pagesSparse ?? 0), 0);
+  if (sparse) lines.push(`${indent}pages with very little text: ${sparse} (under 25 characters each; indexed; check whether they are scanned pages)`);
   const pend = c.formats.reduce((n, f) => n + f.pending, 0);
   lines.push(c.complete ? `${indent}coverage: every document file and page is indexed` : `${indent}coverage is NOT complete: ${pend ? `${pend} file${pend === 1 ? '' : 's'} not yet extracted (run nexus-librarian index); ` : ''}answers come only from what was extracted`);
   return lines;

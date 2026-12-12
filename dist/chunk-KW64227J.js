@@ -1,7 +1,7 @@
 import {
   VERSION,
   formatOtherTypes
-} from "./chunk-KFAC2X4M.js";
+} from "./chunk-W43IIEEK.js";
 import {
   LEGACY_SETUP_EXTENSIONS,
   buildIndex,
@@ -18,7 +18,7 @@ import {
   sgrepSearch,
   sgrepTimeoutMs,
   storeRoot
-} from "./chunk-YL3NGBXJ.js";
+} from "./chunk-VLF3M4W6.js";
 
 // src/eval.ts
 import fs from "node:fs";
@@ -72,7 +72,7 @@ function extractionCoverage(corpus, storeDir) {
   const fmt = (ext) => {
     let f = by.get(ext);
     if (!f) {
-      f = { ext, files: 0, extracted: 0, partial: 0, empty: 0, protected: 0, failed: {}, skipped: {}, timedOut: 0, pending: 0, pagesNoText: 0, pagesCut: 0 };
+      f = { ext, files: 0, extracted: 0, partial: 0, empty: 0, protected: 0, failed: {}, skipped: {}, timedOut: 0, pending: 0, pagesNoText: 0, pagesCut: 0, pagesSparse: 0 };
       by.set(ext, f);
     }
     return f;
@@ -103,6 +103,7 @@ function extractionCoverage(corpus, storeDir) {
     if (e.pages) {
       c.pagesNoText += e.pages.noText;
       c.pagesCut += e.pages.cut ?? 0;
+      c.pagesSparse += e.pages.sparse ?? 0;
     }
   }
   const formats = [...by.values()].sort((a, b) => a.ext < b.ext ? -1 : 1);
@@ -130,6 +131,8 @@ function formatCoverage(c, indent = "  ") {
   const cut = c.formats.reduce((n, f) => n + f.pagesCut, 0);
   if (noText) lines.push(`${indent}unindexed pages: ${noText} (no text layer; OCR not available in this version)`);
   if (cut) lines.push(`${indent}unindexed pages: ${cut} (beyond extract.maxPages; raise it to read them)`);
+  const sparse = c.formats.reduce((n, f) => n + (f.pagesSparse ?? 0), 0);
+  if (sparse) lines.push(`${indent}pages with very little text: ${sparse} (under 25 characters each; indexed; check whether they are scanned pages)`);
   const pend = c.formats.reduce((n, f) => n + f.pending, 0);
   lines.push(c.complete ? `${indent}coverage: every document file and page is indexed` : `${indent}coverage is NOT complete: ${pend ? `${pend} file${pend === 1 ? "" : "s"} not yet extracted (run nexus-librarian index); ` : ""}answers come only from what was extracted`);
   return lines;
@@ -357,4 +360,4 @@ export {
   degradedSentence,
   formatDoctor
 };
-//# sourceMappingURL=chunk-3GOS57GJ.js.map
+//# sourceMappingURL=chunk-KW64227J.js.map

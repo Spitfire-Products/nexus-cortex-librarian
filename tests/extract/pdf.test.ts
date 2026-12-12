@@ -30,10 +30,14 @@ describe('pdf extractor', () => {
     expect(d.quality).toBe('native');
   });
 
-  it('reports a page under 25 characters as empty and the document as partial (all empty: empty)', async () => {
-    const d = await run(pdfFixture([page(1, ['Real page text ZQPDFREAL1 with enough words to count as text.']), { lines: [{ text: 'tiny', y: 400 }] }]));
-    expect(d.pageStatus!.map((p) => p.status)).toEqual(['text', 'empty']); expect(d.quality).toBe('partial');
-    expect(d.warnings.join(' ')).toMatch(/1 of 2 page\(s\) have no usable text layer.*: 2/);
+  it('a page with NO text is empty (document partial); a page with a little text is sparse: indexed and not counted as unreadable (0.2.2)', async () => {
+    const d = await run(pdfFixture([page(1, ['Real page text ZQPDFREAL1 with enough words to count as text.']), { lines: [{ text: 'tiny', y: 400 }] }, { lines: [] }]));
+    expect(d.pageStatus!.map((p) => p.status)).toEqual(['text', 'sparse', 'empty']); expect(d.quality).toBe('partial');
+    expect(d.warnings.join(' ')).toMatch(/1 of 3 page\(s\) have no usable text layer.*: 3/);
+    expect(d.warnings.join(' ')).toMatch(/1 of 3 page\(s\) have very little text.*: 2/);
+    expect(JSON.stringify(d.blocks)).toContain('tiny');   // the short page's text IS in the document
+    const short = await run(pdfFixture([page(1, ['Real page text ZQPDFREAL2 with enough words to count as text.']), { lines: [{ text: 'Appendix B', y: 400 }] }]));
+    expect(short.pageStatus!.map((p) => p.status)).toEqual(['text', 'sparse']); expect(short.quality).toBe('native');   // a short title page does not make the file "partial"
     const none = await run(pdfFixture([{ lines: [] }, { lines: [] }]));
     expect(none.quality).toBe('empty'); expect(none.blocks).toHaveLength(0); expect(none.pageStatus!.every((p) => p.status === 'empty')).toBe(true);
   });

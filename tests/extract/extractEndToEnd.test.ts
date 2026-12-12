@@ -51,7 +51,7 @@ describe('after the extraction phase', () => {
     expect(s.total).toBe(6); expect(s.processed).toBe(6); expect(s.byStatus).toMatchObject({ ok: 3, partial: 1, protected: 1, 'failed:corrupt': 1 });
     expect(events.map((e) => e.done)).toEqual([1, 2, 3, 4, 5, 6]); expect(events.find((e) => e.rel === 'locked.docx')!.status).toBe('protected'); expect(events.find((e) => e.rel === 'broken.pdf')!.status).toBe('failed:corrupt');
     const idx = JSON.parse(fs.readFileSync(path.join(store, 'plant', 'index.json'), 'utf8')); expect(idx.version).toBe(2);
-    const e = idx.files[path.join(docs, 'Quality Manual.pdf')]; expect(e.extractor).toEqual({ id: 'pdf-pdfjs', version: '1' }); expect(e.hash).toMatch(/^[0-9a-f]{64}$/); expect(e.status).toBe('ok');
+    const e = idx.files[path.join(docs, 'Quality Manual.pdf')]; expect(e.extractor).toEqual({ id: 'pdf-pdfjs', version: '2' }); expect(e.hash).toMatch(/^[0-9a-f]{64}$/); expect(e.status).toBe('ok');
     expect(idx.files[path.join(docs, 'locked.docx')].reason).toMatch(/password/i);
   });
   it('finds each planted token in the right file with the right citation', () => {

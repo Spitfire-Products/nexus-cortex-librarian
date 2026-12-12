@@ -13,7 +13,7 @@ import {
   readZipSafe,
   resolveExtractor,
   sniffFormat
-} from "./chunk-QWP2UYJE.js";
+} from "./chunk-YUNSEKTK.js";
 import "./chunk-B3UDNYKL.js";
 
 // src/extract/index.ts
@@ -197,4 +197,4 @@ export {
   sniffFormat,
   truncateText
 };
-//# sourceMappingURL=extract-S3V4PUEV.js.map
+//# sourceMappingURL=extract-OL44KVGO.js.map
