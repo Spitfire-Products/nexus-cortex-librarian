@@ -3,7 +3,7 @@
 /** The read operations of the MCP tools (corpus_search, corpus_answer), written once: the inline path (mcp.ts) and the worker thread (searchWorker.ts) both call
  *  runReadOp, so the JSON a tool returns is the same whichever thread computed it. */
 import { loadConfig } from './config.js';
-import { describePlan, formatAnswer, openLibrary, type Library } from './library.js';
+import { describePlan, formatAnswer, openLibrary, planJson, type Library } from './library.js';
 
 export type ReadOp = 'search' | 'answer';
 export interface ReadArgs { query: string; corpus?: string; k?: number; all?: boolean; cwd?: string; lexical?: boolean; }
@@ -18,7 +18,7 @@ export async function runReadOp(lib: Library, op: ReadOp, a: ReadArgs): Promise<
     const found = lib.search(query, { ...scope, ...(k ? { k } : {}), ...(lexical ? { lexical: true } : {}) });
     const better = lexical ? null : lib.better(query, found, plan); const lines = describePlan(plan, 'tool', better);
     const hits = found.map((h) => ({ n: h.n, corpus: h.corpus, file: h.rel, heading: h.heading, lines: `${h.start}-${h.end}`, score: h.score, passage: h.text.slice(0, 700) }));
-    return { searched: plan.searched.map((c) => c.id), notSearched: plan.notSearched.map((c) => ({ id: c.id, ...(c.root ? { root: c.root } : {}) })), ...(lines.length > 1 ? { note: lines.slice(1).join(' ') } : {}), ...(better ? { better: { corpus: better.corpus, file: better.rel } } : {}), hits };
+    return { ...planJson(plan), ...(lines.length > 1 ? { note: lines.slice(1).join(' ') } : {}), ...(better ? { better: { corpus: better.corpus, file: better.rel } } : {}), hits };
   }
   const r = await lib.ask(query, { ...scope, ...(k ? { k } : {}) });
   return `${formatAnswer(r.answer)}\n\n${describePlan(r.plan, 'tool', r.better).join('\n')}`;

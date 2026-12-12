@@ -9,7 +9,7 @@
 import { evaluate, loadCases } from './eval.js';
 import { HELP, NO_LIBRARY } from './help.js';
 import { VERSION } from './version.js';
-import { describePlan, formatAnswer, openLibrary } from './library.js';
+import { describePlan, formatAnswer, openLibrary, planJson } from './library.js';
 import { buildIndex } from './store.js';
 import { doctorExitCode, doctorReport, formatDoctor } from './doctor.js';
 import { storeRoot } from './config.js';
@@ -64,8 +64,11 @@ const unknownCorpus = (): void => { if (corpus && !lib.cfg.corpora.some((c) => c
 switch (cmd) {
   case 'list': console.log(JSON.stringify(lib.list(), null, 2)); break;
   case 'index': for (const c of lib.cfg.corpora.filter((x) => !positional[0] || x.id === positional[0])) { const r = buildIndex(c, storeRoot(lib.cfg)); console.log(`${c.id}: ${r.chunks.length} chunks (${r.reparsed} files parsed, ${r.reused} reused, ${r.removed} removed)`); } break;
-  case 'search': { const q = positional.join(' '); if (!q) usage(); unknownCorpus(); const hits = lib.search(q, { ...(corpus ? { corpus } : {}), k, ...(perFile ? { perFile } : {}), ...(all ? { all } : {}) }); console.log(has('--json') ? JSON.stringify(hits, null, 2) : `${hits.map((h) => `[${h.n}] ${h.rel}${h.heading ? ' › ' + h.heading : ''}:${h.start}-${h.end}  (${h.score}, ${h.via.join('+')})\n    ${h.text.replace(/\s+/g, ' ').slice(0, 200)}`).join('\n') || 'No matches.'}\n\n${(() => { const plan = lib.plan({ ...(corpus ? { corpus } : {}), ...(all ? { all } : {}) }); return describePlan(plan, 'cli', lib.better(q, hits, plan)).join('\n'); })()}`); break; }
-  case 'ask': { const q = positional.join(' '); if (!q) usage(); unknownCorpus(); const r = await lib.ask(q, { ...(corpus ? { corpus } : {}), k, ...(all ? { all } : {}) }); console.log(has('--json') ? JSON.stringify({ answer: r.answer, hits: r.hits, searched: r.plan.searched.map((c) => c.id), ...(r.better ? { better: { corpus: r.better.corpus, file: r.better.rel } } : {}), notSearched: r.plan.notSearched.map((c) => ({ id: c.id, ...(c.root ? { root: c.root } : {}) })) }, null, 2) : `${formatAnswer(r.answer)}\n\n${describePlan(r.plan, 'cli', r.better).join('\n')}`); break; }
+  case 'search': { const q = positional.join(' '); if (!q) usage(); unknownCorpus(); const hits = lib.search(q, { ...(corpus ? { corpus } : {}), k, ...(perFile ? { perFile } : {}), ...(all ? { all } : {}) });
+    const plan = lib.plan({ ...(corpus ? { corpus } : {}), ...(all ? { all } : {}) }); const better = lib.better(q, hits, plan);
+    // --json: ONE object (0.1.2; 0.1.0/0.1.1 printed a bare array of hits): the passages plus which libraries were and were not read, the same keys `ask --json` and the corpus_search tool carry
+    console.log(has('--json') ? JSON.stringify({ hits, ...planJson(plan), ...(better ? { better: { corpus: better.corpus, file: better.rel } } : {}) }, null, 2) : `${hits.map((h) => `[${h.n}] ${h.rel}${h.heading ? ' › ' + h.heading : ''}:${h.start}-${h.end}  (${h.score}, ${h.via.join('+')})\n    ${h.text.replace(/\s+/g, ' ').slice(0, 200)}`).join('\n') || 'No matches.'}\n\n${describePlan(plan, 'cli', better).join('\n')}`); break; }
+  case 'ask': { const q = positional.join(' '); if (!q) usage(); unknownCorpus(); const r = await lib.ask(q, { ...(corpus ? { corpus } : {}), k, ...(all ? { all } : {}) }); console.log(has('--json') ? JSON.stringify({ answer: r.answer, sources: r.answer.sources, hits: r.hits, ...planJson(r.plan), ...(r.better ? { better: { corpus: r.better.corpus, file: r.better.rel } } : {}) }, null, 2) : `${formatAnswer(r.answer)}\n\n${describePlan(r.plan, 'cli', r.better).join('\n')}`); break; }
   case 'eval': { const f = positional[0]; if (!f) usage(); const r = evaluate(loadCases(f!), (q) => lib.search(q, { ...(corpus ? { corpus } : {}), k, ...(perFile ? { perFile } : {}) }), k);
     console.log(`cases=${r.cases} positives=${r.positives} hit@1=${r.hitAt1}/${r.positives} hit@${k}=${r.hitAtK}/${r.positives} negatives-that-fired=${r.negFire}/${r.negatives}`); for (const m of r.misses) console.log('MISS', m.query.slice(0, 70), '| want', m.expected.join('|'), '| got', m.got.join(', ')); break; }
   case 'doctor': {

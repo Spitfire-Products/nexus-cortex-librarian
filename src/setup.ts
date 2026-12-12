@@ -247,7 +247,7 @@ export async function addCorpus(o: AddCorpusOptions): Promise<SetupSummary> {
     return { ...base, dryRun: true, files: scan.files.length, chunks, bytes: scan.bytes, ms: Date.now() - t0 };
   }
   if (scan.overCap) throw new SetupError('too-large', `${root} holds ${scan.overCap} — over the limit of ${capText()}. Nothing was added. Narrow it (a sub-folder, or --exclude), or confirm with force.`);
-  if (!scan.files.length && o.force !== true) throw new SetupError('bad-argument', `${root} holds no ${extensions.join(' ')} files that can be indexed (${scan.skipped.ignored} ignored, ${scan.skipped.secretLike} secret-looking, ${scan.skipped.tooLarge} too large). ${formatOtherTypes(scan.otherTypes, extensions) ? formatOtherTypes(scan.otherTypes, extensions) + '. ' : ''}Nothing was added; no empty library was registered (use --force to register it anyway).`);
+  if (!scan.files.length && o.force !== true) throw new SetupError('bad-argument', `NOTHING TO INDEX: ${root} holds no ${extensions.join(' ')} files that can be indexed (${scan.skipped.ignored} ignored, ${scan.skipped.secretLike} secret-looking, ${scan.skipped.tooLarge} too large). ${formatOtherTypes(scan.otherTypes, extensions) ? formatOtherTypes(scan.otherTypes, extensions) + '. ' : ''}Nothing was added; no empty library was registered (use --force to register it anyway).`);
 
   readRegistry(registry);   // a corrupt registry fails HERE, before anything is indexed or written
   const entry: CorpusConfig = { id, title, paths: [root], root, ...(o.everywhere ? { everywhere: true } : {}), extensions, exclude, addedAt: new Date().toISOString() };
@@ -333,11 +333,11 @@ export interface ScopeDescription { cwd: string; reason: Scope['reason']; corpor
 export function describeScope(cwd: string = process.cwd(), o: Common = {}): ScopeDescription {
   const cfg = cfgOf({ ...o, cwd }); const scope = resolveScope(cfg, cwd); const ids = new Set(scope.corpora.map((c) => c.id));
   const corpora = cfg.corpora.map((c) => ({ id: c.id, title: c.title ?? c.id, ...(c.root ? { root: c.root } : {}), ...(c.builtin ? { builtin: true as const } : {}), ...(c.everywhere ? { everywhere: true as const } : {}), inScope: ids.has(c.id) }));
-  const out = corpora.filter((c) => !c.inScope && !c.builtin).map((c) => c.id);
+  const out = corpora.filter((c) => !c.inScope).map((c) => c.id + (c.builtin ? ' (built-in)' : ''));
   const lead = scope.reason === 'directory' ? `From ${cwd}, a question searches: ${scope.corpora.map((c) => c.id).join(', ')}.`
     : scope.reason === 'all' ? 'All of your corpora.'
       : scope.corpora.length ? `None of your corpora covers ${cwd}, so a question searches only the built-in docs.` : `None of your corpora covers ${cwd}, and there are no built-in docs: a question has nothing to search.`;
-  const reach = out.length ? ` Not searched from here: ${out.join(', ')} (out of scope: --all, --corpus <id>, or nexus-librarian scope <id> --everywhere).` : '';
+  const reach = out.length ? ` Not searched from here: ${out.join(', ')} (out of scope: --all, --corpus <id>${out.some((x) => !x.endsWith('(built-in)')) ? ', or nexus-librarian scope <id> --everywhere' : ''}).` : '';
   return { cwd, reason: scope.reason, corpora, message: lead + reach };
 }
 

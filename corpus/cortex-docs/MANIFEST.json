@@ -2,7 +2,7 @@
   "corpus": "cortex-docs",
   "generator": "build-cortex-docs",
   "generatorVersion": 1,
-  "nexusCortexVersion": "4.141.32",
+  "nexusCortexVersion": "4.141.33",
   "counts": {
     "docs": 23,
     "settings": 498,
@@ -19,8 +19,8 @@
     {
       "path": "packages/cli/src/index.ts",
       "as": "commands.md",
-      "sha256": "130fcb021dd88aaf6aaf8620fed73a672ca48a01df8177f0b0a99d1aed6e5e5e",
-      "bytes": 76633
+      "sha256": "18ed2ebbcdf75209912ef452b99a0fc77066c0a50fea48e135f67b49213a922f",
+      "bytes": 77257
     },
     {
       "path": "packages/core/src/commands/SlashCommandRegistry.ts",
@@ -176,8 +176,8 @@
   "files": [
     {
       "path": "commands.md",
-      "sha256": "19f6736516cd476b95cadcb7762ad284af2f1a7b7859fcb6aaad5059d5d98086",
-      "bytes": 64835
+      "sha256": "1b6ded80c731d796adfc2a5ca7f6e0a0785121e181ee66ce50a6b17c6f4ce08d",
+      "bytes": 64929
     },
     {
       "path": "docs/architecture.md",

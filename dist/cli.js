@@ -9,7 +9,7 @@ import {
   formatStatus,
   libraryStatus,
   loadCases
-} from "./chunk-JHN7JG3O.js";
+} from "./chunk-ZUZSTBPD.js";
 import {
   SetupError,
   VERSION,
@@ -23,14 +23,15 @@ import {
   removeCorpus,
   scopeNote,
   setCorpusScope
-} from "./chunk-ICTR2XX2.js";
+} from "./chunk-VFBR7PST.js";
 import {
   buildIndex,
   describePlan,
   formatAnswer,
   openLibrary,
+  planJson,
   storeRoot
-} from "./chunk-UOJRKZ3R.js";
+} from "./chunk-WGBHK4HW.js";
 
 // src/cli.ts
 var args = process.argv.slice(2);
@@ -149,13 +150,12 @@ switch (cmd) {
     if (!q) usage();
     unknownCorpus();
     const hits = lib.search(q, { ...corpus ? { corpus } : {}, k, ...perFile ? { perFile } : {}, ...all ? { all } : {} });
-    console.log(has("--json") ? JSON.stringify(hits, null, 2) : `${hits.map((h) => `[${h.n}] ${h.rel}${h.heading ? " \u203A " + h.heading : ""}:${h.start}-${h.end}  (${h.score}, ${h.via.join("+")})
+    const plan = lib.plan({ ...corpus ? { corpus } : {}, ...all ? { all } : {} });
+    const better = lib.better(q, hits, plan);
+    console.log(has("--json") ? JSON.stringify({ hits, ...planJson(plan), ...better ? { better: { corpus: better.corpus, file: better.rel } } : {} }, null, 2) : `${hits.map((h) => `[${h.n}] ${h.rel}${h.heading ? " \u203A " + h.heading : ""}:${h.start}-${h.end}  (${h.score}, ${h.via.join("+")})
     ${h.text.replace(/\s+/g, " ").slice(0, 200)}`).join("\n") || "No matches."}
 
-${(() => {
-      const plan = lib.plan({ ...corpus ? { corpus } : {}, ...all ? { all } : {} });
-      return describePlan(plan, "cli", lib.better(q, hits, plan)).join("\n");
-    })()}`);
+${describePlan(plan, "cli", better).join("\n")}`);
     break;
   }
   case "ask": {
@@ -163,7 +163,7 @@ ${(() => {
     if (!q) usage();
     unknownCorpus();
     const r = await lib.ask(q, { ...corpus ? { corpus } : {}, k, ...all ? { all } : {} });
-    console.log(has("--json") ? JSON.stringify({ answer: r.answer, hits: r.hits, searched: r.plan.searched.map((c) => c.id), ...r.better ? { better: { corpus: r.better.corpus, file: r.better.rel } } : {}, notSearched: r.plan.notSearched.map((c) => ({ id: c.id, ...c.root ? { root: c.root } : {} })) }, null, 2) : `${formatAnswer(r.answer)}
+    console.log(has("--json") ? JSON.stringify({ answer: r.answer, sources: r.answer.sources, hits: r.hits, ...planJson(r.plan), ...r.better ? { better: { corpus: r.better.corpus, file: r.better.rel } } : {} }, null, 2) : `${formatAnswer(r.answer)}
 
 ${describePlan(r.plan, "cli", r.better).join("\n")}`);
     break;

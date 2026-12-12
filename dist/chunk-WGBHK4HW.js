@@ -16,7 +16,14 @@ function configFiles(env = process.env, cwd = process.cwd()) {
   const home = env.CORTEX_HOME || env.HOME || os.homedir();
   const files = [path.join(home, ".cortex", "corpora.json"), path.join(cwd, ".cortex", "corpora.json")];
   if (env.LIBRARIAN_CONFIG) files.push(env.LIBRARIAN_CONFIG);
-  return files;
+  const real = (f) => {
+    try {
+      return fs.realpathSync(f);
+    } catch {
+      return path.resolve(f);
+    }
+  };
+  return files.filter((f, i) => !files.slice(i + 1).some((g) => real(g) === real(f)));
 }
 var BUILTIN_CORPUS_ID = "cortex-docs";
 var PACKAGE_NAME = "@nexus-cortex/librarian";
@@ -876,7 +883,7 @@ function isInside(outer, inner) {
 }
 function resolveScope(cfg, cwd = process.cwd(), all = false) {
   const own = cfg.corpora.filter((c) => !c.builtin);
-  if (all) return { corpora: own.length ? own : cfg.corpora, reason: "all" };
+  if (all) return { corpora: cfg.corpora, reason: "all" };
   const here = canon(cwd);
   const rooted = own.filter((c) => c.root && !c.everywhere && isInside(canon(c.root), here)).sort((a, b) => canon(b.root).length - canon(a.root).length);
   const scoped = [...rooted, ...own.filter((c) => !c.root || c.everywhere)];
@@ -887,38 +894,48 @@ function planSearch(cfg, opts = {}) {
   if (opts.corpus) return { searched: cfg.corpora.filter((c) => c.id === opts.corpus).map(entry), notSearched: [], reason: "corpus" };
   const scope = resolveScope(cfg, opts.cwd ?? process.cwd(), opts.all === true);
   const ids = new Set(scope.corpora.map((c) => c.id));
-  return { searched: scope.corpora.map(entry), notSearched: cfg.corpora.filter((c) => !c.builtin && !ids.has(c.id)).map(entry), reason: scope.reason };
+  return { searched: scope.corpora.map(entry), notSearched: cfg.corpora.filter((c) => !ids.has(c.id)).map(entry), reason: scope.reason };
 }
 function describePlan(plan, how = "cli", better = null) {
   const ids = plan.searched.map((c) => c.id);
   const lines = [ids.length ? `Searched: ${ids.join(", ")}.` : "Searched: nothing (no library covers this directory)."];
   if (plan.notSearched.length) {
-    const names = plan.notSearched.map((c) => c.id).join(", ");
-    lines.push(how === "cli" ? `Not searched from here (out of scope): ${names}. Include them with --all, or name one with --corpus <id>; to search one from every directory: nexus-librarian scope <id> --everywhere.` : `Not searched from here (out of scope): ${names}. Pass all: true to include every library, or corpus: "${plan.notSearched[0].id}" to name one; corpus_scope with everywhere: true makes one searchable from every directory (ask the user first).`);
+    const names = plan.notSearched.map((c) => c.id + (c.builtin ? " (built-in)" : "")).join(", ");
+    const userOnes = plan.notSearched.filter((c) => !c.builtin);
+    const first = (userOnes[0] ?? plan.notSearched[0]).id;
+    lines.push(how === "cli" ? `Not searched from here (out of scope): ${names}. Include them with --all, or name one with --corpus <id>${userOnes.length ? "; to search one from every directory: nexus-librarian scope <id> --everywhere" : ""}.` : `Not searched from here (out of scope): ${names}. Pass all: true to include every library, or corpus: "${first}" to name one${userOnes.length ? "; corpus_scope with everywhere: true makes one searchable from every directory (ask the user first)" : ""}.`);
   }
-  if (better) lines.push(how === "cli" ? `A better match for this question may be in ${better.corpus} (${better.rel}): ask it with --corpus ${better.corpus}.` : `A better match for this question may be in ${better.corpus} (${better.rel}): ask again with corpus: "${better.corpus}".`);
+  if (better) lines.push(better.also ? how === "cli" ? `The built-in nexus-cortex docs also match this question (${better.rel}): ask them with --corpus ${better.corpus}.` : `The built-in nexus-cortex docs also match this question (${better.rel}): ask again with corpus: "${better.corpus}".` : how === "cli" ? `A better match for this question may be in ${better.corpus} (${better.rel}): ask it with --corpus ${better.corpus}.` : `A better match for this question may be in ${better.corpus} (${better.rel}): ask again with corpus: "${better.corpus}".`);
   return lines;
+}
+function planJson(plan) {
+  return { searched: plan.searched.map((c) => c.id), notSearched: plan.notSearched.map((c) => ({ id: c.id, ...c.root ? { root: c.root } : {}, ...c.builtin ? { builtin: true } : {} })) };
 }
 var WEAK_COVER = 0.9;
 var BETTER_MARGIN = 0.15;
 var BETTER_MIN_COVER = 0.6;
+var ALSO_MIN_COVER = 0.9;
 function betterElsewhere(cfg, store, env, query, hits, plan) {
   if (plan.reason === "corpus") return null;
   const top = hits.reduce((m, h) => Math.max(m, h.cover), 0);
-  if (top >= WEAK_COVER) return null;
+  const weak = top < WEAK_COVER;
   const searched = new Set(plan.searched.map((c) => c.id));
   let best = null;
+  let also = null;
   for (const c of cfg.corpora) {
     if (searched.has(c.id)) continue;
+    if (!weak && !c.builtin) continue;
     let h;
     try {
       h = search({ ...c, semantic: false }, query, 3, store, env)[0];
     } catch {
       continue;
     }
-    if (h && h.cover >= BETTER_MIN_COVER && h.cover >= top + BETTER_MARGIN && (!best || h.cover > best.cover)) best = { corpus: c.id, title: c.title ?? c.id, rel: h.rel, cover: h.cover };
+    if (!h) continue;
+    if (weak && h.cover >= BETTER_MIN_COVER && h.cover >= top + BETTER_MARGIN && (!best || h.cover > best.cover)) best = { corpus: c.id, title: c.title ?? c.id, rel: h.rel, cover: h.cover };
+    else if (c.builtin && hits.length && h.cover >= ALSO_MIN_COVER) also = { corpus: c.id, title: c.title ?? c.id, rel: h.rel, cover: h.cover, also: true };
   }
-  return best;
+  return best ?? also;
 }
 function openLibrary(cfg = loadConfig(), env = process.env) {
   const store = storeRoot(cfg, env);
@@ -996,7 +1013,8 @@ export {
   resolveScope,
   planSearch,
   describePlan,
+  planJson,
   openLibrary,
   formatAnswer
 };
-//# sourceMappingURL=chunk-UOJRKZ3R.js.map
+//# sourceMappingURL=chunk-WGBHK4HW.js.map

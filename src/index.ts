@@ -6,7 +6,7 @@ export { Bm25, tokenize } from './bm25.js';
 export { buildIndex, buildIndexAsync, listFiles } from './store.js';
 export { search, type Hit } from './retrieve.js';
 export { answer, extractiveAnswer, type Answer } from './answer.js';
-export { openLibrary, formatAnswer, resolveScope, planSearch, describePlan, isInside, type Library, type ListedCorpus, type SearchOptions, type Scope, type SearchPlan, type PlanEntry } from './library.js';
+export { openLibrary, formatAnswer, resolveScope, planSearch, describePlan, planJson, isInside, type Library, type ListedCorpus, type SearchOptions, type Scope, type SearchPlan, type PlanEntry } from './library.js';
 export { evaluate, parseCases, loadCases, type EvalResult } from './eval.js';
 export { createLibrarianMCP, type LibrarianMcpOptions } from './mcp.js';
 export { libraryStatus, formatStatus, type StatusReport, type LibraryStatus } from './status.js';

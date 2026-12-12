@@ -19,11 +19,14 @@ function readJson(file: string): Partial<LibrarianConfig> | null {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<LibrarianConfig>; } catch { return null; }
 }
 
+/** The configuration files in precedence order (later wins by corpus id). Two locations that resolve to ONE real file (a project folder that is the home folder, a symlink,
+ *  $LIBRARIAN_CONFIG pointing at the user file) are listed once, at the LAST position (where the file would have won anyway); a path that does not exist compares by its absolute path. */
 export function configFiles(env: NodeJS.ProcessEnv = process.env, cwd = process.cwd()): string[] {
   const home = env.CORTEX_HOME || env.HOME || os.homedir();
   const files = [path.join(home, '.cortex', 'corpora.json'), path.join(cwd, '.cortex', 'corpora.json')];
   if (env.LIBRARIAN_CONFIG) files.push(env.LIBRARIAN_CONFIG);
-  return files;
+  const real = (f: string): string => { try { return fs.realpathSync(f); } catch { return path.resolve(f); } };
+  return files.filter((f, i) => !files.slice(i + 1).some((g) => real(g) === real(f)));
 }
 
 export const BUILTIN_CORPUS_ID = 'cortex-docs';

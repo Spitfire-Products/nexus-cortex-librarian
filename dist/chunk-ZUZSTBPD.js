@@ -1,7 +1,7 @@
 import {
   VERSION,
   formatOtherTypes
-} from "./chunk-ICTR2XX2.js";
+} from "./chunk-VFBR7PST.js";
 import {
   SETUP_DEFAULT_EXTENSIONS,
   buildIndex,
@@ -15,7 +15,7 @@ import {
   sgrepSearch,
   sgrepTimeoutMs,
   storeRoot
-} from "./chunk-UOJRKZ3R.js";
+} from "./chunk-WGBHK4HW.js";
 
 // src/eval.ts
 import fs from "node:fs";
@@ -255,4 +255,4 @@ export {
   degradedSentence,
   formatDoctor
 };
-//# sourceMappingURL=chunk-JHN7JG3O.js.map
+//# sourceMappingURL=chunk-ZUZSTBPD.js.map

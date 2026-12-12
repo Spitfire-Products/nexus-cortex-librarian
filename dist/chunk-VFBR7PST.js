@@ -15,10 +15,10 @@ import {
   resolveScope,
   scanDirectory,
   storeRoot
-} from "./chunk-UOJRKZ3R.js";
+} from "./chunk-WGBHK4HW.js";
 
 // src/version.ts
-var VERSION = "0.1.1";
+var VERSION = "0.1.2";
 
 // src/setup.ts
 import fs from "node:fs";
@@ -290,7 +290,7 @@ async function addCorpus(o) {
     return { ...base, dryRun: true, files: scan.files.length, chunks, bytes: scan.bytes, ms: Date.now() - t0 };
   }
   if (scan.overCap) throw new SetupError("too-large", `${root} holds ${scan.overCap} \u2014 over the limit of ${capText()}. Nothing was added. Narrow it (a sub-folder, or --exclude), or confirm with force.`);
-  if (!scan.files.length && o.force !== true) throw new SetupError("bad-argument", `${root} holds no ${extensions.join(" ")} files that can be indexed (${scan.skipped.ignored} ignored, ${scan.skipped.secretLike} secret-looking, ${scan.skipped.tooLarge} too large). ${formatOtherTypes(scan.otherTypes, extensions) ? formatOtherTypes(scan.otherTypes, extensions) + ". " : ""}Nothing was added; no empty library was registered (use --force to register it anyway).`);
+  if (!scan.files.length && o.force !== true) throw new SetupError("bad-argument", `NOTHING TO INDEX: ${root} holds no ${extensions.join(" ")} files that can be indexed (${scan.skipped.ignored} ignored, ${scan.skipped.secretLike} secret-looking, ${scan.skipped.tooLarge} too large). ${formatOtherTypes(scan.otherTypes, extensions) ? formatOtherTypes(scan.otherTypes, extensions) + ". " : ""}Nothing was added; no empty library was registered (use --force to register it anyway).`);
   readRegistry(registry);
   const entry = { id, title, paths: [root], root, ...o.everywhere ? { everywhere: true } : {}, extensions, exclude, addedAt: (/* @__PURE__ */ new Date()).toISOString() };
   const store = storeRoot(cfg, env);
@@ -392,9 +392,9 @@ function describeScope(cwd = process.cwd(), o = {}) {
   const scope = resolveScope(cfg, cwd);
   const ids = new Set(scope.corpora.map((c) => c.id));
   const corpora = cfg.corpora.map((c) => ({ id: c.id, title: c.title ?? c.id, ...c.root ? { root: c.root } : {}, ...c.builtin ? { builtin: true } : {}, ...c.everywhere ? { everywhere: true } : {}, inScope: ids.has(c.id) }));
-  const out = corpora.filter((c) => !c.inScope && !c.builtin).map((c) => c.id);
+  const out = corpora.filter((c) => !c.inScope).map((c) => c.id + (c.builtin ? " (built-in)" : ""));
   const lead = scope.reason === "directory" ? `From ${cwd}, a question searches: ${scope.corpora.map((c) => c.id).join(", ")}.` : scope.reason === "all" ? "All of your corpora." : scope.corpora.length ? `None of your corpora covers ${cwd}, so a question searches only the built-in docs.` : `None of your corpora covers ${cwd}, and there are no built-in docs: a question has nothing to search.`;
-  const reach = out.length ? ` Not searched from here: ${out.join(", ")} (out of scope: --all, --corpus <id>, or nexus-librarian scope <id> --everywhere).` : "";
+  const reach = out.length ? ` Not searched from here: ${out.join(", ")} (out of scope: --all, --corpus <id>${out.some((x) => !x.endsWith("(built-in)")) ? ", or nexus-librarian scope <id> --everywhere" : ""}).` : "";
   return { cwd, reason: scope.reason, corpora, message: lead + reach };
 }
 async function setCorpusScope(id, everywhere, o = {}) {
@@ -500,4 +500,4 @@ export {
   formatScope,
   formatScopeChange
 };
-//# sourceMappingURL=chunk-ICTR2XX2.js.map
+//# sourceMappingURL=chunk-VFBR7PST.js.map

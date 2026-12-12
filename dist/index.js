@@ -10,10 +10,10 @@ import {
   libraryStatus,
   loadCases,
   parseCases
-} from "./chunk-JHN7JG3O.js";
+} from "./chunk-ZUZSTBPD.js";
 import {
   createLibrarianMCP
-} from "./chunk-XNS55QA3.js";
+} from "./chunk-YQ7BBPU4.js";
 import {
   REFUSED_PATHS,
   SetupError,
@@ -31,8 +31,8 @@ import {
   scopeNote,
   setCorpusScope,
   validateRoot
-} from "./chunk-ICTR2XX2.js";
-import "./chunk-PMJTPN5S.js";
+} from "./chunk-VFBR7PST.js";
+import "./chunk-2JCUQEAJ.js";
 import {
   BUILTIN_CORPUS_ID,
   Bm25,
@@ -59,6 +59,7 @@ import {
   loadConfig,
   openLibrary,
   packageDir,
+  planJson,
   planSearch,
   resetSemanticHealth,
   resolveScope,
@@ -70,7 +71,7 @@ import {
   sgrepTimeoutMs,
   storeRoot,
   tokenize
-} from "./chunk-UOJRKZ3R.js";
+} from "./chunk-WGBHK4HW.js";
 export {
   BUILTIN_CORPUS_ID,
   Bm25,
@@ -119,6 +120,7 @@ export {
   openLibrary,
   packageDir,
   parseCases,
+  planJson,
   planSearch,
   refreshCorpus,
   registryPath,

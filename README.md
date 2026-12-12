@@ -20,6 +20,13 @@ It is public text only (the build refuses any file naming a developer machine, a
 nexus-librarian status | list | index | search "<q>" [--all] | ask "<q>" [--all] | eval cases.tsv -k 4 | doctor [--all]    (nexus-librarian --help lists every command with an example; --version prints 0.1.1)
 claude mcp add nexus-librarian -- nexus-librarian-mcp        # tools: corpus_list, corpus_search, corpus_answer
 ```
+## 0.1.2 (field fixes)
+
+- `ask --json` and `search --json` print ONE JSON object: `ask` → `{ answer, sources, hits, searched, notSearched, better? }`, `search` → `{ hits, searched, notSearched, better? }` (0.1.0 / 0.1.1 printed a bare array for `search`; through `cortex ask --json` the flag used to be swallowed and plain text printed).
+- The built-in `cortex-docs` library is part of `--all` (every registered library), is listed in `notSearched` / "Not searched from here" marked `(built-in)` when a library of yours is in scope, and when the out-of-scope built-in docs match the question as strongly as the passages found, a line says `The built-in nexus-cortex docs also match this question (<file>): ask them with --corpus cortex-docs.` The default scope is unchanged.
+- `add` on a folder with nothing indexable says `NOTHING TO INDEX` in the dry run and in the real add (exit 3 both ways; nothing registered without `--force`).
+- A configuration file reached by two paths (a project folder that is the home folder, a symlink, `LIBRARIAN_CONFIG` pointing at the user file) is read and listed once by `doctor` and `scope`.
+
 ## Set up a library from a directory (by you or by your agent)
 
 ```
@@ -59,6 +66,6 @@ nexus-librarian doctor [--corpus ID] [--all] [--json]
 A degraded library gets a plain sentence (what it means and what to do); results from it use word matching only. **Exit code 0** when every library is ok or off by choice, **1** when any library is degraded (3 for an unknown `--corpus`), so a script can gate on it. `cortex librarian status` shows the same verdict as one line. `LIBRARIAN_SGREP_TIMEOUT_MS` (default `8000`) sets the limit for one sgrep run, in searches and in `doctor` alike (a package-level variable, not a harness lever). `corpus_search` / `corpus_answer` and `search --json` keep their output exactly as before; `doctor` is the one place the leg's state is reported (the worker thread that serves the MCP tools keeps its own record, which `doctor` does not read: it runs its own probe in the calling process).
 
 Retrieval = BM25 (pure TypeScript) fused with the harness's `sgrep` semantic search when installed, with floors so an unrelated question returns nothing instead of a stray hit.
-Answers cite the passages they came from (`[n]` → file › heading : lines). Status: 0.1.1.
+Answers cite the passages they came from (`[n]` → file › heading : lines). Status: 0.1.2.
 
 License: AGPL-3.0-only OR a Spitfire commercial licence (see LICENSE, LICENSE-COMMERCIAL.md) — the same terms as `@nexus-cortex/browser` and `@nexus-cortex/desktop`.

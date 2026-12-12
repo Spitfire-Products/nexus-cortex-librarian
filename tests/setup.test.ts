@@ -255,16 +255,16 @@ describe('scoping: which corpora a question without --corpus searches', () => {
   it('nested roots: every root containing the cwd, NEAREST (deepest) first', () => {
     const x = cfg(c('outer', A), c('inner', N), bi); expect(ids(x, N)).toEqual(['inner', 'outer']); expect(ids(x, A)).toEqual(['outer']);
   });
-  it('outside every root: only the built-in docs (never the user corpora); with no built-in, nothing; --all reaches the user corpora', () => {
+  it('outside every root: only the built-in docs (never the user corpora); with no built-in, nothing; --all reaches the user corpora AND (0.1.2) the built-in docs', () => {
     const x = cfg(c('a', A), c('b', B), bi); expect(ids(x, X)).toEqual(['cortex-docs']); expect(resolveScope(x, X).reason).toBe('builtin');
-    expect(ids(cfg(c('a', A), c('b', B)), X)).toEqual([]); expect(ids(x, X, true)).toEqual(['a', 'b']); expect(resolveScope(x, X, true).reason).toBe('all');
+    expect(ids(cfg(c('a', A), c('b', B)), X)).toEqual([]); expect(ids(x, X, true)).toEqual(['a', 'b', 'cortex-docs']); expect(ids(cfg(c('a', A), c('b', B)), X, true)).toEqual(['a', 'b']); expect(resolveScope(x, X, true).reason).toBe('all');
   });
   it('legacy entries (no root) are always in scope, from anywhere, next to rooted ones', () => {
     const x = cfg(c('legacy'), c('a', A), bi); expect(ids(x, X)).toEqual(['legacy']); expect(ids(x, A)).toEqual(['a', 'legacy']);
   });
   it('LEGACY PARITY: a configuration with no root field behaves exactly like the earlier rule, in every directory', () => {
     const before = (x: LibrarianConfig, id?: string) => { const own = x.corpora.filter((k) => !k.builtin); return id ? x.corpora.filter((k) => k.id === id) : own.length ? own : x.corpora; };   // the pre-scoping `pick`, copied
-    for (const x of [cfg(c('s1'), c('s2'), bi), cfg(bi), cfg(c('s1')), cfg()]) for (const dir of [tmp, A, X, '/', process.cwd()]) { expect(resolveScope(x, dir).corpora).toEqual(before(x)); expect(resolveScope(x, dir, true).corpora).toEqual(before(x)); }
+    for (const x of [cfg(c('s1'), c('s2'), bi), cfg(bi), cfg(c('s1')), cfg()]) for (const dir of [tmp, A, X, '/', process.cwd()]) { expect(resolveScope(x, dir).corpora).toEqual(before(x)); expect(resolveScope(x, dir, true).corpora).toEqual(x.corpora); /* 0.1.2: --all = every registered library, the built-in docs included */ }
   });
   it('LEGACY PARITY: list() output has no root / inScope keys and search results are identical to a library built before', () => {
     const d = path.join(tmp, 'sops'); w(path.join(d, 'fire.md'), FIRE); w(path.join(d, 'loto.md'), LOTO); const x: LibrarianConfig = { corpora: [{ id: 'sops', paths: [d], semantic: false }], storeDir: path.join(tmp, 'store') };

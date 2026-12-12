@@ -9,7 +9,7 @@ import { search as searchCorpus, type Hit } from './retrieve.js';
 
 export interface ListedCorpus { id: string; title: string; paths: string[]; builtin?: true; /** only when the configuration has set-up corpora (any `root`): the directory this corpus was made from */ root?: string; /** only when the configuration has set-up corpora: is it searched by default from the current directory? */ inScope?: boolean; /** only when the configuration has set-up corpora: true = searched from every directory (added with --everywhere / `scope <id> --everywhere`) */ everywhere?: boolean; }
 export interface SearchOptions { corpus?: string; k?: number; perFile?: number; /** words only: no semantic leg, no sgrep process (fast, deterministic) */ lexical?: boolean; /** search every corpus the default rule would reach, whatever the directory */ all?: boolean; /** the working directory to scope from (default: process.cwd() at call time) */ cwd?: string; }
-export interface Better { corpus: string; title: string; rel: string; /** share of the question's rarity mass its words cover there */ cover: number }
+export interface Better { corpus: string; title: string; rel: string; /** share of the question's rarity mass its words cover there */ cover: number; /** true = not a BETTER match: the out-of-scope built-in docs match the question about as well as what was searched (named so a user library never hides them) */ also?: true }
 export interface Library { cfg: LibrarianConfig; list(opts?: { cwd?: string }): ListedCorpus[]; search(query: string, opts?: SearchOptions): Hit[]; /** which libraries a search with these options reads, and which registered ones it does not (scope) */ plan(opts?: { corpus?: string; all?: boolean; cwd?: string }): SearchPlan; /** when the passages found are weak and a library that was NOT searched here (the built-in docs included) matches the question clearly better: where to ask instead */ better(query: string, hits: Hit[], plan: SearchPlan): Better | null; ask(query: string, opts?: Omit<SearchOptions, 'perFile'>): Promise<{ answer: Answer; hits: Hit[]; plan: SearchPlan; better: Better | null }>; }
 
 /** The real path when it can be resolved, else the lexical one (a vanished root must not throw). */
@@ -17,16 +17,16 @@ const canon = (p: string): string => { try { return fs.realpathSync(p); } catch 
 /** Is `inner` the same directory as `outer` or below it? */
 export function isInside(outer: string, inner: string): boolean { const rel = path.relative(outer, inner); return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel)); }
 
-export interface Scope { /** the corpora a question without --corpus searches: set-up corpora whose root contains the directory (deepest root first), then hand-written corpora (no root) */ corpora: CorpusConfig[]; /** 'directory' = the user's corpora that apply here; 'all' = --all (every user corpus, else the built-in docs); 'builtin' = none of the user's corpora applies here (or there are none), so only the built-in docs (when present) */ reason: 'directory' | 'all' | 'builtin'; }
+export interface Scope { /** the corpora a question without --corpus searches: set-up corpora whose root contains the directory (deepest root first), then hand-written corpora (no root) */ corpora: CorpusConfig[]; /** 'directory' = the user's corpora that apply here; 'all' = --all (every registered library, the built-in docs included); 'builtin' = none of the user's corpora applies here (or there are none), so only the built-in docs (when present) */ reason: 'directory' | 'all' | 'builtin'; }
 
 /** The default-search rule (one place; the CLI, the MCP tools, `list` and `describeScope` all call it).
- *   1. `all`  → every user corpus, else the built-in docs (the rule that applied before directory scoping existed).
+ *   1. `all`  → EVERY registered library, the built-in docs included (0.1.2; before, the built-in docs were left out whenever the user had a library of their own).
  *   2. else the user corpora whose `root` contains `cwd` (deepest root first) plus every corpus WITHOUT a root (an older hand-written entry is always in scope).
  *   3. if that is empty → only the built-in docs (when present). A project's documents do not answer questions asked from an unrelated directory; `--all` reaches them.
  *  For a configuration with no `root` anywhere, rule 2 is exactly "every user corpus" and rule 3 "the built-in docs when there is no user corpus": identical to the earlier behaviour. */
 export function resolveScope(cfg: LibrarianConfig, cwd: string = process.cwd(), all = false): Scope {
   const own = cfg.corpora.filter((c) => !c.builtin);
-  if (all) return { corpora: own.length ? own : cfg.corpora, reason: 'all' };
+  if (all) return { corpora: cfg.corpora, reason: 'all' };
   const here = canon(cwd);
   const rooted = own.filter((c) => c.root && !c.everywhere && isInside(canon(c.root), here)).sort((a, b) => canon(b.root!).length - canon(a.root!).length);
   // always in scope: older hand-written entries (no root) and libraries added as `everywhere` (a company-wide library, e.g. SOPs)
@@ -36,7 +36,7 @@ export function resolveScope(cfg: LibrarianConfig, cwd: string = process.cwd(), 
 
 /** One library in a search plan. */
 export interface PlanEntry { id: string; title: string; root?: string; builtin?: true; everywhere?: true }
-/** What one search reads (`searched`) and which of the user's registered libraries it does NOT read because they are out of scope here (`notSearched`; the built-in docs are not listed). */
+/** What one search reads (`searched`) and which registered libraries it does NOT read because they are out of scope here (`notSearched`; the built-in docs are listed too, marked built-in). */
 export interface SearchPlan { searched: PlanEntry[]; notSearched: PlanEntry[]; reason: Scope['reason'] | 'corpus' }
 const entry = (c: CorpusConfig): PlanEntry => ({ id: c.id, title: c.title ?? c.id, ...(c.root ? { root: c.root } : {}), ...(c.builtin ? { builtin: true as const } : {}), ...(c.everywhere ? { everywhere: true as const } : {}) });
 
@@ -44,7 +44,7 @@ const entry = (c: CorpusConfig): PlanEntry => ({ id: c.id, title: c.title ?? c.i
 export function planSearch(cfg: LibrarianConfig, opts: { corpus?: string; all?: boolean; cwd?: string } = {}): SearchPlan {
   if (opts.corpus) return { searched: cfg.corpora.filter((c) => c.id === opts.corpus).map(entry), notSearched: [], reason: 'corpus' };
   const scope = resolveScope(cfg, opts.cwd ?? process.cwd(), opts.all === true); const ids = new Set(scope.corpora.map((c) => c.id));
-  return { searched: scope.corpora.map(entry), notSearched: cfg.corpora.filter((c) => !c.builtin && !ids.has(c.id)).map(entry), reason: scope.reason };
+  return { searched: scope.corpora.map(entry), notSearched: cfg.corpora.filter((c) => !ids.has(c.id)).map(entry), reason: scope.reason };
 }
 
 /** The plain lines that say what a search read and what it did not, in the wording of the face that shows them ('cli' = flags, 'tool' = the MCP arguments). Nothing to say about libraries that were not left out: one line. */
@@ -52,31 +52,46 @@ export function describePlan(plan: SearchPlan, how: 'cli' | 'tool' = 'cli', bett
   const ids = plan.searched.map((c) => c.id);
   const lines = [ids.length ? `Searched: ${ids.join(', ')}.` : 'Searched: nothing (no library covers this directory).'];
   if (plan.notSearched.length) {
-    const names = plan.notSearched.map((c) => c.id).join(', ');
+    const names = plan.notSearched.map((c) => c.id + (c.builtin ? ' (built-in)' : '')).join(', '); const userOnes = plan.notSearched.filter((c) => !c.builtin);
+    const first = (userOnes[0] ?? plan.notSearched[0])!.id;
     lines.push(how === 'cli'
-      ? `Not searched from here (out of scope): ${names}. Include them with --all, or name one with --corpus <id>; to search one from every directory: nexus-librarian scope <id> --everywhere.`
-      : `Not searched from here (out of scope): ${names}. Pass all: true to include every library, or corpus: "${plan.notSearched[0]!.id}" to name one; corpus_scope with everywhere: true makes one searchable from every directory (ask the user first).`);
+      ? `Not searched from here (out of scope): ${names}. Include them with --all, or name one with --corpus <id>${userOnes.length ? '; to search one from every directory: nexus-librarian scope <id> --everywhere' : ''}.`
+      : `Not searched from here (out of scope): ${names}. Pass all: true to include every library, or corpus: "${first}" to name one${userOnes.length ? '; corpus_scope with everywhere: true makes one searchable from every directory (ask the user first)' : ''}.`);
   }
-  if (better) lines.push(how === 'cli' ? `A better match for this question may be in ${better.corpus} (${better.rel}): ask it with --corpus ${better.corpus}.` : `A better match for this question may be in ${better.corpus} (${better.rel}): ask again with corpus: "${better.corpus}".`);
+  if (better) lines.push(better.also
+    ? (how === 'cli' ? `The built-in nexus-cortex docs also match this question (${better.rel}): ask them with --corpus ${better.corpus}.` : `The built-in nexus-cortex docs also match this question (${better.rel}): ask again with corpus: "${better.corpus}".`)
+    : how === 'cli' ? `A better match for this question may be in ${better.corpus} (${better.rel}): ask it with --corpus ${better.corpus}.` : `A better match for this question may be in ${better.corpus} (${better.rel}): ask again with corpus: "${better.corpus}".`);
   return lines;
+}
+
+/** The machine-readable form of a plan, shared by the CLI --json output and the MCP tools: which libraries were read and which registered ones were not (built-in marked). */
+export function planJson(plan: SearchPlan): { searched: string[]; notSearched: Array<{ id: string; root?: string; builtin?: true }> } {
+  return { searched: plan.searched.map((c) => c.id), notSearched: plan.notSearched.map((c) => ({ id: c.id, ...(c.root ? { root: c.root } : {}), ...(c.builtin ? { builtin: true as const } : {}) })) };
 }
 
 /** Below this share of the question's words matched, the passages found are "weak": another library may fit better. */
 const WEAK_COVER = 0.9;
 /** A library that was not searched has to beat the weak result by this much (and clear MIN_COVER itself) before it is suggested. */
 const BETTER_MARGIN = 0.15; const BETTER_MIN_COVER = 0.6;
-/** The cross-check behind "a better match may be in X": ONLY when the passages found here are weak (or none), the libraries that were NOT searched (the built-in docs too) are probed with
- *  words only (no sgrep: cheap) and one is named if its best passage covers clearly more of the question. Never changes what was returned; it only says where else to look. */
+/** An out-of-scope built-in docs library that covers at least this much of the question is named even when the searched passages are strong too (a tie is not "better", so the line says "also matches"). */
+const ALSO_MIN_COVER = 0.9;
+/** The cross-check behind "a better match may be in X": when the passages found here are weak (or none), the libraries that were NOT searched (the built-in docs too) are probed with
+ *  words only (no sgrep: cheap) and one is named if its best passage covers clearly more of the question. 0.1.2: the out-of-scope built-in docs are also named when they cover the question
+ *  strongly (>= ALSO_MIN_COVER) even though the searched passages are strong as well: "how do I add a hook?" matched a user's manual on the words "add" and "hook" at full coverage, so the
+ *  documented answer was never mentioned. Never changes what was returned; it only says where else to look. */
 function betterElsewhere(cfg: LibrarianConfig, store: string, env: NodeJS.ProcessEnv, query: string, hits: Hit[], plan: SearchPlan): Better | null {
   if (plan.reason === 'corpus') return null;   // the user named the library: no second-guessing
-  const top = hits.reduce((m, h) => Math.max(m, h.cover), 0); if (top >= WEAK_COVER) return null;
-  const searched = new Set(plan.searched.map((c) => c.id)); let best: Better | null = null;
+  const top = hits.reduce((m, h) => Math.max(m, h.cover), 0); const weak = top < WEAK_COVER;
+  const searched = new Set(plan.searched.map((c) => c.id)); let best: Better | null = null; let also: Better | null = null;
   for (const c of cfg.corpora) {
     if (searched.has(c.id)) continue;
+    if (!weak && !c.builtin) continue;
     let h: Hit | undefined; try { h = searchCorpus({ ...c, semantic: false }, query, 3, store, env)[0]; } catch { continue; }
-    if (h && h.cover >= BETTER_MIN_COVER && h.cover >= top + BETTER_MARGIN && (!best || h.cover > best.cover)) best = { corpus: c.id, title: c.title ?? c.id, rel: h.rel, cover: h.cover };
+    if (!h) continue;
+    if (weak && h.cover >= BETTER_MIN_COVER && h.cover >= top + BETTER_MARGIN && (!best || h.cover > best.cover)) best = { corpus: c.id, title: c.title ?? c.id, rel: h.rel, cover: h.cover };
+    else if (c.builtin && hits.length && h.cover >= ALSO_MIN_COVER) also = { corpus: c.id, title: c.title ?? c.id, rel: h.rel, cover: h.cover, also: true };
   }
-  return best;
+  return best ?? also;
 }
 
 export function openLibrary(cfg: LibrarianConfig = loadConfig(), env: NodeJS.ProcessEnv = process.env): Library {

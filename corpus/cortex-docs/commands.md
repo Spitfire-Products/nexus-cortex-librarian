@@ -1087,10 +1087,10 @@ Options:
 
 - `--search` — passages only (no answer)
 - `--corpus <id>` — limit to one corpus
-- `--all` — search every registered library, whatever directory you are in (the default is the libraries that cover this directory)
+- `--all` — search every registered library, built-in docs included, whatever directory you are in (the default is the libraries that cover this directory)
 - `-k <n>` — how many passages
 - `--library` — documents only: skip the data source even when the optional ontology package is set up
-- `--json` — machine-readable output
+- `--json` — machine-readable output: one JSON object (answer or passages, sources, searched, notSearched)
 
 ### cortex data
 
