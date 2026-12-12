@@ -1,31 +1,48 @@
 #!/usr/bin/env node
 import {
+  HELP,
+  NO_LIBRARY,
   doctorExitCode,
   doctorReport,
   evaluate,
   formatDoctor,
+  formatStatus,
+  libraryStatus,
   loadCases
-} from "./chunk-OALOLGNE.js";
+} from "./chunk-JHN7JG3O.js";
 import {
   SetupError,
+  VERSION,
   addCorpus,
   describeScope,
   formatRefresh,
   formatScope,
+  formatScopeChange,
   formatSetupSummary,
   refreshCorpus,
-  removeCorpus
-} from "./chunk-UTFCECJ4.js";
+  removeCorpus,
+  scopeNote,
+  setCorpusScope
+} from "./chunk-ICTR2XX2.js";
 import {
   buildIndex,
+  describePlan,
   formatAnswer,
   openLibrary,
   storeRoot
-} from "./chunk-47MLTDBR.js";
+} from "./chunk-UOJRKZ3R.js";
 
 // src/cli.ts
 var args = process.argv.slice(2);
 var cmd = args[0];
+if (cmd === "--version" || cmd === "-v" || cmd === "version") {
+  console.log(VERSION);
+  process.exit(0);
+}
+if (cmd === void 0 || args.includes("--help") || args.includes("-h") || cmd === "help") {
+  console.log(HELP);
+  process.exit(0);
+}
 var flag = (n) => {
   const i = args.indexOf(n);
   return i >= 0 ? args[i + 1] : void 0;
@@ -39,7 +56,7 @@ var k = Number(flag("-k") ?? 6);
 var perFile = flag("--per-file") ? Number(flag("--per-file")) : void 0;
 var all = has("--all");
 var usage = () => {
-  console.error("usage: nexus-librarian list | index [corpus] | search <query> | ask <query> | eval <cases.tsv> [-k N] [--corpus ID] [--all] [--json]\n       nexus-librarian doctor [--corpus ID] [--all] [--json]   (is semantic search answering? exit 0 = ok or off by choice, 1 = degraded: word matching only)\n       nexus-librarian add <dir> [--id x] [--title t] [--ext .md,.txt] [--exclude a,b] [--project] [--everywhere] [--dry-run] [--force] [--json] | remove <id> [--delete-index] | refresh [id] [--force] | scope");
+  console.error("(nexus-librarian --help shows every command with an example)\nusage: nexus-librarian list | index [corpus] | search <query> | ask <query> | eval <cases.tsv> [-k N] [--corpus ID] [--all] [--json]\n       nexus-librarian doctor [--corpus ID] [--all] [--json]   (is semantic search answering? exit 0 = ok or off by choice, 1 = degraded: word matching only)\n       nexus-librarian add <dir> [--id x] [--title t] [--ext .md,.txt] [--exclude a,b] [--project] [--everywhere] [--dry-run] [--force] [--json] | remove <id> [--delete-index] | refresh [id] [--force] | scope | scope <id> --everywhere|--local\n       nexus-librarian status [--json]   (every registered library: root, in scope here, everywhere, files, last indexed)");
   return process.exit(2);
 };
 async function setupCommand() {
@@ -51,8 +68,8 @@ async function setupCommand() {
         const dir = positional[0];
         if (!dir) usage();
         const s = await addCorpus({ path: dir, ...flag("--id") ? { id: flag("--id") } : {}, ...flag("--title") ? { title: flag("--title") } : {}, ...flag("--ext") ? { extensions: flag("--ext") } : {}, ...flag("--exclude") ? { exclude: flag("--exclude") } : {}, ...has("--project") ? { scope: "project" } : {}, ...has("--everywhere") ? { everywhere: true } : {}, ...has("--dry-run") ? { dryRun: true } : {}, ...has("--force") ? { force: true } : {} });
-        say(formatSetupSummary(s), s);
-        if (s.overCap) process.exitCode = 3;
+        say(formatSetupSummary(s), { ...s, scopeNote: scopeNote(s).map((l) => l.trim()) });
+        if (s.overCap || s.dryRun && s.files === 0 && !has("--force")) process.exitCode = 3;
         return true;
       }
       case "remove": {
@@ -69,8 +86,23 @@ async function setupCommand() {
         return true;
       }
       case "scope": {
+        const id = positional[0];
+        if (id) {
+          if (has("--everywhere") === has("--local")) {
+            console.error("usage: nexus-librarian scope <id> --everywhere | --local   (--everywhere: searched from every directory; --local: only from inside its own folder)");
+            process.exit(2);
+          }
+          const r = await setCorpusScope(id, has("--everywhere"));
+          say(formatScopeChange(r), r);
+          return true;
+        }
         const d = describeScope();
         say(formatScope(d), d);
+        return true;
+      }
+      case "status": {
+        const r = libraryStatus();
+        say(formatStatus(r), r);
         return true;
       }
       default:
@@ -85,8 +117,15 @@ async function setupCommand() {
   }
 }
 if (await setupCommand()) process.exit(process.exitCode ?? 0);
-if (!lib.cfg.corpora.length && cmd !== void 0) {
-  console.error('No corpora configured (the built-in cortex-docs corpus is missing or switched off with "builtin": false). Create ~/.cortex/corpora.json (see the package README) or set LIBRARIAN_CONFIG.');
+if (!["list", "index", "search", "ask", "eval", "doctor"].includes(cmd ?? "")) {
+  console.error(`nexus-librarian: unknown command "${cmd}".
+
+${HELP}`);
+  process.exit(2);
+}
+if (!lib.cfg.corpora.length && cmd !== "doctor") {
+  console.error(`${NO_LIBRARY}
+(The built-in cortex-docs library is missing or switched off with "builtin": false. Config files read: ~/.cortex/corpora.json, ./.cortex/corpora.json, $LIBRARIAN_CONFIG.)`);
   process.exit(3);
 }
 var unknownCorpus = () => {
@@ -110,8 +149,13 @@ switch (cmd) {
     if (!q) usage();
     unknownCorpus();
     const hits = lib.search(q, { ...corpus ? { corpus } : {}, k, ...perFile ? { perFile } : {}, ...all ? { all } : {} });
-    console.log(has("--json") ? JSON.stringify(hits, null, 2) : hits.map((h) => `[${h.n}] ${h.rel}${h.heading ? " \u203A " + h.heading : ""}:${h.start}-${h.end}  (${h.score}, ${h.via.join("+")})
-    ${h.text.replace(/\s+/g, " ").slice(0, 200)}`).join("\n") || "No matches.");
+    console.log(has("--json") ? JSON.stringify(hits, null, 2) : `${hits.map((h) => `[${h.n}] ${h.rel}${h.heading ? " \u203A " + h.heading : ""}:${h.start}-${h.end}  (${h.score}, ${h.via.join("+")})
+    ${h.text.replace(/\s+/g, " ").slice(0, 200)}`).join("\n") || "No matches."}
+
+${(() => {
+      const plan = lib.plan({ ...corpus ? { corpus } : {}, ...all ? { all } : {} });
+      return describePlan(plan, "cli", lib.better(q, hits, plan)).join("\n");
+    })()}`);
     break;
   }
   case "ask": {
@@ -119,7 +163,9 @@ switch (cmd) {
     if (!q) usage();
     unknownCorpus();
     const r = await lib.ask(q, { ...corpus ? { corpus } : {}, k, ...all ? { all } : {} });
-    console.log(has("--json") ? JSON.stringify(r, null, 2) : formatAnswer(r.answer));
+    console.log(has("--json") ? JSON.stringify({ answer: r.answer, hits: r.hits, searched: r.plan.searched.map((c) => c.id), ...r.better ? { better: { corpus: r.better.corpus, file: r.better.rel } } : {}, notSearched: r.plan.notSearched.map((c) => ({ id: c.id, ...c.root ? { root: c.root } : {} })) }, null, 2) : `${formatAnswer(r.answer)}
+
+${describePlan(r.plan, "cli", r.better).join("\n")}`);
     break;
   }
   case "eval": {
@@ -141,6 +187,9 @@ switch (cmd) {
     break;
   }
   default:
-    usage();
+    console.error(`nexus-librarian: unknown command "${cmd}".
+
+${HELP}`);
+    process.exit(2);
 }
 //# sourceMappingURL=cli.js.map

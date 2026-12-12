@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Spitfire-Commercial
+// Copyright (c) 2025-2026 Spitfire Products. See LICENSE and LICENSE-COMMERCIAL.md.
+/** `nexus-librarian status`: every registered library — id, root, is it searched from here, is it searched everywhere, files, passages, last indexed.
+ *  Read-only and cheap: it reads each library's stored index header, never rebuilds an index and never runs sgrep. */
+import fs from 'node:fs';
+import { loadConfig, storeRoot, type LibrarianConfig } from './config.js';
+import { resolveScope } from './library.js';
+import { indexPath } from './store.js';
+import { SETUP_DEFAULT_EXTENSIONS, scanDirectory } from './scan.js';
+import { formatOtherTypes } from './setup.js';
+
+export interface LibraryStatus {
+  id: string; title: string; /** the folder it was made from (absent for a hand-written entry) */ root?: string; builtin?: true;
+  /** searched by a question asked from the working directory (no --corpus, no --all) */ inScope: boolean;
+  /** searched from every directory: added with --everywhere, or a hand-written entry with no folder */ everywhere: boolean;
+  /** files and passages in the stored index; null = not indexed yet (it is built on the first search) */ files: number | null; passages: number | null;
+  /** ISO time the stored index was last rewritten; null = not indexed yet */ lastIndexed: string | null;
+  /** files in its folder left out only because of their type (extension -> count); absent for the built-in docs and hand-written entries */ otherTypes?: Record<string, number>;
+}
+export interface StatusReport { cwd: string; registered: number; searchedHere: number; libraries: LibraryStatus[]; }
+export interface StatusOptions { env?: NodeJS.ProcessEnv; builtinDir?: string | null }
+
+function indexInfo(file: string): { files: number; passages: number; lastIndexed: string } | null {
+  try {
+    const st = fs.statSync(file); const j = JSON.parse(fs.readFileSync(file, 'utf8')) as { builtAt?: number; files?: Record<string, { chunks?: unknown[] }> };
+    const entries = Object.values(j.files ?? {});
+    return { files: entries.length, passages: entries.reduce((n, e) => n + (Array.isArray(e?.chunks) ? e.chunks.length : 0), 0), lastIndexed: new Date(typeof j.builtAt === 'number' ? j.builtAt : st.mtimeMs).toISOString() };
+  } catch { return null; }
+}
+
+export function libraryStatus(cwd: string = process.cwd(), o: StatusOptions = {}, cfg?: LibrarianConfig): StatusReport {
+  const env = o.env ?? process.env; const c = cfg ?? loadConfig(env, cwd, o.builtinDir); const store = storeRoot(c, env);
+  const here = new Set(resolveScope(c, cwd).corpora.map((x) => x.id));
+  const libraries = c.corpora.map((x): LibraryStatus => {
+    const idx = indexInfo(indexPath(store, x.id));
+    let otherTypes: Record<string, number> | undefined; if (x.root && !x.builtin) { try { const t = scanDirectory(x.root, { extensions: x.extensions ?? SETUP_DEFAULT_EXTENSIONS, exclude: x.exclude ?? [], enforceCaps: true }).otherTypes; if (Object.keys(t).length) otherTypes = t; } catch { /* folder gone */ } }
+    return { id: x.id, title: x.title ?? x.id, ...(x.root ? { root: x.root } : {}), ...(x.builtin ? { builtin: true as const } : {}), inScope: here.has(x.id), everywhere: !x.builtin && (x.everywhere === true || !x.root), files: idx?.files ?? null, passages: idx?.passages ?? null, lastIndexed: idx?.lastIndexed ?? null, ...(otherTypes ? { otherTypes } : {}) };
+  });
+  return { cwd, registered: libraries.length, searchedHere: libraries.filter((l) => l.inScope).length, libraries };
+}
+
+export function formatStatus(r: StatusReport): string {
+  if (!r.libraries.length) return 'No library is registered. Add a folder of documents: nexus-librarian add <folder>';
+  const n = r.registered; const idW = Math.max(...r.libraries.map((l) => l.id.length));
+  const lines = [`${n} ${n === 1 ? 'library' : 'libraries'} registered; a question from ${r.cwd} searches ${r.searchedHere} of them.`];
+  for (const l of r.libraries) {
+    const where = l.builtin ? 'built-in docs' : l.root ? `root ${l.root}` : 'hand-written entry (no root)';
+    const idx = l.files === null ? 'not indexed yet (built on the first search)' : `${l.files} files, ${l.passages} passages, indexed ${l.lastIndexed}`;
+    const ot = formatOtherTypes(l.otherTypes);
+    lines.push(`  ${l.id.padEnd(idW)}  in scope here: ${l.inScope ? 'yes' : 'no '}  everywhere: ${l.builtin ? 'no ' : l.everywhere ? 'yes' : 'no '}  ${idx}  (${where})`);
+    if (ot) lines.push(`    ${ot}`);
+  }
+  const out = r.libraries.filter((l) => !l.inScope && !l.builtin).map((l) => l.id);
+  if (out.length) lines.push(`Not searched from here: ${out.join(', ')}. Include them with --all, name one with --corpus <id>, or make one searched from every directory: nexus-librarian scope <id> --everywhere.`);
+  return lines.join('\n');
+}

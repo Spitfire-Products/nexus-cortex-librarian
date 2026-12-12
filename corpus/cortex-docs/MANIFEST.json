@@ -2,7 +2,7 @@
   "corpus": "cortex-docs",
   "generator": "build-cortex-docs",
   "generatorVersion": 1,
-  "nexusCortexVersion": "4.141.31",
+  "nexusCortexVersion": "4.141.32",
   "counts": {
     "docs": 23,
     "settings": 498,
@@ -13,14 +13,14 @@
     {
       "path": "packages/cli/bin/cortex.js",
       "as": "commands.md",
-      "sha256": "2f3ef1a1ff219d931966b882d459544fab777772ffd7ed799442ce59f2a15129",
-      "bytes": 43489
+      "sha256": "1274ad71b30fa5a0601952005f4f8a52a6a847277ad5154c5223f1c5a425a48f",
+      "bytes": 44175
     },
     {
       "path": "packages/cli/src/index.ts",
       "as": "commands.md",
-      "sha256": "62483eaa3f7fa3cd03a122b3a98e41ac6e28d5d225d7ceeb2b9c5b636dea831b",
-      "bytes": 76160
+      "sha256": "130fcb021dd88aaf6aaf8620fed73a672ca48a01df8177f0b0a99d1aed6e5e5e",
+      "bytes": 76633
     },
     {
       "path": "packages/core/src/commands/SlashCommandRegistry.ts",
@@ -61,8 +61,8 @@
     {
       "path": "docs/configuration.md",
       "as": "docs/configuration.md",
-      "sha256": "5880a18189f8e0fbd4dfbf6b0621af9cb32a20d516f5bc82c553270bd27ab122",
-      "bytes": 17733
+      "sha256": "0e0bdb197803aa47d0a8304cb2d69249d636a3723ba496231474724805219210",
+      "bytes": 17860
     },
     {
       "path": "docs/HARNESS_ONBOARDING.md",
@@ -79,8 +79,8 @@
     {
       "path": "docs/library-and-data.md",
       "as": "docs/library-and-data.md",
-      "sha256": "2e0ce6a3ec77811a9d7f8e722d9c43f5dd4a4190628caf8d7686b6ba90312d23",
-      "bytes": 37199
+      "sha256": "e6a512a18da29228d5e94f12da20eb32a1508370142ec284f4d7f00a20b7eefe",
+      "bytes": 46560
     },
     {
       "path": "docs/REPRODUCING_BENCH_RESULTS.md",
@@ -109,14 +109,14 @@
     {
       "path": "docs/user-guide.md",
       "as": "docs/user-guide.md",
-      "sha256": "8fe16b744932c5b8b151940515c5ee3e264dfc903672cdf376c215b2d83ad366",
-      "bytes": 17333
+      "sha256": "2ee63849349d9fa84a8f990869188a9949117c284f5a018fedac17578852d1bd",
+      "bytes": 17996
     },
     {
       "path": ".env.defaults",
       "as": "levers.md",
-      "sha256": "0c455b723f5d05e677f6b7d89d1bfd63b49a567b8625ea75b09c5e2553eb24f0",
-      "bytes": 375011
+      "sha256": "81253ac0d7a015808cfc5ec13f20004ff75804e3e3d4d59530af2c84a5182b49",
+      "bytes": 376517
     },
     {
       "path": "packages/canon/README.md",
@@ -176,8 +176,8 @@
   "files": [
     {
       "path": "commands.md",
-      "sha256": "9bce511800df455d0c767e0f841f7bdf83c033e546142c538314e44360354fe7",
-      "bytes": 63928
+      "sha256": "19f6736516cd476b95cadcb7762ad284af2f1a7b7859fcb6aaad5059d5d98086",
+      "bytes": 64835
     },
     {
       "path": "docs/architecture.md",
@@ -206,8 +206,8 @@
     },
     {
       "path": "docs/configuration.md",
-      "sha256": "5880a18189f8e0fbd4dfbf6b0621af9cb32a20d516f5bc82c553270bd27ab122",
-      "bytes": 17733
+      "sha256": "0e0bdb197803aa47d0a8304cb2d69249d636a3723ba496231474724805219210",
+      "bytes": 17860
     },
     {
       "path": "docs/HARNESS_ONBOARDING.md",
@@ -221,8 +221,8 @@
     },
     {
       "path": "docs/library-and-data.md",
-      "sha256": "2e0ce6a3ec77811a9d7f8e722d9c43f5dd4a4190628caf8d7686b6ba90312d23",
-      "bytes": 37199
+      "sha256": "e6a512a18da29228d5e94f12da20eb32a1508370142ec284f4d7f00a20b7eefe",
+      "bytes": 46560
     },
     {
       "path": "docs/REPRODUCING_BENCH_RESULTS.md",
@@ -246,8 +246,8 @@
     },
     {
       "path": "docs/user-guide.md",
-      "sha256": "8fe16b744932c5b8b151940515c5ee3e264dfc903672cdf376c215b2d83ad366",
-      "bytes": 17333
+      "sha256": "2ee63849349d9fa84a8f990869188a9949117c284f5a018fedac17578852d1bd",
+      "bytes": 17996
     },
     {
       "path": "levers.md",

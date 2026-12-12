@@ -15,7 +15,10 @@ import {
   resolveScope,
   scanDirectory,
   storeRoot
-} from "./chunk-47MLTDBR.js";
+} from "./chunk-UOJRKZ3R.js";
+
+// src/version.ts
+var VERSION = "0.1.1";
 
 // src/setup.ts
 import fs from "node:fs";
@@ -277,14 +280,17 @@ async function addCorpus(o) {
   const exclude = [.../* @__PURE__ */ new Set([...DEFAULT_EXCLUDES, ...userExclude])];
   const registry = registryPath(scope, root, env);
   const scan = scanDirectory(root, { extensions, exclude: userExclude, enforceCaps: o.force !== true });
-  const base = { id, title, root, scope, registry, extensions, exclude, gitWorkTree: scan.gitWorkTree, skipped: scan.skipped };
+  const cwdHere = canon(o.cwd ?? process.cwd());
+  const coversHere = o.everywhere === true || scope === "global" && inside(root, cwdHere);
+  const fromHere = coversHere ? void 0 : { cwd: cwdHere, searches: resolveScope(cfg, cwdHere).corpora.map((c) => c.id) };
+  const base = { id, title, root, scope, registry, extensions, exclude, gitWorkTree: scan.gitWorkTree, skipped: scan.skipped, otherTypes: scan.otherTypes, everywhere: o.everywhere === true, ...fromHere ? { fromHere } : {} };
   if (o.dryRun) {
     if (scan.overCap) return { ...base, dryRun: true, files: scan.files.length, chunks: 0, bytes: scan.bytes, ms: Date.now() - t0, overCap: `${scan.overCap} (limit ${capText()}); a real add needs force` };
     const chunks = await countChunks(scan.files);
     return { ...base, dryRun: true, files: scan.files.length, chunks, bytes: scan.bytes, ms: Date.now() - t0 };
   }
   if (scan.overCap) throw new SetupError("too-large", `${root} holds ${scan.overCap} \u2014 over the limit of ${capText()}. Nothing was added. Narrow it (a sub-folder, or --exclude), or confirm with force.`);
-  if (!scan.files.length) throw new SetupError("bad-argument", `${root} holds no ${extensions.join(" ")} files that can be indexed (${scan.skipped.ignored} ignored, ${scan.skipped.secretLike} secret-looking, ${scan.skipped.tooLarge} too large). Nothing was added.`);
+  if (!scan.files.length && o.force !== true) throw new SetupError("bad-argument", `${root} holds no ${extensions.join(" ")} files that can be indexed (${scan.skipped.ignored} ignored, ${scan.skipped.secretLike} secret-looking, ${scan.skipped.tooLarge} too large). ${formatOtherTypes(scan.otherTypes, extensions) ? formatOtherTypes(scan.otherTypes, extensions) + ". " : ""}Nothing was added; no empty library was registered (use --force to register it anyway).`);
   readRegistry(registry);
   const entry = { id, title, paths: [root], root, ...o.everywhere ? { everywhere: true } : {}, extensions, exclude, addedAt: (/* @__PURE__ */ new Date()).toISOString() };
   const store = storeRoot(cfg, env);
@@ -359,6 +365,7 @@ async function refreshCorpus(id, o = {}) {
     const t0 = Date.now();
     try {
       let skipped;
+      let otherTypes;
       if (c.root) {
         let isDir = false;
         try {
@@ -369,9 +376,10 @@ async function refreshCorpus(id, o = {}) {
         const scan = scanDirectory(c.root, { extensions: c.extensions ?? SETUP_DEFAULT_EXTENSIONS, exclude: c.exclude ?? [], enforceCaps: o.force !== true });
         if (scan.overCap) throw new SetupError("too-large", `${c.root} now holds ${scan.overCap} \u2014 over the limit of ${capText()}; confirm with force.`);
         skipped = scan.skipped;
+        otherTypes = scan.otherTypes;
       }
       const idx = await buildIndexAsync(c, store);
-      out.push({ id: c.id, ...c.root ? { root: c.root } : {}, files: idx.reused + idx.reparsed, chunks: idx.chunks.length, reparsed: idx.reparsed, reused: idx.reused, removed: idx.removed, ms: Date.now() - t0, ...skipped ? { skipped } : {} });
+      out.push({ id: c.id, ...c.root ? { root: c.root } : {}, files: idx.reused + idx.reparsed, chunks: idx.chunks.length, reparsed: idx.reparsed, reused: idx.reused, removed: idx.removed, ms: Date.now() - t0, ...skipped ? { skipped } : {}, ...otherTypes ? { otherTypes } : {} });
     } catch (e) {
       if (want) throw e;
       out.push({ id: c.id, files: 0, chunks: 0, reparsed: 0, reused: 0, removed: 0, ms: Date.now() - t0, error: e.message });
@@ -383,9 +391,53 @@ function describeScope(cwd = process.cwd(), o = {}) {
   const cfg = cfgOf({ ...o, cwd });
   const scope = resolveScope(cfg, cwd);
   const ids = new Set(scope.corpora.map((c) => c.id));
-  const corpora = cfg.corpora.map((c) => ({ id: c.id, title: c.title ?? c.id, ...c.root ? { root: c.root } : {}, ...c.builtin ? { builtin: true } : {}, inScope: ids.has(c.id) }));
-  const message = scope.reason === "directory" ? `From ${cwd}, a question searches: ${scope.corpora.map((c) => c.id).join(", ")}.` : scope.reason === "all" ? "All of your corpora." : scope.corpora.length ? `None of your corpora covers ${cwd}, so a question searches only the built-in docs (use --all to search all of your corpora).` : `None of your corpora covers ${cwd}, and there are no built-in docs: a question has nothing to search (use --all, or add this directory).`;
-  return { cwd, reason: scope.reason, corpora, message };
+  const corpora = cfg.corpora.map((c) => ({ id: c.id, title: c.title ?? c.id, ...c.root ? { root: c.root } : {}, ...c.builtin ? { builtin: true } : {}, ...c.everywhere ? { everywhere: true } : {}, inScope: ids.has(c.id) }));
+  const out = corpora.filter((c) => !c.inScope && !c.builtin).map((c) => c.id);
+  const lead = scope.reason === "directory" ? `From ${cwd}, a question searches: ${scope.corpora.map((c) => c.id).join(", ")}.` : scope.reason === "all" ? "All of your corpora." : scope.corpora.length ? `None of your corpora covers ${cwd}, so a question searches only the built-in docs.` : `None of your corpora covers ${cwd}, and there are no built-in docs: a question has nothing to search.`;
+  const reach = out.length ? ` Not searched from here: ${out.join(", ")} (out of scope: --all, --corpus <id>, or nexus-librarian scope <id> --everywhere).` : "";
+  return { cwd, reason: scope.reason, corpora, message: lead + reach };
+}
+async function setCorpusScope(id, everywhere, o = {}) {
+  const env = o.env ?? process.env;
+  const cwd = o.cwd ?? process.cwd();
+  needWritable(env, "change where a corpus is searched from");
+  const want = String(id ?? "").trim().toLowerCase();
+  if (!want) throw new SetupError("bad-argument", "A corpus id is required.");
+  const cfg = cfgOf(o);
+  const known = cfg.corpora.find((c) => c.id.toLowerCase() === want);
+  if (known?.builtin && !cfg.corpora.some((c) => c.id === known.id && !c.builtin)) throw new SetupError("builtin", `"${BUILTIN_CORPUS_ID}" is the built-in nexus-cortex documentation: it is searched only when none of your own libraries covers the directory, or when you name it with --corpus.`);
+  if (!known) throw new SetupError("not-found", `No corpus "${id}" is registered. Known: ${cfg.corpora.map((c) => c.id).join(", ") || "(none)"}.`);
+  if (!known.root) {
+    if (everywhere) return { id: known.id, everywhere: true, changed: false, registry: [], message: `"${known.id}" is already searched from every directory (it was written by hand and has no folder to be limited to).` };
+    throw new SetupError("bad-argument", `"${known.id}" has no folder of its own (it was written by hand), so it is always searched from every directory. To limit it, add the folder again with: nexus-librarian add <dir> (and remove this entry).`);
+  }
+  const edited = [];
+  let changed = false;
+  for (const file of configFiles(env, cwd)) {
+    let doc;
+    try {
+      doc = readRegistry(file);
+    } catch {
+      continue;
+    }
+    const idx = (doc.corpora ?? []).findIndex((x) => x && typeof x === "object" && String(x.id ?? "").toLowerCase() === want);
+    if (idx < 0) continue;
+    const did = await updateRegistry(file, (d) => {
+      const list = [...d.corpora ?? []];
+      const cur = { ...list[idx] };
+      if (cur.everywhere === true === everywhere) return null;
+      if (everywhere) cur.everywhere = true;
+      else delete cur.everywhere;
+      list[idx] = cur;
+      return { ...d, corpora: list };
+    });
+    edited.push(file);
+    if (did) changed = true;
+  }
+  if (!edited.length) throw new SetupError("not-found", `No registry file lists "${id}".`);
+  resetCaches();
+  const where = everywhere ? `"${known.id}" is now searched from every directory.` : `"${known.id}" is now searched only from inside ${known.root}.`;
+  return { id: known.id, everywhere, changed, ...known.root ? { root: known.root } : {}, registry: edited, message: changed ? where : `${where.replace("is now", "is already")} (nothing to change)` };
 }
 var mb = (n) => n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`;
 function formatSetupSummary(s) {
@@ -395,16 +447,41 @@ function formatSetupSummary(s) {
   const lines = [head, `  ${s.files}${s.overCap ? "+" : ""} files, ${s.overCap ? "?" : s.chunks} passages, ${mb(s.bytes)}   (types ${s.extensions.join(" ")}${s.gitWorkTree ? "; git ignore rules applied" : ""})`, `  skipped: ${skippedText}`];
   if (s.overCap) lines.push(`  OVER THE LIMIT: ${s.overCap}`);
   lines.push(s.dryRun ? `  would register in ${s.registry} (${s.scope})` : `  registered in ${s.registry} (${s.scope}) in ${s.ms} ms`);
+  const ot = formatOtherTypes(s.otherTypes, s.extensions);
+  if (ot) lines.push(`  ${ot}`);
+  if (s.files === 0 && !s.overCap) lines.push(`  NOTHING TO INDEX: this folder holds no ${s.extensions.join(" ")} files${Object.keys(s.otherTypes).length ? " (every file in it is of an unsupported type, listed above)" : ""}. ${s.dryRun ? "A real add would be refused" : "The library was registered empty because of --force"}${s.dryRun ? " (exit code 3); nothing is registered unless you use --force." : "."}`);
+  lines.push(...scopeNote(s));
   return lines.join("\n");
 }
+function formatOtherTypes(t, readTypes = SETUP_DEFAULT_EXTENSIONS) {
+  const e = Object.entries(t ?? {}).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
+  if (!e.length) return "";
+  const shown = e.slice(0, 6).map(([x, n]) => `${n} ${x}`).join(", ") + (e.length > 6 ? `, \u2026 +${e.length - 6} more types` : "");
+  const doc = e.some(([x]) => [".pdf", ".doc", ".docx", ".xls", ".xlsx", ".xlsm", ".ppt", ".pptx", ".odt"].includes(x));
+  return `not indexed \u2014 unsupported type: ${shown}; this version reads ${readTypes.join(" ")}${doc ? " (PDF, Word and Excel text is not extracted yet: export those to .md or .txt to include them)" : ""}`;
+}
+function scopeNote(s) {
+  const tense = s.dryRun ? "would be searched from" : "searched from";
+  const here = s.fromHere ? ` \u2014 from ${s.fromHere.cwd} a question ${s.fromHere.searches.length ? `still searches: ${s.fromHere.searches.join(", ")}` : "searches nothing yet"}` : "";
+  if (s.everywhere) return [`  ${tense}: every directory (added with --everywhere)`, `  to limit it to this folder: nexus-librarian scope ${s.id} --local`];
+  if (s.scope === "project") return [`  ${tense}: only when you work from ${s.root} itself (it is registered in that folder's own .cortex/corpora.json)${here}`, `  from elsewhere: re-add it with --everywhere (not --project), or name it per question with --corpus ${s.id}`];
+  return [`  ${tense}: only from inside ${s.root} (a question asked from another directory skips it)${here}`, `  from elsewhere: --everywhere at add time (or later: nexus-librarian scope ${s.id} --everywhere), --corpus ${s.id} for one question, or --all`];
+}
 function formatRefresh(r) {
-  return r.error ? `${r.id}: FAILED \u2014 ${r.error}` : `${r.id}: ${r.chunks} passages in ${r.files} files (${r.reparsed} re-read, ${r.reused} unchanged, ${r.removed} gone) in ${r.ms} ms`;
+  const ot = formatOtherTypes(r.otherTypes, SETUP_DEFAULT_EXTENSIONS);
+  return r.error ? `${r.id}: FAILED \u2014 ${r.error}` : `${r.id}: ${r.chunks} passages in ${r.files} files (${r.reparsed} re-read, ${r.reused} unchanged, ${r.removed} gone) in ${r.ms} ms${ot ? `
+  ${ot}` : ""}`;
 }
 function formatScope(d) {
-  return [d.message, ...d.corpora.map((c) => `  ${c.inScope ? "*" : " "} ${c.id}${c.builtin ? " (built-in)" : ""}${c.root ? `  ${c.root}` : ""}`)].join("\n");
+  return [d.message, ...d.corpora.map((c) => `  ${c.inScope ? "*" : " "} ${c.id}${c.builtin ? " (built-in)" : ""}${c.root ? `  ${c.root}` : ""}${c.everywhere ? "  (searched from every directory)" : c.root && !c.builtin ? "  (only from inside that folder)" : !c.root && !c.builtin ? "  (hand-written entry: searched from every directory)" : ""}`)].join("\n");
+}
+function formatScopeChange(r) {
+  return r.message + (r.registry.length ? `
+  registry: ${r.registry.join(", ")}` : "");
 }
 
 export {
+  VERSION,
   SetupError,
   isReadOnly,
   REFUSED_PATHS,
@@ -415,8 +492,12 @@ export {
   removeCorpus,
   refreshCorpus,
   describeScope,
+  setCorpusScope,
   formatSetupSummary,
+  formatOtherTypes,
+  scopeNote,
   formatRefresh,
-  formatScope
+  formatScope,
+  formatScopeChange
 };
-//# sourceMappingURL=chunk-UTFCECJ4.js.map
+//# sourceMappingURL=chunk-ICTR2XX2.js.map

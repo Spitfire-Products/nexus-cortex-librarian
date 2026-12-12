@@ -101,10 +101,10 @@ describe('semantic: false', () => {
 });
 
 describe('recorded outcome', () => {
-  it('a normal search records the leg per folder, and the hits keep exactly their old shape', () => {
+  it('a normal search records the leg per folder, and the hits keep their shape (plus cover)', () => {
     env.SGREP = script('sgrep-ok2', `echo '[{"path":"fire.md","start":1,"end":3,"scores":{"semantic":0.9}}]'`);
     const lib = openLibrary(cfgOf(), env); const hits = lib.search('where do employees gather when the alarm sounds', { cwd: home });
-    expect(hits.length).toBeGreaterThan(0); expect(Object.keys(hits[0]!).sort()).toEqual(['corpus', 'end', 'file', 'heading', 'n', 'rel', 'score', 'start', 'text', 'via']);
+    expect(hits.length).toBeGreaterThan(0); expect(Object.keys(hits[0]!).sort()).toEqual(['corpus', 'cover', 'end', 'file', 'heading', 'n', 'rel', 'score', 'start', 'text', 'via']);   // + cover (0.1.1: the share of the question's words the passage covers)
     expect(semanticHealth()[docs]).toMatchObject({ state: 'ok' });
     const lex = lib.search('alarm', { lexical: true, cwd: home }); expect(lex.length).toBeGreaterThan(0);
   });

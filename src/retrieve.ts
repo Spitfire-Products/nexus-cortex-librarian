@@ -22,7 +22,7 @@ function bm25For(chunks: Chunk[], corpus: CorpusConfig): Bm25 {
   const b = new Bm25(chunks, 1.2, 0.75, corpus.minMass, corpus.stem === true); m.set(k, b); perf.bm25Builds++; return b;
 }
 
-export interface Hit { n: number; corpus: string; file: string; rel: string; heading: string; start: number; end: number; text: string; score: number; via: Array<'bm25' | 'semantic'>; }
+export interface Hit { n: number; corpus: string; file: string; rel: string; heading: string; start: number; end: number; text: string; score: number; via: Array<'bm25' | 'semantic'>; /** share (0..1) of the question's rarity mass the passage's own words cover (0 = found by meaning only) */ cover: number; }
 const RRF_K = 60;
 
 export function search(corpus: CorpusConfig, query: string, k: number, storeDir: string, env: NodeJS.ProcessEnv = process.env): Hit[] {
@@ -30,12 +30,12 @@ export function search(corpus: CorpusConfig, query: string, k: number, storeDir:
   // FIXED candidate depth: the fused order must not depend on k (a bigger k used to pull more neighbours into the fusion and could lower hit@1)
   const LEX = Number(env['LIBRARIAN_LEX_DEPTH'] ?? 12), SEM = Number(env['LIBRARIAN_SEM_DEPTH'] ?? 8);
   const lex = bm25For(idx.chunks, corpus).search(stripAnswerInstruction(query), LEX);
-  const score = new Map<string, { chunk: Chunk; s: number; via: Set<'bm25' | 'semantic'>; sem: number }>();
+  const score = new Map<string, { chunk: Chunk; s: number; via: Set<'bm25' | 'semantic'>; sem: number; cover: number }>();
   const LEXW = corpus.lexWeight ?? Number(env['LIBRARIAN_LEX_W'] ?? 2);   // weight of the lexical leg in the fusion (exact words / identifiers); the semantic leg keeps 1
-  const add = (c: Chunk, rank: number, via: 'bm25' | 'semantic', sem = 0): void => {
-    const e = score.get(c.id) ?? { chunk: c, s: 0, via: new Set(), sem: 0 }; e.sem = Math.max(e.sem, sem); e.s += (via === 'bm25' ? LEXW : 1) / (RRF_K + rank); e.via.add(via); score.set(c.id, e);
+  const add = (c: Chunk, rank: number, via: 'bm25' | 'semantic', sem = 0, cover = 0): void => {
+    const e = score.get(c.id) ?? { chunk: c, s: 0, via: new Set(), sem: 0, cover: 0 }; e.sem = Math.max(e.sem, sem); e.cover = Math.max(e.cover, cover); e.s += (via === 'bm25' ? LEXW : 1) / (RRF_K + rank); e.via.add(via); score.set(c.id, e);
   };
-  lex.forEach((h, i) => add(h.chunk, i + 1, 'bm25'));
+  lex.forEach((h, i) => add(h.chunk, i + 1, 'bm25', 0, h.cover));
   if (corpus.semantic !== false) {
     const byFile = new Map<string, Chunk[]>(); for (const c of idx.chunks) (byFile.get(c.file) ?? byFile.set(c.file, []).get(c.file)!).push(c);
     const floor = corpus.semanticMin ?? 0.30;   // below it a nearest-neighbour is noise, not a match (negatives topped out at 0.24, real hits >= 0.32)
@@ -59,7 +59,7 @@ export function search(corpus: CorpusConfig, query: string, k: number, storeDir:
   const semOnlyMin = corpus.semanticOnlyMin ?? Number(env['LIBRARIAN_SEM_ONLY_MIN'] ?? 0.50);   // a neighbour the words do not also support must clear a higher bar (off-topic questions topped out at 0.325 on the lever reference)
   return [...score.values()].filter((e) => e.via.has('bm25') || e.sem >= semOnlyMin).map((e) => ({ ...e, s: e.s * wt(e.chunk.file) })).sort((a, b) => b.s - a.s).slice(0, k).map((e, i) => ({
     n: i + 1, corpus: corpus.id, file: e.chunk.file, rel: relTo(roots, e.chunk.file), heading: e.chunk.heading, start: e.chunk.start, end: e.chunk.end,
-    text: e.chunk.text, score: Math.round(e.s * 1e5) / 1e5, via: [...e.via],
+    text: e.chunk.text, score: Math.round(e.s * 1e5) / 1e5, via: [...e.via], cover: e.cover,
   }));
 }
 

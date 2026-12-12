@@ -616,6 +616,13 @@ EXAMPLES:
   cortex --json "list files" | jq '.toolUses[].name'
   cortex --new "Let's start over"
 
+LIBRARY & DATA (optional packages: cortex librarian install / cortex ontology install, then enable):
+  cortex ask "<question>"                Cited answer from your document libraries (--all = every library, --corpus <id> = one)
+  cortex data "<question>"               Plain-language question over a connected database (read-only)
+  cortex librarian add <folder>          Set up a library on a folder of documents; also: status, list, scope, refresh, remove
+  cortex ontology connect --sqlite <f>   Connect a database read-only; also: status, detect, approve <name>, sources, remove
+  In the terminal UI: /ask and /data. After enable, restart the session so the agent gets the tools.
+
 PR MANAGEMENT:
   cortex --pr review owner/repo 123      Review a PR with parallel agents
   cortex --pr list owner/repo            List open PRs
@@ -1051,7 +1058,7 @@ Options:
 
 ### cortex librarian
 
-Give the agent the library tools (corpus_list, corpus_search, corpus_answer): status | install | enable [--auto] | disable | forget [dir]; set a library up from a folder: add <dir> [--dry-run] [--id x] [--title t] [--ext .md,.txt] [--exclude a,b] [--project] [--force] | remove <id> [--delete-index] | refresh [id] | scope — needs the optional @nexus-cortex/librarian package
+Your document libraries and the agent tools for them (corpus_list, corpus_search, corpus_answer, corpus_add, …): status | list | install | enable [--auto] | disable | forget [dir]; set a library up from a folder: add <dir> [--dry-run] [--everywhere] [--id x] [--title t] [--ext .md,.txt] [--exclude a,b] [--project] [--force] | scope [<id> --everywhere|--local] | refresh [id] | remove <id> [--delete-index] — needs the optional @nexus-cortex/librarian package
 
 Usage: `cortex librarian [action] [args...] [options]`
 
@@ -1080,6 +1087,7 @@ Options:
 
 - `--search` — passages only (no answer)
 - `--corpus <id>` — limit to one corpus
+- `--all` — search every registered library, whatever directory you are in (the default is the libraries that cover this directory)
 - `-k <n>` — how many passages
 - `--library` — documents only: skip the data source even when the optional ontology package is set up
 - `--json` — machine-readable output

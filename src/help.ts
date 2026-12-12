@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Spitfire-Commercial
+// Copyright (c) 2025-2026 Spitfire Products. See LICENSE and LICENSE-COMMERCIAL.md.
+import { VERSION } from './version.js';
+
+/** `nexus-librarian --help`: every verb with one example. Printed to stdout with exit 0 for --help / -h / no arguments; printed to stderr with exit 2 for an unknown verb. */
+export const HELP = `nexus-librarian ${VERSION} — cited answers over your document libraries (folders of Markdown, text and HTML), searched on this machine.
+
+Set up a library (nothing is changed in your documents; the index lives under ~/.cortex/librarian):
+  add <folder> [--id x] [--title t] [--ext .md,.txt] [--exclude a,b] [--project] [--everywhere] [--dry-run] [--force]
+      nexus-librarian add ~/docs/handbook --dry-run      preview first: counts, what is skipped, where it will be searched from
+      nexus-librarian add ~/docs/handbook --everywhere   searched from every directory (default: only from inside that folder)
+  scope [<id> --everywhere|--local]
+      nexus-librarian scope                              what a question from this directory searches
+      nexus-librarian scope handbook --everywhere        change where an existing library is searched from
+  refresh [id] [--force]      nexus-librarian refresh handbook        re-read changed files
+  remove <id> [--delete-index]  nexus-librarian remove handbook       unregister it; your documents are never touched
+
+Ask:
+  ask <question>              nexus-librarian ask "how many vacation days carry over?"      cited answer
+  search <query> [-k N]       nexus-librarian search "lockout tagout" -k 5                  passages only
+      options: --corpus <id> (one library), --all (every library, whatever the directory), --json
+
+Look:
+  status [--json]             nexus-librarian status        every library: root, in scope here, everywhere, files, last indexed
+  list                        nexus-librarian list          the libraries as JSON
+  doctor [--all] [--corpus id]  nexus-librarian doctor --all  is semantic search answering? (exit 1 = word matching only)
+  index [id]                  nexus-librarian index handbook    build or update an index now
+  eval <cases.tsv> [-k N]     nexus-librarian eval cases.tsv    measure retrieval on your own questions
+
+Other: --version (-v), --help (-h). The agent server is nexus-librarian-mcp. From the nexus-cortex harness the same commands are: cortex librarian add|scope|status|…, cortex ask "…".
+First time: nexus-librarian add <folder>
+Exit codes: 0 ok · 1 error (doctor: semantic search degraded) · 2 usage · 3 refused or nothing configured.`;
+
+export const NO_LIBRARY = 'No library is set up yet. Add a folder of documents with one command: nexus-librarian add <folder>   (from the harness: cortex librarian add <folder>). Preview first with --dry-run.';

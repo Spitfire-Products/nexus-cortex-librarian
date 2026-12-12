@@ -59,7 +59,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, cwd = process.c
     const c = readJson(f); if (!c) continue;
     for (const corpus of c.corpora ?? []) {
       if (!corpus || typeof corpus.id !== 'string' || !Array.isArray(corpus.paths)) continue;
-      byId.set(corpus.id, { ...corpus, paths: corpus.paths.map((p) => path.resolve(path.dirname(f), p)), ...(typeof corpus.root === 'string' && corpus.root ? { root: path.resolve(path.dirname(f), corpus.root) } : {}) });
+      // a library SET UP by `add` (it has a root) is made of the user's own prose (SOPs, notes): word-form folding and the 0.35 coverage floor find "signs" for "sign off" and short-document answers that the strict defaults
+      // missed (field report 2026-12-11: 'first article sign off' -> No matches). Applied when the entry does not say otherwise; hand-written entries and the built-in docs keep their old defaults. Measured on the package eval set: no change (hit@6 16/16, 0/8 negatives fire).
+      const prose = typeof corpus.root === 'string' && corpus.root ? { ...(corpus.stem === undefined ? { stem: true } : {}), ...(corpus.minMass === undefined ? { minMass: 0.35 } : {}) } : {};
+      byId.set(corpus.id, { ...prose, ...corpus, paths: corpus.paths.map((p) => path.resolve(path.dirname(f), p)), ...(typeof corpus.root === 'string' && corpus.root ? { root: path.resolve(path.dirname(f), corpus.root) } : {}) });
     }
     if (c.answer) answer = { ...answer, ...c.answer };
     if (c.storeDir) storeDir = c.storeDir;

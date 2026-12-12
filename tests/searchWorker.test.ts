@@ -56,7 +56,7 @@ describe('worker == inline', () => {
         expect(await call(viaWorker, 'corpus_answer', { query: q, ...extra })).toBe(await call(inline, 'corpus_answer', { query: q, ...extra }));
       }
     }
-    expect(JSON.parse(await call(viaWorker, 'corpus_search', { query: 'where do employees gather when the alarm sounds' }))[0]).toMatchObject({ file: 'fire.md', corpus: 'handbook' });
+    expect(JSON.parse(await call(viaWorker, 'corpus_search', { query: 'where do employees gather when the alarm sounds' })).hits[0]).toMatchObject({ file: 'fire.md', corpus: 'handbook' });
     expect(await call(viaWorker, 'corpus_answer', { query: 'where do employees gather when the alarm sounds' })).toMatch(/assembly point B/);
   });
   it('really ran in a worker thread (the client reports a live worker), and the second call reuses it', async () => {
@@ -76,16 +76,16 @@ describe('worker == inline', () => {
 describe('invalidation after the configuration tools', () => {
   it('add a folder, then a search finds it (the worker has already served searches before the add)', async () => {
     const client = await connect({ workerFile });
-    const before = JSON.parse(await call(client, 'corpus_search', { query: 'overtime approval department head', all: true })); expect(before.every((h: { corpus: string }) => h.corpus !== 'payroll')).toBe(true);
+    const before = JSON.parse(await call(client, 'corpus_search', { query: 'overtime approval department head', all: true })).hits; expect(before.every((h: { corpus: string }) => h.corpus !== 'payroll')).toBe(true);
     const sop = path.join(home, 'sops'); w(path.join(sop, 'payroll.md'), PAYROLL);
     expect(JSON.parse(await call(client, 'corpus_add', { path: sop, id: 'payroll' }))).toMatchObject({ dryRun: false, files: 1 });
-    const hits = JSON.parse(await call(client, 'corpus_search', { query: 'overtime approval department head', cwd: sop })); expect(hits[0]).toMatchObject({ corpus: 'payroll', file: 'payroll.md' });
+    const hits = JSON.parse(await call(client, 'corpus_search', { query: 'overtime approval department head', cwd: sop })).hits; expect(hits[0]).toMatchObject({ corpus: 'payroll', file: 'payroll.md' });
     // an edit followed by corpus_refresh is seen too, and removal takes the corpus out of the results
     fs.appendFileSync(path.join(sop, 'payroll.md'), '\n## Bonus\nThe annual bonus is paid with the March salary after the audit is signed off by finance.\n');
     await call(client, 'corpus_refresh', { id: 'payroll' });
-    expect(JSON.parse(await call(client, 'corpus_search', { query: 'annual bonus March salary audit', cwd: sop }))[0]).toMatchObject({ corpus: 'payroll', heading: expect.stringContaining('Bonus') });
+    expect(JSON.parse(await call(client, 'corpus_search', { query: 'annual bonus March salary audit', cwd: sop })).hits[0]).toMatchObject({ corpus: 'payroll', heading: expect.stringContaining('Bonus') });
     await call(client, 'corpus_remove', { id: 'payroll', delete_index: true });
-    expect(JSON.parse(await call(client, 'corpus_search', { query: 'annual bonus March salary audit', all: true })).every((h: { corpus: string }) => h.corpus !== 'payroll')).toBe(true);
+    expect(JSON.parse(await call(client, 'corpus_search', { query: 'annual bonus March salary audit', all: true })).hits.every((h: { corpus: string }) => h.corpus !== 'payroll')).toBe(true);
   });
   it('invalidate() is harmless on a live worker and starts nothing on an idle client', async () => {
     const c = worker(); await c.call('search', { query: 'alarm sounds assembly point' }, { env, cwd: home }); expect(() => c.invalidate()).not.toThrow();
@@ -117,7 +117,7 @@ describe('timeout', () => {
 describe('fallback to inline', () => {
   it('LIBRARIAN_NO_WORKER=1 never starts a worker (even with a worker file)', async () => {
     const client = await connect({ workerFile, env: { ...env, LIBRARIAN_NO_WORKER: '1' } as NodeJS.ProcessEnv });
-    expect(JSON.parse(await call(client, 'corpus_search', { query: 'alarm sounds assembly point' }))[0].file).toBe('fire.md');
+    expect(JSON.parse(await call(client, 'corpus_search', { query: 'alarm sounds assembly point' })).hits[0].file).toBe('fire.md');
   });
   it('no worker file (a TypeScript checkout), a missing file and a worker that cannot start all fall back to inline with the same result', async () => {
     expect(defaultWorkerFile()).toBeNull();   // vitest runs src/*.ts: no searchWorker.js beside the client
@@ -132,7 +132,7 @@ describe('fallback to inline', () => {
     const { openLibrary } = await import('../src/library.js'); const { loadConfig } = await import('../src/config.js');
     const [a, b] = InMemoryTransport.createLinkedPair(); const server = createLibrarianMCP(openLibrary(loadConfig(env, home, null), env), { env, workerFile }); const client = new Client({ name: 't', version: '0' });
     await Promise.all([server.connect(a), client.connect(b)]); closers.push(async () => { await client.close(); await server.close(); });
-    expect(JSON.parse(await call(client, 'corpus_search', { query: 'alarm sounds assembly point' }))[0].file).toBe('fire.md');
+    expect(JSON.parse(await call(client, 'corpus_search', { query: 'alarm sounds assembly point' })).hits[0].file).toBe('fire.md');
   });
 });
 
@@ -141,18 +141,18 @@ describe('worker exit', () => {
     const c = worker(); await c.call('search', { query: 'alarm sounds assembly point' }, { env, cwd: home }); const first = c.current!;
     const p = c.call('search', { query: 'isolate the electrical supply' }, { env, cwd: home });
     await first.terminate();   // killed with the request pending (terminate resolves after the exit event)
-    const r = await p as Array<{ file: string }>; expect(r[0]!.file).toBe('loto.md'); expect(c.restarts).toBe(1); expect(c.current).not.toBe(first); expect(c.disabled).toBe(false);
+    const r = (await p as { hits: Array<{ file: string }> }).hits; expect(r[0]!.file).toBe('loto.md'); expect(c.restarts).toBe(1); expect(c.current).not.toBe(first); expect(c.disabled).toBe(false);
   });
   it('a worker that died while idle is simply started again on the next call (no retry needed)', async () => {
     const c = worker(); await c.call('search', { query: 'alarm sounds assembly point' }, { env, cwd: home }); await c.current!.terminate(); await new Promise((r) => setTimeout(r, 20));
-    const r = await c.call('search', { query: 'alarm sounds assembly point' }, { env, cwd: home }) as Array<{ file: string }>; expect(r[0]!.file).toBe('fire.md'); expect(c.disabled).toBe(false);
+    const r = await c.call('search', { query: 'alarm sounds assembly point' }, { env, cwd: home }).then((x) => (x as { hits: Array<{ file: string }> }).hits); expect(r[0]!.file).toBe('fire.md'); expect(c.disabled).toBe(false);
   });
   it('a worker that keeps dying is given up after one restart: WorkerUnavailableError, so the caller runs inline', async () => {
     const readyThenDie = path.join(scratch, 'die-after-ready.mjs');
     w(readyThenDie, "import { parentPort } from 'node:worker_threads'; parentPort.postMessage({ type: 'ready' }); parentPort.on('message', () => process.exit(7));");
     const c = worker(readyThenDie);
     await expect(c.call('search', { query: 'x y' }, { env, cwd: home })).rejects.toBeInstanceOf(WorkerUnavailableError); expect(c.restarts).toBe(1);
-    const client = await connect({ workerFile: readyThenDie }); expect(JSON.parse(await call(client, 'corpus_search', { query: 'alarm sounds assembly point' }))[0].file).toBe('fire.md');
+    const client = await connect({ workerFile: readyThenDie }); expect(JSON.parse(await call(client, 'corpus_search', { query: 'alarm sounds assembly point' })).hits[0].file).toBe('fire.md');
   });
   it('close() stops the worker and later calls are unavailable; the worker never keeps a process alive (unref)', async () => {
     const c = worker(); await c.call('search', { query: 'alarm sounds assembly point' }, { env, cwd: home }); const wk = c.current!; const gone = new Promise((r) => wk.once('exit', r)); c.close(); expect(c.current).toBeNull(); await gone;

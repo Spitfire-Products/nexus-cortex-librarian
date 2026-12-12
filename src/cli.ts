@@ -3,23 +3,29 @@
 // Copyright (c) 2025-2026 Spitfire Products. See LICENSE and LICENSE-COMMERCIAL.md.
 /** nexus-librarian list | index [corpus] | search <q> | ask <q> | eval <cases.tsv> [-k N] | doctor  (--corpus ID, --all, --json)
  *  doctor: is the semantic leg answering? Indexes each corpus in scope, runs one probe search per folder; exit 0 = ok or off by choice, 1 = a leg is degraded (word matching only)
- *  set up:  add <dir> [--id x] [--title t] [--ext .md,.txt] [--exclude a,b] [--project] [--everywhere] [--dry-run] [--force] [--json] | remove <id> [--delete-index] | refresh [id] [--force] | scope
+ *  status [--json]: every registered library (root, in scope here, everywhere, files, last indexed)
+ *  set up:  add <dir> [--id x] [--title t] [--ext .md,.txt] [--exclude a,b] [--project] [--everywhere] [--dry-run] [--force] [--json] | remove <id> [--delete-index] | refresh [id] [--force] | scope | scope <id> --everywhere|--local
  *  exit codes: 0 ok · 1 unexpected error · 2 usage · 3 refused or failed precondition (nothing configured, bad path, over the size cap, corrupt registry, read-only) */
 import { evaluate, loadCases } from './eval.js';
-import { formatAnswer, openLibrary } from './library.js';
+import { HELP, NO_LIBRARY } from './help.js';
+import { VERSION } from './version.js';
+import { describePlan, formatAnswer, openLibrary } from './library.js';
 import { buildIndex } from './store.js';
 import { doctorExitCode, doctorReport, formatDoctor } from './doctor.js';
 import { storeRoot } from './config.js';
-import { addCorpus, describeScope, formatRefresh, formatScope, formatSetupSummary, refreshCorpus, removeCorpus, SetupError } from './setup.js';
+import { addCorpus, describeScope, formatRefresh, formatScope, formatScopeChange, formatSetupSummary, refreshCorpus, removeCorpus, scopeNote, setCorpusScope, SetupError } from './setup.js';
+import { formatStatus, libraryStatus } from './status.js';
 
 const args = process.argv.slice(2); const cmd = args[0];
+if (cmd === '--version' || cmd === '-v' || cmd === 'version') { console.log(VERSION); process.exit(0); }
+if (cmd === undefined || args.includes('--help') || args.includes('-h') || cmd === 'help') { console.log(HELP); process.exit(0); }
 const flag = (n: string): string | undefined => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : undefined; };
 const has = (n: string): boolean => args.includes(n);
 const VALUE_FLAGS = ['--corpus', '-k', '--per-file', '--id', '--title', '--ext', '--exclude'];
 const positional = args.slice(1).filter((a, i, all) => !a.startsWith('-') && !VALUE_FLAGS.includes(all[i - 1] ?? ''));
 const lib = openLibrary(); const corpus = flag('--corpus'); const k = Number(flag('-k') ?? 6); const perFile = flag('--per-file') ? Number(flag('--per-file')) : undefined;
 const all = has('--all');
-const usage = (): never => { console.error('usage: nexus-librarian list | index [corpus] | search <query> | ask <query> | eval <cases.tsv> [-k N] [--corpus ID] [--all] [--json]\n       nexus-librarian doctor [--corpus ID] [--all] [--json]   (is semantic search answering? exit 0 = ok or off by choice, 1 = degraded: word matching only)\n       nexus-librarian add <dir> [--id x] [--title t] [--ext .md,.txt] [--exclude a,b] [--project] [--everywhere] [--dry-run] [--force] [--json] | remove <id> [--delete-index] | refresh [id] [--force] | scope'); return process.exit(2); };
+const usage = (): never => { console.error('(nexus-librarian --help shows every command with an example)\nusage: nexus-librarian list | index [corpus] | search <query> | ask <query> | eval <cases.tsv> [-k N] [--corpus ID] [--all] [--json]\n       nexus-librarian doctor [--corpus ID] [--all] [--json]   (is semantic search answering? exit 0 = ok or off by choice, 1 = degraded: word matching only)\n       nexus-librarian add <dir> [--id x] [--title t] [--ext .md,.txt] [--exclude a,b] [--project] [--everywhere] [--dry-run] [--force] [--json] | remove <id> [--delete-index] | refresh [id] [--force] | scope | scope <id> --everywhere|--local\n       nexus-librarian status [--json]   (every registered library: root, in scope here, everywhere, files, last indexed)'); return process.exit(2); };
 
 /** The set-up commands: they work with nothing configured yet (that is what they are for). */
 async function setupCommand(): Promise<boolean> {
@@ -30,11 +36,19 @@ async function setupCommand(): Promise<boolean> {
       case 'add': {
         const dir = positional[0]; if (!dir) usage();
         const s = await addCorpus({ path: dir!, ...(flag('--id') ? { id: flag('--id')! } : {}), ...(flag('--title') ? { title: flag('--title')! } : {}), ...(flag('--ext') ? { extensions: flag('--ext')! } : {}), ...(flag('--exclude') ? { exclude: flag('--exclude')! } : {}), ...(has('--project') ? { scope: 'project' as const } : {}), ...(has('--everywhere') ? { everywhere: true } : {}), ...(has('--dry-run') ? { dryRun: true } : {}), ...(has('--force') ? { force: true } : {}) });
-        say(formatSetupSummary(s), s); if (s.overCap) process.exitCode = 3; return true;
+        say(formatSetupSummary(s), { ...s, scopeNote: scopeNote(s).map((l) => l.trim()) }); if (s.overCap || (s.dryRun && s.files === 0 && !has('--force'))) process.exitCode = 3; return true;
       }
       case 'remove': { const id = positional[0]; if (!id) usage(); const r = await removeCorpus(id!, has('--delete-index') ? { deleteIndex: true } : {}); say(`Removed corpus "${r.id}" from ${r.removedFrom.join(', ')}${r.indexDeleted ? '; its index was deleted' : ''}. Your documents were not touched.`, r); return true; }
       case 'refresh': { const r = await refreshCorpus(positional[0], has('--force') ? { force: true } : {}); say(r.map(formatRefresh).join('\n') || 'Nothing to refresh.', r); if (r.some((x) => x.error)) process.exitCode = 3; return true; }
-      case 'scope': { const d = describeScope(); say(formatScope(d), d); return true; }
+      case 'scope': {
+        const id = positional[0];
+        if (id) {   // scope <id> --everywhere | --local: change where an existing library is searched from
+          if (has('--everywhere') === has('--local')) { console.error('usage: nexus-librarian scope <id> --everywhere | --local   (--everywhere: searched from every directory; --local: only from inside its own folder)'); process.exit(2); }
+          const r = await setCorpusScope(id, has('--everywhere')); say(formatScopeChange(r), r); return true;
+        }
+        const d = describeScope(); say(formatScope(d), d); return true;
+      }
+      case 'status': { const r = libraryStatus(); say(formatStatus(r), r); return true; }
       default: return false;
     }
   } catch (e) {
@@ -44,13 +58,14 @@ async function setupCommand(): Promise<boolean> {
 }
 if (await setupCommand()) process.exit(process.exitCode ?? 0);
 
-if (!lib.cfg.corpora.length && cmd !== undefined) { console.error('No corpora configured (the built-in cortex-docs corpus is missing or switched off with "builtin": false). Create ~/.cortex/corpora.json (see the package README) or set LIBRARIAN_CONFIG.'); process.exit(3); }
+if (!['list', 'index', 'search', 'ask', 'eval', 'doctor'].includes(cmd ?? '')) { console.error(`nexus-librarian: unknown command "${cmd}".\n\n${HELP}`); process.exit(2); }
+if (!lib.cfg.corpora.length && cmd !== 'doctor') { console.error(`${NO_LIBRARY}\n(The built-in cortex-docs library is missing or switched off with "builtin": false. Config files read: ~/.cortex/corpora.json, ./.cortex/corpora.json, $LIBRARIAN_CONFIG.)`); process.exit(3); }
 const unknownCorpus = (): void => { if (corpus && !lib.cfg.corpora.some((c) => c.id === corpus)) { console.error(`No library "${corpus}". Known: ${lib.cfg.corpora.map((c) => c.id).join(', ')}.`); process.exit(3); } };
 switch (cmd) {
   case 'list': console.log(JSON.stringify(lib.list(), null, 2)); break;
   case 'index': for (const c of lib.cfg.corpora.filter((x) => !positional[0] || x.id === positional[0])) { const r = buildIndex(c, storeRoot(lib.cfg)); console.log(`${c.id}: ${r.chunks.length} chunks (${r.reparsed} files parsed, ${r.reused} reused, ${r.removed} removed)`); } break;
-  case 'search': { const q = positional.join(' '); if (!q) usage(); unknownCorpus(); const hits = lib.search(q, { ...(corpus ? { corpus } : {}), k, ...(perFile ? { perFile } : {}), ...(all ? { all } : {}) }); console.log(has('--json') ? JSON.stringify(hits, null, 2) : hits.map((h) => `[${h.n}] ${h.rel}${h.heading ? ' › ' + h.heading : ''}:${h.start}-${h.end}  (${h.score}, ${h.via.join('+')})\n    ${h.text.replace(/\s+/g, ' ').slice(0, 200)}`).join('\n') || 'No matches.'); break; }
-  case 'ask': { const q = positional.join(' '); if (!q) usage(); unknownCorpus(); const r = await lib.ask(q, { ...(corpus ? { corpus } : {}), k, ...(all ? { all } : {}) }); console.log(has('--json') ? JSON.stringify(r, null, 2) : formatAnswer(r.answer)); break; }
+  case 'search': { const q = positional.join(' '); if (!q) usage(); unknownCorpus(); const hits = lib.search(q, { ...(corpus ? { corpus } : {}), k, ...(perFile ? { perFile } : {}), ...(all ? { all } : {}) }); console.log(has('--json') ? JSON.stringify(hits, null, 2) : `${hits.map((h) => `[${h.n}] ${h.rel}${h.heading ? ' › ' + h.heading : ''}:${h.start}-${h.end}  (${h.score}, ${h.via.join('+')})\n    ${h.text.replace(/\s+/g, ' ').slice(0, 200)}`).join('\n') || 'No matches.'}\n\n${(() => { const plan = lib.plan({ ...(corpus ? { corpus } : {}), ...(all ? { all } : {}) }); return describePlan(plan, 'cli', lib.better(q, hits, plan)).join('\n'); })()}`); break; }
+  case 'ask': { const q = positional.join(' '); if (!q) usage(); unknownCorpus(); const r = await lib.ask(q, { ...(corpus ? { corpus } : {}), k, ...(all ? { all } : {}) }); console.log(has('--json') ? JSON.stringify({ answer: r.answer, hits: r.hits, searched: r.plan.searched.map((c) => c.id), ...(r.better ? { better: { corpus: r.better.corpus, file: r.better.rel } } : {}), notSearched: r.plan.notSearched.map((c) => ({ id: c.id, ...(c.root ? { root: c.root } : {}) })) }, null, 2) : `${formatAnswer(r.answer)}\n\n${describePlan(r.plan, 'cli', r.better).join('\n')}`); break; }
   case 'eval': { const f = positional[0]; if (!f) usage(); const r = evaluate(loadCases(f!), (q) => lib.search(q, { ...(corpus ? { corpus } : {}), k, ...(perFile ? { perFile } : {}) }), k);
     console.log(`cases=${r.cases} positives=${r.positives} hit@1=${r.hitAt1}/${r.positives} hit@${k}=${r.hitAtK}/${r.positives} negatives-that-fired=${r.negFire}/${r.negatives}`); for (const m of r.misses) console.log('MISS', m.query.slice(0, 70), '| want', m.expected.join('|'), '| got', m.got.join(', ')); break; }
   case 'doctor': {
@@ -58,5 +73,5 @@ switch (cmd) {
     const r = doctorReport(lib.cfg, { ...(corpus ? { corpus } : {}), ...(all ? { all } : {}) });
     console.log(has('--json') ? JSON.stringify(r, null, 2) : formatDoctor(r)); process.exitCode = doctorExitCode(r); break;
   }
-  default: usage();
+  default: console.error(`nexus-librarian: unknown command "${cmd}".\n\n${HELP}`); process.exit(2);
 }

@@ -6,12 +6,14 @@ import {
   doctorScope,
   evaluate,
   formatDoctor,
+  formatStatus,
+  libraryStatus,
   loadCases,
   parseCases
-} from "./chunk-OALOLGNE.js";
+} from "./chunk-JHN7JG3O.js";
 import {
   createLibrarianMCP
-} from "./chunk-JUSRNCCJ.js";
+} from "./chunk-XNS55QA3.js";
 import {
   REFUSED_PATHS,
   SetupError,
@@ -20,14 +22,17 @@ import {
   describeScope,
   formatRefresh,
   formatScope,
+  formatScopeChange,
   formatSetupSummary,
   isReadOnly,
   refreshCorpus,
   registryPath,
   removeCorpus,
+  scopeNote,
+  setCorpusScope,
   validateRoot
-} from "./chunk-UTFCECJ4.js";
-import "./chunk-AVW75X33.js";
+} from "./chunk-ICTR2XX2.js";
+import "./chunk-PMJTPN5S.js";
 import {
   BUILTIN_CORPUS_ID,
   Bm25,
@@ -45,6 +50,7 @@ import {
   chunkText,
   compileGitignore,
   configFiles,
+  describePlan,
   extractiveAnswer,
   formatAnswer,
   isInside,
@@ -53,6 +59,7 @@ import {
   loadConfig,
   openLibrary,
   packageDir,
+  planSearch,
   resetSemanticHealth,
   resolveScope,
   scanDirectory,
@@ -63,7 +70,7 @@ import {
   sgrepTimeoutMs,
   storeRoot,
   tokenize
-} from "./chunk-47MLTDBR.js";
+} from "./chunk-UOJRKZ3R.js";
 export {
   BUILTIN_CORPUS_ID,
   Bm25,
@@ -88,6 +95,7 @@ export {
   createLibrarianMCP,
   degradedSentence,
   deriveId,
+  describePlan,
   describeScope,
   doctorExitCode,
   doctorReport,
@@ -98,24 +106,30 @@ export {
   formatDoctor,
   formatRefresh,
   formatScope,
+  formatScopeChange,
   formatSetupSummary,
+  formatStatus,
   isInside,
   isReadOnly,
   isSecretLike,
+  libraryStatus,
   listFiles,
   loadCases,
   loadConfig,
   openLibrary,
   packageDir,
   parseCases,
+  planSearch,
   refreshCorpus,
   registryPath,
   removeCorpus,
   resetSemanticHealth,
   resolveScope,
   scanDirectory,
+  scopeNote,
   search,
   semanticHealth,
+  setCorpusScope,
   sgrepBinary,
   sgrepSearch,
   sgrepTimeoutMs,

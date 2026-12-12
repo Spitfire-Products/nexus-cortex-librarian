@@ -60,7 +60,8 @@ function loadConfig(env = process.env, cwd = process.cwd(), builtinDir = void 0)
     if (!c) continue;
     for (const corpus of c.corpora ?? []) {
       if (!corpus || typeof corpus.id !== "string" || !Array.isArray(corpus.paths)) continue;
-      byId.set(corpus.id, { ...corpus, paths: corpus.paths.map((p) => path.resolve(path.dirname(f), p)), ...typeof corpus.root === "string" && corpus.root ? { root: path.resolve(path.dirname(f), corpus.root) } : {} });
+      const prose = typeof corpus.root === "string" && corpus.root ? { ...corpus.stem === void 0 ? { stem: true } : {}, ...corpus.minMass === void 0 ? { minMass: 0.35 } : {} } : {};
+      byId.set(corpus.id, { ...prose, ...corpus, paths: corpus.paths.map((p) => path.resolve(path.dirname(f), p)), ...typeof corpus.root === "string" && corpus.root ? { root: path.resolve(path.dirname(f), corpus.root) } : {} });
     }
     if (c.answer) answer2 = { ...answer2, ...c.answer };
     if (c.storeDir) storeDir = c.storeDir;
@@ -206,7 +207,7 @@ var Bm25 = class {
         const idf = Math.log(1 + (N - (this.df.get(t) ?? 0) + 0.5) / ((this.df.get(t) ?? 0) + 0.5));
         s += idf * (f * (this.k1 + 1)) / (f + this.k1 * (1 - this.b + this.b * this.len[i] / (this.avg || 1)));
       }
-      if (s > 0 && (q.length < 2 || matched >= (q.length < 3 ? 1 : 2) && idfHit / idfAll >= this.minMass)) out.push({ chunk: this.chunks[i], score: s });
+      if (s > 0 && (q.length < 2 || matched >= (q.length < 3 ? 1 : 2) && idfHit / idfAll >= this.minMass)) out.push({ chunk: this.chunks[i], score: s, cover: idfAll > 0 ? Math.round(idfHit / idfAll * 1e3) / 1e3 : 1 });
     }
     return out.sort((a, b) => b.score - a.score).slice(0, k);
   }
@@ -393,15 +394,16 @@ function scanDirectory(root, opts) {
   let bytes = 0;
   let visited = 0;
   let overCap;
+  const otherTypes = {};
   const { layers: top, gitTop } = initialIgnoreLayers(root);
   try {
     if (fs2.lstatSync(root).isSymbolicLink()) {
       skipped.symlinks++;
-      return { files, bytes, skipped, gitWorkTree: false };
+      return { files, bytes, skipped, otherTypes, gitWorkTree: false };
     }
   } catch {
     skipped.unreadable++;
-    return { files, bytes, skipped, gitWorkTree: false };
+    return { files, bytes, skipped, otherTypes, gitWorkTree: false };
   }
   const walk = (dir, layers, depth) => {
     if (overCap) return;
@@ -451,7 +453,14 @@ function scanDirectory(root, opts) {
         skipped.secretLike++;
         continue;
       }
-      if (!exts.has(path2.extname(e.name).toLowerCase())) continue;
+      if (e.name.startsWith("~$")) continue;
+      if (!exts.has(path2.extname(e.name).toLowerCase())) {
+        if (!e.name.startsWith(".")) {
+          const x = path2.extname(e.name).toLowerCase() || "(none)";
+          otherTypes[x] = (otherTypes[x] ?? 0) + 1;
+        }
+        continue;
+      }
       let st;
       try {
         st = fs2.lstatSync(abs);
@@ -476,7 +485,7 @@ function scanDirectory(root, opts) {
     }
   };
   walk(root, top, 0);
-  return { files, bytes, skipped, ...overCap ? { overCap } : {}, gitWorkTree: gitTop !== null };
+  return { files, bytes, skipped, otherTypes, ...overCap ? { overCap } : {}, gitWorkTree: gitTop !== null };
 }
 
 // src/store.ts
@@ -723,14 +732,15 @@ function search(corpus, query, k, storeDir, env = process.env) {
   const lex = bm25For(idx.chunks, corpus).search(stripAnswerInstruction(query), LEX);
   const score = /* @__PURE__ */ new Map();
   const LEXW = corpus.lexWeight ?? Number(env["LIBRARIAN_LEX_W"] ?? 2);
-  const add = (c, rank, via, sem = 0) => {
-    const e = score.get(c.id) ?? { chunk: c, s: 0, via: /* @__PURE__ */ new Set(), sem: 0 };
+  const add = (c, rank, via, sem = 0, cover = 0) => {
+    const e = score.get(c.id) ?? { chunk: c, s: 0, via: /* @__PURE__ */ new Set(), sem: 0, cover: 0 };
     e.sem = Math.max(e.sem, sem);
+    e.cover = Math.max(e.cover, cover);
     e.s += (via === "bm25" ? LEXW : 1) / (RRF_K + rank);
     e.via.add(via);
     score.set(c.id, e);
   };
-  lex.forEach((h, i) => add(h.chunk, i + 1, "bm25"));
+  lex.forEach((h, i) => add(h.chunk, i + 1, "bm25", 0, h.cover));
   if (corpus.semantic !== false) {
     const byFile = /* @__PURE__ */ new Map();
     for (const c of idx.chunks) (byFile.get(c.file) ?? byFile.set(c.file, []).get(c.file)).push(c);
@@ -776,7 +786,8 @@ function search(corpus, query, k, storeDir, env = process.env) {
     end: e.chunk.end,
     text: e.chunk.text,
     score: Math.round(e.s * 1e5) / 1e5,
-    via: [...e.via]
+    via: [...e.via],
+    cover: e.cover
   }));
 }
 function rankSemantic(hits, floor, keep) {
@@ -798,8 +809,8 @@ var relTo = (roots, f) => {
 
 // src/answer.ts
 var sources = (hits) => hits.map((h) => ({ n: h.n, rel: h.rel, heading: h.heading, start: h.start, end: h.end }));
-function extractiveAnswer(query, hits) {
-  if (!hits.length) return { text: "No passage in the library matches that question.", mode: "extractive", sources: [] };
+function extractiveAnswer(query, hits, searched) {
+  if (!hits.length) return { text: searched?.length ? `No passage in ${searched.join(", ")} matches that question. The search matches the question's own words and close meanings, so try other words; a passages-only search uses the same engine.` : "No passage in the library matches that question.", mode: "extractive", sources: [] };
   const q = new Set(tokenize(query));
   const lines = [];
   const top = hits[0].score;
@@ -812,8 +823,8 @@ function extractiveAnswer(query, hits) {
   }
   return { text: lines.join("\n\n"), mode: "extractive", sources: sources(hits) };
 }
-async function answer(query, hits, cfg, env = process.env, fetchFn = fetch) {
-  const base = extractiveAnswer(query, hits);
+async function answer(query, hits, cfg, env = process.env, fetchFn = fetch, searched) {
+  const base = extractiveAnswer(query, hits, searched);
   if (!hits.length || cfg?.provider !== "openai-compatible" || !cfg.baseUrl || !cfg.model) return base;
   const max = cfg.maxContextChars ?? 9e3;
   let used = 0;
@@ -871,6 +882,44 @@ function resolveScope(cfg, cwd = process.cwd(), all = false) {
   const scoped = [...rooted, ...own.filter((c) => !c.root || c.everywhere)];
   return scoped.length ? { corpora: scoped, reason: "directory" } : { corpora: cfg.corpora.filter((c) => c.builtin), reason: "builtin" };
 }
+var entry = (c) => ({ id: c.id, title: c.title ?? c.id, ...c.root ? { root: c.root } : {}, ...c.builtin ? { builtin: true } : {}, ...c.everywhere ? { everywhere: true } : {} });
+function planSearch(cfg, opts = {}) {
+  if (opts.corpus) return { searched: cfg.corpora.filter((c) => c.id === opts.corpus).map(entry), notSearched: [], reason: "corpus" };
+  const scope = resolveScope(cfg, opts.cwd ?? process.cwd(), opts.all === true);
+  const ids = new Set(scope.corpora.map((c) => c.id));
+  return { searched: scope.corpora.map(entry), notSearched: cfg.corpora.filter((c) => !c.builtin && !ids.has(c.id)).map(entry), reason: scope.reason };
+}
+function describePlan(plan, how = "cli", better = null) {
+  const ids = plan.searched.map((c) => c.id);
+  const lines = [ids.length ? `Searched: ${ids.join(", ")}.` : "Searched: nothing (no library covers this directory)."];
+  if (plan.notSearched.length) {
+    const names = plan.notSearched.map((c) => c.id).join(", ");
+    lines.push(how === "cli" ? `Not searched from here (out of scope): ${names}. Include them with --all, or name one with --corpus <id>; to search one from every directory: nexus-librarian scope <id> --everywhere.` : `Not searched from here (out of scope): ${names}. Pass all: true to include every library, or corpus: "${plan.notSearched[0].id}" to name one; corpus_scope with everywhere: true makes one searchable from every directory (ask the user first).`);
+  }
+  if (better) lines.push(how === "cli" ? `A better match for this question may be in ${better.corpus} (${better.rel}): ask it with --corpus ${better.corpus}.` : `A better match for this question may be in ${better.corpus} (${better.rel}): ask again with corpus: "${better.corpus}".`);
+  return lines;
+}
+var WEAK_COVER = 0.9;
+var BETTER_MARGIN = 0.15;
+var BETTER_MIN_COVER = 0.6;
+function betterElsewhere(cfg, store, env, query, hits, plan) {
+  if (plan.reason === "corpus") return null;
+  const top = hits.reduce((m, h) => Math.max(m, h.cover), 0);
+  if (top >= WEAK_COVER) return null;
+  const searched = new Set(plan.searched.map((c) => c.id));
+  let best = null;
+  for (const c of cfg.corpora) {
+    if (searched.has(c.id)) continue;
+    let h;
+    try {
+      h = search({ ...c, semantic: false }, query, 3, store, env)[0];
+    } catch {
+      continue;
+    }
+    if (h && h.cover >= BETTER_MIN_COVER && h.cover >= top + BETTER_MARGIN && (!best || h.cover > best.cover)) best = { corpus: c.id, title: c.title ?? c.id, rel: h.rel, cover: h.cover };
+  }
+  return best;
+}
 function openLibrary(cfg = loadConfig(), env = process.env) {
   const store = storeRoot(cfg, env);
   const pick = (opts = {}) => opts.corpus ? cfg.corpora.filter((c) => c.id === opts.corpus) : resolveScope(cfg, opts.cwd ?? process.cwd(), opts.all === true).corpora;
@@ -887,12 +936,16 @@ function openLibrary(cfg = loadConfig(), env = process.env) {
     list: (o = {}) => {
       const anyRoot = cfg.corpora.some((c) => c.root);
       const scoped = anyRoot ? new Set(resolveScope(cfg, o.cwd ?? process.cwd()).corpora.map((c) => c.id)) : null;
-      return cfg.corpora.map((c) => ({ id: c.id, title: (c.title ?? c.id) + (c.builtin ? " (built-in)" : ""), paths: c.paths, ...c.builtin ? { builtin: true } : {}, ...scoped ? { ...c.root ? { root: c.root } : {}, inScope: scoped.has(c.id) } : {} }));
+      return cfg.corpora.map((c) => ({ id: c.id, title: (c.title ?? c.id) + (c.builtin ? " (built-in)" : ""), paths: c.paths, ...c.builtin ? { builtin: true } : {}, ...scoped ? { ...c.root ? { root: c.root } : {}, inScope: scoped.has(c.id), everywhere: c.everywhere === true } : {} }));
     },
     search: search2,
+    plan: (opts = {}) => planSearch(cfg, opts),
+    better: (query, hits, plan) => betterElsewhere(cfg, store, env, query, hits, plan),
     ask: async (query, opts) => {
       const hits = search2(query, opts);
-      return { hits, answer: await answer(query, hits, cfg.answer, env) };
+      const plan = planSearch(cfg, opts ?? {});
+      const better = betterElsewhere(cfg, store, env, query, hits, plan);
+      return { hits, plan, better, answer: await answer(query, hits, cfg.answer, env, fetch, plan.searched.map((c) => c.id)) };
     }
   };
 }
@@ -941,7 +994,9 @@ export {
   answer,
   isInside,
   resolveScope,
+  planSearch,
+  describePlan,
   openLibrary,
   formatAnswer
 };
-//# sourceMappingURL=chunk-47MLTDBR.js.map
+//# sourceMappingURL=chunk-UOJRKZ3R.js.map

@@ -133,6 +133,8 @@ export interface ScanResult {
   /** Their total size. */
   bytes: number;
   skipped: ScanSkipped;
+  /** Files that were passed over only because their TYPE is not one this version reads (extension -> count; "(none)" = no extension). Dot-files are not counted. PDF, Word and Excel land here: they are not extracted in 0.1.x. */
+  otherTypes: Record<string, number>;
   /** The walk stopped early because a cap was crossed; the numbers are then lower bounds. */
   overCap?: string;
   /** Whether the root is inside a git work tree whose ignore rules were applied. */
@@ -154,9 +156,9 @@ export function scanDirectory(root: string, opts: ScanOptions): ScanResult {
   const excl = [...DEFAULT_EXCLUDES, ...(opts.exclude ?? [])];
   const enforce = opts.enforceCaps !== false;
   const skipped: ScanSkipped = { ignored: 0, secretLike: 0, tooLarge: 0, symlinks: 0, unreadable: 0 };
-  const files: string[] = []; let bytes = 0; let visited = 0; let overCap: string | undefined;
+  const files: string[] = []; let bytes = 0; let visited = 0; let overCap: string | undefined; const otherTypes: Record<string, number> = {};
   const { layers: top, gitTop } = initialIgnoreLayers(root);
-  try { if (fs.lstatSync(root).isSymbolicLink()) { skipped.symlinks++; return { files, bytes, skipped, gitWorkTree: false }; } } catch { skipped.unreadable++; return { files, bytes, skipped, gitWorkTree: false }; }
+  try { if (fs.lstatSync(root).isSymbolicLink()) { skipped.symlinks++; return { files, bytes, skipped, otherTypes, gitWorkTree: false }; } } catch { skipped.unreadable++; return { files, bytes, skipped, otherTypes, gitWorkTree: false }; }
 
   const walk = (dir: string, layers: IgnoreLayer[], depth: number): void => {
     if (overCap) return;
@@ -177,7 +179,8 @@ export function scanDirectory(root: string, opts: ScanOptions): ScanResult {
       if (!e.isFile()) continue;   // sockets, fifos, devices
       if (matchesExclude(rel, e.name, excl) || (gitTop && ignoredBy(here, abs, false))) { skipped.ignored++; continue; }
       if (isSecretLike(e.name)) { skipped.secretLike++; continue; }
-      if (!exts.has(path.extname(e.name).toLowerCase())) continue;
+      if (e.name.startsWith('~$')) continue;   // Office lock / owner files (~$report.docx): junk that exists only while a file is open — skipped silently, never counted as a document
+      if (!exts.has(path.extname(e.name).toLowerCase())) { if (!e.name.startsWith('.')) { const x = path.extname(e.name).toLowerCase() || '(none)'; otherTypes[x] = (otherTypes[x] ?? 0) + 1; } continue; }
       let st: fs.Stats; try { st = fs.lstatSync(abs); } catch { skipped.unreadable++; continue; }
       if (st.size > MAX_FILE_BYTES) { skipped.tooLarge++; continue; }
       files.push(abs); bytes += st.size;
@@ -186,5 +189,5 @@ export function scanDirectory(root: string, opts: ScanOptions): ScanResult {
     }
   };
   walk(root, top, 0);
-  return { files, bytes, skipped, ...(overCap ? { overCap } : {}), gitWorkTree: gitTop !== null };
+  return { files, bytes, skipped, otherTypes, ...(overCap ? { overCap } : {}), gitWorkTree: gitTop !== null };
 }

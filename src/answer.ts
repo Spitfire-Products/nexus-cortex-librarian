@@ -8,8 +8,9 @@ import type { Hit } from './retrieve.js';
 export interface Answer { text: string; mode: 'extractive' | 'model'; sources: Array<{ n: number; rel: string; heading: string; start: number; end: number }>; note?: string; }
 const sources = (hits: Hit[]): Answer['sources'] => hits.map((h) => ({ n: h.n, rel: h.rel, heading: h.heading, start: h.start, end: h.end }));
 
-export function extractiveAnswer(query: string, hits: Hit[]): Answer {
-  if (!hits.length) return { text: 'No passage in the library matches that question.', mode: 'extractive', sources: [] };
+export function extractiveAnswer(query: string, hits: Hit[], searched?: string[]): Answer {
+  // Say WHERE it looked: "nothing matched" must never read like "the library has nothing on this" (a field report: one phrasing declined while another returned passages).
+  if (!hits.length) return { text: searched?.length ? `No passage in ${searched.join(', ')} matches that question. The search matches the question's own words and close meanings, so try other words; a passages-only search uses the same engine.` : 'No passage in the library matches that question.', mode: 'extractive', sources: [] };
   const q = new Set(tokenize(query)); const lines: string[] = [];
   // only passages comparable to the best one speak in the answer (found on a customer SOP corpus: a weak 3rd hit put an unrelated sentence in the answer)
   const top = hits[0]!.score;
@@ -23,8 +24,8 @@ export function extractiveAnswer(query: string, hits: Hit[]): Answer {
   return { text: lines.join('\n\n'), mode: 'extractive', sources: sources(hits) };
 }
 
-export async function answer(query: string, hits: Hit[], cfg: AnswerConfig | undefined, env: NodeJS.ProcessEnv = process.env, fetchFn: typeof fetch = fetch): Promise<Answer> {
-  const base = extractiveAnswer(query, hits);
+export async function answer(query: string, hits: Hit[], cfg: AnswerConfig | undefined, env: NodeJS.ProcessEnv = process.env, fetchFn: typeof fetch = fetch, searched?: string[]): Promise<Answer> {
+  const base = extractiveAnswer(query, hits, searched);
   if (!hits.length || cfg?.provider !== 'openai-compatible' || !cfg.baseUrl || !cfg.model) return base;
   const max = cfg.maxContextChars ?? 9000; let used = 0; const ctx: string[] = [];
   for (const h of hits) { const block = `[${h.n}] ${h.rel}${h.heading ? ' › ' + h.heading : ''}\n${h.text}`; if (used + block.length > max) break; ctx.push(block); used += block.length; }

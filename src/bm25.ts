@@ -41,7 +41,7 @@ export function stripAnswerInstruction(query: string): string {
   return parts.join(' ');
 }
 
-export interface Scored { chunk: Chunk; score: number; }
+export interface Scored { chunk: Chunk; score: number; /** share (0..1) of the query's rarity mass that this chunk's words cover: how much of the QUESTION the passage answers, whatever its score */ cover: number; }
 export class Bm25 {
   private tf: Array<Map<string, number>> = []; private len: number[] = []; private df = new Map<string, number>(); private avg = 0;
   constructor(private chunks: Chunk[], private k1 = 1.2, private b = 0.75, private minMass = MIN_MASS, private stem = false) {
@@ -69,7 +69,7 @@ export class Bm25 {
       }
       // coverage floor: a question of 3+ terms must match at least 2 of them (one stray shared word is not an answer)
       // (and the matched terms must carry >= 35% of the query's rarity mass — a stray common word is not an answer)
-      if (s > 0 && (q.length < 2 || (matched >= (q.length < 3 ? 1 : 2) && idfHit / idfAll >= this.minMass))) out.push({ chunk: this.chunks[i]!, score: s });
+      if (s > 0 && (q.length < 2 || (matched >= (q.length < 3 ? 1 : 2) && idfHit / idfAll >= this.minMass))) out.push({ chunk: this.chunks[i]!, score: s, cover: idfAll > 0 ? Math.round((idfHit / idfAll) * 1000) / 1000 : 1 });
     }
     return out.sort((a, b) => b.score - a.score).slice(0, k);
   }

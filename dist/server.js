@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 import {
   createLibrarianMCP
-} from "./chunk-JUSRNCCJ.js";
-import "./chunk-UTFCECJ4.js";
-import "./chunk-AVW75X33.js";
-import "./chunk-47MLTDBR.js";
+} from "./chunk-XNS55QA3.js";
+import "./chunk-ICTR2XX2.js";
+import "./chunk-PMJTPN5S.js";
+import "./chunk-UOJRKZ3R.js";
 
 // src/server.ts
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";

@@ -1,0 +1,258 @@
+import {
+  VERSION,
+  formatOtherTypes
+} from "./chunk-ICTR2XX2.js";
+import {
+  SETUP_DEFAULT_EXTENSIONS,
+  buildIndex,
+  configFiles,
+  indexPath,
+  loadConfig,
+  resolveScope,
+  scanDirectory,
+  semanticHealth,
+  sgrepBinary,
+  sgrepSearch,
+  sgrepTimeoutMs,
+  storeRoot
+} from "./chunk-UOJRKZ3R.js";
+
+// src/eval.ts
+import fs from "node:fs";
+import path from "node:path";
+function parseCases(tsv) {
+  return tsv.split(/\r?\n/).filter((l) => l.trim() && !l.startsWith("#")).map((l) => {
+    const [q, exp = "-"] = l.split("	");
+    return { query: q.trim(), expected: exp.trim() === "-" ? [] : exp.split("|").map((x) => x.trim()).filter(Boolean) };
+  });
+}
+function evaluate(cases, run, k, minScore = 0) {
+  let pos = 0, neg = 0, hitK = 0, hit1 = 0, fire = 0;
+  const misses = [];
+  for (const c of cases) {
+    const got = run(c.query).filter((h) => h.score >= minScore).slice(0, k).map((h) => path.basename(h.file));
+    if (!c.expected.length) {
+      neg++;
+      if (got.length) fire++;
+      continue;
+    }
+    pos++;
+    if (c.expected.includes(got[0] ?? "")) hit1++;
+    if (got.some((g) => c.expected.includes(g))) hitK++;
+    else misses.push({ query: c.query, expected: c.expected, got });
+  }
+  return { cases: cases.length, positives: pos, negatives: neg, hitAtK: hitK, hitAt1: hit1, negFire: fire, misses };
+}
+var loadCases = (file) => parseCases(fs.readFileSync(file, "utf8"));
+
+// src/status.ts
+import fs2 from "node:fs";
+function indexInfo(file) {
+  try {
+    const st = fs2.statSync(file);
+    const j = JSON.parse(fs2.readFileSync(file, "utf8"));
+    const entries = Object.values(j.files ?? {});
+    return { files: entries.length, passages: entries.reduce((n, e) => n + (Array.isArray(e?.chunks) ? e.chunks.length : 0), 0), lastIndexed: new Date(typeof j.builtAt === "number" ? j.builtAt : st.mtimeMs).toISOString() };
+  } catch {
+    return null;
+  }
+}
+function libraryStatus(cwd = process.cwd(), o = {}, cfg) {
+  const env = o.env ?? process.env;
+  const c = cfg ?? loadConfig(env, cwd, o.builtinDir);
+  const store = storeRoot(c, env);
+  const here = new Set(resolveScope(c, cwd).corpora.map((x) => x.id));
+  const libraries = c.corpora.map((x) => {
+    const idx = indexInfo(indexPath(store, x.id));
+    let otherTypes;
+    if (x.root && !x.builtin) {
+      try {
+        const t = scanDirectory(x.root, { extensions: x.extensions ?? SETUP_DEFAULT_EXTENSIONS, exclude: x.exclude ?? [], enforceCaps: true }).otherTypes;
+        if (Object.keys(t).length) otherTypes = t;
+      } catch {
+      }
+    }
+    return { id: x.id, title: x.title ?? x.id, ...x.root ? { root: x.root } : {}, ...x.builtin ? { builtin: true } : {}, inScope: here.has(x.id), everywhere: !x.builtin && (x.everywhere === true || !x.root), files: idx?.files ?? null, passages: idx?.passages ?? null, lastIndexed: idx?.lastIndexed ?? null, ...otherTypes ? { otherTypes } : {} };
+  });
+  return { cwd, registered: libraries.length, searchedHere: libraries.filter((l) => l.inScope).length, libraries };
+}
+function formatStatus(r) {
+  if (!r.libraries.length) return "No library is registered. Add a folder of documents: nexus-librarian add <folder>";
+  const n = r.registered;
+  const idW = Math.max(...r.libraries.map((l) => l.id.length));
+  const lines = [`${n} ${n === 1 ? "library" : "libraries"} registered; a question from ${r.cwd} searches ${r.searchedHere} of them.`];
+  for (const l of r.libraries) {
+    const where = l.builtin ? "built-in docs" : l.root ? `root ${l.root}` : "hand-written entry (no root)";
+    const idx = l.files === null ? "not indexed yet (built on the first search)" : `${l.files} files, ${l.passages} passages, indexed ${l.lastIndexed}`;
+    const ot = formatOtherTypes(l.otherTypes);
+    lines.push(`  ${l.id.padEnd(idW)}  in scope here: ${l.inScope ? "yes" : "no "}  everywhere: ${l.builtin ? "no " : l.everywhere ? "yes" : "no "}  ${idx}  (${where})`);
+    if (ot) lines.push(`    ${ot}`);
+  }
+  const out = r.libraries.filter((l) => !l.inScope && !l.builtin).map((l) => l.id);
+  if (out.length) lines.push(`Not searched from here: ${out.join(", ")}. Include them with --all, name one with --corpus <id>, or make one searched from every directory: nexus-librarian scope <id> --everywhere.`);
+  return lines.join("\n");
+}
+
+// src/help.ts
+var HELP = `nexus-librarian ${VERSION} \u2014 cited answers over your document libraries (folders of Markdown, text and HTML), searched on this machine.
+
+Set up a library (nothing is changed in your documents; the index lives under ~/.cortex/librarian):
+  add <folder> [--id x] [--title t] [--ext .md,.txt] [--exclude a,b] [--project] [--everywhere] [--dry-run] [--force]
+      nexus-librarian add ~/docs/handbook --dry-run      preview first: counts, what is skipped, where it will be searched from
+      nexus-librarian add ~/docs/handbook --everywhere   searched from every directory (default: only from inside that folder)
+  scope [<id> --everywhere|--local]
+      nexus-librarian scope                              what a question from this directory searches
+      nexus-librarian scope handbook --everywhere        change where an existing library is searched from
+  refresh [id] [--force]      nexus-librarian refresh handbook        re-read changed files
+  remove <id> [--delete-index]  nexus-librarian remove handbook       unregister it; your documents are never touched
+
+Ask:
+  ask <question>              nexus-librarian ask "how many vacation days carry over?"      cited answer
+  search <query> [-k N]       nexus-librarian search "lockout tagout" -k 5                  passages only
+      options: --corpus <id> (one library), --all (every library, whatever the directory), --json
+
+Look:
+  status [--json]             nexus-librarian status        every library: root, in scope here, everywhere, files, last indexed
+  list                        nexus-librarian list          the libraries as JSON
+  doctor [--all] [--corpus id]  nexus-librarian doctor --all  is semantic search answering? (exit 1 = word matching only)
+  index [id]                  nexus-librarian index handbook    build or update an index now
+  eval <cases.tsv> [-k N]     nexus-librarian eval cases.tsv    measure retrieval on your own questions
+
+Other: --version (-v), --help (-h). The agent server is nexus-librarian-mcp. From the nexus-cortex harness the same commands are: cortex librarian add|scope|status|\u2026, cortex ask "\u2026".
+First time: nexus-librarian add <folder>
+Exit codes: 0 ok \xB7 1 error (doctor: semantic search degraded) \xB7 2 usage \xB7 3 refused or nothing configured.`;
+var NO_LIBRARY = "No library is set up yet. Add a folder of documents with one command: nexus-librarian add <folder>   (from the harness: cortex librarian add <folder>). Preview first with --dry-run.";
+
+// src/doctor.ts
+import path2 from "node:path";
+import fs3 from "node:fs";
+var PROBE_QUERY = "overview of the main topics";
+function doctorScope(cfg, o = {}) {
+  if (o.corpus) return cfg.corpora.filter((c) => c.id === o.corpus);
+  if (o.all) return cfg.corpora;
+  return resolveScope(cfg, o.cwd ?? process.cwd()).corpora;
+}
+var RANK = { timeout: 3, error: 2, absent: 1 };
+var worst = (states) => {
+  let w;
+  for (const s of states) if (s !== "ok" && (!w || RANK[s] > RANK[w])) w = s;
+  return w;
+};
+function doctorReport(cfg, o = {}) {
+  const env = o.env ?? process.env;
+  const store = storeRoot(cfg, env);
+  const inScope = new Set(resolveScope(cfg, o.cwd ?? process.cwd()).corpora.map((c) => c.id));
+  const corpora = doctorScope(cfg, o).map((c) => {
+    const idx = buildIndex(c, store);
+    const folders = [];
+    if (c.semantic !== false) {
+      for (const root of c.paths) {
+        sgrepSearch(PROBE_QUERY, root, 5, path2.join(store, ".sgrep-cache"), env);
+        const h = semanticHealth()[root];
+        folders.push({ path: root, state: h?.state ?? "error", ms: h?.ms ?? 0, hits: h?.hits ?? 0 });
+      }
+    }
+    const bad = worst(folders.map((f) => f.state));
+    let otherTypes;
+    if (c.root && !c.builtin) {
+      try {
+        const t = scanDirectory(c.root, { extensions: c.extensions ?? SETUP_DEFAULT_EXTENSIONS, exclude: c.exclude ?? [], enforceCaps: true }).otherTypes;
+        if (Object.keys(t).length) otherTypes = t;
+      } catch {
+      }
+    }
+    return {
+      id: c.id,
+      title: c.title ?? c.id,
+      inScope: inScope.has(c.id),
+      files: idx.reused + idx.reparsed,
+      chunks: idx.chunks.length,
+      index: { rebuilt: idx.reparsed > 0 || idx.removed > 0, reused: idx.reused, reparsed: idx.reparsed, removed: idx.removed },
+      semantic: c.semantic !== false,
+      status: c.semantic === false ? "off" : bad ? "degraded" : "ok",
+      ...bad ? { degraded: bad } : {},
+      folders,
+      ...otherTypes ? { otherTypes } : {}
+    };
+  });
+  const checkedIds = new Map(corpora.map((c) => [c.id, c]));
+  const selected = o.corpus ? "corpus" : o.all ? "all" : "scope";
+  const libraries = cfg.corpora.map((c) => {
+    const done = checkedIds.get(c.id);
+    if (done) return { id: c.id, title: c.title ?? c.id, inScope: done.inScope, checked: true, state: done.status === "ok" ? "ok" : done.status === "off" ? "off" : done.degraded ?? "error" };
+    return { id: c.id, title: c.title ?? c.id, inScope: inScope.has(c.id), checked: false, state: "not-checked", reason: selected === "corpus" ? `only ${o.corpus} was asked for` : "out of scope; use --all" };
+  });
+  return { sgrep: { binary: sgrepBinary(env), timeoutMs: sgrepTimeoutMs(env) }, probe: PROBE_QUERY, corpora, libraries, ok: corpora.every((c) => c.status !== "degraded"), selected, configRead: configFiles(env, o.cwd ?? process.cwd()).filter((f) => {
+    try {
+      return fs3.statSync(f).isFile();
+    } catch {
+      return false;
+    }
+  }) };
+}
+var doctorExitCode = (r) => r.ok ? 0 : 1;
+var secs = (ms) => ms < 1e3 ? `${ms} ms` : `${Math.round(ms / 100) / 10} s`.replace(/\.0 s$/, " s");
+function degradedSentence(state, timeoutMs) {
+  const off = 'or set "semantic": false for this library';
+  if (state === "timeout") return `semantic search is not answering in time for this library (${secs(timeoutMs)} limit): results use word matching only. Install the incremental build with \`cortex tools install\`, ${off}.`;
+  if (state === "absent") return `semantic search is not installed (no sgrep found): results use word matching only. Install it with \`cortex tools install\`, ${off}.`;
+  return `semantic search failed for this library (sgrep returned an error): results use word matching only. Run sgrep by hand on the folder to see why, ${off}.`;
+}
+function formatDoctor(r) {
+  const lines = [`sgrep: ${r.sgrep.binary ?? "not installed"}   (probe limit ${secs(r.sgrep.timeoutMs)}, probe question "${r.probe}")`];
+  lines.push(`config read: ${r.configRead.length ? r.configRead.join(", ") : "none found (~/.cortex/corpora.json does not exist yet)"}`);
+  if (!r.libraries.length) {
+    lines.push(`No library is registered. ${NO_LIBRARY}`);
+    return lines.join("\n");
+  }
+  if (r.corpora.length) {
+    const idW2 = Math.max(...r.corpora.map((c) => c.id.length));
+    const filesW = Math.max(...r.corpora.map((c) => String(c.files).length));
+    for (const c of r.corpora) {
+      const idx = c.index.rebuilt ? `rebuilt now (${c.index.reparsed} re-read, ${c.index.reused} reused, ${c.index.removed} gone)` : `reused (${c.index.reused} files unchanged)`;
+      lines.push("", `${c.id.padEnd(idW2)}  ${String(c.files).padStart(filesW)} files  index ${idx}`);
+      {
+        const ot = formatOtherTypes(c.otherTypes);
+        if (ot) lines.push(`  ${ot}`);
+      }
+      if (!c.semantic) {
+        lines.push(`  semantic search off for this library`);
+        continue;
+      }
+      const pathW = Math.max(...c.folders.map((f) => f.path.length));
+      for (const f of c.folders) lines.push(`  semantic ${f.state.padEnd(7)} ${String(f.ms).padStart(6)} ms  ${String(f.hits).padStart(3)} hits  ${f.path.padEnd(pathW)}`.trimEnd());
+      if (c.degraded) lines.push(`  ${degradedSentence(c.degraded, r.sgrep.timeoutMs)}`);
+    }
+  }
+  const total = r.libraries.length;
+  const idW = Math.max(...r.libraries.map((l) => l.id.length));
+  lines.push("", `${total} ${total === 1 ? "library" : "libraries"} registered:`);
+  for (const l of r.libraries) lines.push(`  ${l.id.padEnd(idW)}  ${l.state === "not-checked" ? `not checked here (${l.reason ?? "out of scope; use --all"})` : l.state === "off" ? "semantic search off by choice" : l.state}`);
+  const checked = r.libraries.filter((l) => l.checked);
+  const notChecked = r.libraries.filter((l) => !l.checked);
+  const names = (xs) => xs.map((l) => l.id).join(", ");
+  const bad = checked.filter((l) => l.state !== "ok" && l.state !== "off");
+  lines.push("");
+  if (!checked.length) lines.push("Nothing was checked: no registered library is in scope here (run with --all to check them all).");
+  else if (bad.length) lines.push(`Semantic search is degraded for ${bad.length === checked.length ? checked.length === 1 ? "the 1 library" : `all ${checked.length} libraries` : `${bad.length} of the ${checked.length} libraries`} checked (${names(bad)}): word matching only (exit code 1).${notChecked.length ? ` Not checked: ${names(notChecked)}.` : ""}`);
+  else if (!notChecked.length) lines.push(`Semantic search is working (or off by choice) for all ${total} registered ${total === 1 ? "library" : "libraries"} (${names(checked)}).`);
+  else lines.push(`Semantic search is working (or off by choice) for ${checked.length} of ${total} registered ${total === 1 ? "library" : "libraries"} (${names(checked)}). Not checked: ${names(notChecked)} (${r.selected === "corpus" ? "only the named library was asked for" : "out of scope here; run with --all to check them"}).`);
+  return lines.join("\n");
+}
+
+export {
+  parseCases,
+  evaluate,
+  loadCases,
+  libraryStatus,
+  formatStatus,
+  HELP,
+  NO_LIBRARY,
+  PROBE_QUERY,
+  doctorScope,
+  doctorReport,
+  doctorExitCode,
+  degradedSentence,
+  formatDoctor
+};
+//# sourceMappingURL=chunk-JHN7JG3O.js.map

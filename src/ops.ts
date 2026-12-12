@@ -3,19 +3,25 @@
 /** The read operations of the MCP tools (corpus_search, corpus_answer), written once: the inline path (mcp.ts) and the worker thread (searchWorker.ts) both call
  *  runReadOp, so the JSON a tool returns is the same whichever thread computed it. */
 import { loadConfig } from './config.js';
-import { formatAnswer, openLibrary, type Library } from './library.js';
+import { describePlan, formatAnswer, openLibrary, type Library } from './library.js';
 
 export type ReadOp = 'search' | 'answer';
 export interface ReadArgs { query: string; corpus?: string; k?: number; all?: boolean; cwd?: string; lexical?: boolean; }
 
-/** corpus_search → the hit rows the tool prints; corpus_answer → the cited answer text. */
+/** corpus_search → `{ searched, notSearched, note?, hits }` (which libraries were read, which registered ones were not and the way in, the hit rows the tool prints);
+ *  corpus_answer → the cited answer text, then the same Searched / Not searched lines. */
 export async function runReadOp(lib: Library, op: ReadOp, a: ReadArgs): Promise<unknown> {
   const { query, corpus, k, all, cwd, lexical } = a;
+  const scope = { ...(corpus ? { corpus } : {}), ...(all ? { all } : {}), ...(cwd ? { cwd } : {}) };
+  const plan = lib.plan(scope);
   if (op === 'search') {
-    return lib.search(query, { ...(corpus ? { corpus } : {}), ...(k ? { k } : {}), ...(all ? { all } : {}), ...(cwd ? { cwd } : {}), ...(lexical ? { lexical: true } : {}) })
-      .map((h) => ({ n: h.n, corpus: h.corpus, file: h.rel, heading: h.heading, lines: `${h.start}-${h.end}`, score: h.score, passage: h.text.slice(0, 700) }));
+    const found = lib.search(query, { ...scope, ...(k ? { k } : {}), ...(lexical ? { lexical: true } : {}) });
+    const better = lexical ? null : lib.better(query, found, plan); const lines = describePlan(plan, 'tool', better);
+    const hits = found.map((h) => ({ n: h.n, corpus: h.corpus, file: h.rel, heading: h.heading, lines: `${h.start}-${h.end}`, score: h.score, passage: h.text.slice(0, 700) }));
+    return { searched: plan.searched.map((c) => c.id), notSearched: plan.notSearched.map((c) => ({ id: c.id, ...(c.root ? { root: c.root } : {}) })), ...(lines.length > 1 ? { note: lines.slice(1).join(' ') } : {}), ...(better ? { better: { corpus: better.corpus, file: better.rel } } : {}), hits };
   }
-  return formatAnswer((await lib.ask(query, { ...(corpus ? { corpus } : {}), ...(k ? { k } : {}), ...(all ? { all } : {}), ...(cwd ? { cwd } : {}) })).answer);
+  const r = await lib.ask(query, { ...scope, ...(k ? { k } : {}) });
+  return `${formatAnswer(r.answer)}\n\n${describePlan(r.plan, 'tool', r.better).join('\n')}`;
 }
 
 /** Re-reads the configuration for this call (a corpus added a moment ago is searchable at once) and runs the operation. */

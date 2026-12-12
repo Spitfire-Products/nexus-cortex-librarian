@@ -1,20 +1,23 @@
 import {
   SetupError,
+  VERSION,
   addCorpus,
   formatRefresh,
   formatSetupSummary,
   isReadOnly,
   refreshCorpus,
-  removeCorpus
-} from "./chunk-UTFCECJ4.js";
+  removeCorpus,
+  scopeNote,
+  setCorpusScope
+} from "./chunk-ICTR2XX2.js";
 import {
   runConfigured,
   runReadOp
-} from "./chunk-AVW75X33.js";
+} from "./chunk-PMJTPN5S.js";
 import {
   loadConfig,
   openLibrary
-} from "./chunk-47MLTDBR.js";
+} from "./chunk-UOJRKZ3R.js";
 
 // src/mcp.ts
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -217,7 +220,7 @@ function createLibrarianMCP(lib, opts = {}) {
   const env = opts.env ?? process.env;
   const readOnly = opts.readOnly ?? isReadOnly(env);
   const library = (cwd) => lib ?? openLibrary(loadConfig(env, cwd ?? process.cwd()), env);
-  const server = new McpServer({ name: "nexus-librarian", version: "0.1.0" });
+  const server = new McpServer({ name: "nexus-librarian", version: VERSION });
   let handle = null;
   const readOp = async (op, a) => {
     if (lib) return runReadOp(lib, op, a);
@@ -244,20 +247,20 @@ function createLibrarianMCP(lib, opts = {}) {
   const allField = z.boolean().optional().describe("Search every corpus the user has set up, not just those that cover the working directory");
   server.registerTool(
     "corpus_list",
-    { description: "List the corpora (document sets) this librarian can search: id, title, paths and, for corpora set up from a directory, its root and whether it is in scope for the working directory.", inputSchema: { cwd: cwdField } },
-    async ({ cwd }) => json(library(cwd).list(cwd ? { cwd } : {}))
+    { description: 'List the document libraries the user has set up and which of them are searched from the working directory: id, title, root, everywhere, inScope. A library is searched by default only when the user works inside its root (unless everywhere is true); out-of-scope ones carry a reach hint. Use it to see what exists, and when a search found nothing: the library you need may be out of scope (pass all: true or corpus: "<id>").', inputSchema: { cwd: cwdField } },
+    async ({ cwd }) => json(library(cwd).list(cwd ? { cwd } : {}).map((c) => c.inScope === false && !c.builtin ? { ...c, reach: `Not searched from here. Pass corpus: "${c.id}" for one search, all: true to include every library, or corpus_scope with everywhere: true to search it from every directory (ask the user first).` } : c))
   );
   server.registerTool("corpus_search", {
-    description: 'Search the configured corpora and return the best passages with file, heading and line range. Use for "where is X documented / which file covers Y". By default it searches the corpora that cover the working directory; pass all: true for every corpus.',
+    description: `Find the passages (file, heading, line range, score) in the user's document libraries that cover a topic. Use for "where is X documented / which file says Y", or when you want the raw passages to read yourself; use corpus_answer instead when the user wants a cited answer. Searches the libraries that cover the working directory by default. The result is { searched, notSearched, note, hits }: notSearched names registered libraries that were out of scope here (pass all: true, or corpus: "<id>", to reach them). Quote the file and lines you rely on.`,
     inputSchema: { query: z.string().min(2), corpus: z.string().optional(), k: z.number().int().min(1).max(20).optional(), all: allField, cwd: cwdField, lexical: z.boolean().optional().describe("Match on words only (faster; skips the semantic search). Default false") }
   }, async ({ query, corpus, k, all, cwd, lexical }) => json(await readOp("search", { query, ...corpus ? { corpus } : {}, ...k ? { k } : {}, ...all ? { all } : {}, ...cwd ? { cwd } : {}, ...lexical ? { lexical } : {} })));
   server.registerTool("corpus_answer", {
-    description: 'Answer a question from the configured corpora with numbered citations to the source passages (the cited-answer experience of "Ask the library"). By default it uses the corpora that cover the working directory; pass all: true for every corpus.',
+    description: `Answer a question about the user's own documents (their SOPs, notes, project docs, the nexus-cortex docs) with numbered citations to source files and lines. Use it FIRST for any "what do our documents say about X" question, before grepping files. The answer ends with the libraries searched and not searched (out of scope here: pass all: true, or corpus: "<id>"). Relay the [n] sources; if nothing matches, say which libraries were searched.`,
     inputSchema: { query: z.string().min(2), corpus: z.string().optional(), k: z.number().int().min(1).max(20).optional(), all: allField, cwd: cwdField }
   }, async ({ query, corpus, k, all, cwd }) => json(await readOp("answer", { query, ...corpus ? { corpus } : {}, ...k ? { k } : {}, ...all ? { all } : {}, ...cwd ? { cwd } : {} })));
   if (readOnly) return server;
   server.registerTool("corpus_add", {
-    description: "Set up a document library from a directory the user names, so corpus_search and corpus_answer can use its Markdown, text and HTML files. ALWAYS call it first with dry_run: true and show the user the counts (files, passages, what was skipped), and only add it for real after they agree. It only reads documents and writes the librarian's own config and index (secret-looking files, symlinks and ignored folders are skipped).",
+    description: "Add a document library: set up a library on a folder (directory) the user names, so corpus_search and corpus_answer can use its Markdown, text and HTML files. ALWAYS call it first with dry_run: true and show the user the counts (files, passages, what was skipped), and only add it for real after they agree. It only reads documents and writes the librarian's own config and index (secret-looking files, symlinks and ignored folders are skipped). The result's scopeNote says where the library will be searched from (by default only when the user works inside that directory): relay it to the user.",
     inputSchema: {
       path: z.string().min(1).describe("The directory that holds the documents (absolute, or relative to the working directory)"),
       id: z.string().optional().describe("Short id for the corpus (default: derived from the directory name)"),
@@ -270,7 +273,7 @@ function createLibrarianMCP(lib, opts = {}) {
   }, async ({ path: p, id, title, dry_run, force, project, everywhere }) => {
     try {
       const s = await addCorpus({ path: p, env, ...id ? { id } : {}, ...title ? { title } : {}, ...dry_run ? { dryRun: true } : {}, ...force ? { force: true } : {}, ...project ? { scope: "project" } : {}, ...everywhere ? { everywhere: true } : {} });
-      return json({ ...s, summary: formatSetupSummary(s), next: s.dryRun ? s.overCap ? "Over the size limit: ask the user whether to narrow the directory or confirm with force: true." : "Show these counts to the user and ask before adding it for real (call corpus_add again without dry_run)." : "The corpus is ready; corpus_search / corpus_answer from inside that directory use it (all: true searches it from anywhere)." });
+      return json({ ...s, summary: formatSetupSummary(s), scopeNote: scopeNote(s).map((l) => l.trim()), next: s.dryRun ? s.overCap ? "Over the size limit: ask the user whether to narrow the directory or confirm with force: true." : "Show these counts to the user and ask before adding it for real (call corpus_add again without dry_run)." : s.everywhere ? "The corpus is ready and is searched from every directory." : 'The corpus is ready, but it is searched by default only from inside that directory: tell the user, and offer corpus_scope with everywhere: true if they want it searched from anywhere (all: true / corpus: "<id>" also reach it).' });
     } catch (e) {
       return fail(e);
     } finally {
@@ -302,10 +305,22 @@ function createLibrarianMCP(lib, opts = {}) {
       invalidate();
     }
   });
+  server.registerTool("corpus_scope", {
+    description: "Change where an EXISTING library is searched from (its scope), without removing and re-adding it: everywhere: true = from every directory (a company-wide library); everywhere: false = only from inside its own folder. Ask the user first. Only the librarian's own config changes.",
+    inputSchema: { id: z.string().min(1), everywhere: z.boolean() }
+  }, async ({ id, everywhere }) => {
+    try {
+      return json(await setCorpusScope(id, everywhere, { env }));
+    } catch (e) {
+      return fail(e);
+    } finally {
+      invalidate();
+    }
+  });
   return server;
 }
 
 export {
   createLibrarianMCP
 };
-//# sourceMappingURL=chunk-JUSRNCCJ.js.map
+//# sourceMappingURL=chunk-XNS55QA3.js.map
