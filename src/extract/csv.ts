@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Spitfire-Commercial
 // Copyright (c) 2025-2026 Spitfire Products. See LICENSE and LICENSE-COMMERCIAL.md.
 /** .csv / .tsv through the table renderer (RFC 4180 quoting, embedded newlines, BOM). The "sheet" of a CSV is its file name, so a citation reads `data.csv › data.csv!A12:C18`. */
-import path from 'node:path';
 import { rangeText, renderTable } from './tableRender.js';
 import type { Block, ExtractContext, ExtractedDocument, Extractor } from './types.js';
+import { basename, extname } from './util.js';
 import { bytesToText } from './xmlUtil.js';
 
 /** Parse delimited text into rows. Quotes may contain the delimiter and newlines; `""` is a literal quote. */
@@ -26,7 +26,7 @@ export const csvExtractor: Extractor = {
   id: 'csv-table', version: '1', tier: 0, extensions: ['.csv', '.tsv'],
   available: () => ({ ok: true }),
   async extract(ctx: ExtractContext): Promise<ExtractedDocument> {
-    const warnings: string[] = []; const ext = path.extname(ctx.file).toLowerCase(); const name = path.basename(ctx.file);
+    const warnings: string[] = []; const ext = extname(ctx.file).toLowerCase(); const name = basename(ctx.file);
     const text = bytesToText(ctx.bytes);
     let delim = ext === '.tsv' ? '\t' : ',';
     if (ext === '.csv') { const first = text.split(/\r?\n/, 1)[0] ?? ''; if ((first.match(/;/g)?.length ?? 0) > (first.match(/,/g)?.length ?? 0)) delim = ';'; }

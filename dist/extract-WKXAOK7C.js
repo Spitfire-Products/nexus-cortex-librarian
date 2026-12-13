@@ -3,18 +3,21 @@ import {
   locForLine,
   locForRange,
   normalize
-} from "./chunk-QNEDIRYQ.js";
+} from "./chunk-KDNGX2E7.js";
 import {
   DEFAULT_ZIP_LIMITS,
   EXTRACTORS,
   ExtractError,
+  extname,
   inspectZip,
   oneLine,
   readZipSafe,
   resolveExtractor,
-  sniffFormat
-} from "./chunk-YUNSEKTK.js";
-import "./chunk-B3UDNYKL.js";
+  resolveFormat,
+  sniffFormat,
+  utf8Length
+} from "./chunk-Q6ZYYIGK.js";
+import "./chunk-XLPLZCPL.js";
 
 // src/extract/index.ts
 import { createHash as createHash2 } from "node:crypto";
@@ -71,7 +74,7 @@ function cachePut(dir, key, markdown, meta) {
   return p.md;
 }
 
-// src/extract/index.ts
+// src/extract/core.ts
 var TIMEOUT_GRACE_MS = 3e3;
 var DEFAULT_EXTRACT_CONFIG = { maxFileMB: 100, maxPages: 400, maxTextKB: 2e3, timeoutSec: 120, maxRows: 5e4, maxGroupChars: 1e3 };
 function configSlice(c) {
@@ -79,9 +82,9 @@ function configSlice(c) {
 }
 function truncateText(md, maxTextKB) {
   const limit = Math.max(1, maxTextKB) * 1024;
-  if (Buffer.byteLength(md, "utf8") <= limit) return { text: md, cut: false };
+  if (utf8Length(md) <= limit) return { text: md, cut: false };
   let end = Math.min(md.length, limit);
-  while (end > 0 && Buffer.byteLength(md.slice(0, end), "utf8") > limit) end = Math.floor(end * 0.95);
+  while (end > 0 && utf8Length(md.slice(0, end)) > limit) end = Math.floor(end * 0.95);
   const nl = md.lastIndexOf("\n", end);
   const text = md.slice(0, nl > 0 ? nl : end);
   return { text: text + `
@@ -90,53 +93,34 @@ function truncateText(md, maxTextKB) {
 `, cut: true };
 }
 var formatFlag = (id, c) => (id.startsWith("docx") ? c.docx : id.startsWith("xlsx") ? c.xlsx : id.startsWith("pdf") ? c.pdf : id.startsWith("csv") ? c.csv : true) !== false;
-async function extractFile(file, config = {}, cacheDir) {
-  const cfg = { ...DEFAULT_EXTRACT_CONFIG, ...config };
-  const base = { status: "failed:error", file, warnings: [], cached: false };
-  const fail = (status2, reason2, extra2 = {}) => ({ ...base, ...extra2, status: status2, reason: reason2 });
-  let st;
-  try {
-    st = fs2.statSync(file);
-  } catch (e) {
-    return fail("failed:error", "cannot read the file: " + oneLine(e));
-  }
-  if (!st.isFile()) return fail("failed:error", "not a regular file");
-  if (st.size > cfg.maxFileMB * 1024 * 1024) return fail("sourceTooLarge", `larger than ${cfg.maxFileMB} MB (maxFileMB)`, { size: st.size });
-  let bytes;
-  try {
-    bytes = new Uint8Array(fs2.readFileSync(file));
-  } catch (e) {
-    return fail("failed:error", "cannot read the file: " + oneLine(e));
-  }
-  const sha256 = createHash2("sha256").update(bytes).digest("hex");
-  const known = { sha256, size: bytes.length };
-  const res = resolveExtractor(file, bytes.subarray(0, 4096), bytes);
-  if (!res) return fail("unsupported", "unknown file type (no extractor); the plain-text path applies", known);
-  if (res.kind === "unsupported") return fail("unsupported", res.reason, known);
-  if (res.kind === "protected") return fail("protected", res.reason, known);
-  const x = res.extractor;
-  if (!formatFlag(x.id, cfg)) return fail("unsupported", `${path2.extname(file).toLowerCase()} extraction is switched off in the configuration`, known);
-  const key = cacheKey(sha256, x, configSlice(cfg));
-  if (cacheDir) {
-    const hit = cacheGet(cacheDir, key);
-    if (hit && (hit.meta.status === "ok" || hit.meta.status === "partial" || hit.meta.status === "empty")) {
-      return { ...base, ...hit.meta, file, markdown: hit.markdown, cached: true, cachePath: hit.mdPath, warnings: hit.meta.warnings ?? [] };
-    }
-  }
+var failure = (base, status, reason, extra = {}) => ({ ...base, ...extra, status, reason });
+function planExtraction(file, bytes, cfg) {
+  const res = resolveFormat(file, bytes.subarray(0, 4096), bytes);
+  if (!res) return { kind: "fail", status: "unsupported", reason: "unknown file type (no extractor); the plain-text path applies" };
+  if (res.kind === "unsupported") return { kind: "fail", status: "unsupported", reason: res.reason };
+  if (res.kind === "protected") return { kind: "fail", status: "protected", reason: res.reason };
+  if (!formatFlag(res.id, cfg)) return { kind: "fail", status: "unsupported", reason: `${extname(file).toLowerCase()} extraction is switched off in the configuration` };
+  return { kind: "run", id: res.id, notes: res.notes };
+}
+async function runExtractor(x, notes, file, bytes, sha256, cfg, base, known) {
+  const fail = (status2, reason2, extra2 = {}) => failure(base, status2, reason2, extra2);
   const ac = new AbortController();
   const timers = [];
+  const unref = (t) => {
+    t.unref?.();
+  };
   const timedOut = new Promise((_, rej) => {
     const t1 = setTimeout(() => {
       ac.abort();
       const t2 = setTimeout(() => rej(new ExtractError("timeout", `exceeded the per-file time limit of ${cfg.timeoutSec}s`)), TIMEOUT_GRACE_MS);
-      t2.unref?.();
+      unref(t2);
       timers.push(t2);
     }, Math.max(1e-3, cfg.timeoutSec) * 1e3);
-    t1.unref?.();
+    unref(t1);
     timers.push(t1);
   });
   timedOut.catch(() => void 0);
-  const extra = [...res.notes];
+  const extra = [...notes];
   let doc;
   try {
     doc = await Promise.race([x.extract({ file, size: bytes.length, sha256, bytes, config: cfg, signal: ac.signal, tools: {}, log: (e) => {
@@ -163,15 +147,49 @@ async function extractFile(file, config = {}, cacheDir) {
     reason = `stopped at the per-file time limit of ${cfg.timeoutSec}s; the pages done are kept`;
   } else if (status === "empty") reason = "no extractable text";
   else if (status === "partial") reason = doc.truncated === "maxPages" ? `first ${cfg.maxPages} pages only (maxPages)` : doc.truncated === "maxRows" ? `rows cut at ${cfg.maxRows}` : cut.cut ? `text cut at ${cfg.maxTextKB} KB` : "some pages have no text layer";
-  const result = { ...base, ...known, status, ...reason ? { reason } : {}, extractor: doc.extractor, markdown, meta: doc.meta, quality: doc.quality, warnings, ...doc.pageStatus ? { pageStatus: doc.pageStatus } : {}, ...cut.cut ? { textTruncated: true } : {} };
-  if (cacheDir && status !== "timeout") {
+  return { ...base, ...known, status, ...reason ? { reason } : {}, extractor: doc.extractor, markdown, meta: doc.meta, quality: doc.quality, warnings, ...doc.pageStatus ? { pageStatus: doc.pageStatus } : {}, ...cut.cut ? { textTruncated: true } : {} };
+}
+
+// src/extract/index.ts
+async function extractFile(file, config = {}, cacheDir) {
+  const cfg = { ...DEFAULT_EXTRACT_CONFIG, ...config };
+  const base = { status: "failed:error", file, warnings: [], cached: false };
+  const fail = (status, reason, extra = {}) => failure(base, status, reason, extra);
+  let st;
+  try {
+    st = fs2.statSync(file);
+  } catch (e) {
+    return fail("failed:error", "cannot read the file: " + oneLine(e));
+  }
+  if (!st.isFile()) return fail("failed:error", "not a regular file");
+  if (st.size > cfg.maxFileMB * 1024 * 1024) return fail("sourceTooLarge", `larger than ${cfg.maxFileMB} MB (maxFileMB)`, { size: st.size });
+  let bytes;
+  try {
+    bytes = new Uint8Array(fs2.readFileSync(file));
+  } catch (e) {
+    return fail("failed:error", "cannot read the file: " + oneLine(e));
+  }
+  const sha256 = createHash2("sha256").update(bytes).digest("hex");
+  const known = { sha256, size: bytes.length };
+  const plan = planExtraction(file, bytes, cfg);
+  if (plan.kind === "fail") return fail(plan.status, plan.reason, known);
+  const x = EXTRACTORS.find((e) => e.id === plan.id);
+  const key = cacheKey(sha256, x, configSlice(cfg));
+  if (cacheDir) {
+    const hit = cacheGet(cacheDir, key);
+    if (hit && (hit.meta.status === "ok" || hit.meta.status === "partial" || hit.meta.status === "empty")) {
+      return { ...base, ...hit.meta, file, markdown: hit.markdown, cached: true, cachePath: hit.mdPath, warnings: hit.meta.warnings ?? [] };
+    }
+  }
+  const result = await runExtractor(x, plan.notes, file, bytes, sha256, cfg, base, known);
+  if (cacheDir && (result.status === "ok" || result.status === "partial" || result.status === "empty")) {
     try {
       const { markdown: _m, cached: _c, cachePath: _p, file: _f, ...meta } = result;
       void _m;
       void _c;
       void _p;
       void _f;
-      result.cachePath = cachePut(cacheDir, key, markdown, { ...meta, source: { name: path2.basename(file), sha256, size: bytes.length } });
+      result.cachePath = cachePut(cacheDir, key, result.markdown ?? "", { ...meta, source: { name: path2.basename(file), sha256, size: bytes.length } });
     } catch (e) {
       result.warnings.push("cache write failed: " + oneLine(e));
     }
@@ -197,4 +215,4 @@ export {
   sniffFormat,
   truncateText
 };
-//# sourceMappingURL=extract-OL44KVGO.js.map
+//# sourceMappingURL=extract-WKXAOK7C.js.map

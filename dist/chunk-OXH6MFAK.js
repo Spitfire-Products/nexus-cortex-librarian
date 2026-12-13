@@ -1,13 +1,12 @@
 import {
   VERSION,
   formatOtherTypes
-} from "./chunk-W43IIEEK.js";
+} from "./chunk-VNYYJ25F.js";
 import {
   LEGACY_SETUP_EXTENSIONS,
   buildIndex,
   configFiles,
   indexPath,
-  isExtractExt,
   listFiles,
   loadConfig,
   readIndexFile,
@@ -18,7 +17,10 @@ import {
   sgrepSearch,
   sgrepTimeoutMs,
   storeRoot
-} from "./chunk-VLF3M4W6.js";
+} from "./chunk-4OPH4HO3.js";
+import {
+  isExtractExt
+} from "./chunk-XLPLZCPL.js";
 
 // src/eval.ts
 import fs from "node:fs";
@@ -360,4 +362,4 @@ export {
   degradedSentence,
   formatDoctor
 };
-//# sourceMappingURL=chunk-KW64227J.js.map
+//# sourceMappingURL=chunk-OXH6MFAK.js.map

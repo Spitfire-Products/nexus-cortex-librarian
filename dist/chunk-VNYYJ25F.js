@@ -12,22 +12,24 @@ import {
   configFiles,
   forgetIndex,
   indexPath,
-  isExtractExt,
   isInside,
   isSecretLike,
   listFiles,
   loadConfig,
   readIndexFile,
   resetCaches,
-  resolveExtractConfig,
   resolveScope,
   scanDirectory,
   storeRoot,
   writeIndexFile
-} from "./chunk-VLF3M4W6.js";
+} from "./chunk-4OPH4HO3.js";
+import {
+  isExtractExt,
+  resolveExtractConfig
+} from "./chunk-XLPLZCPL.js";
 
 // src/version.ts
-var VERSION = "0.2.2";
+var VERSION = "0.2.3";
 
 // src/extractPhase.ts
 import fs from "node:fs";
@@ -82,8 +84,8 @@ async function extractCorpus(corpus, storeDir, o = {}) {
     const e = prev?.files[f];
     if (e) files[f] = e;
   }
-  const reg = await import("./registry-5HDDGOQR.js");
-  const { extractFile } = await import("./extract-OL44KVGO.js");
+  const reg = await import("./registry-EGMMKOG2.js");
+  const { extractFile } = await import("./extract-WKXAOK7C.js");
   let textBytes = Object.entries(files).reduce((n, [, e]) => n + entryBytes(e), 0);
   const summary = { ...empty };
   const flushEvery = Math.max(1, o.flushEvery ?? 20);
@@ -668,4 +670,4 @@ export {
   formatScope,
   formatScopeChange
 };
-//# sourceMappingURL=chunk-W43IIEEK.js.map
+//# sourceMappingURL=chunk-VNYYJ25F.js.map

@@ -65,7 +65,12 @@ export const pdfExtractor: Extractor = {
       const name = String((e as Error)?.name ?? '');
       if (name === 'PasswordException') throw new ExtractError('protected', 'password-protected PDF; never opened');
       // The PDF library needs globals that Node.js 20 does not have (`Iterator`): that is the runtime, not the file. Reported as unsupported so the file is not called corrupt and is retried after a Node upgrade.
-      if (/could not be resolved|Iterator is not defined/.test(String((e as Error)?.message ?? e))) throw new ExtractError('unsupported', `PDF reading needs Node.js 22 or newer (this is ${process.version}); Word, Excel and text files are read on Node.js 20`);
+      if (/could not be resolved|Iterator is not defined/.test(String((e as Error)?.message ?? e))) {
+        const nodeVersion = typeof process !== 'undefined' && process?.versions?.node ? process.version : '';
+        throw new ExtractError('unsupported', nodeVersion
+          ? `PDF reading needs Node.js 22 or newer (this is ${nodeVersion}); Word, Excel and text files are read on Node.js 20`
+          : 'PDF reading needs a browser that has the global Iterator (Chrome 122, Edge 122, Firefox 131, Safari 18.4 or newer); Word, Excel and text files do not need it');
+      }
       throw new ExtractError('corrupt', 'PDF could not be read: ' + oneLine(e));
     }
     try {

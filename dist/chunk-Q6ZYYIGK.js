@@ -1,16 +1,33 @@
 import {
   a1,
+  formatOfExt,
   parseA1,
   parseRange,
   rangeText,
   renderTable
-} from "./chunk-B3UDNYKL.js";
+} from "./chunk-XLPLZCPL.js";
 
-// src/extract/registry.ts
-import path2 from "node:path";
-
-// src/extract/csv.ts
-import path from "node:path";
+// src/extract/util.ts
+var tick = () => new Promise((resolve) => {
+  if (typeof setImmediate === "function") setImmediate(resolve);
+  else setTimeout(resolve, 0);
+});
+function basename(p) {
+  let end = p.length;
+  while (end > 0 && (p[end - 1] === "/" || p[end - 1] === "\\")) end--;
+  const s = p.slice(0, end);
+  const i = Math.max(s.lastIndexOf("/"), s.lastIndexOf("\\"));
+  return s.slice(i + 1);
+}
+function extname(p) {
+  const b = basename(p);
+  if (b === "..") return "";
+  const i = b.lastIndexOf(".");
+  return i <= 0 ? "" : b.slice(i);
+}
+function utf8Length(s) {
+  return new TextEncoder().encode(s).length;
+}
 
 // src/extract/xmlUtil.ts
 import { XMLParser } from "fast-xml-parser";
@@ -132,8 +149,8 @@ var csvExtractor = {
   available: () => ({ ok: true }),
   async extract(ctx) {
     const warnings = [];
-    const ext = path.extname(ctx.file).toLowerCase();
-    const name = path.basename(ctx.file);
+    const ext = extname(ctx.file).toLowerCase();
+    const name = basename(ctx.file);
     const text2 = bytesToText(ctx.bytes);
     let delim = ext === ".tsv" ? "	" : ",";
     if (ext === ".csv") {
@@ -207,7 +224,7 @@ var text = (el, skipLists = false) => clean(inline(el, skipLists));
 function htmlToBlocks(html) {
   const items = [];
   const trail = [];
-  const path3 = () => trail.filter(Boolean);
+  const path = () => trail.filter(Boolean);
   const add = (block, key = "") => {
     items.push({ block, key });
   };
@@ -225,7 +242,7 @@ function htmlToBlocks(html) {
     for (const k of el.kids) {
       if (typeof k === "string") {
         const t = clean(k);
-        if (t) add({ kind: "para", text: t, anchor: { headingPath: path3() } }, t);
+        if (t) add({ kind: "para", text: t, anchor: { headingPath: path() } }, t);
         continue;
       }
       const m = /^h([1-6])$/.exec(k.tag);
@@ -235,25 +252,25 @@ function htmlToBlocks(html) {
         if (!t) continue;
         trail.length = level - 1;
         trail[level - 1] = t;
-        add({ kind: "heading", level, text: t, anchor: { headingPath: path3() } }, t);
+        add({ kind: "heading", level, text: t, anchor: { headingPath: path() } }, t);
         continue;
       }
       if (k.tag === "p") {
         const t = text(k);
-        if (t) add({ kind: "para", text: t, anchor: { headingPath: path3() } }, t);
+        if (t) add({ kind: "para", text: t, anchor: { headingPath: path() } }, t);
         continue;
       }
       if (k.tag === "ul" || k.tag === "ol") {
         if (isFootnoteList(k)) {
           for (const li of k.kids) if (typeof li !== "string" && li.tag === "li") {
             const t = clean(text(li).replace(/↑/g, ""));
-            if (t) add({ kind: "note", text: "Footnote: " + t, anchor: { headingPath: path3() } });
+            if (t) add({ kind: "note", text: "Footnote: " + t, anchor: { headingPath: path() } });
           }
           continue;
         }
         const out = [];
         listItems(k, 0, k.tag === "ol", out);
-        if (out.length) add({ kind: "list", items: out, ordered: k.tag === "ol", anchor: { headingPath: path3() } }, out[0].trim());
+        if (out.length) add({ kind: "list", items: out, ordered: k.tag === "ol", anchor: { headingPath: path() } }, out[0].trim());
         continue;
       }
       if (k.tag === "table") {
@@ -273,7 +290,7 @@ function htmlToBlocks(html) {
         if (!grid.length) continue;
         const cols = Math.max(...grid.map((r) => r.length));
         const first = grid.flat().find((c) => c) ?? "";
-        add({ kind: "table", markdown: renderTable(grid, true), rows: grid.length, cols, grid, header: true, anchor: { headingPath: path3() } }, first);
+        add({ kind: "table", markdown: renderTable(grid, true), rows: grid.length, cols, grid, header: true, anchor: { headingPath: path() } }, first);
         continue;
       }
       visit(k);
@@ -475,6 +492,10 @@ function paraInline(nodes, rec, c, onText, inBox) {
     }
   }
 }
+function mammothInput(zipped) {
+  const ab = zipped.byteOffset === 0 && zipped.byteLength === zipped.buffer.byteLength ? zipped.buffer : zipped.buffer.slice(zipped.byteOffset, zipped.byteOffset + zipped.byteLength);
+  return { buffer: zipped, arrayBuffer: ab };
+}
 var norm = (s) => s.replace(/\s+/g, " ").trim();
 function headerFooterNotes(entries, warn) {
   const out = [];
@@ -547,7 +568,7 @@ var docxExtractor = {
     let messages = 0;
     let firstMessage = "";
     try {
-      const r = await mammoth.convertToHtml({ buffer: Buffer.from(zipSync(clean2, { level: 1 })) }, { convertImage: mammoth.images.imgElement(() => Promise.resolve({ src: "" })), ignoreEmptyParagraphs: true });
+      const r = await mammoth.convertToHtml(mammothInput(zipSync(clean2, { level: 1 })), { convertImage: mammoth.images.imgElement(() => Promise.resolve({ src: "" })), ignoreEmptyParagraphs: true });
       html = r.value;
       messages = r.messages.length;
       firstMessage = r.messages[0]?.message ?? "";
@@ -570,10 +591,10 @@ var docxExtractor = {
     const blocks = [];
     let ptr = 0;
     let page;
-    let path3 = [];
+    let path = [];
     const emitBoxes = (p, at) => {
       for (const t of p.boxes) {
-        const anchor = { headingPath: [...path3] };
+        const anchor = { headingPath: [...path] };
         if (at !== void 0) anchor.page = at;
         blocks.push({ kind: "note", text: "Text box: " + norm(t), anchor });
       }
@@ -595,7 +616,7 @@ var docxExtractor = {
         }
       }
       if (page !== void 0) it.block.anchor.page = page;
-      if (it.block.anchor.headingPath) path3 = it.block.anchor.headingPath;
+      if (it.block.anchor.headingPath) path = it.block.anchor.headingPath;
       blocks.push(it.block);
       if (hostBoxes) emitBoxes(hostBoxes, page);
     }
@@ -607,13 +628,60 @@ var docxExtractor = {
   }
 };
 
+// src/extract/formats.ts
+var FORMAT_IDS = { docx: "docx-mammoth", xlsx: "xlsx-own", pdf: "pdf-pdfjs", csv: "csv-table" };
+var OLE2 = [208, 207, 17, 224, 161, 177, 26, 225];
+var startsWith = (b, sig, at = 0) => b.length >= at + sig.length && sig.every((v, i) => b[at + i] === v);
+var ascii = (s) => [...s].map((c) => c.charCodeAt(0));
+function indexOfBytes(b, needle) {
+  outer: for (let i = 0; i + needle.length <= b.length; i++) {
+    for (let j = 0; j < needle.length; j++) if (b[i + j] !== needle[j]) continue outer;
+    return i;
+  }
+  return -1;
+}
+function sniffFormat(head) {
+  if (startsWith(head, OLE2)) return "ole2";
+  if (startsWith(head, [80, 75, 3, 4])) return indexOfBytes(head, ascii("[Content_Types].xml")) >= 0 ? "ooxml" : "zip";
+  if (indexOfBytes(head.subarray(0, 1024), ascii("%PDF-")) >= 0) return "pdf";
+  const s = new TextDecoder("utf-8").decode(head.subarray(0, 256)).replace(/^﻿/, "").trimStart().toLowerCase();
+  if (s.startsWith("<!doctype html") || s.startsWith("<html")) return "html";
+  return "unknown";
+}
+var KNOWN_UNSUPPORTED = {
+  ".doc": "legacy binary Word format; convert to .docx (for example with LibreOffice)",
+  ".xls": "legacy binary Excel format; convert to .xlsx (for example with LibreOffice)",
+  ".ppt": "legacy binary PowerPoint format; convert to .pptx (for example with LibreOffice)",
+  ".pptx": "PowerPoint is not extracted yet (planned for 0.2.1)"
+};
+var OOXML_EXT = /* @__PURE__ */ new Set([".docx", ".docm", ".dotx", ".dotm", ".xlsx", ".xlsm", ".xltx", ".xltm", ".pptx"]);
+function hasEncryptedPackage(bytes) {
+  const needle = [];
+  for (const c of "EncryptedPackage") {
+    needle.push(c.charCodeAt(0), 0);
+  }
+  return indexOfBytes(bytes, needle) >= 0;
+}
+function resolveFormat(file, head, full) {
+  const ext = extname(file).toLowerCase();
+  const sniffed = sniffFormat(head);
+  const fmt = formatOfExt(ext);
+  const legacy = KNOWN_UNSUPPORTED[ext];
+  if (!fmt && !legacy) return null;
+  if (sniffed === "ole2") {
+    if (OOXML_EXT.has(ext) && hasEncryptedPackage(full ?? head)) return { kind: "protected", reason: "password-protected Office document (encrypted OOXML container); never opened", sniffed };
+    return { kind: "unsupported", reason: "legacy binary Office format (OLE2); convert to the OOXML format (for example with LibreOffice)", sniffed };
+  }
+  if (legacy) return { kind: "unsupported", reason: legacy, sniffed };
+  const id = FORMAT_IDS[fmt];
+  if (sniffed === "pdf" && id !== "pdf-pdfjs") return { kind: "extractor", id: "pdf-pdfjs", sniffed, notes: [`content is a PDF although the extension is ${ext}`] };
+  if ((sniffed === "ooxml" || sniffed === "zip") && (id === "pdf-pdfjs" || id === "csv-table")) return { kind: "unsupported", reason: `a ZIP container with the extension ${ext}`, sniffed };
+  if (sniffed === "html" && id === "pdf-pdfjs") return { kind: "unsupported", reason: "saved HTML with a .pdf extension, not a PDF", sniffed };
+  return { kind: "extractor", id, sniffed, notes: [] };
+}
+
 // src/extract/pdf.ts
 import { getDocumentProxy } from "unpdf";
-
-// src/extract/util.ts
-var tick = () => new Promise((resolve) => setImmediate(resolve));
-
-// src/extract/pdf.ts
 var PDF_EMPTY_PAGE_CHARS = 25;
 var latin1 = (b) => {
   let s = "";
@@ -681,7 +749,10 @@ var pdfExtractor = {
     } catch (e) {
       const name = String(e?.name ?? "");
       if (name === "PasswordException") throw new ExtractError("protected", "password-protected PDF; never opened");
-      if (/could not be resolved|Iterator is not defined/.test(String(e?.message ?? e))) throw new ExtractError("unsupported", `PDF reading needs Node.js 22 or newer (this is ${process.version}); Word, Excel and text files are read on Node.js 20`);
+      if (/could not be resolved|Iterator is not defined/.test(String(e?.message ?? e))) {
+        const nodeVersion = typeof process !== "undefined" && process?.versions?.node ? process.version : "";
+        throw new ExtractError("unsupported", nodeVersion ? `PDF reading needs Node.js 22 or newer (this is ${nodeVersion}); Word, Excel and text files are read on Node.js 20` : "PDF reading needs a browser that has the global Iterator (Chrome 122, Edge 122, Firefox 131, Safari 18.4 or newer); Word, Excel and text files do not need it");
+      }
       throw new ExtractError("corrupt", "PDF could not be read: " + oneLine(e));
     }
     try {
@@ -743,7 +814,7 @@ var pdfExtractor = {
       const median = weightedMedianSize(pageLines);
       const blocks = [];
       const trail = [];
-      const path3 = () => trail.filter(Boolean);
+      const path = () => trail.filter(Boolean);
       pageLines.forEach((ls, i) => {
         const page = i + 1;
         const body = ls.filter((l, idx) => !(demote.size && (idx < 2 || idx >= ls.length - 2) && demote.has(keyOfLine(l.text))));
@@ -751,7 +822,7 @@ var pdfExtractor = {
         let prev = null;
         const flush = () => {
           if (cur.length) {
-            const anchor = { page, headingPath: path3() };
+            const anchor = { page, headingPath: path() };
             blocks.push({ kind: "para", text: cur.join(" "), anchor });
             cur = [];
           }
@@ -763,7 +834,7 @@ var pdfExtractor = {
             const level = ratio >= 1.8 ? 1 : ratio >= 1.5 ? 2 : 3;
             trail.length = level - 1;
             trail[level - 1] = l.text;
-            blocks.push({ kind: "heading", level, text: l.text, anchor: { page, headingPath: path3() } });
+            blocks.push({ kind: "heading", level, text: l.text, anchor: { page, headingPath: path() } });
             prev = null;
             continue;
           }
@@ -1005,74 +1076,30 @@ var xlsxExtractor = {
 
 // src/extract/registry.ts
 var EXTRACTORS = [docxExtractor, xlsxExtractor, pdfExtractor, csvExtractor];
-var OLE2 = [208, 207, 17, 224, 161, 177, 26, 225];
-var startsWith = (b, sig, at = 0) => b.length >= at + sig.length && sig.every((v, i) => b[at + i] === v);
-var ascii = (s) => [...s].map((c) => c.charCodeAt(0));
-function indexOfBytes(b, needle) {
-  outer: for (let i = 0; i + needle.length <= b.length; i++) {
-    for (let j = 0; j < needle.length; j++) if (b[i + j] !== needle[j]) continue outer;
-    return i;
-  }
-  return -1;
-}
-function sniffFormat(head) {
-  if (startsWith(head, OLE2)) return "ole2";
-  if (startsWith(head, [80, 75, 3, 4])) return indexOfBytes(head, ascii("[Content_Types].xml")) >= 0 ? "ooxml" : "zip";
-  if (indexOfBytes(head.subarray(0, 1024), ascii("%PDF-")) >= 0) return "pdf";
-  const s = new TextDecoder("utf-8").decode(head.subarray(0, 256)).replace(/^﻿/, "").trimStart().toLowerCase();
-  if (s.startsWith("<!doctype html") || s.startsWith("<html")) return "html";
-  return "unknown";
-}
-var KNOWN_UNSUPPORTED = {
-  ".doc": "legacy binary Word format; convert to .docx (for example with LibreOffice)",
-  ".xls": "legacy binary Excel format; convert to .xlsx (for example with LibreOffice)",
-  ".ppt": "legacy binary PowerPoint format; convert to .pptx (for example with LibreOffice)",
-  ".pptx": "PowerPoint is not extracted yet (planned for 0.2.1)"
-};
-var OOXML_EXT = /* @__PURE__ */ new Set([".docx", ".docm", ".dotx", ".dotm", ".xlsx", ".xlsm", ".xltx", ".xltm", ".pptx"]);
 function extractorForExtension(ext) {
   const e = ext.toLowerCase();
   return EXTRACTORS.find((x) => x.extensions.includes(e));
 }
-function hasEncryptedPackage(bytes) {
-  const needle = [];
-  for (const c of "EncryptedPackage") {
-    needle.push(c.charCodeAt(0), 0);
-  }
-  return indexOfBytes(bytes, needle) >= 0;
-}
 function resolveExtractor(file, head, full) {
-  const ext = path2.extname(file).toLowerCase();
-  const sniffed = sniffFormat(head);
-  const byExt = extractorForExtension(ext);
-  const legacy = KNOWN_UNSUPPORTED[ext];
-  if (!byExt && !legacy) return null;
-  if (sniffed === "ole2") {
-    if (OOXML_EXT.has(ext) && hasEncryptedPackage(full ?? head)) return { kind: "protected", reason: "password-protected Office document (encrypted OOXML container); never opened", sniffed };
-    return { kind: "unsupported", reason: "legacy binary Office format (OLE2); convert to the OOXML format (for example with LibreOffice)", sniffed };
-  }
-  if (legacy) return { kind: "unsupported", reason: legacy, sniffed };
-  const x = byExt;
-  const notes = [];
-  if (sniffed === "pdf" && x.id !== "pdf-pdfjs") {
-    const pdf = EXTRACTORS.find((e) => e.id === "pdf-pdfjs");
-    return { kind: "extractor", extractor: pdf, sniffed, notes: [`content is a PDF although the extension is ${ext}`] };
-  }
-  if ((sniffed === "ooxml" || sniffed === "zip") && (x.id === "pdf-pdfjs" || x.id === "csv")) return { kind: "unsupported", reason: `a ZIP container with the extension ${ext}`, sniffed };
-  if (sniffed === "html" && x.id === "pdf-pdfjs") return { kind: "unsupported", reason: "saved HTML with a .pdf extension, not a PDF", sniffed };
-  return { kind: "extractor", extractor: x, sniffed, notes };
+  const r = resolveFormat(file, head, full);
+  if (!r) return null;
+  if (r.kind !== "extractor") return r;
+  return { kind: "extractor", extractor: EXTRACTORS.find((e) => e.id === r.id), sniffed: r.sniffed, notes: r.notes };
 }
 
 export {
+  extname,
+  utf8Length,
   ExtractError,
   DEFAULT_ZIP_LIMITS,
   inspectZip,
   oneLine,
   readZipSafe,
-  EXTRACTORS,
   sniffFormat,
-  extractorForExtension,
   hasEncryptedPackage,
+  resolveFormat,
+  EXTRACTORS,
+  extractorForExtension,
   resolveExtractor
 };
-//# sourceMappingURL=chunk-YUNSEKTK.js.map
+//# sourceMappingURL=chunk-Q6ZYYIGK.js.map

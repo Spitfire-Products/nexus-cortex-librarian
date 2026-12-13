@@ -46,6 +46,12 @@ function paraInline(nodes: any[], rec: ParaRec, c: Counters, onText: () => void,
   }
 }
 
+/** The guarded package as mammoth's input in BOTH runtimes: mammoth's Node build reads `buffer` (any Uint8Array; a Buffer is not required), its browser build (the `browser` field of its package.json swaps lib/unzip.js for browser/unzip.js) reads only `arrayBuffer`. Each build ignores the key it does not know. */
+function mammothInput(zipped: Uint8Array): any {
+  const ab = zipped.byteOffset === 0 && zipped.byteLength === zipped.buffer.byteLength ? zipped.buffer : zipped.buffer.slice(zipped.byteOffset, zipped.byteOffset + zipped.byteLength);
+  return { buffer: zipped, arrayBuffer: ab };
+}
+
 const norm = (s: string): string => s.replace(/\s+/g, ' ').trim();
 
 /** Header / footer text from word/header*.xml and footer*.xml (deduplicated). */
@@ -93,7 +99,7 @@ export const docxExtractor: Extractor = {
     }
     let html = ''; let messages = 0; let firstMessage = '';
     try {
-      const r = await mammoth.convertToHtml({ buffer: Buffer.from(zipSync(clean, { level: 1 })) }, { convertImage: mammoth.images.imgElement(() => Promise.resolve({ src: '' })), ignoreEmptyParagraphs: true });
+      const r = await mammoth.convertToHtml(mammothInput(zipSync(clean, { level: 1 })), { convertImage: mammoth.images.imgElement(() => Promise.resolve({ src: '' })), ignoreEmptyParagraphs: true });
       html = r.value; messages = r.messages.length; firstMessage = r.messages[0]?.message ?? '';
     } catch (e) { throw new ExtractError('corrupt', 'Word document could not be converted: ' + oneLine(e)); }
     if (messages) warn(`mammoth reported ${messages} conversion message(s); first: ${oneLine(firstMessage)}`);

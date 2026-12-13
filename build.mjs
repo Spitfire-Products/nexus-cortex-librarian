@@ -7,4 +7,10 @@ await esbuild.build({
   outdir: process.env.LIBRARIAN_OUTDIR || 'dist', bundle: true, platform: 'node', format: 'esm', target: 'node20', splitting: true, sourcemap: true,
   external: ['zod', '@modelcontextprotocol/sdk', 'node:*', 'mammoth', 'fflate', 'fast-xml-parser', 'unpdf'], logLevel: 'warning',
 });
-console.log('[build] @nexus-cortex/librarian → dist/');
+// The browser document reader (`@nexus-cortex/librarian/extract`, src/extract/browser.ts). A SECOND, self-contained build: platform browser, ESM, splitting on, and the four extraction libraries BUNDLED (a Vite or webpack app then needs no CommonJS interop, no `browser`-field setting and no version matching, and what the tests run in a real browser is exactly what ships). The Node build above keeps them external. Each format's reader sits behind a dynamic import() in browser.ts, so esbuild emits one chunk per format (dist/browser/chunks/): a page that only reads Word files never downloads the PDF code (pdf.js, about 1.4 MB unminified). Not minified and no source maps (the app's own bundler minifies; the maps would triple the package).
+await esbuild.build({
+  entryPoints: { index: 'src/extract/browser.ts' },
+  outdir: (process.env.LIBRARIAN_OUTDIR || 'dist') + '/browser', bundle: true, platform: 'browser', format: 'esm', target: 'es2022', splitting: true, sourcemap: false,
+  chunkNames: 'chunks/[name]-[hash]', logLevel: 'warning', legalComments: 'none',
+});
+console.log('[build] @nexus-cortex/librarian → dist/ (+ dist/browser/ for ./extract)');

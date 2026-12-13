@@ -48,6 +48,10 @@ Parts List.xlsx › Parts!A12:F18             (sheet and cell range; CSV: the fi
 ```
 `"sensitive": true` keeps passages off any answer model that is not on this machine or a private network (the answer stays extractive and says so). Upgrading from 0.1.x: the stored index is rebuilt once on the next search or `index` (text files are re-read, nothing is lost).
 
+## 0.2.3 (document reader for browsers)
+
+- New entry point `@nexus-cortex/librarian/extract`: the same Word, Excel, PDF and CSV reader the CLI uses, as a browser-safe ES module (`extractBytes`, `passagesFromMarkdown`, `locForLine`, `locForRange`). The Node entry and the CLI behave exactly as in 0.2.2; extractor versions are unchanged, so no library is re-read. See "Reading documents in a browser" below.
+
 ## 0.2.2 (page counts)
 
 - A PDF page with a little text (1 to 24 characters, for example a title page) was counted as "no text layer" although its text was indexed. Pages are now `text`, `sparse` or `empty`: only a page with NO text counts as unindexed and makes the file partial; sparse pages are indexed and listed on their own line (`pages with very little text: N`), because a scanned page that carries only a page number looks the same. PDFs are re-read once by the next `nexus-librarian index <id>` run.
@@ -72,6 +76,26 @@ Parts List.xlsx › Parts!A12:F18             (sheet and cell range; CSV: the fi
 - The built-in `cortex-docs` library is part of `--all` (every registered library), is listed in `notSearched` / "Not searched from here" marked `(built-in)` when a library of yours is in scope, and when the out-of-scope built-in docs match the question as strongly as the passages found, a line says `The built-in nexus-cortex docs also match this question (<file>): ask them with --corpus cortex-docs.` The default scope is unchanged.
 - `add` on a folder with nothing indexable says `NOTHING TO INDEX` in the dry run and in the real add (exit 3 both ways; nothing registered without `--force`).
 - A configuration file reached by two paths (a project folder that is the home folder, a symlink, `LIBRARIAN_CONFIG` pointing at the user file) is read and listed once by `doctor` and `scope`.
+
+## Reading documents in a browser
+
+`@nexus-cortex/librarian/extract` reads a Word, Excel, PDF or CSV file that a page already holds in memory (a file input, a drop, a `fetch`). Nothing is uploaded and nothing touches a disk; there is no cache. The result is the one the CLI's `extractFile` returns for the same bytes: normalized Markdown with `<!-- p:N -->` / `<!-- sheet:X range:A1:B3 -->` markers, `status`, `pageStatus` (`text`, `sparse`, `empty`), `meta`, `warnings`.
+
+```js
+import { extractBytes, passagesFromMarkdown } from '@nexus-cortex/librarian/extract';
+
+const bytes = new Uint8Array(await file.arrayBuffer());
+const r = await extractBytes({ name: file.name, bytes });          // never throws for a bad file
+if (r.status === 'ok' || r.status === 'partial') {
+  for (const p of passagesFromMarkdown(r.markdown, file.name)) console.log(p.loc, p.text);   // loc: page, or sheet + range, or heading path
+} else console.log(r.status, r.reason);                            // 'protected', 'unsupported', 'failed:corrupt', ...
+```
+
+- The format comes from the file name's extension, confirmed by the first bytes, as on Node. `.md` and `.txt` are not documents to extract: `extractBytes` returns `unsupported` for them, as `extractFile` does; chunk their text with `chunkText`.
+- `extractBytes(input, opts)` takes the same limits as the CLI's `extract` block (`maxFileMB`, `maxPages`, `maxTextKB`, `timeoutSec`, `maxRows`, `docx` / `xlsx` / `pdf` / `csv` switches).
+- Each format's reader is a separate chunk, loaded on the first file of that type: a page that only reads Word files never downloads the PDF code (about 1.4 MB minified, the PDF library itself). The files are self-contained ES modules (the libraries are bundled in), so a Vite or webpack app needs no extra setting.
+- PDF reading needs a browser with the global `Iterator` (Chrome 122, Edge 122, Firefox 131, Safari 18.4 or newer); in an older one a PDF comes back `unsupported` with that reason and Word, Excel and CSV files still work. As in the CLI: no OCR, and a scanned page is reported `empty`.
+- Reading runs on the page's main thread; consider a Web Worker for large files.
 
 ## Set up a library from a directory (by you or by your agent)
 
@@ -112,6 +136,6 @@ nexus-librarian doctor [--corpus ID] [--all] [--json]
 A degraded library gets a plain sentence (what it means and what to do); results from it use word matching only. **Exit code 0** when every library is ok or off by choice, **1** when any library is degraded (3 for an unknown `--corpus`), so a script can gate on it. `cortex librarian status` shows the same verdict as one line. `LIBRARIAN_SGREP_TIMEOUT_MS` (default `8000`) sets the limit for one sgrep run, in searches and in `doctor` alike (a package-level variable, not a harness lever). `corpus_search` / `corpus_answer` and `search --json` keep their output exactly as before; `doctor` is the one place the leg's state is reported (the worker thread that serves the MCP tools keeps its own record, which `doctor` does not read: it runs its own probe in the calling process).
 
 Retrieval = BM25 (pure TypeScript) fused with the harness's `sgrep` semantic search when installed, with floors so an unrelated question returns nothing instead of a stray hit.
-Answers cite the passages they came from (`[n]` → file › heading : lines). Status: 0.2.2.
+Answers cite the passages they came from (`[n]` → file › heading : lines). Status: 0.2.3.
 
 License: AGPL-3.0-only OR a Spitfire commercial licence (see LICENSE, LICENSE-COMMERCIAL.md) — the same terms as `@nexus-cortex/browser` and `@nexus-cortex/desktop`.

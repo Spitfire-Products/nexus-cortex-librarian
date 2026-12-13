@@ -4,7 +4,7 @@ import {
   renderRow,
   renderTable,
   separatorRow
-} from "./chunk-B3UDNYKL.js";
+} from "./chunk-XLPLZCPL.js";
 
 // src/extract/normalize.ts
 var NORMALIZE_VERSION = "1";
@@ -200,4 +200,4 @@ export {
   locForLine,
   locForRange
 };
-//# sourceMappingURL=chunk-QNEDIRYQ.js.map
+//# sourceMappingURL=chunk-KDNGX2E7.js.map
