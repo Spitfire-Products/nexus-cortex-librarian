@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { extractBytes } from '../../src/extract/browser.js';
 import { extractFile } from '../../src/extract/index.js';
 import { sniffImage } from '../../src/extract/imageInfo.js';
-import { docxWithPictures, emfStub, jpegOf, picPara, picTable, pdfWithPictures, pngOf, wp } from './imageFixtures.js';
+import { docxWithPictures, emfStub, groupAlternateContent, groupPara, jpegOf, picPara, picTable, pdfWithPictures, pngOf, wp } from './imageFixtures.js';
 
 const sha = (b: Uint8Array): string => createHash('sha256').update(b).digest('hex');
 const A = pngOf(40, 30, [200, 30, 30]); const B = jpegOf(64, 48); const C = pngOf(20, 10, [30, 30, 200]);
@@ -132,6 +132,66 @@ describe('Word pictures', () => {
     expect(csv.images).toEqual([]);
     const plain = await extractBytes({ name: 'n.docx', bytes: docxWithPictures(wp('No pictures here'), []) }, { images: true });
     expect(plain.images).toEqual([]);
+  });
+});
+
+describe('Word drawing groups', () => {
+  const stripWs = (r: { images?: Array<{ group?: unknown }> }): unknown[] => (r.images ?? []).map((x) => x.group ?? null);
+  it('returns the pictures of a group in order, with the group\'s anchor, id, index, count and box', async () => {
+    const bytes = docxWithPictures(wp('Step ZQG1') + groupPara([{ rid: 'rIdImg0', off: [0, 0], ext: [1000, 500] }, { rid: 'rIdImg2', off: [600, 250], ext: [300, 200], alt: 'Detail' }], { alt: 'Main with inset' }) + wp('After ZQG2'), media);
+    const r = await extractBytes({ name: 'g.docx', bytes }, { images: true });
+    expect(r.images!.map((x) => x.sha256)).toEqual([sha(A), sha(C)]);
+    const [m, d] = r.images!; const md = r.markdown!;
+    expect(m!.group).toEqual({ id: 1, index: 0, count: 2, box: { x: 0, y: 0, w: 1, h: 1 } });
+    expect(d!.group).toEqual({ id: 1, index: 1, count: 2, box: { x: 0.6, y: 0.5, w: 0.3, h: 0.4 } });
+    expect(m!.anchor).toEqual({ line: lineOf(md, 'ZQG1'), nextLine: lineOf(md, 'ZQG2'), paragraphIndex: 1 }); expect(d!.anchor).toEqual(m!.anchor);
+    expect(m!.alt).toBe('Main with inset'); expect(d!.alt).toBe('Detail');
+    expect(r.warnings.join('|')).not.toMatch(/drawing group/);
+    const off = await extractBytes({ name: 'g.docx', bytes }); expect(off.markdown).toBe(r.markdown); expect(off).not.toHaveProperty('images');
+  });
+
+  it('omits the box when the file has no child offsets or no group space, and counts groups in document order', async () => {
+    const bytes = docxWithPictures(groupPara([{ rid: 'rIdImg0' }, { rid: 'rIdImg1', off: [1, 1], ext: [2, 2] }]) + wp('Mid ZQM') + groupPara([{ rid: 'rIdImg2', off: [0, 0], ext: [10, 10] }], { noSpace: true }) + groupPara([{ rid: 'rIdImg0', off: [0, 0], ext: [500, 250] }]), media);
+    const r = await extractBytes({ name: 'g2.docx', bytes }, { images: true });
+    expect(stripWs(r)).toEqual([{ id: 1, index: 0, count: 2 }, { id: 1, index: 1, count: 2, box: { x: 0.001, y: 0.002, w: 0.002, h: 0.004 } }, { id: 2, index: 0, count: 1 }, { id: 3, index: 0, count: 1, box: { x: 0, y: 0, w: 0.5, h: 0.5 } }]);
+  });
+
+  it('keeps order and anchors with ordinary inline pictures around a group', async () => {
+    const bytes = docxWithPictures(wp('One ZQO1') + picPara('rIdImg1') + wp('Two ZQO2') + groupPara([{ rid: 'rIdImg0', off: [0, 0], ext: [1000, 500] }, { rid: 'rIdImg2', off: [0, 0], ext: [100, 100] }]) + picPara('rIdImg1', { text: 'Three ZQO3' }) + wp('End ZQO4'), media);
+    const r = await extractBytes({ name: 'g3.docx', bytes }, { images: true }); const md = r.markdown!;
+    expect(r.images!.map((x) => x.sha256)).toEqual([sha(B), sha(A), sha(C), sha(B)]); expect(r.images!.map((x) => x.index)).toEqual([0, 1, 2, 3]);
+    expect(stripWs(r).map((g) => (g ? (g as { id: number }).id : null))).toEqual([null, 1, 1, null]);
+    expect(r.images!.map((x) => x.anchor)).toEqual([
+      { line: lineOf(md, 'ZQO1'), nextLine: lineOf(md, 'ZQO2'), paragraphIndex: 1 },
+      { line: lineOf(md, 'ZQO2'), nextLine: lineOf(md, 'ZQO3'), paragraphIndex: 3 }, { line: lineOf(md, 'ZQO2'), nextLine: lineOf(md, 'ZQO3'), paragraphIndex: 3 },
+      { line: lineOf(md, 'ZQO3'), nextLine: lineOf(md, 'ZQO4'), paragraphIndex: 4 }]);
+    const off = await extractBytes({ name: 'g3.docx', bytes }); expect(off.markdown).toBe(r.markdown);
+  });
+
+  it('returns a group written as AlternateContent (Choice + VML Fallback) once, not twice, and keeps text boxes of the Fallback', async () => {
+    const pics = [{ rid: 'rIdImg0', off: [0, 0] as [number, number], ext: [1000, 500] as [number, number] }, { rid: 'rIdImg2', off: [500, 0] as [number, number], ext: [500, 250] as [number, number] }];
+    const bytes = docxWithPictures(wp('Lead ZQAC1') + groupAlternateContent(pics, { fallbackText: 'Box text ZQBOX' }) + wp('Tail ZQAC2'), media);
+    const r = await extractBytes({ name: 'ac.docx', bytes }, { images: true });
+    expect(r.images!.map((x) => x.sha256)).toEqual([sha(A), sha(C)]);
+    expect(stripWs(r)).toEqual([{ id: 1, index: 0, count: 2, box: { x: 0, y: 0, w: 1, h: 1 } }, { id: 1, index: 1, count: 2, box: { x: 0.5, y: 0, w: 0.5, h: 0.5 } }]);
+    expect(r.images![0]!.anchor.line).toBe(lineOf(r.markdown!, 'ZQAC1')); expect(r.images![1]!.anchor).toEqual(r.images![0]!.anchor);
+    expect(r.markdown).toContain('ZQBOX');
+    const off = await extractBytes({ name: 'ac.docx', bytes }); expect(off.markdown).toBe(r.markdown);
+  });
+
+  it('warns when a group\'s pictures cannot be returned (unsupported type), and when only some can', async () => {
+    const bytes = docxWithPictures(wp('Text ZQU') + groupPara([{ rid: 'rIdImg0' }, { rid: 'rIdImg1' }]) + groupPara([{ rid: 'rIdImg2' }, { rid: 'rIdImg0' }]), [{ name: 'v.emf', bytes: emfStub() }, { name: 'w.emf', bytes: emfStub() }, media[0]!, media[2]!]);
+    // group 1: two EMF; group 2: rIdImg2 = a.png, rIdImg0 = EMF
+    const r = await extractBytes({ name: 'gu.docx', bytes }, { images: true });
+    expect(r.images!.map((x) => x.sha256)).toEqual([sha(A)]);
+    expect(r.images![0]!.group).toEqual({ id: 2, index: 0, count: 2 });
+    expect(r.warnings.join('|')).toMatch(/3 image\(s\) of type image\/x-emf not extracted/);
+    expect(r.warnings.join('|')).toMatch(/2 picture\(s\) inside a drawing group not extracted/);
+  });
+
+  it('adds no group field to ordinary pictures', async () => {
+    const r = await extractBytes({ name: 'proc.docx', bytes: doc() }, { images: true });
+    for (const x of r.images!) expect(x).not.toHaveProperty('group');
   });
 });
 

@@ -84,7 +84,18 @@ export interface ImagePlace {
   /** PDF: the box the picture covers on the page, [x0, y0, x1, y1] in PDF user space (points, origin bottom left). */
   bbox?: [number, number, number, number];
 }
-export interface DocImage { mediaType: string; bytes: Uint8Array; sha256: string; width?: number; height?: number; name?: string; alt?: string; place: ImagePlace }
+/** Word: a picture that sits inside a drawing group (several pictures drawn as one object, typically a small detail picture laid over a main one). */
+export interface ImageGroup {
+  /** The group's running number in the document, 1-based, in document order. */
+  id: number;
+  /** The picture's 0-based position inside the group, in the group's own order (the first is usually the main picture). Counted over every picture the group declares, so a gap means a picture of the group was not returned (see `warnings`). */
+  index: number;
+  /** How many pictures the group declares. */
+  count: number;
+  /** Where the picture sits inside the group's box, as fractions 0..1 of the group's width and height (`x`, `y` = top left corner, `w`, `h` = size), from the group's child offsets and extents. Absent when the file does not carry them, or for a picture in a group nested inside the group. */
+  box?: { x: number; y: number; w: number; h: number };
+}
+export interface DocImage { mediaType: string; bytes: Uint8Array; sha256: string; width?: number; height?: number; name?: string; alt?: string; place: ImagePlace; group?: ImageGroup }
 
 /** Where a picture sits in `ExtractResult.markdown`. All line numbers are 1-based lines of that exact text (the numbering passage locators use). */
 export interface ImageAnchor {
@@ -114,6 +125,8 @@ export interface ExtractedImage {
   /** The alternative text / description the document carries for the picture. */
   alt?: string;
   anchor: ImageAnchor;
+  /** Word: set when the picture is one of the pictures of a drawing group. Pictures of one group are consecutive in the list and share the same `anchor`. */
+  group?: ImageGroup;
 }
 
 /** `empty` = no text at all (a scanned or image-only page: NOT indexed); `sparse` = 1 to 24 characters (indexed; a title page, or a scan that carries only a stamped page number). */

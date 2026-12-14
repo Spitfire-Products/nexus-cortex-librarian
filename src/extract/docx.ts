@@ -4,9 +4,10 @@
 import { zipSync } from 'fflate';
 import mammoth from 'mammoth';
 import { htmlToBlocks, IMG_SRC_PREFIX, type HtmlItem } from './htmlBlocks.js';
+import { flattenGroups, GROUP_TOKEN, type GroupRec } from './docxGroups.js';
 import { DISPLAYABLE_IMAGE_TYPES, sniffImage } from './imageInfo.js';
 import { sha256Hex } from './sha256.js';
-import { DEFAULT_MAX_IMAGE_BYTES, DEFAULT_MAX_IMAGES, ExtractError, type Anchor, type Block, type DocImage, type ExtractContext, type ExtractedDocument, type Extractor } from './types.js';
+import { DEFAULT_MAX_IMAGE_BYTES, DEFAULT_MAX_IMAGES, ExtractError, type Anchor, type Block, type DocImage, type ImageGroup, type ExtractContext, type ExtractedDocument, type Extractor } from './types.js';
 import { oneLine, readZipSafe } from './zipGuard.js';
 import { bytesToText, decodeEntities, makeParser, parseXml, stripDoctype } from './xmlUtil.js';
 
@@ -80,7 +81,7 @@ function coreMeta(entries: Map<string, Uint8Array>): ExtractedDocument['meta'] {
 }
 
 /** Picture mode: the pictures in document order, with bytes, type, size, name, alt text and the place (block, row, paragraph) the body put them. Never throws; what is left out is named in a warning. */
-async function collectImages(ctx: ExtractContext, entries: Map<string, Uint8Array>, mediaNames: string[], docXml: Uint8Array, grabbed: Map<number, { bytes?: Uint8Array; contentType: string; alt?: string; failed?: boolean }>, placed: Array<{ n: number; blockIndex: number; row?: number; pidx: number; page?: number }>, bodyCount: number, warn: (m: string) => void): Promise<DocImage[]> {
+async function collectImages(ctx: ExtractContext, entries: Map<string, Uint8Array>, mediaNames: string[], docXml: Uint8Array, grabbed: Map<number, { bytes?: Uint8Array; contentType: string; alt?: string; failed?: boolean; group?: { id: number; index: number } }>, placed: Array<{ n: number; blockIndex: number; row?: number; pidx: number; page?: number }>, bodyCount: number, groups: GroupRec[], warn: (m: string) => void): Promise<DocImage[]> {
   const maxImages = Math.max(0, ctx.config.maxImages ?? DEFAULT_MAX_IMAGES); const maxBytes = Math.max(1, ctx.config.maxImageBytes ?? DEFAULT_MAX_IMAGE_BYTES);
   // entry names by content hash (mammoth does not say which entry a picture came from)
   const nameBySha = new Map<string, string>(); const mediaShas = new Set<string>();
@@ -89,7 +90,7 @@ async function collectImages(ctx: ExtractContext, entries: Map<string, Uint8Arra
   const xml = bytesToText(docXml); let linked = 0;
   for (const m of xml.matchAll(/<a:blip\b[^>]*>/g)) if (/\br:link\s*=/.test(m[0]) && !/\br:embed\s*=/.test(m[0])) linked++;
   if (linked) warn(`${linked} linked (external) image(s) are not stored in the document: no bytes to extract`);
-  const out: DocImage[] = []; const unsupported = new Map<string, number>(); let tooBig = 0; let beyond = 0; let unread = 0;
+  const out: DocImage[] = []; const unsupported = new Map<string, number>(); let tooBig = 0; let beyond = 0; let unread = 0; const returned = new Set<number>();
   for (const p of placed) {
     const rec = grabbed.get(p.n); if (!rec) continue;
     if (!rec.bytes || !rec.bytes.length) { unread++; continue; }
@@ -101,8 +102,12 @@ async function collectImages(ctx: ExtractContext, entries: Map<string, Uint8Arra
     const nextBlockIndex = p.blockIndex + 1 < bodyCount ? p.blockIndex + 1 : undefined;
     const name = nameBySha.get(sha); const place: DocImage['place'] = { blockIndex: p.blockIndex, paragraphIndex: p.pidx };
     if (p.row !== undefined) place.row = p.row; if (nextBlockIndex !== undefined) place.nextBlockIndex = nextBlockIndex; if (p.page !== undefined) place.page = p.page;
-    out.push({ mediaType, bytes: rec.bytes, sha256: sha, ...(info.width ? { width: info.width, height: info.height } : {}), ...(name ? { name } : {}), ...(rec.alt ? { alt: rec.alt } : {}), place });
+    let group: ImageGroup | undefined;
+    if (rec.group) { const g = groups.find((x) => x.id === rec.group!.id); if (g) { const b = g.boxes[rec.group.index]; group = { id: g.id, index: rec.group.index, count: g.count, ...(b ? { box: b } : {}) }; returned.add(g.id); } }
+    out.push({ mediaType, bytes: rec.bytes, sha256: sha, ...(info.width ? { width: info.width, height: info.height } : {}), ...(name ? { name } : {}), ...(rec.alt ? { alt: rec.alt } : {}), place, ...(group ? { group } : {}) });
   }
+  const lost = groups.filter((g) => !returned.has(g.id)).reduce((a, g) => a + g.count, 0);
+  if (lost) warn(`${lost} picture(s) inside a drawing group not extracted`);
   for (const [t, n] of unsupported) warn(`${n} image(s) of type ${t} not extracted (a browser cannot display this type; convert the picture to PNG or JPEG in the document)`);
   if (tooBig) warn(`${tooBig} image(s) larger than ${maxBytes} bytes (maxImageBytes) not extracted`);
   if (beyond) warn(`${beyond} image(s) beyond the limit of ${maxImages} (maxImages) not extracted`);
@@ -134,13 +139,21 @@ export const docxExtractor: Extractor = {
       if (/\.(xml|rels)$/i.test(name)) { const s = stripDoctype(bytesToText(data)); if (s.stripped) { warn('a DOCTYPE/ENTITY declaration in an XML part was ignored (entities are never expanded)'); clean[name] = new TextEncoder().encode(s.xml); continue; } }
       clean[name] = data;
     }
+    // Picture mode: each picture of a drawing group becomes an ordinary inline picture for the converter (the guarded copy only)
+    let groups: GroupRec[] = [];
+    const cd = clean['word/document.xml'];
+    if (wantImages && cd) { const f = flattenGroups(bytesToText(cd)); if (f.groups.length) { groups = f.groups; clean['word/document.xml'] = new TextEncoder().encode(f.xml); } }
     let html = ''; let messages = 0; let firstMessage = '';
     // Picture mode: mammoth calls this once per picture it converts; the picture's bytes are read here and a marker (`nxi:N`) is written as the <img> src, so the picture's place in the HTML (and so in the text) is known. Off: the same empty src as always.
-    const grabbed = new Map<number, { bytes?: Uint8Array; contentType: string; alt?: string; failed?: boolean }>(); let seq = 0;
+    const grabbed = new Map<number, { bytes?: Uint8Array; contentType: string; alt?: string; failed?: boolean; group?: { id: number; index: number } }>(); let seq = 0;
     const convertImage = wantImages
       ? mammoth.images.imgElement(async (image: any) => {
-        const n = seq++; const rec: { bytes?: Uint8Array; contentType: string; alt?: string; failed?: boolean } = { contentType: String(image.contentType ?? '') };
-        if (typeof image.altText === 'string' && image.altText.trim()) rec.alt = image.altText.trim();
+        const n = seq++; const rec: { bytes?: Uint8Array; contentType: string; alt?: string; failed?: boolean; group?: { id: number; index: number } } = { contentType: String(image.contentType ?? '') };
+        if (typeof image.altText === 'string') {
+          const t = GROUP_TOKEN.exec(image.altText); const alt = (t ? image.altText.slice(t[0].length) : image.altText).trim();
+          if (t) rec.group = { id: Number(t[1]), index: Number(t[2]) };
+          if (alt) rec.alt = alt;
+        }
         try { rec.bytes = new Uint8Array(await image.readAsArrayBuffer()); } catch { rec.failed = true; }
         grabbed.set(n, rec); return { src: IMG_SRC_PREFIX + n };
       })
@@ -189,7 +202,7 @@ export const docxExtractor: Extractor = {
     const meta = coreMeta(entries);
     if (mode && page !== undefined) meta.pages = 1 + (mode === 'lr' ? counters.lr : counters.br);
     const out: ExtractedDocument = { meta, blocks, quality: blocks.length ? 'native' : 'empty', warnings, extractor: { id: docxExtractor.id, version: docxExtractor.version } };
-    if (wantImages) out.images = await collectImages(ctx, entries, mediaNames, docXml, grabbed, placed, bodyCount, warn);
+    if (wantImages) out.images = await collectImages(ctx, entries, mediaNames, docXml, grabbed, placed, bodyCount, groups, warn);
     return out;
   },
 };

@@ -48,6 +48,16 @@ Parts List.xlsx › Parts!A12:F18             (sheet and cell range; CSV: the fi
 ```
 `"sensitive": true` keeps passages off any answer model that is not on this machine or a private network (the answer stays extractive and says so). Upgrading from 0.1.x: the stored index is rebuilt once on the next search or `index` (text files are re-read, nothing is lost).
 
+## 0.2.5 (pictures inside drawing groups)
+
+- With `images: true`, pictures placed inside a Word drawing group (a main picture with an inset detail, for example) are returned like any other picture, each once, in order, with the group's anchor. Each carries `group: { id, index, count, box? }`; `box` is the picture's place inside the group as fractions of the group's box.
+- A warning says so when a group's pictures could not be returned.
+- This page now says what the browser entry exports: `extractBytes` and `passagesFromMarkdown`; the result carries `markdown`.
+
+## 0.2.4 (pictures)
+
+- `extractBytes(input, { images: true })` returns the pictures embedded in Word and PDF files (bytes, media type, sha256, size, alt text) with an anchor to the line or page they belong to. Nothing changes when the option is off.
+
 ## 0.2.3 (document reader for browsers)
 
 - New entry point `@nexus-cortex/librarian/extract`: the same Word, Excel, PDF and CSV reader the CLI uses, as a browser-safe ES module (`extractBytes`, `passagesFromMarkdown`, `locForLine`, `locForRange`). The Node entry and the CLI behave exactly as in 0.2.2; extractor versions are unchanged, so no library is re-read. See "Reading documents in a browser" below.
@@ -79,7 +89,7 @@ Parts List.xlsx › Parts!A12:F18             (sheet and cell range; CSV: the fi
 
 ## Reading documents in a browser
 
-`@nexus-cortex/librarian/extract` reads a Word, Excel, PDF or CSV file that a page already holds in memory (a file input, a drop, a `fetch`). Nothing is uploaded and nothing touches a disk; there is no cache. The result is the one the CLI's `extractFile` returns for the same bytes: normalized Markdown with `<!-- p:N -->` / `<!-- sheet:X range:A1:B3 -->` markers, `status`, `pageStatus` (`text`, `sparse`, `empty`), `meta`, `warnings`.
+`@nexus-cortex/librarian/extract` reads a Word, Excel, PDF or CSV file that a page already holds in memory (a file input, a drop, a `fetch`). Nothing is uploaded and nothing touches a disk; there is no cache. The result is the one the CLI's own reader (an internal function, not part of the package's public exports) produces for the same bytes. The package exports `extractBytes` and `passagesFromMarkdown` from `@nexus-cortex/librarian/extract` (the `exports` map has only `.` and `./extract`; the main entry has no extract function). The result carries `markdown` (normalized, with `<!-- p:N -->` / `<!-- sheet:X range:A1:B3 -->` markers), `status`, `pageStatus` (`text`, `sparse`, `empty`), `meta`, `warnings`; it has no `text` and no `passages` field: cut the passages with `passagesFromMarkdown(markdown, name)`.
 
 ```js
 import { extractBytes, passagesFromMarkdown } from '@nexus-cortex/librarian/extract';
@@ -91,7 +101,7 @@ if (r.status === 'ok' || r.status === 'partial') {
 } else console.log(r.status, r.reason);                            // 'protected', 'unsupported', 'failed:corrupt', ...
 ```
 
-- The format comes from the file name's extension, confirmed by the first bytes, as on Node. `.md` and `.txt` are not documents to extract: `extractBytes` returns `unsupported` for them, as `extractFile` does; chunk their text with `chunkText`.
+- The format comes from the file name's extension, confirmed by the first bytes, as on Node. `.md` and `.txt` are not documents to extract: `extractBytes` returns `unsupported` for them, as the CLI does; chunk their text with `chunkText`.
 - `extractBytes(input, opts)` takes the same limits as the CLI's `extract` block (`maxFileMB`, `maxPages`, `maxTextKB`, `timeoutSec`, `maxRows`, `docx` / `xlsx` / `pdf` / `csv` switches), plus the opt-in picture options (see Images below).
 - Each format's reader is a separate chunk, loaded on the first file of that type: a page that only reads Word files never downloads the PDF code (about 1.4 MB minified, the PDF library itself). The files are self-contained ES modules (the libraries are bundled in), so a Vite or webpack app needs no extra setting.
 - PDF reading needs a browser with the global `Iterator` (Chrome 122, Edge 122, Firefox 131, Safari 18.4 or newer); in an older one a PDF comes back `unsupported` with that reason and Word, Excel and CSV files still work. As in the CLI: no OCR, and a scanned page is reported `empty`.
@@ -104,16 +114,18 @@ Pictures embedded in a Word or PDF file can be returned with their place in the 
 ```js
 const r = await extractBytes({ name, bytes }, { images: true, maxImages: 100, maxImageBytes: 8 * 1024 * 1024 });
 for (const im of r.images) {           // document order
-  // im: { id, index, mediaType, bytes, sha256, width?, height?, name?, alt?, anchor }
+  // im: { id, index, mediaType, bytes, sha256, width?, height?, name?, alt?, anchor, group? }
   const url = URL.createObjectURL(new Blob([im.bytes], { type: im.mediaType }));
   const lines = r.markdown.split('\n');
   console.log(im.anchor.line, lines[im.anchor.line - 1]);   // the text line the picture follows
 }
 ```
 
-- `images: true` works in `extractBytes` (browser entry) and in the Node `extractFile` (a result with pictures is never read from or written to the text cache). `maxImages` (default 100) and `maxImageBytes` (default 8 MiB) skip what is over the limit with a warning; nothing throws. Other formats (Excel, CSV) return `images: []`.
+- `images: true` is an option of `extractBytes` (the CLI's internal reader takes it too; a result with pictures is never read from or written to the text cache). `maxImages` (default 100) and `maxImageBytes` (default 8 MiB) skip what is over the limit with a warning; nothing throws. Other formats (Excel, CSV) return `images: []`.
 - `id` is `img-` plus the first 12 hex digits of `sha256`; a picture used again gets `-2`, `-3` (two entries, same hash). `index` is the 0-based position in the list. `width` / `height` come from the file header (PNG, JPEG, GIF, WebP, BMP), no decoding. `name` is the entry name inside the document without folders (Word). `alt` is the document's description for the picture, when it has one.
 - `anchor.line` is a 1-based line of `markdown`, the same numbering the passage locators use. Word: the last text line of the paragraph, heading, list item or table row that holds the picture; for a paragraph with only the picture, the last line of the text before it; `0` if the picture starts the document. `anchor.nextLine`: the first line of the next block of text (the text the picture comes before), absent when none follows. `anchor.paragraphIndex`: 0-based index among the top-level body elements (paragraph, heading, list, table), counting a paragraph that holds only the picture. `anchor.page`: the page hint, when the file carries layout page marks. The text itself is identical with and without the option.
+- Word, pictures in a drawing group (several pictures drawn as one object, usually a small detail picture over a main one; also the form Word saves with an `mc:AlternateContent` wrapper, returned once, not twice): each is returned like any other picture, in document order, in the group's own order, with the SAME `anchor` as the group's paragraph. Each carries `group: { id, index, count, box? }`: `id` = the group's 1-based running number in the document, `index` = the picture's 0-based position in the group (the first is usually the main picture; counted over all pictures the group declares, so a gap means one was not returned), `count` = pictures in the group.
+- `group.box` = `{ x, y, w, h }`, fractions 0..1 of the group's width and height (`x`, `y` = top left), read from the group's child offsets and extents, so an inset can be redrawn over the main picture; absent when the file does not carry them (and for a picture in a group nested in the group). A group none of whose pictures can be returned is named in a warning (`N picture(s) inside a drawing group not extracted`).
 - Word returns PNG, JPEG, GIF, WebP, BMP and SVG as stored. Other types (EMF, WMF, TIFF) are skipped with a warning that names the type and count; a linked (external) picture has no bytes and is reported in a warning; picture files in headers, footers or text boxes are not placed and are counted in a warning.
 - PDF: embedded raster pictures are decoded to pixels by the PDF library and returned as PNG (`mediaType: 'image/png'`), with no canvas, in Node and in the browser (the PDF reader then turns off the browser's OffscreenCanvas and ImageDecoder paths for that file). `anchor.page` is the 1-based page; `anchor.line` is the first text line of that page (`0` if the page has no text); `anchor.bbox` is `[x0, y0, x1, y1]` in PDF points, origin at the bottom left (use it to order pictures on a page: larger `y1` is higher). A picture painted twice on a page is returned once. Pictures under 24 px on a side (icons, rules, bullets) are skipped and counted in a warning. A scanned page is one big picture: it comes back as a picture, with no text (OCR is not part of this package). Pictures are decoded at their full size, so a page with a very large picture needs the memory for it.
 
@@ -156,6 +168,6 @@ nexus-librarian doctor [--corpus ID] [--all] [--json]
 A degraded library gets a plain sentence (what it means and what to do); results from it use word matching only. **Exit code 0** when every library is ok or off by choice, **1** when any library is degraded (3 for an unknown `--corpus`), so a script can gate on it. `cortex librarian status` shows the same verdict as one line. `LIBRARIAN_SGREP_TIMEOUT_MS` (default `8000`) sets the limit for one sgrep run, in searches and in `doctor` alike (a package-level variable, not a harness lever). `corpus_search` / `corpus_answer` and `search --json` keep their output exactly as before; `doctor` is the one place the leg's state is reported (the worker thread that serves the MCP tools keeps its own record, which `doctor` does not read: it runs its own probe in the calling process).
 
 Retrieval = BM25 (pure TypeScript) fused with the harness's `sgrep` semantic search when installed, with floors so an unrelated question returns nothing instead of a stray hit.
-Answers cite the passages they came from (`[n]` → file › heading : lines). Status: 0.2.4.
+Answers cite the passages they came from (`[n]` → file › heading : lines). Status: 0.2.5.
 
 License: AGPL-3.0-only OR a Spitfire commercial licence (see LICENSE, LICENSE-COMMERCIAL.md) — the same terms as `@nexus-cortex/browser` and `@nexus-cortex/desktop`.

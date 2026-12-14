@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Spitfire-Commercial
+// Copyright (c) 2025-2026 Spitfire Products. See LICENSE and LICENSE-COMMERCIAL.md.
+/** Word drawing groups (`<wpg:wgp>` holding several `<pic:pic>`), for the picture option only. The converter (mammoth) reads only the `pic:pic` that is a direct child of a drawing's `graphicData`, so the pictures of a group are never visited, and for `mc:AlternateContent` it reads only the `mc:Fallback`. This module rewrites the text of word/document.xml (the guarded copy that goes to the converter, never the original) so that each picture of a group becomes an ordinary inline drawing, in order, in the group's own paragraph; the group's place and the picture's box inside it travel in a `nxg:ID:INDEX|` prefix of the drawing's description, which the image hook reads and removes. An `mc:AlternateContent` whose `Choice` holds a group keeps its text (a text box in the `Fallback` is still read) but its `Fallback` pictures are dropped, so each picture is returned once. Pure string code, no `node:` module (it runs in the browser entry). */
+
+export interface GroupBox { x: number; y: number; w: number; h: number }
+export interface GroupRec { id: number; count: number; boxes: Array<GroupBox | undefined> }
+export interface FlattenResult { xml: string; groups: GroupRec[] }
+
+/** The prefix marker a flattened picture's description carries. */
+export const GROUP_TOKEN = /^nxg:(\d+):(\d+)\|/;
+
+const escAttr = (s: string): string => s.replace(/"/g, '&quot;');
+const attrOf = (tag: string, name: string): string | undefined => { const m = new RegExp(`\\b${name}\\s*=\\s*"([^"]*)"`).exec(tag); return m ? m[1] : undefined; };
+const num = (v: string | undefined): number | undefined => { if (v === undefined) return undefined; const n = Number(v); return Number.isFinite(n) ? n : undefined; };
+const round = (n: number): number => Math.round(n * 1e6) / 1e6;
+
+/** Index just after the close tag that matches the open tag at `open` (same element name, nesting counted); -1 when unbalanced. */
+function findClose(s: string, name: string, open: number): number {
+  const re = new RegExp(`<(/?)${name}(?=[\\s/>])[^>]*?(/?)>`, 'g'); re.lastIndex = open; let depth = 0; let m: RegExpExecArray | null;
+  while ((m = re.exec(s))) {
+    if (m[1]) { depth--; if (depth === 0) return m.index + m[0].length; }
+    else if (m[2]) { if (depth === 0) return m.index + m[0].length; }   // a self-closing element at the start
+    else depth++;
+  }
+  return -1;
+}
+
+function box(pic: string, space: { ox: number; oy: number; cx: number; cy: number } | undefined): GroupBox | undefined {
+  if (!space) return undefined;
+  const sp = /<pic:spPr\b[\s\S]*?<\/pic:spPr>/.exec(pic)?.[0]; if (!sp) return undefined;
+  const off = /<a:off\b[^>]*>/.exec(sp)?.[0]; const ext = /<a:ext\b[^>]*>/.exec(sp)?.[0]; if (!off || !ext) return undefined;
+  const x = num(attrOf(off, 'x')), y = num(attrOf(off, 'y')), w = num(attrOf(ext, 'cx')), h = num(attrOf(ext, 'cy'));
+  if (x === undefined || y === undefined || w === undefined || h === undefined) return undefined;
+  return { x: round((x - space.ox) / space.cx), y: round((y - space.oy) / space.cy), w: round(w / space.cx), h: round(h / space.cy) };
+}
+
+/** One drawing that holds a group -> one inline drawing per picture. Returns undefined when it holds no picture. */
+function flattenDrawing(d: string, id: number): { drawings: string[]; rec: GroupRec } | undefined {
+  const docPr = /<wp:docPr\b[^>]*>/.exec(d)?.[0] ?? '';
+  const groupAlt = attrOf(docPr, 'descr')?.trim() ? attrOf(docPr, 'descr')! : attrOf(docPr, 'title') ?? '';
+  const grp = /<wpg:grpSpPr\b[\s\S]*?<\/wpg:grpSpPr>/.exec(d)?.[0] ?? '';
+  const chOff = /<a:chOff\b[^>]*>/.exec(grp)?.[0]; const chExt = /<a:chExt\b[^>]*>/.exec(grp)?.[0];
+  let space: { ox: number; oy: number; cx: number; cy: number } | undefined;
+  if (chOff && chExt) { const ox = num(attrOf(chOff, 'x')), oy = num(attrOf(chOff, 'y')), cx = num(attrOf(chExt, 'cx')), cy = num(attrOf(chExt, 'cy')); if (ox !== undefined && oy !== undefined && cx && cy && cx > 0 && cy > 0) space = { ox, oy, cx, cy }; }
+  const pics: Array<{ xml: string; depth: number }> = [];
+  const re = /<(\/?)(wpg:wgp|pic:pic)(?=[\s/>])[^>]*?(\/?)>/g; let depth = 0; let m: RegExpExecArray | null;
+  while ((m = re.exec(d))) {
+    if (m[2] === 'wpg:wgp') { if (m[1]) depth--; else if (!m[3]) depth++; continue; }
+    if (m[1] || m[3]) continue;
+    const end = findClose(d, 'pic:pic', m.index); if (end < 0) break;
+    pics.push({ xml: d.slice(m.index, end), depth }); re.lastIndex = end;
+  }
+  if (!pics.length) return undefined;
+  const rec: GroupRec = { id, count: pics.length, boxes: [] };
+  const drawings = pics.map((p, i) => {
+    rec.boxes.push(p.depth === 1 ? box(p.xml, space) : undefined);   // a picture in a group inside the group has offsets in that inner group's own space: no box
+    const own = /<pic:cNvPr\b[^>]*>/.exec(p.xml)?.[0] ?? '';
+    const alt = attrOf(own, 'descr')?.trim() ? attrOf(own, 'descr')! : attrOf(own, 'title')?.trim() ? attrOf(own, 'title')! : groupAlt;
+    return `<w:drawing><wp:inline><wp:docPr id="0" name="nxg" descr="nxg:${id}:${i}|${escAttr(alt)}"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">${p.xml}</a:graphicData></a:graphic></wp:inline></w:drawing>`;
+  });
+  return { drawings, rec };
+}
+
+/** Rewrite the groups of a word/document.xml text (see the file header). `xml` is returned unchanged when there is no group with a picture. */
+export function flattenGroups(xml: string): FlattenResult {
+  if (!xml.includes('<wpg:wgp')) return { xml, groups: [] };
+  const groups: GroupRec[] = []; let out = ''; let pos = 0;
+  const re = /<(w:drawing|mc:AlternateContent)(?=[\s>])/g; let m: RegExpExecArray | null;
+  while ((m = re.exec(xml))) {
+    const name = m[1]!; const end = findClose(xml, name, m.index); if (end < 0) break;
+    const seg = xml.slice(m.index, end);
+    if (!seg.includes('<wpg:wgp')) { if (name === 'w:drawing') re.lastIndex = end; continue; }   // an AlternateContent without a group may still hold a drawing with one: look inside it
+    if (name === 'w:drawing') {
+      const f = flattenDrawing(seg, groups.length + 1); re.lastIndex = end;
+      if (!f) continue;
+      groups.push(f.rec); out += xml.slice(pos, m.index) + f.drawings.join(''); pos = end; continue;
+    }
+    // mc:AlternateContent: only when its Choice holds the group
+    const cs = seg.indexOf('<mc:Choice'); const ce = cs >= 0 ? findClose(seg, 'mc:Choice', cs) : -1;
+    const choice = cs >= 0 && ce > cs ? seg.slice(cs, ce) : '';
+    if (!choice.includes('<wpg:wgp')) continue;
+    re.lastIndex = end;
+    const drawings: string[] = []; const dre = /<w:drawing(?=[\s>])/g; let dm: RegExpExecArray | null;
+    while ((dm = dre.exec(choice))) {
+      const de = findClose(choice, 'w:drawing', dm.index); if (de < 0) break;
+      dre.lastIndex = de; const dseg = choice.slice(dm.index, de);
+      if (!dseg.includes('<wpg:wgp')) continue;
+      const f = flattenDrawing(dseg, groups.length + 1); if (!f) continue;
+      groups.push(f.rec); drawings.push(...f.drawings);
+    }
+    if (!drawings.length) continue;
+    // keep the Fallback's text (a text box is still read); its pictures are the same pictures
+    const fs = seg.indexOf('<mc:Fallback'); const fe = fs >= 0 ? findClose(seg, 'mc:Fallback', fs) : -1;
+    const kept = fs >= 0 && fe > fs ? seg.slice(0, fs) + seg.slice(fs, fe).replace(/<v:imagedata(?=[\s/>])[^>]*?(?:\/>|>\s*<\/v:imagedata>|>)/g, '') + seg.slice(fe) : seg;
+    out += xml.slice(pos, m.index) + drawings.join('') + kept; pos = end;
+  }
+  return { xml: out + xml.slice(pos), groups };
+}

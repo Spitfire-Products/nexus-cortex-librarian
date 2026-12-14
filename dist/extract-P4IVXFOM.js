@@ -18,7 +18,7 @@ import {
   resolveFormat,
   sniffFormat,
   utf8Length
-} from "./chunk-W44QANBD.js";
+} from "./chunk-CS67XXIO.js";
 import "./chunk-XLPLZCPL.js";
 
 // src/extract/index.ts
@@ -273,4 +273,4 @@ export {
   sniffFormat,
   truncateText
 };
-//# sourceMappingURL=extract-W33QR3X4.js.map
+//# sourceMappingURL=extract-P4IVXFOM.js.map

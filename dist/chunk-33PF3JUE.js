@@ -1,7 +1,7 @@
 import {
   VERSION,
   formatOtherTypes
-} from "./chunk-OKC4Z6NG.js";
+} from "./chunk-3WHOHON7.js";
 import {
   LEGACY_SETUP_EXTENSIONS,
   buildIndex,
@@ -362,4 +362,4 @@ export {
   degradedSentence,
   formatDoctor
 };
-//# sourceMappingURL=chunk-SLIUVLK2.js.map
+//# sourceMappingURL=chunk-33PF3JUE.js.map

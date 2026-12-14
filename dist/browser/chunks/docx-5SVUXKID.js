@@ -3560,8 +3560,8 @@ var require_base64_js = __commonJS({
       }
       return arr;
     }
-    function tripletToBase64(num) {
-      return lookup[num >> 18 & 63] + lookup[num >> 12 & 63] + lookup[num >> 6 & 63] + lookup[num & 63];
+    function tripletToBase64(num2) {
+      return lookup[num2 >> 18 & 63] + lookup[num2 >> 12 & 63] + lookup[num2 >> 6 & 63] + lookup[num2 & 63];
     }
     function encodeChunk(uint8, start, end) {
       var tmp;
@@ -15584,15 +15584,15 @@ var require_numbering_xml = __commonJS({
           return null;
         }
         seenNumIds[numId] = true;
-        var num = nums[numId];
-        if (!num) {
+        var num2 = nums[numId];
+        if (!num2) {
           return null;
         }
-        var abstractNum = abstractNums[num.abstractNumId];
+        var abstractNum = abstractNums[num2.abstractNumId];
         if (!abstractNum) {
           return null;
         } else if (abstractNum.numStyleLink == null) {
-          return abstractNums[num.abstractNumId].levels[level];
+          return abstractNums[num2.abstractNumId].levels[level];
         } else {
           var style = styles.findNumberingStyleById(abstractNum.numStyleLink);
           return findLevelWithSeenNumIds(style.numId, level, seenNumIds);
@@ -18812,6 +18812,136 @@ function htmlToBlocks(html, opts = {}) {
   return items;
 }
 
+// src/extract/docxGroups.ts
+var GROUP_TOKEN = /^nxg:(\d+):(\d+)\|/;
+var escAttr = (s) => s.replace(/"/g, "&quot;");
+var attrOf = (tag, name) => {
+  const m = new RegExp(`\\b${name}\\s*=\\s*"([^"]*)"`).exec(tag);
+  return m ? m[1] : void 0;
+};
+var num = (v) => {
+  if (v === void 0) return void 0;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : void 0;
+};
+var round = (n) => Math.round(n * 1e6) / 1e6;
+function findClose(s, name, open) {
+  const re = new RegExp(`<(/?)${name}(?=[\\s/>])[^>]*?(/?)>`, "g");
+  re.lastIndex = open;
+  let depth = 0;
+  let m;
+  while (m = re.exec(s)) {
+    if (m[1]) {
+      depth--;
+      if (depth === 0) return m.index + m[0].length;
+    } else if (m[2]) {
+      if (depth === 0) return m.index + m[0].length;
+    } else depth++;
+  }
+  return -1;
+}
+function box(pic, space) {
+  if (!space) return void 0;
+  const sp = /<pic:spPr\b[\s\S]*?<\/pic:spPr>/.exec(pic)?.[0];
+  if (!sp) return void 0;
+  const off = /<a:off\b[^>]*>/.exec(sp)?.[0];
+  const ext = /<a:ext\b[^>]*>/.exec(sp)?.[0];
+  if (!off || !ext) return void 0;
+  const x = num(attrOf(off, "x")), y = num(attrOf(off, "y")), w = num(attrOf(ext, "cx")), h = num(attrOf(ext, "cy"));
+  if (x === void 0 || y === void 0 || w === void 0 || h === void 0) return void 0;
+  return { x: round((x - space.ox) / space.cx), y: round((y - space.oy) / space.cy), w: round(w / space.cx), h: round(h / space.cy) };
+}
+function flattenDrawing(d, id) {
+  const docPr = /<wp:docPr\b[^>]*>/.exec(d)?.[0] ?? "";
+  const groupAlt = attrOf(docPr, "descr")?.trim() ? attrOf(docPr, "descr") : attrOf(docPr, "title") ?? "";
+  const grp = /<wpg:grpSpPr\b[\s\S]*?<\/wpg:grpSpPr>/.exec(d)?.[0] ?? "";
+  const chOff = /<a:chOff\b[^>]*>/.exec(grp)?.[0];
+  const chExt = /<a:chExt\b[^>]*>/.exec(grp)?.[0];
+  let space;
+  if (chOff && chExt) {
+    const ox = num(attrOf(chOff, "x")), oy = num(attrOf(chOff, "y")), cx = num(attrOf(chExt, "cx")), cy = num(attrOf(chExt, "cy"));
+    if (ox !== void 0 && oy !== void 0 && cx && cy && cx > 0 && cy > 0) space = { ox, oy, cx, cy };
+  }
+  const pics = [];
+  const re = /<(\/?)(wpg:wgp|pic:pic)(?=[\s/>])[^>]*?(\/?)>/g;
+  let depth = 0;
+  let m;
+  while (m = re.exec(d)) {
+    if (m[2] === "wpg:wgp") {
+      if (m[1]) depth--;
+      else if (!m[3]) depth++;
+      continue;
+    }
+    if (m[1] || m[3]) continue;
+    const end = findClose(d, "pic:pic", m.index);
+    if (end < 0) break;
+    pics.push({ xml: d.slice(m.index, end), depth });
+    re.lastIndex = end;
+  }
+  if (!pics.length) return void 0;
+  const rec = { id, count: pics.length, boxes: [] };
+  const drawings = pics.map((p, i) => {
+    rec.boxes.push(p.depth === 1 ? box(p.xml, space) : void 0);
+    const own = /<pic:cNvPr\b[^>]*>/.exec(p.xml)?.[0] ?? "";
+    const alt = attrOf(own, "descr")?.trim() ? attrOf(own, "descr") : attrOf(own, "title")?.trim() ? attrOf(own, "title") : groupAlt;
+    return `<w:drawing><wp:inline><wp:docPr id="0" name="nxg" descr="nxg:${id}:${i}|${escAttr(alt)}"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">${p.xml}</a:graphicData></a:graphic></wp:inline></w:drawing>`;
+  });
+  return { drawings, rec };
+}
+function flattenGroups(xml) {
+  if (!xml.includes("<wpg:wgp")) return { xml, groups: [] };
+  const groups = [];
+  let out = "";
+  let pos = 0;
+  const re = /<(w:drawing|mc:AlternateContent)(?=[\s>])/g;
+  let m;
+  while (m = re.exec(xml)) {
+    const name = m[1];
+    const end = findClose(xml, name, m.index);
+    if (end < 0) break;
+    const seg = xml.slice(m.index, end);
+    if (!seg.includes("<wpg:wgp")) {
+      if (name === "w:drawing") re.lastIndex = end;
+      continue;
+    }
+    if (name === "w:drawing") {
+      const f = flattenDrawing(seg, groups.length + 1);
+      re.lastIndex = end;
+      if (!f) continue;
+      groups.push(f.rec);
+      out += xml.slice(pos, m.index) + f.drawings.join("");
+      pos = end;
+      continue;
+    }
+    const cs = seg.indexOf("<mc:Choice");
+    const ce = cs >= 0 ? findClose(seg, "mc:Choice", cs) : -1;
+    const choice = cs >= 0 && ce > cs ? seg.slice(cs, ce) : "";
+    if (!choice.includes("<wpg:wgp")) continue;
+    re.lastIndex = end;
+    const drawings = [];
+    const dre = /<w:drawing(?=[\s>])/g;
+    let dm;
+    while (dm = dre.exec(choice)) {
+      const de = findClose(choice, "w:drawing", dm.index);
+      if (de < 0) break;
+      dre.lastIndex = de;
+      const dseg = choice.slice(dm.index, de);
+      if (!dseg.includes("<wpg:wgp")) continue;
+      const f = flattenDrawing(dseg, groups.length + 1);
+      if (!f) continue;
+      groups.push(f.rec);
+      drawings.push(...f.drawings);
+    }
+    if (!drawings.length) continue;
+    const fs = seg.indexOf("<mc:Fallback");
+    const fe = fs >= 0 ? findClose(seg, "mc:Fallback", fs) : -1;
+    const kept = fs >= 0 && fe > fs ? seg.slice(0, fs) + seg.slice(fs, fe).replace(/<v:imagedata(?=[\s/>])[^>]*?(?:\/>|>\s*<\/v:imagedata>|>)/g, "") + seg.slice(fe) : seg;
+    out += xml.slice(pos, m.index) + drawings.join("") + kept;
+    pos = end;
+  }
+  return { xml: out + xml.slice(pos), groups };
+}
+
 // src/extract/docx.ts
 var DOCX_EXTENSIONS = [".docx", ".docm", ".dotx", ".dotm"];
 function keyOf(n) {
@@ -18931,7 +19061,7 @@ function coreMeta(entries) {
   if (created) meta.created = created;
   return meta;
 }
-async function collectImages(ctx, entries, mediaNames, docXml, grabbed, placed, bodyCount, warn) {
+async function collectImages(ctx, entries, mediaNames, docXml, grabbed, placed, bodyCount, groups, warn) {
   const maxImages = Math.max(0, ctx.config.maxImages ?? DEFAULT_MAX_IMAGES);
   const maxBytes = Math.max(1, ctx.config.maxImageBytes ?? DEFAULT_MAX_IMAGE_BYTES);
   const nameBySha = /* @__PURE__ */ new Map();
@@ -18950,6 +19080,7 @@ async function collectImages(ctx, entries, mediaNames, docXml, grabbed, placed, 
   let tooBig = 0;
   let beyond = 0;
   let unread = 0;
+  const returned = /* @__PURE__ */ new Set();
   for (const p of placed) {
     const rec = grabbed.get(p.n);
     if (!rec) continue;
@@ -18978,8 +19109,19 @@ async function collectImages(ctx, entries, mediaNames, docXml, grabbed, placed, 
     if (p.row !== void 0) place.row = p.row;
     if (nextBlockIndex !== void 0) place.nextBlockIndex = nextBlockIndex;
     if (p.page !== void 0) place.page = p.page;
-    out.push({ mediaType, bytes: rec.bytes, sha256: sha, ...info.width ? { width: info.width, height: info.height } : {}, ...name ? { name } : {}, ...rec.alt ? { alt: rec.alt } : {}, place });
+    let group2;
+    if (rec.group) {
+      const g = groups.find((x) => x.id === rec.group.id);
+      if (g) {
+        const b = g.boxes[rec.group.index];
+        group2 = { id: g.id, index: rec.group.index, count: g.count, ...b ? { box: b } : {} };
+        returned.add(g.id);
+      }
+    }
+    out.push({ mediaType, bytes: rec.bytes, sha256: sha, ...info.width ? { width: info.width, height: info.height } : {}, ...name ? { name } : {}, ...rec.alt ? { alt: rec.alt } : {}, place, ...group2 ? { group: group2 } : {} });
   }
+  const lost = groups.filter((g) => !returned.has(g.id)).reduce((a, g) => a + g.count, 0);
+  if (lost) warn(`${lost} picture(s) inside a drawing group not extracted`);
   for (const [t, n] of unsupported) warn(`${n} image(s) of type ${t} not extracted (a browser cannot display this type; convert the picture to PNG or JPEG in the document)`);
   if (tooBig) warn(`${tooBig} image(s) larger than ${maxBytes} bytes (maxImageBytes) not extracted`);
   if (beyond) warn(`${beyond} image(s) beyond the limit of ${maxImages} (maxImages) not extracted`);
@@ -19022,6 +19164,15 @@ var docxExtractor = {
       }
       clean2[name] = data;
     }
+    let groups = [];
+    const cd = clean2["word/document.xml"];
+    if (wantImages && cd) {
+      const f = flattenGroups(bytesToText(cd));
+      if (f.groups.length) {
+        groups = f.groups;
+        clean2["word/document.xml"] = new TextEncoder().encode(f.xml);
+      }
+    }
     let html = "";
     let messages = 0;
     let firstMessage = "";
@@ -19030,7 +19181,12 @@ var docxExtractor = {
     const convertImage = wantImages ? import_mammoth.default.images.imgElement(async (image) => {
       const n = seq++;
       const rec = { contentType: String(image.contentType ?? "") };
-      if (typeof image.altText === "string" && image.altText.trim()) rec.alt = image.altText.trim();
+      if (typeof image.altText === "string") {
+        const t = GROUP_TOKEN.exec(image.altText);
+        const alt = (t ? image.altText.slice(t[0].length) : image.altText).trim();
+        if (t) rec.group = { id: Number(t[1]), index: Number(t[2]) };
+        if (alt) rec.alt = alt;
+      }
       try {
         rec.bytes = new Uint8Array(await image.readAsArrayBuffer());
       } catch {
@@ -19104,7 +19260,7 @@ var docxExtractor = {
     const meta = coreMeta(entries);
     if (mode && page !== void 0) meta.pages = 1 + (mode === "lr" ? counters.lr : counters.br);
     const out = { meta, blocks, quality: blocks.length ? "native" : "empty", warnings, extractor: { id: docxExtractor.id, version: docxExtractor.version } };
-    if (wantImages) out.images = await collectImages(ctx, entries, mediaNames, docXml, grabbed, placed, bodyCount, warn);
+    if (wantImages) out.images = await collectImages(ctx, entries, mediaNames, docXml, grabbed, placed, bodyCount, groups, warn);
     return out;
   }
 };
