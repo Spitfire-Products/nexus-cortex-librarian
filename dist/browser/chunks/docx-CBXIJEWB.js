@@ -1,4 +1,11 @@
 import {
+  DISPLAYABLE_IMAGE_TYPES,
+  sniffImage
+} from "./chunk-IFK7VEAS.js";
+import {
+  sha256Hex
+} from "./chunk-L4HUR2IH.js";
+import {
   bytesToText,
   decodeEntities,
   makeParser,
@@ -6,11 +13,13 @@ import {
   stripDoctype
 } from "./chunk-W6U343II.js";
 import {
+  DEFAULT_MAX_IMAGES,
+  DEFAULT_MAX_IMAGE_BYTES,
   ExtractError,
   oneLine,
   readZipSafe,
   zipSync
-} from "./chunk-B7WZJ7DY.js";
+} from "./chunk-T4LME6UV.js";
 import {
   renderTable
 } from "./chunk-VSX3GLC6.js";
@@ -18666,9 +18675,11 @@ function inline(el, skipLists = false) {
   return sep + el.kids.map((k) => inline(k, skipLists)).join("") + sep;
 }
 var text = (el, skipLists = false) => clean(inline(el, skipLists));
-function htmlToBlocks(html) {
+var IMG_SRC_PREFIX = "nxi:";
+function htmlToBlocks(html, opts = {}) {
   const items = [];
   const trail = [];
+  let pidx = 0;
   const path = () => trail.filter(Boolean);
   const add = (block, key = "") => {
     items.push({ block, key });
@@ -18683,27 +18694,83 @@ function htmlToBlocks(html) {
     void ordered;
   };
   const isFootnoteList = (el) => el.kids.some((k) => typeof k !== "string" && k.tag === "li" && /footnote|endnote/i.test(k.attrs["id"] ?? ""));
+  const hitsIn = (e, skipLists = false) => {
+    const o = [];
+    const w = (x) => {
+      if (typeof x === "string") return;
+      if (x.tag === "img") {
+        const src = x.attrs["src"] ?? "";
+        if (src.startsWith(IMG_SRC_PREFIX)) {
+          const n = Number(src.slice(IMG_SRC_PREFIX.length));
+          if (Number.isInteger(n)) o.push(n);
+        }
+        return;
+      }
+      if (skipLists && (x.tag === "ul" || x.tag === "ol")) return;
+      x.kids.forEach(w);
+    };
+    w(e);
+    return o;
+  };
+  const rowsOf = (t) => {
+    const rows = [];
+    const collect = (e) => {
+      for (const c of e.kids) if (typeof c !== "string") {
+        if (c.tag === "tr") rows.push(c);
+        else if (["thead", "tbody", "tfoot"].includes(c.tag)) collect(c);
+      }
+    };
+    collect(t);
+    return rows;
+  };
+  const listHits = (list, p, out, counter = { n: 0 }) => {
+    for (const li of list.kids) {
+      if (typeof li === "string" || li.tag !== "li") continue;
+      if (text(li, true)) counter.n++;
+      for (const n of hitsIn(li, true)) out.push({ n, row: Math.max(0, counter.n - 1), pidx: p });
+      for (const k of li.kids) if (typeof k !== "string" && (k.tag === "ul" || k.tag === "ol")) listHits(k, p, out, counter);
+    }
+  };
+  const collectHits = (k, before2) => {
+    const p = pidx++;
+    const hits = [];
+    if (k.tag === "table") rowsOf(k).forEach((r, ri) => {
+      for (const n of hitsIn(r)) hits.push({ n, row: ri, pidx: p });
+    });
+    else if (k.tag === "ul" || k.tag === "ol") listHits(k, p, hits);
+    else for (const n of hitsIn(k)) hits.push({ n, pidx: p });
+    if (!hits.length) return;
+    if (items.length > before2) items[items.length - 1].imgs = hits;
+    else items.push({ block: null, key: "", imgs: hits });
+  };
   const visit = (el) => {
     for (const k of el.kids) {
+      const before2 = items.length;
+      one(k);
+      if (opts.images && typeof k !== "string" && /^(h[1-6]|p|ul|ol|table)$/.test(k.tag)) collectHits(k, before2);
+    }
+  };
+  const one = (k) => {
+    {
       if (typeof k === "string") {
         const t = clean(k);
         if (t) add({ kind: "para", text: t, anchor: { headingPath: path() } }, t);
-        continue;
+        return;
       }
       const m = /^h([1-6])$/.exec(k.tag);
       if (m) {
         const level = Number(m[1]);
         const t = text(k);
-        if (!t) continue;
+        if (!t) return;
         trail.length = level - 1;
         trail[level - 1] = t;
         add({ kind: "heading", level, text: t, anchor: { headingPath: path() } }, t);
-        continue;
+        return;
       }
       if (k.tag === "p") {
         const t = text(k);
         if (t) add({ kind: "para", text: t, anchor: { headingPath: path() } }, t);
-        continue;
+        return;
       }
       if (k.tag === "ul" || k.tag === "ol") {
         if (isFootnoteList(k)) {
@@ -18711,12 +18778,12 @@ function htmlToBlocks(html) {
             const t = clean(text(li).replace(/↑/g, ""));
             if (t) add({ kind: "note", text: "Footnote: " + t, anchor: { headingPath: path() } });
           }
-          continue;
+          return;
         }
         const out = [];
         listItems(k, 0, k.tag === "ol", out);
         if (out.length) add({ kind: "list", items: out, ordered: k.tag === "ol", anchor: { headingPath: path() } }, out[0].trim());
-        continue;
+        return;
       }
       if (k.tag === "table") {
         const grid = [];
@@ -18732,11 +18799,11 @@ function htmlToBlocks(html) {
           const cells = r.kids.filter((c) => typeof c !== "string" && (c.tag === "td" || c.tag === "th"));
           grid.push(cells.map((c) => text(c)));
         });
-        if (!grid.length) continue;
+        if (!grid.length) return;
         const cols = Math.max(...grid.map((r) => r.length));
         const first2 = grid.flat().find((c) => c) ?? "";
         add({ kind: "table", markdown: renderTable(grid, true), rows: grid.length, cols, grid, header: true, anchor: { headingPath: path() } }, first2);
-        continue;
+        return;
       }
       visit(k);
     }
@@ -18864,6 +18931,65 @@ function coreMeta(entries) {
   if (created) meta.created = created;
   return meta;
 }
+async function collectImages(ctx, entries, mediaNames, docXml, grabbed, placed, bodyCount, warn) {
+  const maxImages = Math.max(0, ctx.config.maxImages ?? DEFAULT_MAX_IMAGES);
+  const maxBytes = Math.max(1, ctx.config.maxImageBytes ?? DEFAULT_MAX_IMAGE_BYTES);
+  const nameBySha = /* @__PURE__ */ new Map();
+  const mediaShas = /* @__PURE__ */ new Set();
+  for (const n of mediaNames) {
+    const sha = await sha256Hex(entries.get(n));
+    mediaShas.add(sha);
+    if (!nameBySha.has(sha)) nameBySha.set(sha, n.replace(/^.*\//, ""));
+  }
+  const xml = bytesToText(docXml);
+  let linked = 0;
+  for (const m of xml.matchAll(/<a:blip\b[^>]*>/g)) if (/\br:link\s*=/.test(m[0]) && !/\br:embed\s*=/.test(m[0])) linked++;
+  if (linked) warn(`${linked} linked (external) image(s) are not stored in the document: no bytes to extract`);
+  const out = [];
+  const unsupported = /* @__PURE__ */ new Map();
+  let tooBig = 0;
+  let beyond = 0;
+  let unread = 0;
+  for (const p of placed) {
+    const rec = grabbed.get(p.n);
+    if (!rec) continue;
+    if (!rec.bytes || !rec.bytes.length) {
+      unread++;
+      continue;
+    }
+    const sha = await sha256Hex(rec.bytes);
+    const info = sniffImage(rec.bytes);
+    const mediaType = info.mediaType ?? (rec.contentType || "application/octet-stream");
+    if (!DISPLAYABLE_IMAGE_TYPES.has(mediaType)) {
+      unsupported.set(mediaType, (unsupported.get(mediaType) ?? 0) + 1);
+      continue;
+    }
+    if (rec.bytes.length > maxBytes) {
+      tooBig++;
+      continue;
+    }
+    if (out.length >= maxImages) {
+      beyond++;
+      continue;
+    }
+    const nextBlockIndex = p.blockIndex + 1 < bodyCount ? p.blockIndex + 1 : void 0;
+    const name = nameBySha.get(sha);
+    const place = { blockIndex: p.blockIndex, paragraphIndex: p.pidx };
+    if (p.row !== void 0) place.row = p.row;
+    if (nextBlockIndex !== void 0) place.nextBlockIndex = nextBlockIndex;
+    if (p.page !== void 0) place.page = p.page;
+    out.push({ mediaType, bytes: rec.bytes, sha256: sha, ...info.width ? { width: info.width, height: info.height } : {}, ...name ? { name } : {}, ...rec.alt ? { alt: rec.alt } : {}, place });
+  }
+  for (const [t, n] of unsupported) warn(`${n} image(s) of type ${t} not extracted (a browser cannot display this type; convert the picture to PNG or JPEG in the document)`);
+  if (tooBig) warn(`${tooBig} image(s) larger than ${maxBytes} bytes (maxImageBytes) not extracted`);
+  if (beyond) warn(`${beyond} image(s) beyond the limit of ${maxImages} (maxImages) not extracted`);
+  if (unread) warn(`${unread} image(s) could not be read from the document`);
+  const grabbedShas = /* @__PURE__ */ new Set();
+  for (const r of grabbed.values()) if (r.bytes) grabbedShas.add(await sha256Hex(r.bytes));
+  const notInBody = [...mediaShas].filter((h) => !grabbedShas.has(h)).length;
+  if (notInBody) warn(`${notInBody} picture file(s) in the package are not in the document body (header, footer, text box or unused) and are not extracted`);
+  return out;
+}
 var docxExtractor = {
   id: "docx-mammoth",
   version: "1",
@@ -18881,8 +19007,9 @@ var docxExtractor = {
     const docXml = entries.get("word/document.xml");
     if (!docXml) throw new ExtractError("corrupt", "no word/document.xml (not a Word document)");
     if ([...entries.keys()].some((n) => /vbaProject\.bin$/i.test(n))) warn("macro project (vbaProject.bin) present: read as data only, never parsed or run");
-    const images = [...entries.keys()].filter((n) => /^word\/media\//i.test(n)).length;
-    if (images) warn(`${images} embedded image(s) not extracted (no OCR in this release)`);
+    const wantImages = ctx.config.images === true;
+    const mediaNames = [...entries.keys()].filter((n) => /^word\/media\//i.test(n));
+    if (mediaNames.length && !wantImages) warn(`${mediaNames.length} embedded image(s) not extracted (no OCR in this release)`);
     const clean2 = {};
     for (const [name, data] of entries) {
       if (/\.(xml|rels)$/i.test(name)) {
@@ -18898,8 +19025,22 @@ var docxExtractor = {
     let html = "";
     let messages = 0;
     let firstMessage = "";
+    const grabbed = /* @__PURE__ */ new Map();
+    let seq = 0;
+    const convertImage = wantImages ? import_mammoth.default.images.imgElement(async (image) => {
+      const n = seq++;
+      const rec = { contentType: String(image.contentType ?? "") };
+      if (typeof image.altText === "string" && image.altText.trim()) rec.alt = image.altText.trim();
+      try {
+        rec.bytes = new Uint8Array(await image.readAsArrayBuffer());
+      } catch {
+        rec.failed = true;
+      }
+      grabbed.set(n, rec);
+      return { src: IMG_SRC_PREFIX + n };
+    }) : import_mammoth.default.images.imgElement(() => Promise.resolve({ src: "" }));
     try {
-      const r = await import_mammoth.default.convertToHtml(mammothInput(zipSync(clean2, { level: 1 })), { convertImage: import_mammoth.default.images.imgElement(() => Promise.resolve({ src: "" })), ignoreEmptyParagraphs: true });
+      const r = await import_mammoth.default.convertToHtml(mammothInput(zipSync(clean2, { level: 1 })), { convertImage, ignoreEmptyParagraphs: true });
       html = r.value;
       messages = r.messages.length;
       firstMessage = r.messages[0]?.message ?? "";
@@ -18907,7 +19048,7 @@ var docxExtractor = {
       throw new ExtractError("corrupt", "Word document could not be converted: " + oneLine(e));
     }
     if (messages) warn(`mammoth reported ${messages} conversion message(s); first: ${oneLine(firstMessage)}`);
-    const items = htmlToBlocks(html);
+    const items = htmlToBlocks(html, wantImages ? { images: true } : {});
     const paras = [];
     const counters = { lr: 0, br: 0 };
     try {
@@ -18923,6 +19064,7 @@ var docxExtractor = {
     let ptr = 0;
     let page;
     let path = [];
+    const placed = [];
     const emitBoxes = (p, at) => {
       for (const t of p.boxes) {
         const anchor = { headingPath: [...path] };
@@ -18931,6 +19073,10 @@ var docxExtractor = {
       }
     };
     for (const it of items) {
+      if (!it.block) {
+        for (const h of it.imgs ?? []) placed.push({ n: h.n, blockIndex: blocks.length - 1, pidx: h.pidx, ...page !== void 0 ? { page } : {} });
+        continue;
+      }
       let hostBoxes = null;
       const k = norm(it.key).slice(0, 40);
       if (k && ptr < paras.length) {
@@ -18949,13 +19095,17 @@ var docxExtractor = {
       if (page !== void 0) it.block.anchor.page = page;
       if (it.block.anchor.headingPath) path = it.block.anchor.headingPath;
       blocks.push(it.block);
+      for (const h of it.imgs ?? []) placed.push({ n: h.n, blockIndex: blocks.length - 1, ...h.row !== void 0 ? { row: h.row } : {}, pidx: h.pidx, ...page !== void 0 ? { page } : {} });
       if (hostBoxes) emitBoxes(hostBoxes, page);
     }
     for (; ptr < paras.length; ptr++) emitBoxes(paras[ptr], pageOf(paras[ptr]) ?? page);
+    const bodyCount = blocks.length;
     for (const t of headerFooterNotes(entries, warn)) blocks.push({ kind: "note", text: t, anchor: {} });
     const meta = coreMeta(entries);
     if (mode && page !== void 0) meta.pages = 1 + (mode === "lr" ? counters.lr : counters.br);
-    return { meta, blocks, quality: blocks.length ? "native" : "empty", warnings, extractor: { id: docxExtractor.id, version: docxExtractor.version } };
+    const out = { meta, blocks, quality: blocks.length ? "native" : "empty", warnings, extractor: { id: docxExtractor.id, version: docxExtractor.version } };
+    if (wantImages) out.images = await collectImages(ctx, entries, mediaNames, docXml, grabbed, placed, bodyCount, warn);
+    return out;
   }
 };
 export {

@@ -3,8 +3,10 @@
 /** DOCX / DOCM / DOTX / DOTM (Tier 0). The package is read through the zip guard, DOCTYPE declarations are stripped from every XML part, the guarded copy is re-zipped and handed to mammoth (so mammoth never sees an unguarded archive); mammoth's HTML becomes blocks. A second, own pass over word/document.xml adds page hints, header/footer notes and text boxes. A macro project (vbaProject.bin) is never parsed, only counted. */
 import { zipSync } from 'fflate';
 import mammoth from 'mammoth';
-import { htmlToBlocks, type HtmlItem } from './htmlBlocks.js';
-import { ExtractError, type Anchor, type Block, type ExtractContext, type ExtractedDocument, type Extractor } from './types.js';
+import { htmlToBlocks, IMG_SRC_PREFIX, type HtmlItem } from './htmlBlocks.js';
+import { DISPLAYABLE_IMAGE_TYPES, sniffImage } from './imageInfo.js';
+import { sha256Hex } from './sha256.js';
+import { DEFAULT_MAX_IMAGE_BYTES, DEFAULT_MAX_IMAGES, ExtractError, type Anchor, type Block, type DocImage, type ExtractContext, type ExtractedDocument, type Extractor } from './types.js';
 import { oneLine, readZipSafe } from './zipGuard.js';
 import { bytesToText, decodeEntities, makeParser, parseXml, stripDoctype } from './xmlUtil.js';
 
@@ -77,6 +79,40 @@ function coreMeta(entries: Map<string, Uint8Array>): ExtractedDocument['meta'] {
   return meta;
 }
 
+/** Picture mode: the pictures in document order, with bytes, type, size, name, alt text and the place (block, row, paragraph) the body put them. Never throws; what is left out is named in a warning. */
+async function collectImages(ctx: ExtractContext, entries: Map<string, Uint8Array>, mediaNames: string[], docXml: Uint8Array, grabbed: Map<number, { bytes?: Uint8Array; contentType: string; alt?: string; failed?: boolean }>, placed: Array<{ n: number; blockIndex: number; row?: number; pidx: number; page?: number }>, bodyCount: number, warn: (m: string) => void): Promise<DocImage[]> {
+  const maxImages = Math.max(0, ctx.config.maxImages ?? DEFAULT_MAX_IMAGES); const maxBytes = Math.max(1, ctx.config.maxImageBytes ?? DEFAULT_MAX_IMAGE_BYTES);
+  // entry names by content hash (mammoth does not say which entry a picture came from)
+  const nameBySha = new Map<string, string>(); const mediaShas = new Set<string>();
+  for (const n of mediaNames) { const sha = await sha256Hex(entries.get(n)!); mediaShas.add(sha); if (!nameBySha.has(sha)) nameBySha.set(sha, n.replace(/^.*\//, '')); }
+  // linked pictures: a blip that points to a file outside the package has no bytes here
+  const xml = bytesToText(docXml); let linked = 0;
+  for (const m of xml.matchAll(/<a:blip\b[^>]*>/g)) if (/\br:link\s*=/.test(m[0]) && !/\br:embed\s*=/.test(m[0])) linked++;
+  if (linked) warn(`${linked} linked (external) image(s) are not stored in the document: no bytes to extract`);
+  const out: DocImage[] = []; const unsupported = new Map<string, number>(); let tooBig = 0; let beyond = 0; let unread = 0;
+  for (const p of placed) {
+    const rec = grabbed.get(p.n); if (!rec) continue;
+    if (!rec.bytes || !rec.bytes.length) { unread++; continue; }
+    const sha = await sha256Hex(rec.bytes);
+    const info = sniffImage(rec.bytes); const mediaType = info.mediaType ?? (rec.contentType || 'application/octet-stream');
+    if (!DISPLAYABLE_IMAGE_TYPES.has(mediaType)) { unsupported.set(mediaType, (unsupported.get(mediaType) ?? 0) + 1); continue; }
+    if (rec.bytes.length > maxBytes) { tooBig++; continue; }
+    if (out.length >= maxImages) { beyond++; continue; }
+    const nextBlockIndex = p.blockIndex + 1 < bodyCount ? p.blockIndex + 1 : undefined;
+    const name = nameBySha.get(sha); const place: DocImage['place'] = { blockIndex: p.blockIndex, paragraphIndex: p.pidx };
+    if (p.row !== undefined) place.row = p.row; if (nextBlockIndex !== undefined) place.nextBlockIndex = nextBlockIndex; if (p.page !== undefined) place.page = p.page;
+    out.push({ mediaType, bytes: rec.bytes, sha256: sha, ...(info.width ? { width: info.width, height: info.height } : {}), ...(name ? { name } : {}), ...(rec.alt ? { alt: rec.alt } : {}), place });
+  }
+  for (const [t, n] of unsupported) warn(`${n} image(s) of type ${t} not extracted (a browser cannot display this type; convert the picture to PNG or JPEG in the document)`);
+  if (tooBig) warn(`${tooBig} image(s) larger than ${maxBytes} bytes (maxImageBytes) not extracted`);
+  if (beyond) warn(`${beyond} image(s) beyond the limit of ${maxImages} (maxImages) not extracted`);
+  if (unread) warn(`${unread} image(s) could not be read from the document`);
+  const grabbedShas = new Set<string>(); for (const r of grabbed.values()) if (r.bytes) grabbedShas.add(await sha256Hex(r.bytes));
+  const notInBody = [...mediaShas].filter((h) => !grabbedShas.has(h)).length;
+  if (notInBody) warn(`${notInBody} picture file(s) in the package are not in the document body (header, footer, text box or unused) and are not extracted`);
+  return out;
+}
+
 export const docxExtractor: Extractor = {
   id: 'docx-mammoth', version: '1', tier: 0, extensions: DOCX_EXTENSIONS,
   sniff: (head) => head[0] === 0x50 && head[1] === 0x4b,
@@ -88,8 +124,9 @@ export const docxExtractor: Extractor = {
     const docXml = entries.get('word/document.xml');
     if (!docXml) throw new ExtractError('corrupt', 'no word/document.xml (not a Word document)');
     if ([...entries.keys()].some((n) => /vbaProject\.bin$/i.test(n))) warn('macro project (vbaProject.bin) present: read as data only, never parsed or run');
-    const images = [...entries.keys()].filter((n) => /^word\/media\//i.test(n)).length;
-    if (images) warn(`${images} embedded image(s) not extracted (no OCR in this release)`);
+    const wantImages = ctx.config.images === true;
+    const mediaNames = [...entries.keys()].filter((n) => /^word\/media\//i.test(n));
+    if (mediaNames.length && !wantImages) warn(`${mediaNames.length} embedded image(s) not extracted (no OCR in this release)`);
 
     // guarded copy for mammoth: DOCTYPE/ENTITY declarations removed from every XML part, re-zipped
     const clean: Record<string, Uint8Array> = {};
@@ -98,13 +135,23 @@ export const docxExtractor: Extractor = {
       clean[name] = data;
     }
     let html = ''; let messages = 0; let firstMessage = '';
+    // Picture mode: mammoth calls this once per picture it converts; the picture's bytes are read here and a marker (`nxi:N`) is written as the <img> src, so the picture's place in the HTML (and so in the text) is known. Off: the same empty src as always.
+    const grabbed = new Map<number, { bytes?: Uint8Array; contentType: string; alt?: string; failed?: boolean }>(); let seq = 0;
+    const convertImage = wantImages
+      ? mammoth.images.imgElement(async (image: any) => {
+        const n = seq++; const rec: { bytes?: Uint8Array; contentType: string; alt?: string; failed?: boolean } = { contentType: String(image.contentType ?? '') };
+        if (typeof image.altText === 'string' && image.altText.trim()) rec.alt = image.altText.trim();
+        try { rec.bytes = new Uint8Array(await image.readAsArrayBuffer()); } catch { rec.failed = true; }
+        grabbed.set(n, rec); return { src: IMG_SRC_PREFIX + n };
+      })
+      : mammoth.images.imgElement(() => Promise.resolve({ src: '' }));
     try {
-      const r = await mammoth.convertToHtml(mammothInput(zipSync(clean, { level: 1 })), { convertImage: mammoth.images.imgElement(() => Promise.resolve({ src: '' })), ignoreEmptyParagraphs: true });
+      const r = await mammoth.convertToHtml(mammothInput(zipSync(clean, { level: 1 })), { convertImage, ignoreEmptyParagraphs: true });
       html = r.value; messages = r.messages.length; firstMessage = r.messages[0]?.message ?? '';
     } catch (e) { throw new ExtractError('corrupt', 'Word document could not be converted: ' + oneLine(e)); }
     if (messages) warn(`mammoth reported ${messages} conversion message(s); first: ${oneLine(firstMessage)}`);
 
-    const items: HtmlItem[] = htmlToBlocks(html);
+    const items: HtmlItem[] = htmlToBlocks(html, wantImages ? { images: true } : {});
 
     // own pass over word/document.xml: page hints + text boxes
     const paras: ParaRec[] = []; const counters: Counters = { lr: 0, br: 0 };
@@ -116,8 +163,10 @@ export const docxExtractor: Extractor = {
     if (mode === 'lr') warn('page numbers are hints from the last saved layout (approximate)');
 
     const blocks: Block[] = []; let ptr = 0; let page: number | undefined; let path: string[] = [];
+    const placed: Array<{ n: number; blockIndex: number; row?: number; pidx: number; page?: number }> = [];
     const emitBoxes = (p: ParaRec, at: number | undefined): void => { for (const t of p.boxes) { const anchor: Anchor = { headingPath: [...path] }; if (at !== undefined) anchor.page = at; blocks.push({ kind: 'note', text: 'Text box: ' + norm(t), anchor }); } };
     for (const it of items) {
+      if (!it.block) { for (const h of it.imgs ?? []) placed.push({ n: h.n, blockIndex: blocks.length - 1, pidx: h.pidx, ...(page !== undefined ? { page } : {}) }); continue; }   // only pictures: they follow the block before
       let hostBoxes: ParaRec | null = null;
       const k = norm(it.key).slice(0, 40);
       if (k && ptr < paras.length) {
@@ -130,13 +179,17 @@ export const docxExtractor: Extractor = {
       if (page !== undefined) it.block.anchor.page = page;
       if (it.block.anchor.headingPath) path = it.block.anchor.headingPath;
       blocks.push(it.block);
+      for (const h of it.imgs ?? []) placed.push({ n: h.n, blockIndex: blocks.length - 1, ...(h.row !== undefined ? { row: h.row } : {}), pidx: h.pidx, ...(page !== undefined ? { page } : {}) });
       if (hostBoxes) emitBoxes(hostBoxes, page);
     }
     for (; ptr < paras.length; ptr++) emitBoxes(paras[ptr]!, pageOf(paras[ptr]!) ?? page);
+    const bodyCount = blocks.length;
     for (const t of headerFooterNotes(entries, warn)) blocks.push({ kind: 'note', text: t, anchor: {} });
 
     const meta = coreMeta(entries);
     if (mode && page !== undefined) meta.pages = 1 + (mode === 'lr' ? counters.lr : counters.br);
-    return { meta, blocks, quality: blocks.length ? 'native' : 'empty', warnings, extractor: { id: docxExtractor.id, version: docxExtractor.version } };
+    const out: ExtractedDocument = { meta, blocks, quality: blocks.length ? 'native' : 'empty', warnings, extractor: { id: docxExtractor.id, version: docxExtractor.version } };
+    if (wantImages) out.images = await collectImages(ctx, entries, mediaNames, docXml, grabbed, placed, bodyCount, warn);
+    return out;
   },
 };

@@ -38,7 +38,7 @@ function groupTable(b, maxChars) {
   const flush = (end) => {
     if (!lines.length) return;
     const r = rangeOf(dataStart + first, dataStart + end);
-    out.push({ text: head + "\n" + lines.join("\n"), ...r ? { range: r } : {} });
+    out.push({ text: head + "\n" + lines.join("\n"), from: dataStart + first, to: dataStart + end, ...r ? { range: r } : {} });
     lines = [];
   };
   data.forEach((row, i) => {
@@ -57,14 +57,21 @@ function groupTable(b, maxChars) {
 function normalize(doc, opts = {}) {
   const maxChars = opts.maxGroupChars ?? DEFAULT_GROUP_CHARS;
   const out = [];
+  let lc = 0;
   let lastPage;
   let lastSheet = "";
+  const put = (...xs) => {
+    for (const x of xs) {
+      out.push(x);
+      lc += 1 + (x.includes("\n") ? x.split("\n").length - 1 : 0);
+    }
+  };
   const mark = (page) => {
     if (page !== void 0 && page !== lastPage) {
-      out.push(`<!-- p:${page} -->`);
+      put(`<!-- p:${page} -->`);
       lastPage = page;
     } else if (page === void 0 && lastPage !== void 0) {
-      out.push("<!-- p:- -->");
+      put("<!-- p:- -->");
       lastPage = void 0;
     }
   };
@@ -72,25 +79,35 @@ function normalize(doc, opts = {}) {
     const k = sheet + "\0" + (range ?? "");
     if (k === lastSheet) return;
     lastSheet = k;
-    out.push(`<!-- sheet:${safeName(sheet)} range:${range ?? "A1"} -->`);
+    put(`<!-- sheet:${safeName(sheet)} range:${range ?? "A1"} -->`);
   };
   const para = (lines) => {
-    out.push(...lines);
-    out.push("");
+    put(...lines);
+    put("");
   };
-  for (const b of doc.blocks) {
+  for (const [bi, b] of doc.blocks.entries()) {
+    const done = (first, rows) => {
+      if (opts.lines) opts.lines[bi] = { first, last: Math.max(lc - 1, first), ...rows ? { rows } : {} };
+    };
     if (b.kind === "heading") {
       mark(b.anchor.page);
       if (b.anchor.sheet) sheetMark(b.anchor.sheet, b.anchor.range);
+      const f = lc + 1;
       para(["#".repeat(b.level) + " " + oneLine(b.text)]);
+      done(f);
     } else if (b.kind === "para") {
       mark(b.anchor.page);
+      const f = lc + 1;
       para(b.text.split(/\r?\n+/).map((l) => guard(l.trimEnd())).filter(Boolean));
+      done(f);
     } else if (b.kind === "note") {
       mark(b.anchor.page);
+      const f = lc + 1;
       para(b.text.split(/\r?\n+/).map((l) => "> " + l.trimEnd()).filter((l) => l !== "> "));
+      done(f);
     } else if (b.kind === "list") {
       mark(b.anchor.page);
+      const f = lc + 1;
       const counters = [];
       const lines = [];
       for (const raw of b.items) {
@@ -101,15 +118,25 @@ function normalize(doc, opts = {}) {
         lines.push(" ".repeat(depth * 2) + (b.ordered ? `${counters[depth]}. ` : "- ") + oneLine(raw));
       }
       para(lines);
+      done(f, lines.map((_, k) => f + k));
     } else if (b.kind === "table") {
+      let f = 0;
+      const rows = [];
       for (const g of groupTable(b, maxChars)) {
         mark(b.anchor.page);
         if (b.anchor.sheet) {
           lastSheet = "";
           sheetMark(b.anchor.sheet, g.range ?? b.anchor.range);
         }
-        out.push(g.text, "");
+        const start = lc + 1;
+        if (!f) f = start;
+        put(g.text, "");
+        if (g.from !== void 0 && g.to !== void 0) {
+          if (rows[0] === void 0) rows[0] = start;
+          for (let r = g.from; r <= g.to; r++) rows[r] = start + 2 + (r - g.from);
+        }
       }
+      if (f) done(f, rows.length ? rows : void 0);
     }
   }
   while (out.length && out[out.length - 1] === "") out.pop();
@@ -200,4 +227,4 @@ export {
   locForLine,
   locForRange
 };
-//# sourceMappingURL=chunk-KDNGX2E7.js.map
+//# sourceMappingURL=chunk-SNH344O3.js.map

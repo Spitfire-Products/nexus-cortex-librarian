@@ -36,7 +36,8 @@ export async function extractFile(file: string, config: Partial<ExtractConfig> =
   const x = EXTRACTORS.find((e) => e.id === plan.id)!;
 
   const key = cacheKey(sha256, x, configSlice(cfg));
-  if (cacheDir) {
+  const useCache = !!cacheDir && cfg.images !== true;   // a result with pictures is never read from or written to the text cache (it holds markdown and meta only)
+  if (cacheDir && useCache) {
     const hit = cacheGet<Partial<ExtractResult> & { status: ExtractStatus }>(cacheDir, key);
     if (hit && (hit.meta.status === 'ok' || hit.meta.status === 'partial' || hit.meta.status === 'empty')) {
       return { ...base, ...hit.meta, file, markdown: hit.markdown, cached: true, cachePath: hit.mdPath, warnings: hit.meta.warnings ?? [] };
@@ -44,7 +45,7 @@ export async function extractFile(file: string, config: Partial<ExtractConfig> =
   }
 
   const result = await runExtractor(x, plan.notes, file, bytes, sha256, cfg, base, known);
-  if (cacheDir && (result.status === 'ok' || result.status === 'partial' || result.status === 'empty')) {
+  if (cacheDir && useCache && (result.status === 'ok' || result.status === 'partial' || result.status === 'empty')) {
     try { const { markdown: _m, cached: _c, cachePath: _p, file: _f, ...meta } = result; void _m; void _c; void _p; void _f; result.cachePath = cachePut(cacheDir, key, result.markdown ?? '', { ...meta, source: { name: path.basename(file), sha256, size: bytes.length } }); }
     catch (e) { result.warnings.push('cache write failed: ' + oneLine(e)); }
   }

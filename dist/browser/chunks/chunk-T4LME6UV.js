@@ -1,4 +1,6 @@
 // src/extract/types.ts
+var DEFAULT_MAX_IMAGES = 100;
+var DEFAULT_MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 var ExtractError = class extends Error {
   code;
   constructor(code, message) {
@@ -1339,6 +1341,8 @@ function concat(parts, size) {
 }
 
 export {
+  DEFAULT_MAX_IMAGES,
+  DEFAULT_MAX_IMAGE_BYTES,
   ExtractError,
   zipSync,
   oneLine,

@@ -1,7 +1,7 @@
 import {
   VERSION,
   formatOtherTypes
-} from "./chunk-VNYYJ25F.js";
+} from "./chunk-OKC4Z6NG.js";
 import {
   LEGACY_SETUP_EXTENSIONS,
   buildIndex,
@@ -17,7 +17,7 @@ import {
   sgrepSearch,
   sgrepTimeoutMs,
   storeRoot
-} from "./chunk-4OPH4HO3.js";
+} from "./chunk-V5ZRTZBF.js";
 import {
   isExtractExt
 } from "./chunk-XLPLZCPL.js";
@@ -362,4 +362,4 @@ export {
   degradedSentence,
   formatDoctor
 };
-//# sourceMappingURL=chunk-OXH6MFAK.js.map
+//# sourceMappingURL=chunk-SLIUVLK2.js.map

@@ -92,10 +92,30 @@ if (r.status === 'ok' || r.status === 'partial') {
 ```
 
 - The format comes from the file name's extension, confirmed by the first bytes, as on Node. `.md` and `.txt` are not documents to extract: `extractBytes` returns `unsupported` for them, as `extractFile` does; chunk their text with `chunkText`.
-- `extractBytes(input, opts)` takes the same limits as the CLI's `extract` block (`maxFileMB`, `maxPages`, `maxTextKB`, `timeoutSec`, `maxRows`, `docx` / `xlsx` / `pdf` / `csv` switches).
+- `extractBytes(input, opts)` takes the same limits as the CLI's `extract` block (`maxFileMB`, `maxPages`, `maxTextKB`, `timeoutSec`, `maxRows`, `docx` / `xlsx` / `pdf` / `csv` switches), plus the opt-in picture options (see Images below).
 - Each format's reader is a separate chunk, loaded on the first file of that type: a page that only reads Word files never downloads the PDF code (about 1.4 MB minified, the PDF library itself). The files are self-contained ES modules (the libraries are bundled in), so a Vite or webpack app needs no extra setting.
 - PDF reading needs a browser with the global `Iterator` (Chrome 122, Edge 122, Firefox 131, Safari 18.4 or newer); in an older one a PDF comes back `unsupported` with that reason and Word, Excel and CSV files still work. As in the CLI: no OCR, and a scanned page is reported `empty`.
 - Reading runs on the page's main thread; consider a Web Worker for large files.
+
+## Images
+
+Pictures embedded in a Word or PDF file can be returned with their place in the text. It is opt-in: without the option the result is exactly what it was before (no `images` field; Word still reports "N embedded image(s) not extracted").
+
+```js
+const r = await extractBytes({ name, bytes }, { images: true, maxImages: 100, maxImageBytes: 8 * 1024 * 1024 });
+for (const im of r.images) {           // document order
+  // im: { id, index, mediaType, bytes, sha256, width?, height?, name?, alt?, anchor }
+  const url = URL.createObjectURL(new Blob([im.bytes], { type: im.mediaType }));
+  const lines = r.markdown.split('\n');
+  console.log(im.anchor.line, lines[im.anchor.line - 1]);   // the text line the picture follows
+}
+```
+
+- `images: true` works in `extractBytes` (browser entry) and in the Node `extractFile` (a result with pictures is never read from or written to the text cache). `maxImages` (default 100) and `maxImageBytes` (default 8 MiB) skip what is over the limit with a warning; nothing throws. Other formats (Excel, CSV) return `images: []`.
+- `id` is `img-` plus the first 12 hex digits of `sha256`; a picture used again gets `-2`, `-3` (two entries, same hash). `index` is the 0-based position in the list. `width` / `height` come from the file header (PNG, JPEG, GIF, WebP, BMP), no decoding. `name` is the entry name inside the document without folders (Word). `alt` is the document's description for the picture, when it has one.
+- `anchor.line` is a 1-based line of `markdown`, the same numbering the passage locators use. Word: the last text line of the paragraph, heading, list item or table row that holds the picture; for a paragraph with only the picture, the last line of the text before it; `0` if the picture starts the document. `anchor.nextLine`: the first line of the next block of text (the text the picture comes before), absent when none follows. `anchor.paragraphIndex`: 0-based index among the top-level body elements (paragraph, heading, list, table), counting a paragraph that holds only the picture. `anchor.page`: the page hint, when the file carries layout page marks. The text itself is identical with and without the option.
+- Word returns PNG, JPEG, GIF, WebP, BMP and SVG as stored. Other types (EMF, WMF, TIFF) are skipped with a warning that names the type and count; a linked (external) picture has no bytes and is reported in a warning; picture files in headers, footers or text boxes are not placed and are counted in a warning.
+- PDF: embedded raster pictures are decoded to pixels by the PDF library and returned as PNG (`mediaType: 'image/png'`), with no canvas, in Node and in the browser (the PDF reader then turns off the browser's OffscreenCanvas and ImageDecoder paths for that file). `anchor.page` is the 1-based page; `anchor.line` is the first text line of that page (`0` if the page has no text); `anchor.bbox` is `[x0, y0, x1, y1]` in PDF points, origin at the bottom left (use it to order pictures on a page: larger `y1` is higher). A picture painted twice on a page is returned once. Pictures under 24 px on a side (icons, rules, bullets) are skipped and counted in a warning. A scanned page is one big picture: it comes back as a picture, with no text (OCR is not part of this package). Pictures are decoded at their full size, so a page with a very large picture needs the memory for it.
 
 ## Set up a library from a directory (by you or by your agent)
 
@@ -136,6 +156,6 @@ nexus-librarian doctor [--corpus ID] [--all] [--json]
 A degraded library gets a plain sentence (what it means and what to do); results from it use word matching only. **Exit code 0** when every library is ok or off by choice, **1** when any library is degraded (3 for an unknown `--corpus`), so a script can gate on it. `cortex librarian status` shows the same verdict as one line. `LIBRARIAN_SGREP_TIMEOUT_MS` (default `8000`) sets the limit for one sgrep run, in searches and in `doctor` alike (a package-level variable, not a harness lever). `corpus_search` / `corpus_answer` and `search --json` keep their output exactly as before; `doctor` is the one place the leg's state is reported (the worker thread that serves the MCP tools keeps its own record, which `doctor` does not read: it runs its own probe in the calling process).
 
 Retrieval = BM25 (pure TypeScript) fused with the harness's `sgrep` semantic search when installed, with floors so an unrelated question returns nothing instead of a stray hit.
-Answers cite the passages they came from (`[n]` → file › heading : lines). Status: 0.2.3.
+Answers cite the passages they came from (`[n]` → file › heading : lines). Status: 0.2.4.
 
 License: AGPL-3.0-only OR a Spitfire commercial licence (see LICENSE, LICENSE-COMMERCIAL.md) — the same terms as `@nexus-cortex/browser` and `@nexus-cortex/desktop`.

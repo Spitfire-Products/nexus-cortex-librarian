@@ -20,7 +20,16 @@ export interface ExtractConfig {
   maxGroupChars: number;
   /** Per-format switches (the design's `extract: { docx, xlsx, pdf }`). Absent means on. */
   docx?: boolean; xlsx?: boolean; pdf?: boolean; csv?: boolean;
+  /** OPT-IN picture extraction (Word, PDF): the result gains `images`. Absent or false = nothing changes. */
+  images?: boolean;
+  /** With `images`: at most this many pictures are returned, the rest are skipped with a warning. Default 100. */
+  maxImages?: number;
+  /** With `images`: a picture larger than this many bytes is skipped with a warning. Default 8 MiB. */
+  maxImageBytes?: number;
 }
+
+export const DEFAULT_MAX_IMAGES = 100;
+export const DEFAULT_MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 
 export type ExtractEvent = { type: 'warn' | 'info'; message: string };
 
@@ -61,6 +70,52 @@ export type Block =
     rowNums?: number[];
   };
 
+/** Where an extractor found a picture, in its own terms (block indices into `ExtractedDocument.blocks`); the run turns it into the line numbers of the final text (`ImageAnchor`). */
+export interface ImagePlace {
+  /** The block the picture belongs to (the paragraph, heading, list or table that holds it); for a paragraph that holds only the picture, the block before it. -1 or absent = nothing precedes it. */
+  blockIndex?: number;
+  /** Table row (grid index, 0 = header row) or list item index inside `blockIndex`. */
+  row?: number;
+  /** The block after `blockIndex`, when it is body text. */
+  nextBlockIndex?: number;
+  paragraphIndex?: number;
+  /** Word: page hint of the block; PDF: the 1-based page. */
+  page?: number;
+  /** PDF: the box the picture covers on the page, [x0, y0, x1, y1] in PDF user space (points, origin bottom left). */
+  bbox?: [number, number, number, number];
+}
+export interface DocImage { mediaType: string; bytes: Uint8Array; sha256: string; width?: number; height?: number; name?: string; alt?: string; place: ImagePlace }
+
+/** Where a picture sits in `ExtractResult.markdown`. All line numbers are 1-based lines of that exact text (the numbering passage locators use). */
+export interface ImageAnchor {
+  /** Word: the last text line of the paragraph / heading / list item / table row that holds the picture; for a paragraph with only the picture, the last line of the text before it. 0 = no text before it. PDF: the first text line of the picture's page (0 = the page has no text). */
+  line: number;
+  /** Word: the first line of the next block of text (the text the picture comes before). Absent when none follows. */
+  nextLine?: number;
+  /** Word: 0-based index of the picture's paragraph among the top-level body elements (paragraph, heading, list, table), counting a paragraph that holds only the picture. */
+  paragraphIndex?: number;
+  /** PDF: 1-based page. Word: page hint when the file carries layout page marks. */
+  page?: number;
+  /** PDF: [x0, y0, x1, y1] the picture covers on the page, in PDF points with the origin at the bottom left. */
+  bbox?: [number, number, number, number];
+}
+/** One picture of a document, in document order. */
+export interface ExtractedImage {
+  /** Stable: `img-` + the first 12 hex digits of `sha256`; a picture used again gets `-2`, `-3` ... in order. */
+  id: string;
+  /** 0-based position in the returned list (document order). */
+  index: number;
+  mediaType: string;
+  bytes: Uint8Array;
+  sha256: string;
+  width?: number; height?: number;
+  /** The entry's file name inside the document, without directories (Word). */
+  name?: string;
+  /** The alternative text / description the document carries for the picture. */
+  alt?: string;
+  anchor: ImageAnchor;
+}
+
 /** `empty` = no text at all (a scanned or image-only page: NOT indexed); `sparse` = 1 to 24 characters (indexed; a title page, or a scan that carries only a stamped page number). */
 export interface PageStatus { page: number; chars: number; status: 'text' | 'sparse' | 'empty' }
 
@@ -74,6 +129,8 @@ export interface ExtractedDocument {
   pageStatus?: PageStatus[];
   /** Why the document is incomplete: first N pages only, row cap, or the per-file timeout fired. */
   truncated?: 'maxPages' | 'maxRows' | 'timeout';
+  /** Only with `config.images`: the pictures in document order, placed by block. */
+  images?: DocImage[];
 }
 
 export interface Extractor {

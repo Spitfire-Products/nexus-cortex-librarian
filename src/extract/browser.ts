@@ -11,7 +11,8 @@ import { oneLine } from './zipGuard.js';
 export { DEFAULT_EXTRACT_CONFIG, truncateText, type ExtractResult, type ExtractStatus } from './core.js';
 export { EXTRACTOR_VERSIONS, FORMAT_IDS, sniffFormat, type SniffedFormat } from './formats.js';
 export { locForLine, locForRange, NORMALIZE_VERSION, type Loc } from './normalize.js';
-export { ExtractError, type Anchor, type ExtractConfig, type ExtractedDocument, type PageStatus } from './types.js';
+export { ExtractError, DEFAULT_MAX_IMAGES, DEFAULT_MAX_IMAGE_BYTES, type Anchor, type ExtractConfig, type ExtractedDocument, type ExtractedImage, type ImageAnchor, type PageStatus } from './types.js';
+export { sniffImage, type ImageInfo } from './imageInfo.js';
 export { chunkText, type Chunk, type ChunkLoc };
 
 /** One loader per extractor id. A dynamic `import()` is the only reference to each format's code, so a bundler emits one chunk per format. */
@@ -30,6 +31,7 @@ export interface ExtractBytesInput {
 
 /**
  * Read a document held in memory. Same limits and result as `extractFile` (`opts` = the same `ExtractConfig` overrides: maxFileMB, maxPages, maxTextKB, timeoutSec, maxRows, maxGroupChars and the per-format switches).
+ * Picture extraction is OPT-IN: `{ images: true, maxImages?, maxImageBytes? }` adds `images` to the result (Word and PDF); without it the result is exactly what it was before. See the README, section Images.
  * An unknown extension (for example .md or .txt) returns status `unsupported`, as on Node: plain text needs no reader, chunk it directly with `chunkText`.
  */
 export async function extractBytes(input: ExtractBytesInput, opts: Partial<ExtractConfig> = {}): Promise<ExtractResult> {

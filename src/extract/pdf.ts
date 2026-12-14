@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Spitfire-Commercial
 // Copyright (c) 2025-2026 Spitfire Products. See LICENSE and LICENSE-COMMERCIAL.md.
 /** Text-layer PDF (Tier 0) with unpdf's serverless pdf.js build: per page `getTextContent`, lines rebuilt from item coordinates, repeated header/footer lines demoted to one `note`, pages under 25 characters reported `empty`. No JavaScript is run (pdf.js scripting is a viewer feature this path never enables, and `isEvalSupported` is off), nothing is fetched (the file is passed as bytes; auto-fetch and range requests are off). A trailer with `/Encrypt` is reported `protected` and never opened. Columns are NOT detected in this release (a two-column page reads in line order across both columns). */
-import { getDocumentProxy } from 'unpdf';
-import { ExtractError, type Anchor, type Block, type ExtractContext, type ExtractedDocument, type Extractor, type PageStatus } from './types.js';
+import { extractImages, getDocumentProxy } from 'unpdf';
+import { sha256Hex } from './sha256.js';
+import { DEFAULT_MAX_IMAGE_BYTES, DEFAULT_MAX_IMAGES, ExtractError, type DocImage, type Anchor, type Block, type ExtractContext, type ExtractedDocument, type Extractor, type PageStatus } from './types.js';
 import { tick } from './util.js';
 import { oneLine } from './zipGuard.js';
 
@@ -51,6 +52,27 @@ function weightedMedianSize(pages: Line[][]): number {
   return 0;
 }
 
+/** A picture whose shorter side is below this is an icon, a rule or a bullet, not content: skipped (counted in a warning). */
+export const PDF_MIN_IMAGE_SIDE = 24;
+
+/** The pictures painted on one page, as PNG (unpdf decodes them to pixels and encodes the PNG with plain typed-array code and CompressionStream: no canvas). A picture painted twice on the page is returned once. Returns the number of pictures added. */
+async function pagePictures(pdf: unknown, pageNo: number, ctx: ExtractContext, out: DocImage[], skip: { small: number; big: number; beyond: number; failed: number }): Promise<number> {
+  const maxImages = Math.max(0, ctx.config.maxImages ?? DEFAULT_MAX_IMAGES); const maxBytes = Math.max(1, ctx.config.maxImageBytes ?? DEFAULT_MAX_IMAGE_BYTES);
+  let found: Awaited<ReturnType<typeof extractImages>>;
+  try { found = await extractImages(pdf as any, pageNo, { format: 'png' }); } catch { skip.failed++; return 0; }
+  let added = 0; const keys = new Set<string>();
+  for (const im of found) {
+    if (im.key) { if (keys.has(im.key)) continue; keys.add(im.key); }
+    if (Math.min(im.width, im.height) < PDF_MIN_IMAGE_SIDE) { skip.small++; continue; }
+    if (im.data.length > maxBytes) { skip.big++; continue; }
+    if (out.length >= maxImages) { skip.beyond++; continue; }
+    const b = im.bounds; const r2 = (v: number): number => Math.round(v * 100) / 100; const bbox: [number, number, number, number] | undefined = b && [b.x, b.y, b.width, b.height].every((v) => Number.isFinite(v)) ? [r2(b.x), r2(b.y), r2(b.x + b.width), r2(b.y + b.height)] : undefined;
+    out.push({ mediaType: 'image/png', bytes: im.data, sha256: await sha256Hex(im.data), width: im.width, height: im.height, place: { page: pageNo, ...(bbox ? { bbox } : {}) } });
+    added++;
+  }
+  return added;
+}
+
 export const pdfExtractor: Extractor = {
   id: 'pdf-pdfjs', version: '2', tier: 0, extensions: ['.pdf'],
   sniff: (head) => latin1(head.subarray(0, 1024)).includes('%PDF-'),
@@ -59,8 +81,10 @@ export const pdfExtractor: Extractor = {
     const warnings: string[] = []; const warn = (m: string): void => { if (!warnings.includes(m)) warnings.push(m); };
     if (pdfHasEncrypt(ctx.bytes)) throw new ExtractError('protected', 'encrypted PDF (/Encrypt in the trailer); never opened');
     let pdf: Awaited<ReturnType<typeof getDocumentProxy>>;
+    const wantImages = ctx.config.images === true;
     try {
-      pdf = await getDocumentProxy(ctx.bytes.slice(), { isEvalSupported: false, disableAutoFetch: true, disableStream: true, disableRange: true, verbosity: 0 } as any);
+      // Picture mode: no OffscreenCanvas and no ImageDecoder, so pdf.js hands every picture out as pixels (not as a browser bitmap) in the browser as well as in Node.
+      pdf = await getDocumentProxy(ctx.bytes.slice(), { isEvalSupported: false, disableAutoFetch: true, disableStream: true, disableRange: true, verbosity: 0, ...(wantImages ? { isOffscreenCanvasSupported: false, isImageDecoderSupported: false } : {}) } as any);
     } catch (e) {
       const name = String((e as Error)?.name ?? '');
       if (name === 'PasswordException') throw new ExtractError('protected', 'password-protected PDF; never opened');
@@ -78,6 +102,7 @@ export const pdfExtractor: Extractor = {
       let truncated: ExtractedDocument['truncated'];
       if (limit < total) { truncated = 'maxPages'; warn(`only the first ${limit} of ${total} pages were extracted (maxPages)`); }
       const pageLines: Line[][] = []; const status: PageStatus[] = [];
+      const docImages: DocImage[] = []; const imgSkip = { small: 0, big: 0, beyond: 0, failed: 0 };
       for (let p = 1; p <= limit; p++) {
         await tick();
         if (ctx.signal.aborted) { truncated = 'timeout'; warn(`stopped at the per-file time limit after ${p - 1} of ${limit} pages`); break; }
@@ -94,6 +119,7 @@ export const pdfExtractor: Extractor = {
           page.cleanup();
         } catch (e) { warn(`page ${p} could not be read: ${oneLine(e)}`); }
         pageLines.push(lines);
+        if (wantImages && !ctx.signal.aborted) await pagePictures(pdf, p, ctx, docImages, imgSkip);
         const chars = lines.reduce((n, l) => n + l.text.replace(/\s/g, '').length, 0);
         status.push({ page: p, chars, status: chars === 0 ? 'empty' : chars < PDF_EMPTY_PAGE_CHARS ? 'sparse' : 'text' });
       }
@@ -134,6 +160,12 @@ export const pdfExtractor: Extractor = {
       if (empties) warn(`${empties} of ${done} page(s) have no usable text layer (scanned or image-only; OCR is not part of this release): ${status.filter((s) => s.status === 'empty').slice(0, 20).map((s) => s.page).join(', ')}${empties > 20 ? ', ...' : ''}`);
       const sparse = status.filter((s) => s.status === 'sparse');
       if (sparse.length) warn(`${sparse.length} of ${done} page(s) have very little text (under ${PDF_EMPTY_PAGE_CHARS} characters; it is indexed; a scanned page that carries only a page number looks like this): ${sparse.slice(0, 20).map((s) => s.page).join(', ')}${sparse.length > 20 ? ', ...' : ''}`);
+      if (wantImages) {
+        if (imgSkip.small) warn(`${imgSkip.small} picture(s) smaller than ${PDF_MIN_IMAGE_SIDE} px on a side (icons, rules, bullets) not extracted`);
+        if (imgSkip.big) warn(`${imgSkip.big} picture(s) larger than ${ctx.config.maxImageBytes ?? DEFAULT_MAX_IMAGE_BYTES} bytes (maxImageBytes) as PNG not extracted`);
+        if (imgSkip.beyond) warn(`${imgSkip.beyond} picture(s) beyond the limit of ${ctx.config.maxImages ?? DEFAULT_MAX_IMAGES} (maxImages) not extracted`);
+        if (imgSkip.failed) warn(`${imgSkip.failed} page(s) could not be read for pictures`);
+      }
       const meta: ExtractedDocument['meta'] = { format: 'pdf', pages: total };
       try {
         const md: any = await pdf.getMetadata(); const info = md?.info ?? {};
@@ -144,6 +176,7 @@ export const pdfExtractor: Extractor = {
       const quality: ExtractedDocument['quality'] = done > 0 && empties === done ? 'empty' : empties || truncated ? 'partial' : 'native';
       const out: ExtractedDocument = { meta, blocks, quality, warnings, extractor: { id: pdfExtractor.id, version: pdfExtractor.version }, pageStatus: status };
       if (truncated) out.truncated = truncated;
+      if (wantImages) out.images = docImages;
       return out;
     } finally { try { await (pdf as any).destroy?.(); } catch { /* ignore */ } }
   },

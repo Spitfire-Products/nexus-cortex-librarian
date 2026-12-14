@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Spitfire-Commercial
 // Copyright (c) 2025-2026 Spitfire Products. See LICENSE and LICENSE-COMMERCIAL.md.
 /** The part of `extractFile` that does not touch a disk: the result types, the default limits, the per-file gate (unknown type, legacy, encrypted, format switched off) and the run (timeout -> extractor -> normalize -> text cut). `index.ts` (Node: reads the file, hashes it, uses the cache) and `browser.ts` (bytes in, no cache) both call it, so the two entries cannot drift apart. No `node:` imports, no `Buffer`, no `process` here. */
-import { NORMALIZE_VERSION, normalize } from './normalize.js';
+import { NORMALIZE_VERSION, normalize, type BlockLines } from './normalize.js';
 import { resolveFormat } from './formats.js';
-import { ExtractError, type ExtractConfig, type ExtractedDocument, type Extractor, type PageStatus } from './types.js';
+import { ExtractError, type DocImage, type ExtractConfig, type ExtractedDocument, type ExtractedImage, type Extractor, type ImageAnchor, type PageStatus } from './types.js';
 import { extname, utf8Length } from './util.js';
 import { oneLine } from './zipGuard.js';
 
@@ -30,6 +30,41 @@ export interface ExtractResult {
   /** The extracted text was cut at `maxTextKB`. */
   textTruncated?: boolean;
   cached: boolean; cachePath?: string;
+  /** Only when the `images` option is on (and the format can hold pictures): the pictures in document order, each with its place in `markdown`. Absent otherwise; an empty list = none found. Never cached. */
+  images?: ExtractedImage[];
+}
+
+const lineCountOf = (md: string): number => (md ? md.split('\n').length - (md.endsWith('\n') ? 1 : 0) : 0);
+
+/** Turn the extractor's block-based picture places into line numbers of the final text, and give each picture its stable id and index. Pictures whose place is beyond a cut text are dropped with a warning. */
+function placeImages(images: DocImage[], lines: Array<BlockLines | undefined>, markdown: string, warnings: string[]): ExtractedImage[] {
+  const total = lineCountOf(markdown); const mdLines = markdown.split('\n');
+  const pageLine = new Map<number, number>();
+  mdLines.forEach((l, i) => { const m = /^<!-- p:(\d+)(?: ocr)? -->$/.exec(l); if (m && !pageLine.has(Number(m[1]))) pageLine.set(Number(m[1]), i + 1); });
+  const seen = new Map<string, number>(); const out: ExtractedImage[] = []; let cut = 0;
+  for (const im of images) {
+    const pl = im.place; const anchor: ImageAnchor = { line: 0 };
+    if (pl.page !== undefined && pl.blockIndex === undefined) {
+      const mk = pageLine.get(pl.page); const first = mk !== undefined && mk + 1 <= total ? mk + 1 : 0;   // the first text line of the page follows its marker
+      anchor.line = first;
+    } else if (pl.blockIndex !== undefined && pl.blockIndex >= 0) {
+      const b = lines[pl.blockIndex]; if (!b) { cut++; continue; }
+      const at = pl.row !== undefined ? b.rows?.[pl.row] : undefined; anchor.line = at ?? b.last;
+      if (pl.nextBlockIndex !== undefined) { const nb = lines[pl.nextBlockIndex]; if (nb && nb.first <= total) anchor.nextLine = nb.first; }
+      if (anchor.line > total) { cut++; continue; }
+    } else {
+      const nb = pl.nextBlockIndex !== undefined ? lines[pl.nextBlockIndex] : lines.find((x) => x !== undefined);
+      if (nb && nb.first <= total) anchor.nextLine = nb.first;
+    }
+    if (pl.paragraphIndex !== undefined) anchor.paragraphIndex = pl.paragraphIndex;
+    if (pl.page !== undefined) anchor.page = pl.page;
+    if (pl.bbox) anchor.bbox = pl.bbox;
+    const n = (seen.get(im.sha256) ?? 0) + 1; seen.set(im.sha256, n);
+    const { place: _p, ...rest } = im; void _p;
+    out.push({ id: `img-${im.sha256.slice(0, 12)}${n > 1 ? '-' + n : ''}`, index: out.length, ...rest, anchor });
+  }
+  if (cut) warnings.push(`${cut} image(s) lie beyond the extracted text that was cut (maxTextKB) and are not returned`);
+  return out;
 }
 
 /** Only the settings that change what an extractor produces belong in the cache key (not the timeout). */
@@ -86,7 +121,8 @@ export async function runExtractor(x: Extractor, notes: string[], file: string, 
   } finally { for (const t of timers) clearTimeout(t); }
 
   const warnings = [...extra, ...doc.warnings];
-  let markdown = normalize(doc, { maxGroupChars: cfg.maxGroupChars });
+  const blockLines: Array<BlockLines | undefined> = [];
+  let markdown = normalize(doc, { maxGroupChars: cfg.maxGroupChars, ...(doc.images ? { lines: blockLines } : {}) });
   const cut = truncateText(markdown, cfg.maxTextKB); markdown = cut.text;
   if (cut.cut) warnings.push(`extracted text cut at ${cfg.maxTextKB} KB (maxTextKB)`);
   let status: ExtractStatus = doc.quality === 'empty' || !markdown.trim() ? 'empty' : doc.quality === 'partial' || doc.truncated || cut.cut ? 'partial' : 'ok';
@@ -94,5 +130,6 @@ export async function runExtractor(x: Extractor, notes: string[], file: string, 
   if (doc.truncated === 'timeout') { status = 'timeout'; reason = `stopped at the per-file time limit of ${cfg.timeoutSec}s; the pages done are kept`; }
   else if (status === 'empty') reason = 'no extractable text';
   else if (status === 'partial') reason = doc.truncated === 'maxPages' ? `first ${cfg.maxPages} pages only (maxPages)` : doc.truncated === 'maxRows' ? `rows cut at ${cfg.maxRows}` : cut.cut ? `text cut at ${cfg.maxTextKB} KB` : 'some pages have no text layer';
-  return { ...base, ...known, status, ...(reason ? { reason } : {}), extractor: doc.extractor, markdown, meta: doc.meta, quality: doc.quality, warnings, ...(doc.pageStatus ? { pageStatus: doc.pageStatus } : {}), ...(cut.cut ? { textTruncated: true } : {}) };
+  const images = cfg.images === true ? placeImages(doc.images ?? [], blockLines, markdown, warnings) : undefined;   // after the text cut: line numbers are those of the returned text
+  return { ...base, ...known, status, ...(reason ? { reason } : {}), extractor: doc.extractor, markdown, meta: doc.meta, quality: doc.quality, warnings, ...(doc.pageStatus ? { pageStatus: doc.pageStatus } : {}), ...(cut.cut ? { textTruncated: true } : {}), ...(images ? { images } : {}) };
 }

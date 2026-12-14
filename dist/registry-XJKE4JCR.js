@@ -4,7 +4,7 @@ import {
   hasEncryptedPackage,
   resolveExtractor,
   sniffFormat
-} from "./chunk-Q6ZYYIGK.js";
+} from "./chunk-W44QANBD.js";
 import "./chunk-XLPLZCPL.js";
 export {
   EXTRACTORS,
@@ -13,4 +13,4 @@ export {
   resolveExtractor,
   sniffFormat
 };
-//# sourceMappingURL=registry-EGMMKOG2.js.map
+//# sourceMappingURL=registry-XJKE4JCR.js.map

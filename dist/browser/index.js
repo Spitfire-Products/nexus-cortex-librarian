@@ -1,11 +1,19 @@
 import {
+  sniffImage
+} from "./chunks/chunk-IFK7VEAS.js";
+import {
+  sha256Hex
+} from "./chunks/chunk-L4HUR2IH.js";
+import {
   extname,
   utf8Length
 } from "./chunks/chunk-ZDURI5JS.js";
 import {
+  DEFAULT_MAX_IMAGES,
+  DEFAULT_MAX_IMAGE_BYTES,
   ExtractError,
   oneLine
-} from "./chunks/chunk-B7WZJ7DY.js";
+} from "./chunks/chunk-T4LME6UV.js";
 import {
   parseRange,
   rangeText,
@@ -47,7 +55,7 @@ function groupTable(b, maxChars) {
   const flush = (end) => {
     if (!lines.length) return;
     const r = rangeOf(dataStart + first, dataStart + end);
-    out.push({ text: head + "\n" + lines.join("\n"), ...r ? { range: r } : {} });
+    out.push({ text: head + "\n" + lines.join("\n"), from: dataStart + first, to: dataStart + end, ...r ? { range: r } : {} });
     lines = [];
   };
   data.forEach((row, i) => {
@@ -66,14 +74,21 @@ function groupTable(b, maxChars) {
 function normalize(doc, opts = {}) {
   const maxChars = opts.maxGroupChars ?? DEFAULT_GROUP_CHARS;
   const out = [];
+  let lc = 0;
   let lastPage;
   let lastSheet = "";
+  const put = (...xs) => {
+    for (const x of xs) {
+      out.push(x);
+      lc += 1 + (x.includes("\n") ? x.split("\n").length - 1 : 0);
+    }
+  };
   const mark = (page) => {
     if (page !== void 0 && page !== lastPage) {
-      out.push(`<!-- p:${page} -->`);
+      put(`<!-- p:${page} -->`);
       lastPage = page;
     } else if (page === void 0 && lastPage !== void 0) {
-      out.push("<!-- p:- -->");
+      put("<!-- p:- -->");
       lastPage = void 0;
     }
   };
@@ -81,25 +96,35 @@ function normalize(doc, opts = {}) {
     const k = sheet + "\0" + (range ?? "");
     if (k === lastSheet) return;
     lastSheet = k;
-    out.push(`<!-- sheet:${safeName(sheet)} range:${range ?? "A1"} -->`);
+    put(`<!-- sheet:${safeName(sheet)} range:${range ?? "A1"} -->`);
   };
   const para = (lines) => {
-    out.push(...lines);
-    out.push("");
+    put(...lines);
+    put("");
   };
-  for (const b of doc.blocks) {
+  for (const [bi, b] of doc.blocks.entries()) {
+    const done = (first, rows) => {
+      if (opts.lines) opts.lines[bi] = { first, last: Math.max(lc - 1, first), ...rows ? { rows } : {} };
+    };
     if (b.kind === "heading") {
       mark(b.anchor.page);
       if (b.anchor.sheet) sheetMark(b.anchor.sheet, b.anchor.range);
+      const f = lc + 1;
       para(["#".repeat(b.level) + " " + oneLine2(b.text)]);
+      done(f);
     } else if (b.kind === "para") {
       mark(b.anchor.page);
+      const f = lc + 1;
       para(b.text.split(/\r?\n+/).map((l) => guard(l.trimEnd())).filter(Boolean));
+      done(f);
     } else if (b.kind === "note") {
       mark(b.anchor.page);
+      const f = lc + 1;
       para(b.text.split(/\r?\n+/).map((l) => "> " + l.trimEnd()).filter((l) => l !== "> "));
+      done(f);
     } else if (b.kind === "list") {
       mark(b.anchor.page);
+      const f = lc + 1;
       const counters = [];
       const lines = [];
       for (const raw of b.items) {
@@ -110,15 +135,25 @@ function normalize(doc, opts = {}) {
         lines.push(" ".repeat(depth * 2) + (b.ordered ? `${counters[depth]}. ` : "- ") + oneLine2(raw));
       }
       para(lines);
+      done(f, lines.map((_, k) => f + k));
     } else if (b.kind === "table") {
+      let f = 0;
+      const rows = [];
       for (const g of groupTable(b, maxChars)) {
         mark(b.anchor.page);
         if (b.anchor.sheet) {
           lastSheet = "";
           sheetMark(b.anchor.sheet, g.range ?? b.anchor.range);
         }
-        out.push(g.text, "");
+        const start = lc + 1;
+        if (!f) f = start;
+        put(g.text, "");
+        if (g.from !== void 0 && g.to !== void 0) {
+          if (rows[0] === void 0) rows[0] = start;
+          for (let r = g.from; r <= g.to; r++) rows[r] = start + 2 + (r - g.from);
+        }
       }
+      if (f) done(f, rows.length ? rows : void 0);
     }
   }
   while (out.length && out[out.length - 1] === "") out.pop();
@@ -337,6 +372,57 @@ function resolveFormat(file, head, full) {
 // src/extract/core.ts
 var TIMEOUT_GRACE_MS = 3e3;
 var DEFAULT_EXTRACT_CONFIG = { maxFileMB: 100, maxPages: 400, maxTextKB: 2e3, timeoutSec: 120, maxRows: 5e4, maxGroupChars: 1e3 };
+var lineCountOf = (md) => md ? md.split("\n").length - (md.endsWith("\n") ? 1 : 0) : 0;
+function placeImages(images, lines, markdown, warnings) {
+  const total = lineCountOf(markdown);
+  const mdLines = markdown.split("\n");
+  const pageLine = /* @__PURE__ */ new Map();
+  mdLines.forEach((l, i) => {
+    const m = /^<!-- p:(\d+)(?: ocr)? -->$/.exec(l);
+    if (m && !pageLine.has(Number(m[1]))) pageLine.set(Number(m[1]), i + 1);
+  });
+  const seen = /* @__PURE__ */ new Map();
+  const out = [];
+  let cut = 0;
+  for (const im of images) {
+    const pl = im.place;
+    const anchor = { line: 0 };
+    if (pl.page !== void 0 && pl.blockIndex === void 0) {
+      const mk = pageLine.get(pl.page);
+      const first = mk !== void 0 && mk + 1 <= total ? mk + 1 : 0;
+      anchor.line = first;
+    } else if (pl.blockIndex !== void 0 && pl.blockIndex >= 0) {
+      const b = lines[pl.blockIndex];
+      if (!b) {
+        cut++;
+        continue;
+      }
+      const at = pl.row !== void 0 ? b.rows?.[pl.row] : void 0;
+      anchor.line = at ?? b.last;
+      if (pl.nextBlockIndex !== void 0) {
+        const nb = lines[pl.nextBlockIndex];
+        if (nb && nb.first <= total) anchor.nextLine = nb.first;
+      }
+      if (anchor.line > total) {
+        cut++;
+        continue;
+      }
+    } else {
+      const nb = pl.nextBlockIndex !== void 0 ? lines[pl.nextBlockIndex] : lines.find((x) => x !== void 0);
+      if (nb && nb.first <= total) anchor.nextLine = nb.first;
+    }
+    if (pl.paragraphIndex !== void 0) anchor.paragraphIndex = pl.paragraphIndex;
+    if (pl.page !== void 0) anchor.page = pl.page;
+    if (pl.bbox) anchor.bbox = pl.bbox;
+    const n = (seen.get(im.sha256) ?? 0) + 1;
+    seen.set(im.sha256, n);
+    const { place: _p, ...rest } = im;
+    void _p;
+    out.push({ id: `img-${im.sha256.slice(0, 12)}${n > 1 ? "-" + n : ""}`, index: out.length, ...rest, anchor });
+  }
+  if (cut) warnings.push(`${cut} image(s) lie beyond the extracted text that was cut (maxTextKB) and are not returned`);
+  return out;
+}
 function truncateText(md, maxTextKB) {
   const limit = Math.max(1, maxTextKB) * 1024;
   if (utf8Length(md) <= limit) return { text: md, cut: false };
@@ -393,7 +479,8 @@ async function runExtractor(x, notes, file, bytes, sha256, cfg, base, known) {
     for (const t of timers) clearTimeout(t);
   }
   const warnings = [...extra, ...doc.warnings];
-  let markdown = normalize(doc, { maxGroupChars: cfg.maxGroupChars });
+  const blockLines = [];
+  let markdown = normalize(doc, { maxGroupChars: cfg.maxGroupChars, ...doc.images ? { lines: blockLines } : {} });
   const cut = truncateText(markdown, cfg.maxTextKB);
   markdown = cut.text;
   if (cut.cut) warnings.push(`extracted text cut at ${cfg.maxTextKB} KB (maxTextKB)`);
@@ -404,134 +491,15 @@ async function runExtractor(x, notes, file, bytes, sha256, cfg, base, known) {
     reason = `stopped at the per-file time limit of ${cfg.timeoutSec}s; the pages done are kept`;
   } else if (status === "empty") reason = "no extractable text";
   else if (status === "partial") reason = doc.truncated === "maxPages" ? `first ${cfg.maxPages} pages only (maxPages)` : doc.truncated === "maxRows" ? `rows cut at ${cfg.maxRows}` : cut.cut ? `text cut at ${cfg.maxTextKB} KB` : "some pages have no text layer";
-  return { ...base, ...known, status, ...reason ? { reason } : {}, extractor: doc.extractor, markdown, meta: doc.meta, quality: doc.quality, warnings, ...doc.pageStatus ? { pageStatus: doc.pageStatus } : {}, ...cut.cut ? { textTruncated: true } : {} };
-}
-
-// src/extract/sha256.ts
-var K = new Uint32Array([
-  1116352408,
-  1899447441,
-  3049323471,
-  3921009573,
-  961987163,
-  1508970993,
-  2453635748,
-  2870763221,
-  3624381080,
-  310598401,
-  607225278,
-  1426881987,
-  1925078388,
-  2162078206,
-  2614888103,
-  3248222580,
-  3835390401,
-  4022224774,
-  264347078,
-  604807628,
-  770255983,
-  1249150122,
-  1555081692,
-  1996064986,
-  2554220882,
-  2821834349,
-  2952996808,
-  3210313671,
-  3336571891,
-  3584528711,
-  113926993,
-  338241895,
-  666307205,
-  773529912,
-  1294757372,
-  1396182291,
-  1695183700,
-  1986661051,
-  2177026350,
-  2456956037,
-  2730485921,
-  2820302411,
-  3259730800,
-  3345764771,
-  3516065817,
-  3600352804,
-  4094571909,
-  275423344,
-  430227734,
-  506948616,
-  659060556,
-  883997877,
-  958139571,
-  1322822218,
-  1537002063,
-  1747873779,
-  1955562222,
-  2024104815,
-  2227730452,
-  2361852424,
-  2428436474,
-  2756734187,
-  3204031479,
-  3329325298
-]);
-function sha256Plain(data) {
-  const h = new Uint32Array([1779033703, 3144134277, 1013904242, 2773480762, 1359893119, 2600822924, 528734635, 1541459225]);
-  const n = data.length;
-  const padded = new Uint8Array(n + 9 + 63 >> 6 << 6);
-  padded.set(data);
-  padded[n] = 128;
-  const view = new DataView(padded.buffer);
-  view.setUint32(padded.length - 8, Math.floor(n / 536870912), false);
-  view.setUint32(padded.length - 4, n << 3 >>> 0, false);
-  const w = new Uint32Array(64);
-  const rotr = (x, r) => x >>> r | x << 32 - r;
-  for (let off = 0; off < padded.length; off += 64) {
-    for (let i = 0; i < 16; i++) w[i] = view.getUint32(off + i * 4, false);
-    for (let i = 16; i < 64; i++) {
-      const a2 = w[i - 15], b2 = w[i - 2];
-      w[i] = w[i - 16] + (rotr(a2, 7) ^ rotr(a2, 18) ^ a2 >>> 3) + w[i - 7] + (rotr(b2, 17) ^ rotr(b2, 19) ^ b2 >>> 10) >>> 0;
-    }
-    let [a, b, c, d, e, f, g, hh] = [h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]];
-    for (let i = 0; i < 64; i++) {
-      const t1 = hh + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + (e & f ^ ~e & g) + K[i] + w[i] >>> 0;
-      const t2 = (rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + (a & b ^ a & c ^ b & c) >>> 0;
-      hh = g;
-      g = f;
-      f = e;
-      e = d + t1 >>> 0;
-      d = c;
-      c = b;
-      b = a;
-      a = t1 + t2 >>> 0;
-    }
-    h[0] = h[0] + a >>> 0;
-    h[1] = h[1] + b >>> 0;
-    h[2] = h[2] + c >>> 0;
-    h[3] = h[3] + d >>> 0;
-    h[4] = h[4] + e >>> 0;
-    h[5] = h[5] + f >>> 0;
-    h[6] = h[6] + g >>> 0;
-    h[7] = h[7] + hh >>> 0;
-  }
-  return [...h].map((x) => x.toString(16).padStart(8, "0")).join("");
-}
-async function sha256Hex(data) {
-  const subtle = globalThis.crypto?.subtle;
-  if (subtle) {
-    try {
-      const d = await subtle.digest("SHA-256", data.slice().buffer);
-      return [...new Uint8Array(d)].map((x) => x.toString(16).padStart(2, "0")).join("");
-    } catch {
-    }
-  }
-  return sha256Plain(data);
+  const images = cfg.images === true ? placeImages(doc.images ?? [], blockLines, markdown, warnings) : void 0;
+  return { ...base, ...known, status, ...reason ? { reason } : {}, extractor: doc.extractor, markdown, meta: doc.meta, quality: doc.quality, warnings, ...doc.pageStatus ? { pageStatus: doc.pageStatus } : {}, ...cut.cut ? { textTruncated: true } : {}, ...images ? { images } : {} };
 }
 
 // src/extract/browser.ts
 var LOADERS = {
-  "docx-mammoth": async () => (await import("./chunks/docx-I5Q3ZBG7.js")).docxExtractor,
-  "xlsx-own": async () => (await import("./chunks/xlsx-SDJA5LU5.js")).xlsxExtractor,
-  "pdf-pdfjs": async () => (await import("./chunks/pdf-N2DC63HK.js")).pdfExtractor,
+  "docx-mammoth": async () => (await import("./chunks/docx-CBXIJEWB.js")).docxExtractor,
+  "xlsx-own": async () => (await import("./chunks/xlsx-QLGZWO5Z.js")).xlsxExtractor,
+  "pdf-pdfjs": async () => (await import("./chunks/pdf-YMVX4Z3F.js")).pdfExtractor,
   "csv-table": async () => (await import("./chunks/csv-LAZVIS3A.js")).csvExtractor
 };
 async function extractBytes(input, opts = {}) {
@@ -564,6 +532,8 @@ function passagesFromMarkdown(markdown, name) {
 }
 export {
   DEFAULT_EXTRACT_CONFIG,
+  DEFAULT_MAX_IMAGES,
+  DEFAULT_MAX_IMAGE_BYTES,
   EXTRACTOR_VERSIONS,
   ExtractError,
   FORMAT_IDS,
@@ -574,5 +544,6 @@ export {
   locForRange,
   passagesFromMarkdown,
   sniffFormat,
+  sniffImage,
   truncateText
 };

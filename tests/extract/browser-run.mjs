@@ -31,10 +31,10 @@ const webDir = path.join(tmp, 'web');
 await esbuild.build({ entryPoints: { index: path.join(pkgRoot, 'src/extract/browser.ts') }, outdir: webDir, bundle: true, platform: 'browser', format: 'esm', target: 'es2022', splitting: true, chunkNames: 'chunks/[name]-[hash]', logLevel: 'error', legalComments: 'none' });
 const nodeOut = path.join(tmp, 'node.mjs');
 await esbuild.build({
-  stdin: { contents: "export { sampleDocuments } from './browserSamples.ts'; export { extractFile } from '../../src/extract/index.ts';", resolveDir: here, loader: 'ts' },
+  stdin: { contents: "export { sampleDocuments } from './browserSamples.ts'; export { extractFile } from '../../src/extract/index.ts'; export { docxWithPictures, picPara, picTable, pdfWithPictures, pngOf, jpegOf, wp } from './imageFixtures.ts';", resolveDir: here, loader: 'ts' },
   outfile: nodeOut, bundle: true, platform: 'node', format: 'esm', target: 'node20', logLevel: 'error', banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" },
 });
-const { sampleDocuments, extractFile } = await import(pathToFileURL(nodeOut).href);
+const { sampleDocuments, extractFile, docxWithPictures, picPara, picTable, pdfWithPictures, pngOf, jpegOf, wp } = await import(pathToFileURL(nodeOut).href);
 
 // 2. the documents: generated samples, two typed failures, and (optional) real files
 const docs = [...sampleDocuments().map((s) => ({ name: s.name, bytes: s.bytes, expect: s.name.endsWith('.pdf') ? 'partial' : 'ok' })),
@@ -42,6 +42,12 @@ const docs = [...sampleDocuments().map((s) => ({ name: s.name, bytes: s.bytes, e
   { name: 'notes.md', bytes: new TextEncoder().encode('# plain text\n'), expect: 'unsupported' }];
 if (process.env.FIXTURE_DIR) for (const f of fs.readdirSync(process.env.FIXTURE_DIR).sort()) if (/\.(docx|xlsx|pdf|csv)$/i.test(f)) docs.push({ name: f, bytes: new Uint8Array(fs.readFileSync(path.join(process.env.FIXTURE_DIR, f))), expect: 'any' });
 // (a real file may share a name with a sample: the server hands out bytes by position, the page reports the name)
+// picture documents (generated): read with the `images` option in the page and on Node, compared byte for byte
+const picDocs = [
+  { name: 'pictures.docx', bytes: docxWithPictures(wp('Intro') + picPara('rIdImg0', { alt: 'First' }) + wp('Step') + picPara('rIdImg1') + picTable('rIdImg2', 'Row'), [{ name: 'a.png', bytes: pngOf(40, 30, [200, 30, 30]) }, { name: 'b.jpeg', bytes: jpegOf(64, 48) }, { name: 'c.png', bytes: pngOf(20, 10, [30, 30, 200]) }]), expectImages: 3 },
+  { name: 'pictures.pdf', bytes: pdfWithPictures('Page text', [{ w: 40, h: 30, rgb: [10, 200, 10], y: 400 }]), expectImages: 1 },
+];
+for (const d of picDocs) docs.push({ ...d, expect: 'any' });
 // order: Word first, then Excel, then PDF, so the requests show the lazy chunks arriving in turn
 const rank = (n) => (/\.docx$/i.test(n) ? 0 : /\.xlsx$/i.test(n) ? 1 : /\.pdf$/i.test(n) ? 2 : 3);
 docs.sort((a, b) => rank(a.name) - rank(b.name));
@@ -50,6 +56,8 @@ docs.sort((a, b) => rank(a.name) - rank(b.name));
 const html = `<!doctype html><meta charset="utf-8"><title>librarian browser run</title><script type="module">
 import * as lib from '/web/index.js';
 window.__run = async (name, id) => { const bytes = new Uint8Array(await (await fetch('/files/' + id)).arrayBuffer()); const t = performance.now(); const result = await lib.extractBytes({ name, bytes }); return { result, ms: Math.round(performance.now() - t) }; };
+const b64 = (u) => { let s = ''; for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode(...u.subarray(i, i + 8192)); return btoa(s); };
+window.__runImages = async (name, id) => { const bytes = new Uint8Array(await (await fetch('/files/' + id)).arrayBuffer()); const result = await lib.extractBytes({ name, bytes }, { images: true }); return { ...result, images: result.images?.map((im) => ({ ...im, bytes: b64(im.bytes) })) }; };
 window.__env = { iterator: typeof Iterator, subtle: typeof crypto?.subtle, secure: window.isSecureContext, ua: navigator.userAgent };
 window.__ready = true;
 </script>`;
@@ -90,6 +98,13 @@ try {
     console.log(`     first80=${JSON.stringify(md.slice(0, 80))}`);
     if (r.pageStatus) console.log(`     pages=${r.pageStatus.map((p) => `${p.page}:${p.status}`).join(' ')}`);
     const loaded = requested.splice(0); console.log(`     chunks fetched for this file: ${loaded.length ? loaded.join(', ') : '(none new)'}`);
+  }
+  for (const d of picDocs) {
+    const id = docs.findIndex((x) => x.name === d.name);
+    const web = await page.evaluate((n, i) => window.__runImages(n, i), d.name, id);
+    const node = await extractFile(writeTmp(docs[id]), { images: true }); node.file = d.name; if (node.images) node.images = node.images.map((im) => ({ ...im, bytes: Buffer.from(im.bytes).toString('base64') }));
+    const same = JSON.stringify(web) === JSON.stringify(node); const count = web.images?.length ?? -1; const good = same && count === d.expectImages; if (!good) failed++;
+    console.log(`\n${good ? 'ok  ' : 'FAIL'} ${d.name} with images:true  pictures=${count} (expected ${d.expectImages})  same-as-node=${same}  anchors=${JSON.stringify(web.images?.map((im) => im.anchor.line))}`);
   }
   console.log('\nconsole errors:', consoleErrors.length ? '\n  ' + consoleErrors.join('\n  ') : 'none');
   if (consoleErrors.length) failed++;

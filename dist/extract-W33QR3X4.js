@@ -3,8 +3,10 @@ import {
   locForLine,
   locForRange,
   normalize
-} from "./chunk-KDNGX2E7.js";
+} from "./chunk-SNH344O3.js";
 import {
+  DEFAULT_MAX_IMAGES,
+  DEFAULT_MAX_IMAGE_BYTES,
   DEFAULT_ZIP_LIMITS,
   EXTRACTORS,
   ExtractError,
@@ -16,7 +18,7 @@ import {
   resolveFormat,
   sniffFormat,
   utf8Length
-} from "./chunk-Q6ZYYIGK.js";
+} from "./chunk-W44QANBD.js";
 import "./chunk-XLPLZCPL.js";
 
 // src/extract/index.ts
@@ -77,6 +79,57 @@ function cachePut(dir, key, markdown, meta) {
 // src/extract/core.ts
 var TIMEOUT_GRACE_MS = 3e3;
 var DEFAULT_EXTRACT_CONFIG = { maxFileMB: 100, maxPages: 400, maxTextKB: 2e3, timeoutSec: 120, maxRows: 5e4, maxGroupChars: 1e3 };
+var lineCountOf = (md) => md ? md.split("\n").length - (md.endsWith("\n") ? 1 : 0) : 0;
+function placeImages(images, lines, markdown, warnings) {
+  const total = lineCountOf(markdown);
+  const mdLines = markdown.split("\n");
+  const pageLine = /* @__PURE__ */ new Map();
+  mdLines.forEach((l, i) => {
+    const m = /^<!-- p:(\d+)(?: ocr)? -->$/.exec(l);
+    if (m && !pageLine.has(Number(m[1]))) pageLine.set(Number(m[1]), i + 1);
+  });
+  const seen = /* @__PURE__ */ new Map();
+  const out = [];
+  let cut = 0;
+  for (const im of images) {
+    const pl = im.place;
+    const anchor = { line: 0 };
+    if (pl.page !== void 0 && pl.blockIndex === void 0) {
+      const mk = pageLine.get(pl.page);
+      const first = mk !== void 0 && mk + 1 <= total ? mk + 1 : 0;
+      anchor.line = first;
+    } else if (pl.blockIndex !== void 0 && pl.blockIndex >= 0) {
+      const b = lines[pl.blockIndex];
+      if (!b) {
+        cut++;
+        continue;
+      }
+      const at = pl.row !== void 0 ? b.rows?.[pl.row] : void 0;
+      anchor.line = at ?? b.last;
+      if (pl.nextBlockIndex !== void 0) {
+        const nb = lines[pl.nextBlockIndex];
+        if (nb && nb.first <= total) anchor.nextLine = nb.first;
+      }
+      if (anchor.line > total) {
+        cut++;
+        continue;
+      }
+    } else {
+      const nb = pl.nextBlockIndex !== void 0 ? lines[pl.nextBlockIndex] : lines.find((x) => x !== void 0);
+      if (nb && nb.first <= total) anchor.nextLine = nb.first;
+    }
+    if (pl.paragraphIndex !== void 0) anchor.paragraphIndex = pl.paragraphIndex;
+    if (pl.page !== void 0) anchor.page = pl.page;
+    if (pl.bbox) anchor.bbox = pl.bbox;
+    const n = (seen.get(im.sha256) ?? 0) + 1;
+    seen.set(im.sha256, n);
+    const { place: _p, ...rest } = im;
+    void _p;
+    out.push({ id: `img-${im.sha256.slice(0, 12)}${n > 1 ? "-" + n : ""}`, index: out.length, ...rest, anchor });
+  }
+  if (cut) warnings.push(`${cut} image(s) lie beyond the extracted text that was cut (maxTextKB) and are not returned`);
+  return out;
+}
 function configSlice(c) {
   return { maxPages: c.maxPages, maxTextKB: c.maxTextKB, maxRows: c.maxRows, maxGroupChars: c.maxGroupChars, normalize: NORMALIZE_VERSION };
 }
@@ -136,7 +189,8 @@ async function runExtractor(x, notes, file, bytes, sha256, cfg, base, known) {
     for (const t of timers) clearTimeout(t);
   }
   const warnings = [...extra, ...doc.warnings];
-  let markdown = normalize(doc, { maxGroupChars: cfg.maxGroupChars });
+  const blockLines = [];
+  let markdown = normalize(doc, { maxGroupChars: cfg.maxGroupChars, ...doc.images ? { lines: blockLines } : {} });
   const cut = truncateText(markdown, cfg.maxTextKB);
   markdown = cut.text;
   if (cut.cut) warnings.push(`extracted text cut at ${cfg.maxTextKB} KB (maxTextKB)`);
@@ -147,7 +201,8 @@ async function runExtractor(x, notes, file, bytes, sha256, cfg, base, known) {
     reason = `stopped at the per-file time limit of ${cfg.timeoutSec}s; the pages done are kept`;
   } else if (status === "empty") reason = "no extractable text";
   else if (status === "partial") reason = doc.truncated === "maxPages" ? `first ${cfg.maxPages} pages only (maxPages)` : doc.truncated === "maxRows" ? `rows cut at ${cfg.maxRows}` : cut.cut ? `text cut at ${cfg.maxTextKB} KB` : "some pages have no text layer";
-  return { ...base, ...known, status, ...reason ? { reason } : {}, extractor: doc.extractor, markdown, meta: doc.meta, quality: doc.quality, warnings, ...doc.pageStatus ? { pageStatus: doc.pageStatus } : {}, ...cut.cut ? { textTruncated: true } : {} };
+  const images = cfg.images === true ? placeImages(doc.images ?? [], blockLines, markdown, warnings) : void 0;
+  return { ...base, ...known, status, ...reason ? { reason } : {}, extractor: doc.extractor, markdown, meta: doc.meta, quality: doc.quality, warnings, ...doc.pageStatus ? { pageStatus: doc.pageStatus } : {}, ...cut.cut ? { textTruncated: true } : {}, ...images ? { images } : {} };
 }
 
 // src/extract/index.ts
@@ -175,14 +230,15 @@ async function extractFile(file, config = {}, cacheDir) {
   if (plan.kind === "fail") return fail(plan.status, plan.reason, known);
   const x = EXTRACTORS.find((e) => e.id === plan.id);
   const key = cacheKey(sha256, x, configSlice(cfg));
-  if (cacheDir) {
+  const useCache = !!cacheDir && cfg.images !== true;
+  if (cacheDir && useCache) {
     const hit = cacheGet(cacheDir, key);
     if (hit && (hit.meta.status === "ok" || hit.meta.status === "partial" || hit.meta.status === "empty")) {
       return { ...base, ...hit.meta, file, markdown: hit.markdown, cached: true, cachePath: hit.mdPath, warnings: hit.meta.warnings ?? [] };
     }
   }
   const result = await runExtractor(x, plan.notes, file, bytes, sha256, cfg, base, known);
-  if (cacheDir && (result.status === "ok" || result.status === "partial" || result.status === "empty")) {
+  if (cacheDir && useCache && (result.status === "ok" || result.status === "partial" || result.status === "empty")) {
     try {
       const { markdown: _m, cached: _c, cachePath: _p, file: _f, ...meta } = result;
       void _m;
@@ -198,6 +254,8 @@ async function extractFile(file, config = {}, cacheDir) {
 }
 export {
   DEFAULT_EXTRACT_CONFIG,
+  DEFAULT_MAX_IMAGES,
+  DEFAULT_MAX_IMAGE_BYTES,
   DEFAULT_ZIP_LIMITS,
   EXTRACTORS,
   ExtractError,
@@ -215,4 +273,4 @@ export {
   sniffFormat,
   truncateText
 };
-//# sourceMappingURL=extract-WKXAOK7C.js.map
+//# sourceMappingURL=extract-W33QR3X4.js.map

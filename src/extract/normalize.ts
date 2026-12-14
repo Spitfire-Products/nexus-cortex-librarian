@@ -7,7 +7,13 @@ import type { Block, ExtractedDocument } from './types.js';
 /** Bump when the Markdown layout changes: it is part of the cache key. */
 export const NORMALIZE_VERSION = '1';
 
-export interface NormalizeOptions { /** A table whose rendered Markdown exceeds this is split by row groups, the header row repeated. */ maxGroupChars?: number }
+/** Lines (1-based, of the returned text) one block produced. `rows`: the line of every table grid row / list item. */
+export interface BlockLines { first: number; last: number; rows?: number[] }
+export interface NormalizeOptions {
+  /** A table whose rendered Markdown exceeds this is split by row groups, the header row repeated. */ maxGroupChars?: number;
+  /** Filled in (same index as `doc.blocks`) with the lines each block took. Changes nothing in the text. */
+  lines?: Array<BlockLines | undefined>;
+}
 export const DEFAULT_GROUP_CHARS = 1000;
 
 export interface Loc {
@@ -23,7 +29,8 @@ const safeName = (s: string): string => oneLine(s).replace(/-->/g, '--&gt;');
 /** A text line that the chunker or the marker parser could take for structure gets a backslash. */
 const guard = (line: string): string => (/^(#|<!--)/.test(line) ? '\\' + line : line);
 
-function groupTable(b: Extract<Block, { kind: 'table' }>, maxChars: number): Array<{ text: string; range?: string }> {
+type Group = { text: string; range?: string; from?: number; to?: number };
+function groupTable(b: Extract<Block, { kind: 'table' }>, maxChars: number): Group[] {
   const grid = b.grid;
   if (!grid || !grid.length) return [{ text: b.markdown }];
   const cols = Math.max(1, ...grid.map((r) => r.length)); const hasHeader = b.header !== false;
@@ -35,8 +42,8 @@ function groupTable(b: Extract<Block, { kind: 'table' }>, maxChars: number): Arr
     return rangeText(r1, b.origin.col, r2, b.origin.col + cols - 1);
   };
   if (!data.length) { const r = rangeOf(0, 0); return [{ text: renderTable(grid, hasHeader), ...(r ? { range: r } : {}) }]; }
-  const out: Array<{ text: string; range?: string }> = []; let lines: string[] = []; let size = head.length; let first = 0;
-  const flush = (end: number): void => { if (!lines.length) return; const r = rangeOf(dataStart + first, dataStart + end); out.push({ text: head + '\n' + lines.join('\n'), ...(r ? { range: r } : {}) }); lines = []; };
+  const out: Group[] = []; let lines: string[] = []; let size = head.length; let first = 0;
+  const flush = (end: number): void => { if (!lines.length) return; const r = rangeOf(dataStart + first, dataStart + end); out.push({ text: head + '\n' + lines.join('\n'), from: dataStart + first, to: dataStart + end, ...(r ? { range: r } : {}) }); lines = []; };
   data.forEach((row, i) => {
     const line = renderRow(row, cols);
     if (lines.length && size + line.length + 1 > maxChars) { flush(i - 1); size = head.length; first = i; }
@@ -48,37 +55,43 @@ function groupTable(b: Extract<Block, { kind: 'table' }>, maxChars: number): Arr
 
 export function normalize(doc: Pick<ExtractedDocument, 'blocks'>, opts: NormalizeOptions = {}): string {
   const maxChars = opts.maxGroupChars ?? DEFAULT_GROUP_CHARS;
-  const out: string[] = []; let lastPage: number | undefined; let lastSheet = '';
+  const out: string[] = []; let lc = 0; let lastPage: number | undefined; let lastSheet = '';
+  const put = (...xs: string[]): void => { for (const x of xs) { out.push(x); lc += 1 + (x.includes('\n') ? x.split('\n').length - 1 : 0); } };   // lc = lines written so far (a table group is one entry of several lines)
   const mark = (page: number | undefined): void => {
-    if (page !== undefined && page !== lastPage) { out.push(`<!-- p:${page} -->`); lastPage = page; }
-    else if (page === undefined && lastPage !== undefined) { out.push('<!-- p:- -->'); lastPage = undefined; }
+    if (page !== undefined && page !== lastPage) { put(`<!-- p:${page} -->`); lastPage = page; }
+    else if (page === undefined && lastPage !== undefined) { put('<!-- p:- -->'); lastPage = undefined; }
   };
   const sheetMark = (sheet: string, range: string | undefined): void => {
     const k = sheet + '\u0000' + (range ?? ''); if (k === lastSheet) return; lastSheet = k;
-    out.push(`<!-- sheet:${safeName(sheet)} range:${range ?? 'A1'} -->`);
+    put(`<!-- sheet:${safeName(sheet)} range:${range ?? 'A1'} -->`);
   };
-  const para = (lines: string[]): void => { out.push(...lines); out.push(''); };
-  for (const b of doc.blocks) {
+  const para = (lines: string[]): void => { put(...lines); put(''); };
+  for (const [bi, b] of doc.blocks.entries()) {
+    const done = (first: number, rows?: number[]): void => { if (opts.lines) opts.lines[bi] = { first, last: Math.max(lc - 1, first), ...(rows ? { rows } : {}) }; };
     if (b.kind === 'heading') {
       mark(b.anchor.page); if (b.anchor.sheet) sheetMark(b.anchor.sheet, b.anchor.range);
-      para(['#'.repeat(b.level) + ' ' + oneLine(b.text)]);
+      const f = lc + 1; para(['#'.repeat(b.level) + ' ' + oneLine(b.text)]); done(f);
     } else if (b.kind === 'para') {
-      mark(b.anchor.page); para(b.text.split(/\r?\n+/).map((l) => guard(l.trimEnd())).filter(Boolean));
+      mark(b.anchor.page); const f = lc + 1; para(b.text.split(/\r?\n+/).map((l) => guard(l.trimEnd())).filter(Boolean)); done(f);
     } else if (b.kind === 'note') {
-      mark(b.anchor.page); para(b.text.split(/\r?\n+/).map((l) => '> ' + l.trimEnd()).filter((l) => l !== '> '));
+      mark(b.anchor.page); const f = lc + 1; para(b.text.split(/\r?\n+/).map((l) => '> ' + l.trimEnd()).filter((l) => l !== '> ')); done(f);
     } else if (b.kind === 'list') {
-      mark(b.anchor.page); const counters: number[] = []; const lines: string[] = [];
+      mark(b.anchor.page); const f = lc + 1; const counters: number[] = []; const lines: string[] = [];
       for (const raw of b.items) {
         const lead = raw.length - raw.trimStart().length; const depth = Math.floor(lead / 2); counters.length = depth + 1; counters[depth] = (counters[depth] ?? 0) + 1;
         lines.push(' '.repeat(depth * 2) + (b.ordered ? `${counters[depth]}. ` : '- ') + oneLine(raw));
       }
-      para(lines);
+      para(lines); done(f, lines.map((_, k) => f + k));
     } else if (b.kind === 'table') {
+      let f = 0; const rows: number[] = [];
       for (const g of groupTable(b, maxChars)) {
         mark(b.anchor.page);
         if (b.anchor.sheet) { lastSheet = ''; sheetMark(b.anchor.sheet, g.range ?? b.anchor.range); }
-        out.push(g.text, '');
+        const start = lc + 1; if (!f) f = start;
+        put(g.text, '');
+        if (g.from !== undefined && g.to !== undefined) { if (rows[0] === undefined) rows[0] = start; for (let r = g.from; r <= g.to; r++) rows[r] = start + 2 + (r - g.from); }
       }
+      if (f) done(f, rows.length ? rows : undefined);
     }
   }
   while (out.length && out[out.length - 1] === '') out.pop();

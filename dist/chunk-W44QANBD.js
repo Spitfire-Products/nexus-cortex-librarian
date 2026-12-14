@@ -221,9 +221,11 @@ function inline(el, skipLists = false) {
   return sep + el.kids.map((k) => inline(k, skipLists)).join("") + sep;
 }
 var text = (el, skipLists = false) => clean(inline(el, skipLists));
-function htmlToBlocks(html) {
+var IMG_SRC_PREFIX = "nxi:";
+function htmlToBlocks(html, opts = {}) {
   const items = [];
   const trail = [];
+  let pidx = 0;
   const path = () => trail.filter(Boolean);
   const add = (block, key = "") => {
     items.push({ block, key });
@@ -238,27 +240,83 @@ function htmlToBlocks(html) {
     void ordered;
   };
   const isFootnoteList = (el) => el.kids.some((k) => typeof k !== "string" && k.tag === "li" && /footnote|endnote/i.test(k.attrs["id"] ?? ""));
+  const hitsIn = (e, skipLists = false) => {
+    const o = [];
+    const w = (x) => {
+      if (typeof x === "string") return;
+      if (x.tag === "img") {
+        const src = x.attrs["src"] ?? "";
+        if (src.startsWith(IMG_SRC_PREFIX)) {
+          const n = Number(src.slice(IMG_SRC_PREFIX.length));
+          if (Number.isInteger(n)) o.push(n);
+        }
+        return;
+      }
+      if (skipLists && (x.tag === "ul" || x.tag === "ol")) return;
+      x.kids.forEach(w);
+    };
+    w(e);
+    return o;
+  };
+  const rowsOf = (t) => {
+    const rows = [];
+    const collect = (e) => {
+      for (const c of e.kids) if (typeof c !== "string") {
+        if (c.tag === "tr") rows.push(c);
+        else if (["thead", "tbody", "tfoot"].includes(c.tag)) collect(c);
+      }
+    };
+    collect(t);
+    return rows;
+  };
+  const listHits = (list, p, out, counter = { n: 0 }) => {
+    for (const li of list.kids) {
+      if (typeof li === "string" || li.tag !== "li") continue;
+      if (text(li, true)) counter.n++;
+      for (const n of hitsIn(li, true)) out.push({ n, row: Math.max(0, counter.n - 1), pidx: p });
+      for (const k of li.kids) if (typeof k !== "string" && (k.tag === "ul" || k.tag === "ol")) listHits(k, p, out, counter);
+    }
+  };
+  const collectHits = (k, before) => {
+    const p = pidx++;
+    const hits = [];
+    if (k.tag === "table") rowsOf(k).forEach((r, ri) => {
+      for (const n of hitsIn(r)) hits.push({ n, row: ri, pidx: p });
+    });
+    else if (k.tag === "ul" || k.tag === "ol") listHits(k, p, hits);
+    else for (const n of hitsIn(k)) hits.push({ n, pidx: p });
+    if (!hits.length) return;
+    if (items.length > before) items[items.length - 1].imgs = hits;
+    else items.push({ block: null, key: "", imgs: hits });
+  };
   const visit = (el) => {
     for (const k of el.kids) {
+      const before = items.length;
+      one(k);
+      if (opts.images && typeof k !== "string" && /^(h[1-6]|p|ul|ol|table)$/.test(k.tag)) collectHits(k, before);
+    }
+  };
+  const one = (k) => {
+    {
       if (typeof k === "string") {
         const t = clean(k);
         if (t) add({ kind: "para", text: t, anchor: { headingPath: path() } }, t);
-        continue;
+        return;
       }
       const m = /^h([1-6])$/.exec(k.tag);
       if (m) {
         const level = Number(m[1]);
         const t = text(k);
-        if (!t) continue;
+        if (!t) return;
         trail.length = level - 1;
         trail[level - 1] = t;
         add({ kind: "heading", level, text: t, anchor: { headingPath: path() } }, t);
-        continue;
+        return;
       }
       if (k.tag === "p") {
         const t = text(k);
         if (t) add({ kind: "para", text: t, anchor: { headingPath: path() } }, t);
-        continue;
+        return;
       }
       if (k.tag === "ul" || k.tag === "ol") {
         if (isFootnoteList(k)) {
@@ -266,12 +324,12 @@ function htmlToBlocks(html) {
             const t = clean(text(li).replace(/↑/g, ""));
             if (t) add({ kind: "note", text: "Footnote: " + t, anchor: { headingPath: path() } });
           }
-          continue;
+          return;
         }
         const out = [];
         listItems(k, 0, k.tag === "ol", out);
         if (out.length) add({ kind: "list", items: out, ordered: k.tag === "ol", anchor: { headingPath: path() } }, out[0].trim());
-        continue;
+        return;
       }
       if (k.tag === "table") {
         const grid = [];
@@ -287,11 +345,11 @@ function htmlToBlocks(html) {
           const cells = r.kids.filter((c) => typeof c !== "string" && (c.tag === "td" || c.tag === "th"));
           grid.push(cells.map((c) => text(c)));
         });
-        if (!grid.length) continue;
+        if (!grid.length) return;
         const cols = Math.max(...grid.map((r) => r.length));
         const first = grid.flat().find((c) => c) ?? "";
         add({ kind: "table", markdown: renderTable(grid, true), rows: grid.length, cols, grid, header: true, anchor: { headingPath: path() } }, first);
-        continue;
+        return;
       }
       visit(k);
     }
@@ -300,7 +358,182 @@ function htmlToBlocks(html) {
   return items;
 }
 
+// src/extract/imageInfo.ts
+var DISPLAYABLE_IMAGE_TYPES = /* @__PURE__ */ new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/svg+xml"]);
+var eq = (b, at, s) => {
+  if (b.length < at + s.length) return false;
+  for (let i = 0; i < s.length; i++) if (b[at + i] !== s.charCodeAt(i)) return false;
+  return true;
+};
+var u16le = (b, o) => b[o] | b[o + 1] << 8;
+var u16be = (b, o) => b[o] << 8 | b[o + 1];
+var u32be = (b, o) => (b[o] << 24 | b[o + 1] << 16 | b[o + 2] << 8 | b[o + 3]) >>> 0;
+var i32le = (b, o) => b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24 | 0;
+var size = (width, height) => width > 0 && height > 0 && width < 1e6 && height < 1e6 ? { width, height } : {};
+function sniffImage(b) {
+  if (b.length >= 24 && b[0] === 137 && eq(b, 1, "PNG") && eq(b, 12, "IHDR")) return { mediaType: "image/png", ...size(u32be(b, 16), u32be(b, 20)) };
+  if (b.length >= 3 && b[0] === 255 && b[1] === 216 && b[2] === 255) {
+    let i = 2;
+    while (i + 9 < b.length) {
+      if (b[i] !== 255) {
+        i++;
+        continue;
+      }
+      const m = b[i + 1];
+      if (m === 255) {
+        i++;
+        continue;
+      }
+      if (m === 216 || m === 1 || m >= 208 && m <= 215) {
+        i += 2;
+        continue;
+      }
+      if (m === 217 || m === 218) break;
+      const len = u16be(b, i + 2);
+      if (m >= 192 && m <= 207 && m !== 196 && m !== 200 && m !== 204) return { mediaType: "image/jpeg", ...size(u16be(b, i + 7), u16be(b, i + 5)) };
+      i += 2 + Math.max(2, len);
+    }
+    return { mediaType: "image/jpeg" };
+  }
+  if (b.length >= 10 && (eq(b, 0, "GIF87a") || eq(b, 0, "GIF89a"))) return { mediaType: "image/gif", ...size(u16le(b, 6), u16le(b, 8)) };
+  if (b.length >= 16 && eq(b, 0, "RIFF") && eq(b, 8, "WEBP")) {
+    if (eq(b, 12, "VP8X") && b.length >= 30) return { mediaType: "image/webp", ...size(1 + (b[24] | b[25] << 8 | b[26] << 16), 1 + (b[27] | b[28] << 8 | b[29] << 16)) };
+    if (eq(b, 12, "VP8L") && b.length >= 25 && b[20] === 47) {
+      const v = (b[21] | b[22] << 8 | b[23] << 16 | b[24] << 24) >>> 0;
+      return { mediaType: "image/webp", ...size(1 + (v & 16383), 1 + (v >>> 14 & 16383)) };
+    }
+    if (eq(b, 12, "VP8 ") && b.length >= 30 && b[23] === 157 && b[24] === 1 && b[25] === 42) return { mediaType: "image/webp", ...size(u16le(b, 26) & 16383, u16le(b, 28) & 16383) };
+    return { mediaType: "image/webp" };
+  }
+  if (b.length >= 26 && b[0] === 66 && b[1] === 77) return { mediaType: "image/bmp", ...size(Math.abs(i32le(b, 18)), Math.abs(i32le(b, 22))) };
+  const head = new TextDecoder("utf-8").decode(b.subarray(0, 512)).replace(/^﻿/, "");
+  if (/<svg[\s>]/i.test(head)) return { mediaType: "image/svg+xml" };
+  return {};
+}
+
+// src/extract/sha256.ts
+var K = new Uint32Array([
+  1116352408,
+  1899447441,
+  3049323471,
+  3921009573,
+  961987163,
+  1508970993,
+  2453635748,
+  2870763221,
+  3624381080,
+  310598401,
+  607225278,
+  1426881987,
+  1925078388,
+  2162078206,
+  2614888103,
+  3248222580,
+  3835390401,
+  4022224774,
+  264347078,
+  604807628,
+  770255983,
+  1249150122,
+  1555081692,
+  1996064986,
+  2554220882,
+  2821834349,
+  2952996808,
+  3210313671,
+  3336571891,
+  3584528711,
+  113926993,
+  338241895,
+  666307205,
+  773529912,
+  1294757372,
+  1396182291,
+  1695183700,
+  1986661051,
+  2177026350,
+  2456956037,
+  2730485921,
+  2820302411,
+  3259730800,
+  3345764771,
+  3516065817,
+  3600352804,
+  4094571909,
+  275423344,
+  430227734,
+  506948616,
+  659060556,
+  883997877,
+  958139571,
+  1322822218,
+  1537002063,
+  1747873779,
+  1955562222,
+  2024104815,
+  2227730452,
+  2361852424,
+  2428436474,
+  2756734187,
+  3204031479,
+  3329325298
+]);
+function sha256Plain(data) {
+  const h = new Uint32Array([1779033703, 3144134277, 1013904242, 2773480762, 1359893119, 2600822924, 528734635, 1541459225]);
+  const n = data.length;
+  const padded = new Uint8Array(n + 9 + 63 >> 6 << 6);
+  padded.set(data);
+  padded[n] = 128;
+  const view = new DataView(padded.buffer);
+  view.setUint32(padded.length - 8, Math.floor(n / 536870912), false);
+  view.setUint32(padded.length - 4, n << 3 >>> 0, false);
+  const w = new Uint32Array(64);
+  const rotr = (x, r) => x >>> r | x << 32 - r;
+  for (let off = 0; off < padded.length; off += 64) {
+    for (let i = 0; i < 16; i++) w[i] = view.getUint32(off + i * 4, false);
+    for (let i = 16; i < 64; i++) {
+      const a2 = w[i - 15], b2 = w[i - 2];
+      w[i] = w[i - 16] + (rotr(a2, 7) ^ rotr(a2, 18) ^ a2 >>> 3) + w[i - 7] + (rotr(b2, 17) ^ rotr(b2, 19) ^ b2 >>> 10) >>> 0;
+    }
+    let [a, b, c, d, e, f, g, hh] = [h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]];
+    for (let i = 0; i < 64; i++) {
+      const t1 = hh + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + (e & f ^ ~e & g) + K[i] + w[i] >>> 0;
+      const t2 = (rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + (a & b ^ a & c ^ b & c) >>> 0;
+      hh = g;
+      g = f;
+      f = e;
+      e = d + t1 >>> 0;
+      d = c;
+      c = b;
+      b = a;
+      a = t1 + t2 >>> 0;
+    }
+    h[0] = h[0] + a >>> 0;
+    h[1] = h[1] + b >>> 0;
+    h[2] = h[2] + c >>> 0;
+    h[3] = h[3] + d >>> 0;
+    h[4] = h[4] + e >>> 0;
+    h[5] = h[5] + f >>> 0;
+    h[6] = h[6] + g >>> 0;
+    h[7] = h[7] + hh >>> 0;
+  }
+  return [...h].map((x) => x.toString(16).padStart(8, "0")).join("");
+}
+async function sha256Hex(data) {
+  const subtle = globalThis.crypto?.subtle;
+  if (subtle) {
+    try {
+      const d = await subtle.digest("SHA-256", data.slice().buffer);
+      return [...new Uint8Array(d)].map((x) => x.toString(16).padStart(2, "0")).join("");
+    } catch {
+    }
+  }
+  return sha256Plain(data);
+}
+
 // src/extract/types.ts
+var DEFAULT_MAX_IMAGES = 100;
+var DEFAULT_MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 var ExtractError = class extends Error {
   code;
   constructor(code, message) {
@@ -373,25 +606,25 @@ function readZipSafe(bytes, opts = {}) {
     if (guardErr || file.name.endsWith("/") || opts.only && !opts.only(file.name) || result.has(file.name)) return;
     const comp = Math.max(1, compressedOf.get(file.name) ?? file.size ?? 1);
     const parts = [];
-    let size = 0;
+    let size2 = 0;
     file.ondata = (err, chunk, final) => {
       if (guardErr) return;
       if (err) {
         guardErr = new ExtractError("corrupt", "corrupt ZIP entry " + JSON.stringify(file.name.slice(0, 80)) + ": " + oneLine(err));
         return;
       }
-      size += chunk.length;
+      size2 += chunk.length;
       total += chunk.length;
       const stop = (m) => {
         guardErr = new ExtractError("unsafe", "zip guard: " + m);
         parts.length = 0;
         file.terminate();
       };
-      if (size > limits.maxEntryBytes) return stop(`entry exceeds ${limits.maxEntryBytes} bytes while inflating`);
+      if (size2 > limits.maxEntryBytes) return stop(`entry exceeds ${limits.maxEntryBytes} bytes while inflating`);
       if (total > limits.maxTotalBytes) return stop(`total exceeds ${limits.maxTotalBytes} bytes while inflating`);
-      if (size > limits.ratioFloorBytes && size / comp > limits.maxRatio) return stop(`compression ratio above ${limits.maxRatio}:1 while inflating`);
+      if (size2 > limits.ratioFloorBytes && size2 / comp > limits.maxRatio) return stop(`compression ratio above ${limits.maxRatio}:1 while inflating`);
       parts.push(chunk);
-      if (final) result.set(file.name, parts.length === 1 ? parts[0] : concat(parts, size));
+      if (final) result.set(file.name, parts.length === 1 ? parts[0] : concat(parts, size2));
     };
     file.start();
   };
@@ -404,8 +637,8 @@ function readZipSafe(bytes, opts = {}) {
   if (guardErr) throw guardErr;
   return result;
 }
-function concat(parts, size) {
-  const out = new Uint8Array(size);
+function concat(parts, size2) {
+  const out = new Uint8Array(size2);
   let o = 0;
   for (const p of parts) {
     out.set(p, o);
@@ -533,6 +766,65 @@ function coreMeta(entries) {
   if (created) meta.created = created;
   return meta;
 }
+async function collectImages(ctx, entries, mediaNames, docXml, grabbed, placed, bodyCount, warn) {
+  const maxImages = Math.max(0, ctx.config.maxImages ?? DEFAULT_MAX_IMAGES);
+  const maxBytes = Math.max(1, ctx.config.maxImageBytes ?? DEFAULT_MAX_IMAGE_BYTES);
+  const nameBySha = /* @__PURE__ */ new Map();
+  const mediaShas = /* @__PURE__ */ new Set();
+  for (const n of mediaNames) {
+    const sha = await sha256Hex(entries.get(n));
+    mediaShas.add(sha);
+    if (!nameBySha.has(sha)) nameBySha.set(sha, n.replace(/^.*\//, ""));
+  }
+  const xml = bytesToText(docXml);
+  let linked = 0;
+  for (const m of xml.matchAll(/<a:blip\b[^>]*>/g)) if (/\br:link\s*=/.test(m[0]) && !/\br:embed\s*=/.test(m[0])) linked++;
+  if (linked) warn(`${linked} linked (external) image(s) are not stored in the document: no bytes to extract`);
+  const out = [];
+  const unsupported = /* @__PURE__ */ new Map();
+  let tooBig = 0;
+  let beyond = 0;
+  let unread = 0;
+  for (const p of placed) {
+    const rec = grabbed.get(p.n);
+    if (!rec) continue;
+    if (!rec.bytes || !rec.bytes.length) {
+      unread++;
+      continue;
+    }
+    const sha = await sha256Hex(rec.bytes);
+    const info = sniffImage(rec.bytes);
+    const mediaType = info.mediaType ?? (rec.contentType || "application/octet-stream");
+    if (!DISPLAYABLE_IMAGE_TYPES.has(mediaType)) {
+      unsupported.set(mediaType, (unsupported.get(mediaType) ?? 0) + 1);
+      continue;
+    }
+    if (rec.bytes.length > maxBytes) {
+      tooBig++;
+      continue;
+    }
+    if (out.length >= maxImages) {
+      beyond++;
+      continue;
+    }
+    const nextBlockIndex = p.blockIndex + 1 < bodyCount ? p.blockIndex + 1 : void 0;
+    const name = nameBySha.get(sha);
+    const place = { blockIndex: p.blockIndex, paragraphIndex: p.pidx };
+    if (p.row !== void 0) place.row = p.row;
+    if (nextBlockIndex !== void 0) place.nextBlockIndex = nextBlockIndex;
+    if (p.page !== void 0) place.page = p.page;
+    out.push({ mediaType, bytes: rec.bytes, sha256: sha, ...info.width ? { width: info.width, height: info.height } : {}, ...name ? { name } : {}, ...rec.alt ? { alt: rec.alt } : {}, place });
+  }
+  for (const [t, n] of unsupported) warn(`${n} image(s) of type ${t} not extracted (a browser cannot display this type; convert the picture to PNG or JPEG in the document)`);
+  if (tooBig) warn(`${tooBig} image(s) larger than ${maxBytes} bytes (maxImageBytes) not extracted`);
+  if (beyond) warn(`${beyond} image(s) beyond the limit of ${maxImages} (maxImages) not extracted`);
+  if (unread) warn(`${unread} image(s) could not be read from the document`);
+  const grabbedShas = /* @__PURE__ */ new Set();
+  for (const r of grabbed.values()) if (r.bytes) grabbedShas.add(await sha256Hex(r.bytes));
+  const notInBody = [...mediaShas].filter((h) => !grabbedShas.has(h)).length;
+  if (notInBody) warn(`${notInBody} picture file(s) in the package are not in the document body (header, footer, text box or unused) and are not extracted`);
+  return out;
+}
 var docxExtractor = {
   id: "docx-mammoth",
   version: "1",
@@ -550,8 +842,9 @@ var docxExtractor = {
     const docXml = entries.get("word/document.xml");
     if (!docXml) throw new ExtractError("corrupt", "no word/document.xml (not a Word document)");
     if ([...entries.keys()].some((n) => /vbaProject\.bin$/i.test(n))) warn("macro project (vbaProject.bin) present: read as data only, never parsed or run");
-    const images = [...entries.keys()].filter((n) => /^word\/media\//i.test(n)).length;
-    if (images) warn(`${images} embedded image(s) not extracted (no OCR in this release)`);
+    const wantImages = ctx.config.images === true;
+    const mediaNames = [...entries.keys()].filter((n) => /^word\/media\//i.test(n));
+    if (mediaNames.length && !wantImages) warn(`${mediaNames.length} embedded image(s) not extracted (no OCR in this release)`);
     const clean2 = {};
     for (const [name, data] of entries) {
       if (/\.(xml|rels)$/i.test(name)) {
@@ -567,8 +860,22 @@ var docxExtractor = {
     let html = "";
     let messages = 0;
     let firstMessage = "";
+    const grabbed = /* @__PURE__ */ new Map();
+    let seq = 0;
+    const convertImage = wantImages ? mammoth.images.imgElement(async (image) => {
+      const n = seq++;
+      const rec = { contentType: String(image.contentType ?? "") };
+      if (typeof image.altText === "string" && image.altText.trim()) rec.alt = image.altText.trim();
+      try {
+        rec.bytes = new Uint8Array(await image.readAsArrayBuffer());
+      } catch {
+        rec.failed = true;
+      }
+      grabbed.set(n, rec);
+      return { src: IMG_SRC_PREFIX + n };
+    }) : mammoth.images.imgElement(() => Promise.resolve({ src: "" }));
     try {
-      const r = await mammoth.convertToHtml(mammothInput(zipSync(clean2, { level: 1 })), { convertImage: mammoth.images.imgElement(() => Promise.resolve({ src: "" })), ignoreEmptyParagraphs: true });
+      const r = await mammoth.convertToHtml(mammothInput(zipSync(clean2, { level: 1 })), { convertImage, ignoreEmptyParagraphs: true });
       html = r.value;
       messages = r.messages.length;
       firstMessage = r.messages[0]?.message ?? "";
@@ -576,7 +883,7 @@ var docxExtractor = {
       throw new ExtractError("corrupt", "Word document could not be converted: " + oneLine(e));
     }
     if (messages) warn(`mammoth reported ${messages} conversion message(s); first: ${oneLine(firstMessage)}`);
-    const items = htmlToBlocks(html);
+    const items = htmlToBlocks(html, wantImages ? { images: true } : {});
     const paras = [];
     const counters = { lr: 0, br: 0 };
     try {
@@ -592,6 +899,7 @@ var docxExtractor = {
     let ptr = 0;
     let page;
     let path = [];
+    const placed = [];
     const emitBoxes = (p, at) => {
       for (const t of p.boxes) {
         const anchor = { headingPath: [...path] };
@@ -600,6 +908,10 @@ var docxExtractor = {
       }
     };
     for (const it of items) {
+      if (!it.block) {
+        for (const h of it.imgs ?? []) placed.push({ n: h.n, blockIndex: blocks.length - 1, pidx: h.pidx, ...page !== void 0 ? { page } : {} });
+        continue;
+      }
       let hostBoxes = null;
       const k = norm(it.key).slice(0, 40);
       if (k && ptr < paras.length) {
@@ -618,13 +930,17 @@ var docxExtractor = {
       if (page !== void 0) it.block.anchor.page = page;
       if (it.block.anchor.headingPath) path = it.block.anchor.headingPath;
       blocks.push(it.block);
+      for (const h of it.imgs ?? []) placed.push({ n: h.n, blockIndex: blocks.length - 1, ...h.row !== void 0 ? { row: h.row } : {}, pidx: h.pidx, ...page !== void 0 ? { page } : {} });
       if (hostBoxes) emitBoxes(hostBoxes, page);
     }
     for (; ptr < paras.length; ptr++) emitBoxes(paras[ptr], pageOf(paras[ptr]) ?? page);
+    const bodyCount = blocks.length;
     for (const t of headerFooterNotes(entries, warn)) blocks.push({ kind: "note", text: t, anchor: {} });
     const meta = coreMeta(entries);
     if (mode && page !== void 0) meta.pages = 1 + (mode === "lr" ? counters.lr : counters.br);
-    return { meta, blocks, quality: blocks.length ? "native" : "empty", warnings, extractor: { id: docxExtractor.id, version: docxExtractor.version } };
+    const out = { meta, blocks, quality: blocks.length ? "native" : "empty", warnings, extractor: { id: docxExtractor.id, version: docxExtractor.version } };
+    if (wantImages) out.images = await collectImages(ctx, entries, mediaNames, docXml, grabbed, placed, bodyCount, warn);
+    return out;
   }
 };
 
@@ -681,7 +997,7 @@ function resolveFormat(file, head, full) {
 }
 
 // src/extract/pdf.ts
-import { getDocumentProxy } from "unpdf";
+import { extractImages, getDocumentProxy } from "unpdf";
 var PDF_EMPTY_PAGE_CHARS = 25;
 var latin1 = (b) => {
   let s = "";
@@ -730,6 +1046,44 @@ function weightedMedianSize(pages) {
   }
   return 0;
 }
+var PDF_MIN_IMAGE_SIDE = 24;
+async function pagePictures(pdf, pageNo, ctx, out, skip) {
+  const maxImages = Math.max(0, ctx.config.maxImages ?? DEFAULT_MAX_IMAGES);
+  const maxBytes = Math.max(1, ctx.config.maxImageBytes ?? DEFAULT_MAX_IMAGE_BYTES);
+  let found;
+  try {
+    found = await extractImages(pdf, pageNo, { format: "png" });
+  } catch {
+    skip.failed++;
+    return 0;
+  }
+  let added = 0;
+  const keys = /* @__PURE__ */ new Set();
+  for (const im of found) {
+    if (im.key) {
+      if (keys.has(im.key)) continue;
+      keys.add(im.key);
+    }
+    if (Math.min(im.width, im.height) < PDF_MIN_IMAGE_SIDE) {
+      skip.small++;
+      continue;
+    }
+    if (im.data.length > maxBytes) {
+      skip.big++;
+      continue;
+    }
+    if (out.length >= maxImages) {
+      skip.beyond++;
+      continue;
+    }
+    const b = im.bounds;
+    const r2 = (v) => Math.round(v * 100) / 100;
+    const bbox = b && [b.x, b.y, b.width, b.height].every((v) => Number.isFinite(v)) ? [r2(b.x), r2(b.y), r2(b.x + b.width), r2(b.y + b.height)] : void 0;
+    out.push({ mediaType: "image/png", bytes: im.data, sha256: await sha256Hex(im.data), width: im.width, height: im.height, place: { page: pageNo, ...bbox ? { bbox } : {} } });
+    added++;
+  }
+  return added;
+}
 var pdfExtractor = {
   id: "pdf-pdfjs",
   version: "2",
@@ -744,8 +1098,9 @@ var pdfExtractor = {
     };
     if (pdfHasEncrypt(ctx.bytes)) throw new ExtractError("protected", "encrypted PDF (/Encrypt in the trailer); never opened");
     let pdf;
+    const wantImages = ctx.config.images === true;
     try {
-      pdf = await getDocumentProxy(ctx.bytes.slice(), { isEvalSupported: false, disableAutoFetch: true, disableStream: true, disableRange: true, verbosity: 0 });
+      pdf = await getDocumentProxy(ctx.bytes.slice(), { isEvalSupported: false, disableAutoFetch: true, disableStream: true, disableRange: true, verbosity: 0, ...wantImages ? { isOffscreenCanvasSupported: false, isImageDecoderSupported: false } : {} });
     } catch (e) {
       const name = String(e?.name ?? "");
       if (name === "PasswordException") throw new ExtractError("protected", "password-protected PDF; never opened");
@@ -765,6 +1120,8 @@ var pdfExtractor = {
       }
       const pageLines = [];
       const status = [];
+      const docImages = [];
+      const imgSkip = { small: 0, big: 0, beyond: 0, failed: 0 };
       for (let p = 1; p <= limit; p++) {
         await tick();
         if (ctx.signal.aborted) {
@@ -788,6 +1145,7 @@ var pdfExtractor = {
           warn(`page ${p} could not be read: ${oneLine(e)}`);
         }
         pageLines.push(lines);
+        if (wantImages && !ctx.signal.aborted) await pagePictures(pdf, p, ctx, docImages, imgSkip);
         const chars = lines.reduce((n, l) => n + l.text.replace(/\s/g, "").length, 0);
         status.push({ page: p, chars, status: chars === 0 ? "empty" : chars < PDF_EMPTY_PAGE_CHARS ? "sparse" : "text" });
       }
@@ -853,6 +1211,12 @@ var pdfExtractor = {
       if (empties) warn(`${empties} of ${done} page(s) have no usable text layer (scanned or image-only; OCR is not part of this release): ${status.filter((s) => s.status === "empty").slice(0, 20).map((s) => s.page).join(", ")}${empties > 20 ? ", ..." : ""}`);
       const sparse = status.filter((s) => s.status === "sparse");
       if (sparse.length) warn(`${sparse.length} of ${done} page(s) have very little text (under ${PDF_EMPTY_PAGE_CHARS} characters; it is indexed; a scanned page that carries only a page number looks like this): ${sparse.slice(0, 20).map((s) => s.page).join(", ")}${sparse.length > 20 ? ", ..." : ""}`);
+      if (wantImages) {
+        if (imgSkip.small) warn(`${imgSkip.small} picture(s) smaller than ${PDF_MIN_IMAGE_SIDE} px on a side (icons, rules, bullets) not extracted`);
+        if (imgSkip.big) warn(`${imgSkip.big} picture(s) larger than ${ctx.config.maxImageBytes ?? DEFAULT_MAX_IMAGE_BYTES} bytes (maxImageBytes) as PNG not extracted`);
+        if (imgSkip.beyond) warn(`${imgSkip.beyond} picture(s) beyond the limit of ${ctx.config.maxImages ?? DEFAULT_MAX_IMAGES} (maxImages) not extracted`);
+        if (imgSkip.failed) warn(`${imgSkip.failed} page(s) could not be read for pictures`);
+      }
       const meta = { format: "pdf", pages: total };
       try {
         const md = await pdf.getMetadata();
@@ -865,6 +1229,7 @@ var pdfExtractor = {
       const quality = done > 0 && empties === done ? "empty" : empties || truncated ? "partial" : "native";
       const out = { meta, blocks, quality, warnings, extractor: { id: pdfExtractor.id, version: pdfExtractor.version }, pageStatus: status };
       if (truncated) out.truncated = truncated;
+      if (wantImages) out.images = docImages;
       return out;
     } finally {
       try {
@@ -1090,6 +1455,8 @@ function resolveExtractor(file, head, full) {
 export {
   extname,
   utf8Length,
+  DEFAULT_MAX_IMAGES,
+  DEFAULT_MAX_IMAGE_BYTES,
   ExtractError,
   DEFAULT_ZIP_LIMITS,
   inspectZip,
@@ -1102,4 +1469,4 @@ export {
   extractorForExtension,
   resolveExtractor
 };
-//# sourceMappingURL=chunk-Q6ZYYIGK.js.map
+//# sourceMappingURL=chunk-W44QANBD.js.map
