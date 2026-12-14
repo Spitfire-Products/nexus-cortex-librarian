@@ -9,7 +9,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { extractBytes } from '../../src/extract/browser.js';
 import { extractFile } from '../../src/extract/index.js';
 import { sniffImage } from '../../src/extract/imageInfo.js';
-import { docxWithPictures, emfStub, groupAlternateContent, groupPara, jpegOf, picDrawing, picPara, picTable, pdfWithPictures, pngOf, shapeFillRun, textBoxPara, vmlPicPara, wp } from './imageFixtures.js';
+import { docxTestHooks } from '../../src/extract/docx.js';
+import { boxPicRun, cellOf, docxWithPictures, emfStub, groupAlternateContent, groupPara, jpegOf, picDrawing, picPara, picTable, pdfWithPictures, pngOf, runsPara, shapeFillRun, textBoxPara, vmlPicPara, withWordRoot, wordBox, wp } from './imageFixtures.js';
 
 const sha = (b: Uint8Array): string => createHash('sha256').update(b).digest('hex');
 const A = pngOf(40, 30, [200, 30, 30]); const B = jpegOf(64, 48); const C = pngOf(20, 10, [30, 30, 200]);
@@ -333,5 +334,90 @@ describe('PDF pictures', () => {
     expect(r.images).toHaveLength(1); expect(r.warnings.join('|')).toMatch(/1 picture\(s\) beyond the limit of 1 \(maxImages\)/);
     const none = await extractBytes({ name: 'q.pdf', bytes: pdf }, { images: true, maxImageBytes: 10 });
     expect(none.images).toEqual([]); expect(none.warnings.join('|')).toMatch(/2 picture\(s\) larger than 10 bytes/);
+  });
+});
+
+/** The pictures (media parts, by hash) the plain conversion returns: the way version 0.2.6 read a file, without the shape reader. */
+async function plainShas(name: string, bytes: Uint8Array): Promise<string[]> {
+  docxTestHooks.plainOnly = true;
+  try { return ((await extractBytes({ name, bytes }, { images: true })).images ?? []).map((x) => x.sha256); } finally { docxTestHooks.plainOnly = false; }
+}
+const distinct = (a: string[]): string[] => [...new Set(a)];
+
+describe('Word text boxes as Word writes them (a file whose root does not declare the DrawingML prefix)', () => {
+  const D = pngOf(16, 16, [10, 200, 10]);
+  const m4 = [...media, { name: 'd.png', bytes: D }];
+  const warns = (r: { warnings: string[] }): string => r.warnings.join('|');
+  const pack = (body: string, root = true): Uint8Array => { const b = docxWithPictures(body, m4); return root ? withWordRoot(b) : b; };
+  const run = async (name: string, bytes: Uint8Array) => { const r = await extractBytes({ name, bytes }, { images: true }); const off = await extractBytes({ name, bytes }); expect(off.markdown).toBe(r.markdown); return r; };
+  const cases: Array<[string, string, string[]]> = [
+    ['a. anchor, drawing Fallback', runsPara(wordBox({ inner: [boxPicRun('rIdImg0')] })), [sha(A)]],
+    ['a2. inline, v:rect Fallback', runsPara(wordBox({ inner: [boxPicRun('rIdImg0')], wrap: 'inline', vmlShape: 'v:rect' })), [sha(A)]],
+    ['b. Fallback picture is v:imagedata', runsPara(wordBox({ inner: [boxPicRun('rIdImg1')], fallback: 'vml' })), [sha(B)]],
+    ['c. nested AlternateContent in the box', runsPara(wordBox({ inner: [boxPicRun('rIdImg2', 'nested')], fallback: 'vml' })), [sha(C)]],
+    ['d. the shape\'s own fill and text', runsPara(wordBox({ inner: [], text: 'Fill ZQD', fillRid: 'rIdImg3', fallback: 'text' })), [sha(D)]],
+    ['e1. wpg group holding a text box', runsPara(wordBox({ inner: [boxPicRun('rIdImg0')], requires: 'wpg' })), [sha(A)]],
+    ['e2. wpc canvas holding a text box', runsPara(wordBox({ inner: [boxPicRun('rIdImg1')], requires: 'wpc' })), [sha(B)]],
+    ['f. own namespaces, single quotes, a media used twice', runsPara(wordBox({ inner: [boxPicRun('rIdImg0')], ownNs: true, singleQuotes: true })) + picPara('rIdImg0'), [sha(A), sha(A)]],
+    ['g1. two boxes in one paragraph', runsPara(wordBox({ inner: [boxPicRun('rIdImg0')], text: 'One' }), wordBox({ inner: [boxPicRun('rIdImg1')], text: 'Two' })), [sha(A), sha(B)]],
+    ['g2. a box in a table cell', cellOf(runsPara(wordBox({ inner: [boxPicRun('rIdImg2')] }))), [sha(C)]],
+  ];
+  for (const [label, body, want] of cases) {
+    it(`${label}: every picture comes back, flagged as in a text box`, async () => {
+      const bytes = pack(wp('Lead ZQW') + body + wp('Tail ZQW'));
+      const r = await run('w.docx', bytes);
+      const boxed = r.images!.filter((x) => x.inTextBox === true || x.shapeFill === true);
+      expect(r.images!.map((x) => x.sha256).sort()).toEqual([...want].sort());
+      expect(boxed.length).toBeGreaterThan(0);
+      // never fewer than the plain reading, whatever the structure
+      const plain = await plainShas('w.docx', bytes); expect(distinct(r.images!.map((x) => x.sha256))).toEqual(expect.arrayContaining(distinct(plain)));
+      expect(warns(r)).not.toMatch(/read the plain way/);
+      if (label.startsWith('d.')) expect(r.images![0]).toMatchObject({ shapeFill: true });
+      else if (!label.startsWith('f.')) expect(r.images!.every((x) => x.inTextBox === true)).toBe(true);
+    });
+  }
+
+  it('a box inside a drawing group keeps the group fields as well as the text box flag', async () => {
+    const r = await run('g.docx', pack(wp('Lead') + runsPara(wordBox({ inner: [boxPicRun('rIdImg0')], requires: 'wpg' })) + wp('Tail')));
+    expect(r.images).toHaveLength(1); expect(r.images![0]!.inTextBox).toBe(true); expect(r.images![0]!.group).toMatchObject({ count: 1 });
+  });
+
+  it('the guard: when the shape reader\'s pictures cannot be read (written as 0.2.7 wrote them, the DrawingML prefix undeclared), the plain reading fills in and a warning says so', async () => {
+    const bytes = pack(wp('Lead') + runsPara(wordBox({ inner: [boxPicRun('rIdImg0')] })) + runsPara(wordBox({ inner: [boxPicRun('rIdImg1')], fallback: 'vml' })) + wp('Tail'));
+    const plain = await plainShas('guard.docx', bytes); expect(plain.length).toBeGreaterThan(0);
+    docxTestHooks.undeclaredNs = true;
+    try {
+      const r = await run('guard.docx', bytes);
+      expect(distinct(r.images!.map((x) => x.sha256))).toEqual(expect.arrayContaining(distinct(plain)));
+      expect(r.images!.length).toBeGreaterThan(0); expect(warns(r)).toMatch(/\d+ picture\(s\) were read the plain way because the shape reader missed them/);
+    } finally { docxTestHooks.undeclaredNs = false; }
+  });
+
+  it('leaves a Fallback copy alone when nothing replaced it (a picture the box does not hold is not removed)', async () => {
+    // the Choice box holds picture A; the Fallback holds a drawing with a DIFFERENT picture B that the converter reads and the shape reader never emitted: it must stay
+    const fb = `<mc:Fallback>${picDrawing('rIdImg1')}</mc:Fallback>`;
+    const body = wordBox({ inner: [boxPicRun('rIdImg0')], fallback: 'none' }).replace('</mc:AlternateContent>', fb + '</mc:AlternateContent>');
+    const r = await run('keep.docx', pack(wp('Lead') + runsPara(body) + wp('Tail')));
+    expect(r.images!.map((x) => x.sha256).sort()).toEqual([sha(A), sha(B)].sort());
+  });
+
+  it('property: for every picture document of these tests the result holds every media part the plain reading returns', async () => {
+    const f = (b: string): Uint8Array => docxWithPictures(b, m4);
+    const docs: Array<[string, Uint8Array]> = [
+      ['ordinary', doc()],
+      ['group', docxWithPictures(wp('Lead') + groupPara([{ rid: 'rIdImg0', off: [0, 0], ext: [1000, 500] }, { rid: 'rIdImg2', off: [500, 0], ext: [500, 250] }]) + wp('Tail'), media)],
+      ['group ac', docxWithPictures(wp('Lead') + groupAlternateContent([{ rid: 'rIdImg0' }, { rid: 'rIdImg1' }], { fallbackText: 'T' }) + wp('Tail'), media)],
+      ['legacy box', docxWithPictures(wp('Lead') + textBoxPara({ text: 'Box', pics: [{ rid: 'rIdImg0' }, { rid: 'rIdImg2' }] }) + wp('Tail'), media)],
+      ['legacy box vml', docxWithPictures(wp('Lead') + textBoxPara({ text: 'Box', pics: [{ rid: 'rIdImg1' }], fallback: 'vml' }) + wp('Tail'), media)],
+      ['shape', docxWithPictures(wp('Lead') + `<w:p>${shapeFillRun('rIdImg0')}</w:p>` + wp('Tail'), media)],
+      ['vml', docxWithPictures(wp('Lead') + vmlPicPara('rIdImg1') + wp('Tail'), media)],
+      ['plain ac', docxWithPictures(`<w:p><w:r><mc:AlternateContent><mc:Choice Requires="wps">${picDrawing('rIdImg2', { anchor: true })}</mc:Choice><mc:Fallback><w:pict><v:shape><v:imagedata r:id="rIdImg2"/></v:shape></w:pict></mc:Fallback></mc:AlternateContent></w:r></w:p>`, media)],
+      ...cases.flatMap(([l, b]): Array<[string, Uint8Array]> => [[l, f(b)], [l + ' (word root)', withWordRoot(f(b))]]),
+    ];
+    for (const [label, bytes] of docs) {
+      const r = await extractBytes({ name: 'p.docx', bytes }, { images: true });
+      const plain = await plainShas('p.docx', bytes);
+      expect(distinct(r.images!.map((x) => x.sha256)), label).toEqual(expect.arrayContaining(distinct(plain)));
+    }
   });
 });

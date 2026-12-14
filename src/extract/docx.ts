@@ -4,7 +4,7 @@
 import { zipSync } from 'fflate';
 import mammoth from 'mammoth';
 import { htmlToBlocks, IMG_SRC_PREFIX, type HtmlItem } from './htmlBlocks.js';
-import { attrOf, flattenGroups, GROUP_TOKEN, type GroupRec } from './docxGroups.js';
+import { attrOf, docxTestHooks, flattenGroups, GROUP_TOKEN, type GroupRec } from './docxGroups.js';
 import { dropDanglingPictures, liftPictures, MARK_TOKEN, relationshipIds } from './docxShapes.js';
 import { DISPLAYABLE_IMAGE_TYPES, sniffImage } from './imageInfo.js';
 import { sha256Hex } from './sha256.js';
@@ -12,6 +12,7 @@ import { DEFAULT_MAX_IMAGE_BYTES, DEFAULT_MAX_IMAGES, ExtractError, type Anchor,
 import { oneLine, readZipSafe } from './zipGuard.js';
 import { bytesToText, decodeEntities, makeParser, parseXml, stripDoctype } from './xmlUtil.js';
 
+export { docxTestHooks };
 export const DOCX_EXTENSIONS = ['.docx', '.docm', '.dotx', '.dotm'];
 
 /** What the image hook read for one picture: its bytes and the marks the guarded copy gave it. */
@@ -92,7 +93,7 @@ async function collectImages(ctx: ExtractContext, entries: Map<string, Uint8Arra
   for (const n of mediaNames) { const sha = await sha256Hex(entries.get(n)!); mediaShas.add(sha); if (!nameBySha.has(sha)) nameBySha.set(sha, n.replace(/^.*\//, '')); }
   // linked pictures: a blip that points to a file outside the package has no bytes here
   const xml = bytesToText(docXml); let linked = 0;
-  for (const m of xml.matchAll(/<a:blip\b[^>]*>/g)) if (/\br:link\s*=/.test(m[0]) && !/\br:embed\s*=/.test(m[0])) linked++;
+  for (const m of xml.matchAll(/<a:blip\b[^>]*>/g)) if (/(?<![\w:.-])r:link\s*=/.test(m[0]) && !/(?<![\w:.-])r:embed\s*=/.test(m[0])) linked++;
   if (linked) warn(`${linked} linked (external) image(s) are not stored in the document: no bytes to extract`);
   const out: DocImage[] = []; const unsupported = new Map<string, number>(); let tooBig = 0; let beyond = 0; let unread = 0; const returned = new Set<number>();
   for (const p of placed) {
@@ -121,10 +122,10 @@ async function collectImages(ctx: ExtractContext, entries: Map<string, Uint8Arra
   const shaOfRid = new Map<string, string>();
   const relsRaw = entries.get('word/_rels/document.xml.rels');
   if (relsRaw) for (const m of bytesToText(relsRaw).matchAll(/<Relationship\b[^>]*>/g)) {
-    const id = attrOf(m[0], 'Id'); const target = attrOf(m[0], 'Target'); if (!id || !target || /\bTargetMode\s*=\s*"External"/i.test(m[0])) continue;
+    const id = attrOf(m[0], 'Id'); const target = attrOf(m[0], 'Target'); if (!id || !target || /\bTargetMode\s*=\s*["']External["']/i.test(m[0])) continue;
     const e = entries.get(target.startsWith('/') ? target.slice(1) : 'word/' + target); if (e && mediaNames.includes(target.startsWith('/') ? target.slice(1) : 'word/' + target)) shaOfRid.set(id, await sha256Hex(e));
   }
-  const referenced = new Set<string>(); for (const m of xml.matchAll(/\br:(?:embed|id|link)\s*=\s*"([^"]*)"/g)) { const h = shaOfRid.get(m[1]!); if (h) referenced.add(h); }
+  const referenced = new Set<string>(); for (const m of xml.matchAll(/(?<![\w:.-])r:(?:embed|id|link)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) { const h = shaOfRid.get((m[1] ?? m[2])!); if (h) referenced.add(h); }
   const unreadShas = new Set<string>(); for (const id of unreadRids) { const h = shaOfRid.get(id); if (h) unreadShas.add(h); }
   const notFollowed = [...referenced].filter((h) => !grabbedShas.has(h) && !unreadShas.has(h)).length;
   if (notFollowed) warn(`${notFollowed} picture(s) in the document body are in a place this reader does not follow and are not extracted`);
@@ -156,14 +157,18 @@ export const docxExtractor: Extractor = {
     }
     // Picture mode: the pictures the converter does not place become ordinary inline pictures in the guarded copy: references to a part that is not in the file are dropped (the converter fails on the first), each picture of a drawing group, of a text box and of a picture-filled shape is added once in its host paragraph, VML pictures likewise
     let groups: GroupRec[] = []; let unreadRids: string[] = [];
-    const cd = clean['word/document.xml'];
+    const cd = clean['word/document.xml']; let plainDoc: Uint8Array | undefined;   // the guarded document.xml WITHOUT the shape rewrite (only the references that would fail the converter dropped), kept when the rewrite changed the text
     if (wantImages && cd) {
       const before = bytesToText(cd); let x = before;
       const dang = dropDanglingPictures(x, relationshipIds(clean['word/_rels/document.xml.rels'] ? bytesToText(clean['word/_rels/document.xml.rels']!) : '')); x = dang.xml;
       if (dang.missing.size) warn(`${dang.missing.size} picture reference(s) point at a part that is not in the file`);
-      const f = flattenGroups(x); x = f.xml; if (f.groups.length) groups = f.groups; unreadRids = f.unreadRids;
-      if (f.unread) warn(`${f.unread} picture(s) in a drawing group could not be read (the group's layout is not one this reader knows)`);
-      x = liftPictures(x).xml;
+      const plainXml = x;
+      if (!docxTestHooks.plainOnly) {
+        const f = flattenGroups(x); x = f.xml; if (f.groups.length) groups = f.groups; unreadRids = f.unreadRids;
+        if (f.unread) warn(`${f.unread} picture(s) in a drawing group could not be read (the group's layout is not one this reader knows)`);
+        x = liftPictures(x).xml;
+        if (x !== plainXml) plainDoc = new TextEncoder().encode(plainXml);
+      }
       if (x !== before) clean['word/document.xml'] = new TextEncoder().encode(x);
     }
     let html = ''; let messages = 0; let firstMessage = '';
@@ -182,11 +187,17 @@ export const docxExtractor: Extractor = {
         grabbed.set(n, rec); return { src: IMG_SRC_PREFIX + n };
       })
       : mammoth.images.imgElement(() => Promise.resolve({ src: '' }));
-    try {
-      const r = await mammoth.convertToHtml(mammothInput(zipSync(clean, { level: 1 })), { convertImage, ignoreEmptyParagraphs: true });
-      html = r.value; messages = r.messages.length; firstMessage = r.messages[0]?.message ?? '';
-    } catch (e) { throw new ExtractError('corrupt', 'Word document could not be converted: ' + oneLine(e)); }
+    const convert = async (doc: Record<string, Uint8Array>): Promise<{ html: string; messages: number; first: string }> => {
+      try {
+        const r = await mammoth.convertToHtml(mammothInput(zipSync(doc, { level: 1 })), { convertImage, ignoreEmptyParagraphs: true });
+        return { html: r.value, messages: r.messages.length, first: r.messages[0]?.message ?? '' };
+      } catch (e) { throw new ExtractError('corrupt', 'Word document could not be converted: ' + oneLine(e)); }
+    };
+    { const r = await convert(clean); html = r.html; messages = r.messages; firstMessage = r.first; }
     if (messages) warn(`mammoth reported ${messages} conversion message(s); first: ${oneLine(firstMessage)}`);
+    // The guard: when the rewrite changed word/document.xml, the converter also reads the UNREWRITTEN text (what version 0.2.6 did) and no picture it returns may be missing from the result.
+    let plainHtml: string | undefined;
+    if (plainDoc) { try { plainHtml = (await convert({ ...clean, 'word/document.xml': plainDoc })).html; } catch { plainHtml = undefined; } }
 
     const items: HtmlItem[] = htmlToBlocks(html, wantImages ? { images: true } : {});
 
@@ -199,28 +210,49 @@ export const docxExtractor: Extractor = {
     if (mode === 'br') warn('page numbers are hints from hard page breaks only (this file carries no layout page marks)');
     if (mode === 'lr') warn('page numbers are hints from the last saved layout (approximate)');
 
-    const blocks: Block[] = []; let ptr = 0; let page: number | undefined; let path: string[] = [];
-    const placed: Array<{ n: number; blockIndex: number; row?: number; pidx: number; page?: number }> = [];
-    const emitBoxes = (p: ParaRec, at: number | undefined): void => { for (const t of p.boxes) { const anchor: Anchor = { headingPath: [...path] }; if (at !== undefined) anchor.page = at; blocks.push({ kind: 'note', text: 'Text box: ' + norm(t), anchor }); } };
-    for (const it of items) {
-      if (!it.block) { for (const h of it.imgs ?? []) placed.push({ n: h.n, blockIndex: blocks.length - 1, pidx: h.pidx, ...(page !== undefined ? { page } : {}) }); continue; }   // only pictures: they follow the block before
-      let hostBoxes: ParaRec | null = null;
-      const k = norm(it.key).slice(0, 40);
-      if (k && ptr < paras.length) {
-        let j = -1; for (let q = ptr; q < Math.min(paras.length, ptr + 80); q++) if (norm(paras[q]!.text).startsWith(k)) { j = q; break; }
-        if (j >= 0) {
-          for (let q = ptr; q < j; q++) emitBoxes(paras[q]!, pageOf(paras[q]!) ?? page);
-          page = pageOf(paras[j]!) ?? page; hostBoxes = paras[j]!; ptr = j + 1;
+    type Placed = { n: number; blockIndex: number; row?: number; pidx: number; page?: number };
+    // the body blocks and the place of every picture, for one reading of the converter's items (the plain reading lays out the same text, so its places are those of the same blocks)
+    const lay = (its: HtmlItem[]): { blocks: Block[]; placed: Placed[]; page: number | undefined } => {
+      const blocks: Block[] = []; let ptr = 0; let page: number | undefined; let path: string[] = [];
+      const placed: Placed[] = [];
+      const emitBoxes = (p: ParaRec, at: number | undefined): void => { for (const t of p.boxes) { const anchor: Anchor = { headingPath: [...path] }; if (at !== undefined) anchor.page = at; blocks.push({ kind: 'note', text: 'Text box: ' + norm(t), anchor }); } };
+      for (const it of its) {
+        if (!it.block) { for (const h of it.imgs ?? []) placed.push({ n: h.n, blockIndex: blocks.length - 1, pidx: h.pidx, ...(page !== undefined ? { page } : {}) }); continue; }   // only pictures: they follow the block before
+        let hostBoxes: ParaRec | null = null;
+        const k = norm(it.key).slice(0, 40);
+        if (k && ptr < paras.length) {
+          let j = -1; for (let q = ptr; q < Math.min(paras.length, ptr + 80); q++) if (norm(paras[q]!.text).startsWith(k)) { j = q; break; }
+          if (j >= 0) {
+            for (let q = ptr; q < j; q++) emitBoxes(paras[q]!, pageOf(paras[q]!) ?? page);
+            page = pageOf(paras[j]!) ?? page; hostBoxes = paras[j]!; ptr = j + 1;
+          }
         }
+        if (page !== undefined) it.block.anchor.page = page;
+        if (it.block.anchor.headingPath) path = it.block.anchor.headingPath;
+        blocks.push(it.block);
+        for (const h of it.imgs ?? []) placed.push({ n: h.n, blockIndex: blocks.length - 1, ...(h.row !== undefined ? { row: h.row } : {}), pidx: h.pidx, ...(page !== undefined ? { page } : {}) });
+        if (hostBoxes) emitBoxes(hostBoxes, page);
       }
-      if (page !== undefined) it.block.anchor.page = page;
-      if (it.block.anchor.headingPath) path = it.block.anchor.headingPath;
-      blocks.push(it.block);
-      for (const h of it.imgs ?? []) placed.push({ n: h.n, blockIndex: blocks.length - 1, ...(h.row !== undefined ? { row: h.row } : {}), pidx: h.pidx, ...(page !== undefined ? { page } : {}) });
-      if (hostBoxes) emitBoxes(hostBoxes, page);
-    }
-    for (; ptr < paras.length; ptr++) emitBoxes(paras[ptr]!, pageOf(paras[ptr]!) ?? page);
+      for (; ptr < paras.length; ptr++) emitBoxes(paras[ptr]!, pageOf(paras[ptr]!) ?? page);
+      return { blocks, placed, page };
+    };
+    const main = lay(items); const blocks = main.blocks; let placed = main.placed; const page = main.page;
     const bodyCount = blocks.length;
+    if (plainHtml !== undefined) {
+      const have = new Set<string>(); for (const p of placed) { const b = grabbed.get(p.n)?.bytes; if (b?.length) have.add(await sha256Hex(b)); }
+      const extra: Placed[] = []; const seenPlain = new Set<string>();
+      for (const p of lay(htmlToBlocks(plainHtml, { images: true })).placed) {
+        const b = grabbed.get(p.n)?.bytes; if (!b?.length) continue;
+        const h = await sha256Hex(b); if (have.has(h) || seenPlain.has(h)) continue; seenPlain.add(h);
+        extra.push({ ...p, blockIndex: Math.min(p.blockIndex, bodyCount - 1) });
+      }
+      if (extra.length) {
+        const keyLess = (a: Placed, b: Placed): boolean => a.blockIndex < b.blockIndex || (a.blockIndex === b.blockIndex && a.pidx < b.pidx);
+        const merged = [...placed]; for (const e of extra) { let i = merged.findIndex((m) => keyLess(e, m)); if (i < 0) i = merged.length; merged.splice(i, 0, e); }
+        placed = merged;
+        warn(`${extra.length} picture(s) were read the plain way because the shape reader missed them`);
+      }
+    }
     for (const t of headerFooterNotes(entries, warn)) blocks.push({ kind: 'note', text: t, anchor: {} });
 
     const meta = coreMeta(entries);

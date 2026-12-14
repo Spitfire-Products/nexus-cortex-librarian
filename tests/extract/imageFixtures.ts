@@ -127,3 +127,52 @@ export function pdfWithPictures(text: string, images: Array<{ w: number; h: numb
   out += `xref\n0 ${objs.length}\n0000000000 65535 f \n` + offs.slice(1).map((o) => String(o).padStart(10, '0') + ' 00000 n \n').join('') + `trailer\n<< /Size ${objs.length} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
   return new TextEncoder().encode(out);
 }
+
+const A_NS = 'http://schemas.openxmlformats.org/drawingml/2006/main';
+/** Turn a package into the form Word itself writes: the root element of word/document.xml does NOT declare the DrawingML prefix `a` (nor `pic`); every `<a:graphic>` declares it on itself (and every `<pic:pic>` declares `pic`). Tests that only use a root which declares `a` hide every bug that depends on an undeclared prefix. */
+export function withWordRoot(docx: Uint8Array): Uint8Array {
+  const z = unzipSync(docx); let x = strFromU8(z['word/document.xml']!);
+  x = x.replace(/(<w:document\b[^>]*?)\s+xmlns:a="[^"]*"/, '$1').replace(/<a:graphic(?=[\s>])/g, `<a:graphic xmlns:a="${A_NS}"`);
+  z['word/document.xml'] = new TextEncoder().encode(x);
+  return zipSync(z, { level: 1 });
+}
+
+// ---------------------------------------------------------------- text boxes as Word writes them (cases a-g of the 0.2.8 regression)
+const NS = { wps: 'http://schemas.microsoft.com/office/word/2010/wordprocessingShape', wpg: 'http://schemas.microsoft.com/office/word/2010/wordprocessingGroup', wpc: 'http://schemas.microsoft.com/office/word/2010/wordprocessingCanvas', pic: 'http://schemas.openxmlformats.org/drawingml/2006/picture' };
+/** The inner picture of a text box, as a run: a plain drawing (`drawing`), a VML picture (`vml`), or a NESTED AlternateContent (Choice `w:drawing`, Fallback `w:pict`). */
+export function boxPicRun(rid: string, form: 'drawing' | 'vml' | 'nested' | 'anchor' = 'drawing'): string {
+  const d = (): string => picDrawing(rid, { anchor: form === 'anchor' });
+  if (form === 'vml') return `<w:r>${vmlPicture(rid)}</w:r>`;
+  if (form === 'nested') return `<w:r><mc:AlternateContent><mc:Choice Requires="wps">${d()}</mc:Choice><mc:Fallback>${vmlPicture(rid)}</mc:Fallback></mc:AlternateContent></w:r>`;
+  return `<w:r>${d()}</w:r>`;
+}
+export interface WordBox {
+  /** pictures held by the box content (paragraph with text, then these runs) */ inner: string[];
+  text?: string;
+  /** `wp:anchor` (default) or `wp:inline` around the shape */ wrap?: 'anchor' | 'inline';
+  /** what the Fallback's VML text box holds: the same runs (`same`), the runs with VML pictures (`vml`), text only, nothing (no Fallback), or the shape is a `v:rect` */ fallback?: 'same' | 'vml' | 'text' | 'none';
+  vmlShape?: 'v:shape' | 'v:rect';
+  /** `Requires` of the Choice (default wps) */ requires?: string;
+  /** the shape's own picture fill (`wps:spPr > a:blipFill`) */ fillRid?: string;
+  /** declare the shape namespaces on the elements themselves, put `Requires` after other attributes, and write attributes with single quotes */ ownNs?: boolean; singleQuotes?: boolean;
+}
+/** The run Word writes for a text box that holds pictures (see WordBox). */
+export function wordBox(o: WordBox): string {
+  const wrap = o.wrap ?? 'anchor'; const fb = o.fallback ?? 'same'; const req = o.requires ?? 'wps';
+  const para = (runs: string[]): string => `<w:p><w:r><w:t xml:space="preserve">${esc(o.text ?? 'Box')}</w:t></w:r>${runs.join('')}</w:p>`;
+  const fill = o.fillRid ? `<a:blipFill dpi="0" rotWithShape="1"><a:blip r:embed="${o.fillRid}"/><a:srcRect/><a:stretch><a:fillRect/></a:stretch></a:blipFill>` : '';
+  const wsp = `<wps:wsp${o.ownNs ? ` xmlns:wps="${NS.wps}"` : ''}><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1828800" cy="914400"/></a:xfrm><a:prstGeom prst="rect"/>${fill}</wps:spPr><wps:txbx><w:txbxContent>${para(o.inner)}</w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp>`;
+  const gd = `<w:drawing><wp:${wrap}><wp:extent cx="1828800" cy="914400"/><wp:docPr id="20" name="Text Box"/><a:graphic><a:graphicData uri="${NS.wps}">${wsp}</a:graphicData></a:graphic></wp:${wrap}></w:drawing>`;
+  const inner = o.requires === 'wpg' || o.requires === 'wpc' ? gd.replace(`uri="${NS.wps}"`, `uri="${o.requires === 'wpg' ? NS.wpg : NS.wpc}"`).replace('<wps:wsp', `<${o.requires}:${o.requires === 'wpg' ? 'wgp' : 'wpc'} xmlns:${o.requires}="${o.requires === 'wpg' ? NS.wpg : NS.wpc}"><wps:wsp`).replace('</wps:wsp>', `</wps:wsp></${o.requires}:${o.requires === 'wpg' ? 'wgp' : 'wpc'}>`) : gd;
+  const vmlRuns = fb === 'vml' ? o.inner.map((r) => r.replace(/<w:drawing>[\s\S]*?<\/w:drawing>/g, (dr) => { const rid = /r:embed=["']([^"']*)["']/.exec(dr)?.[1] ?? ''; return vmlPicture(rid); })) : fb === 'text' ? [] : o.inner;
+  const shape = o.vmlShape ?? 'v:shape';
+  const fallback = fb === 'none' ? '' : `<mc:Fallback><w:pict><${shape} style="width:144pt;height:72pt"><v:textbox><w:txbxContent>${para(vmlRuns)}</w:txbxContent></v:textbox></${shape}></w:pict></mc:Fallback>`;
+  const choice = o.ownNs ? `<mc:Choice xmlns:wps="${NS.wps}" Requires="${req}">` : `<mc:Choice Requires="${req}">`;
+  let x = `<w:r><mc:AlternateContent>${choice}${inner}</mc:Choice>${fallback}</mc:AlternateContent></w:r>`;
+  if (o.singleQuotes) x = x.replace(/="([^"]*)"/g, "='$1'");
+  return x;
+}
+/** A paragraph that holds the given runs. */
+export const runsPara = (...runs: string[]): string => `<w:p>${runs.join('')}</w:p>`;
+/** A table with one row whose cell holds the given paragraph. */
+export const cellOf = (para: string): string => `<w:tbl><w:tblPr/><w:tr><w:tc>${para}</w:tc><w:tc><w:p><w:r><w:t>next</w:t></w:r></w:p></w:tc></w:tr></w:tbl>`;

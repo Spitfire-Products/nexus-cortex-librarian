@@ -29,7 +29,7 @@ import {
 } from "./chunk-XLPLZCPL.js";
 
 // src/version.ts
-var VERSION = "0.2.7";
+var VERSION = "0.2.8";
 
 // src/extractPhase.ts
 import fs from "node:fs";
@@ -84,8 +84,8 @@ async function extractCorpus(corpus, storeDir, o = {}) {
     const e = prev?.files[f];
     if (e) files[f] = e;
   }
-  const reg = await import("./registry-QZX3IUEL.js");
-  const { extractFile } = await import("./extract-7QYOPNYT.js");
+  const reg = await import("./registry-SUYUYK3E.js");
+  const { extractFile } = await import("./extract-HM5LMYVK.js");
   let textBytes = Object.entries(files).reduce((n, [, e]) => n + entryBytes(e), 0);
   const summary = { ...empty };
   const flushEvery = Math.max(1, o.flushEvery ?? 20);
@@ -670,4 +670,4 @@ export {
   formatScope,
   formatScopeChange
 };
-//# sourceMappingURL=chunk-Z4O2IZJU.js.map
+//# sourceMappingURL=chunk-AOS65GV2.js.map

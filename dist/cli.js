@@ -9,7 +9,7 @@ import {
   formatStatus,
   libraryStatus,
   loadCases
-} from "./chunk-6BUYT2TV.js";
+} from "./chunk-LMVHMU2A.js";
 import {
   SetupError,
   VERSION,
@@ -25,7 +25,7 @@ import {
   removeCorpus,
   scopeNote,
   setCorpusScope
-} from "./chunk-Z4O2IZJU.js";
+} from "./chunk-AOS65GV2.js";
 import {
   buildIndex,
   describePlan,

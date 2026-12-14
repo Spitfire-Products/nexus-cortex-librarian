@@ -360,11 +360,39 @@ function htmlToBlocks(html, opts = {}) {
 
 // src/extract/docxGroups.ts
 var GROUP_TOKEN = /^nxg:(\d+):(\d+)\|/;
+var docxTestHooks = { plainOnly: false, undeclaredNs: false };
+function rangesOf(s, name) {
+  const out = [];
+  const re = new RegExp(`<${name}(?=[\\s>/])`, "g");
+  let m;
+  while (m = re.exec(s)) {
+    const e = findClose(s, name, m.index);
+    if (e < 0) break;
+    out.push([m.index, e]);
+    re.lastIndex = e;
+  }
+  return out;
+}
+function stripEmitted(s, emitted) {
+  let out = s.replace(/<v:imagedata(?=[\s/>])[^>]*?(?:\/>|>\s*<\/v:imagedata>|>)/g, (t) => {
+    const rid = attrOf(t, "r:id");
+    return rid !== void 0 && emitted.has(rid) ? "" : t;
+  });
+  const ds = rangesOf(out, "w:drawing").filter(([a, b]) => {
+    const seg = out.slice(a, b);
+    if (!seg.includes("<pic:pic")) return false;
+    const rids = [...seg.matchAll(/<a:blip\b[^>]*>/g)].map((m) => attrOf(m[0], "r:embed"));
+    return rids.length > 0 && rids.every((r) => r !== void 0 && emitted.has(r));
+  });
+  for (let i = ds.length - 1; i >= 0; i--) out = out.slice(0, ds[i][0]) + out.slice(ds[i][1]);
+  return out;
+}
 var escAttr = (s) => s.replace(/"/g, "&quot;");
 var attrOf = (tag, name) => {
-  const m = new RegExp(`\\b${name}\\s*=\\s*"([^"]*)"`).exec(tag);
-  return m ? m[1] : void 0;
+  const m = new RegExp(`(?<![\\w:.-])${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`).exec(tag);
+  return m ? m[1] ?? m[2] : void 0;
 };
+var DRAWING_NS = 'xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
 var num = (v) => {
   if (v === void 0) return void 0;
   const n = Number(v);
@@ -432,6 +460,8 @@ function flattenDrawing(d, id) {
     const ox = num(attrOf(chOff, "x")), oy = num(attrOf(chOff, "y")), cx = num(attrOf(chExt, "cx")), cy = num(attrOf(chExt, "cy"));
     if (ox !== void 0 && oy !== void 0 && cx && cy && cx > 0 && cy > 0) space = { ox, oy, cx, cy };
   }
+  const boxes = rangesOf(d, "w:txbxContent");
+  const inBox = (i) => boxes.some(([a, b]) => i > a && i < b);
   const pics = [];
   const re = /<(\/?)(wpg:wgp|wpg:grpSp|pic:pic|wpg:pic|wps:wsp)(?=[\s/>])[^>]*?(\/?)>/g;
   let depth = 0;
@@ -446,12 +476,12 @@ function flattenDrawing(d, id) {
     const end = findClose(d, m[2], m.index);
     if (end < 0) break;
     const seg = d.slice(m.index, end);
-    re.lastIndex = end;
     if (m[2] === "wps:wsp") {
       const sp = shapeFill(seg);
-      if (sp) pics.push({ xml: sp.pic, depth, boxXml: sp.pic, shape: true, ...sp.alt ? { alt: sp.alt } : {} });
+      if (sp && !inBox(m.index)) pics.push({ xml: sp.pic, depth, boxXml: sp.pic, shape: true, ...sp.alt ? { alt: sp.alt } : {} });
       continue;
     }
+    re.lastIndex = end;
     if (m[2] === "wpg:pic") {
       const is = /<pic:pic(?=[\s/>])/.exec(seg);
       const ie = is ? findClose(seg, "pic:pic", is.index) : -1;
@@ -465,15 +495,15 @@ function flattenDrawing(d, id) {
       }
     }
     const x = asPicPic(seg, m[2]);
-    pics.push({ xml: x, depth, boxXml: x });
+    pics.push({ xml: x, depth, boxXml: x, ...inBox(m.index) ? { tb: true } : {} });
   }
   if (!pics.length) return void 0;
   const rec = { id, count: pics.length, boxes: [] };
   const drawings = pics.map((p, i) => {
-    rec.boxes.push(p.depth === 1 ? box(p.boxXml, space) : void 0);
+    rec.boxes.push(p.depth === 1 && !p.tb ? box(p.boxXml, space) : void 0);
     const own = /<pic:cNvPr\b[^>]*>/.exec(p.xml)?.[0] ?? "";
     const alt = attrOf(own, "descr")?.trim() ? attrOf(own, "descr") : attrOf(own, "title")?.trim() ? attrOf(own, "title") : p.alt ?? groupAlt;
-    return `<w:drawing><wp:inline><wp:docPr id="0" name="nxg" descr="nxg:${id}:${i}|${p.shape ? "nxm:s|" : ""}${escAttr(alt)}"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">${p.xml}</a:graphicData></a:graphic></wp:inline></w:drawing>`;
+    return `<w:drawing><wp:inline ${DRAWING_NS}><wp:docPr id="0" name="nxg" descr="nxg:${id}:${i}|${p.shape || p.tb ? `nxm:${p.shape ? "s" : ""}${p.tb ? "t" : ""}|` : ""}${escAttr(alt)}"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">${p.xml}</a:graphicData></a:graphic></wp:inline></w:drawing>`;
   });
   return { drawings, rec };
 }
@@ -484,8 +514,8 @@ function flattenGroups(xml) {
   let pos = 0;
   let unread = 0;
   const unreadRids = [];
-  const ridsOf = (seg) => [...seg.matchAll(/\br:embed\s*=\s*"([^"]*)"/g)].map((x) => x[1]);
-  const embeds = (seg) => (seg.match(/\br:embed\s*=/g) ?? []).length;
+  const ridsOf = (seg) => [...seg.matchAll(/(?<![\w:.-])r:embed\s*=\s*(?:"([^"]*)"|'([^']*)')/g)].map((x) => x[1] ?? x[2]);
+  const embeds = (seg) => (seg.match(/(?<![\w:.-])r:embed\s*=/g) ?? []).length;
   const re = /<(w:drawing|mc:AlternateContent)(?=[\s>])/g;
   let m;
   while (m = re.exec(xml)) {
@@ -536,7 +566,8 @@ function flattenGroups(xml) {
     if (!drawings.length) continue;
     const fs = seg.indexOf("<mc:Fallback");
     const fe = fs >= 0 ? findClose(seg, "mc:Fallback", fs) : -1;
-    const kept = fs >= 0 && fe > fs ? seg.slice(0, fs) + seg.slice(fs, fe).replace(/<v:imagedata(?=[\s/>])[^>]*?(?:\/>|>\s*<\/v:imagedata>|>)/g, "") + seg.slice(fe) : seg;
+    const emitted = new Set(drawings.flatMap((x) => [...x.matchAll(/<a:blip\b[^>]*>/g)].map((b) => attrOf(b[0], "r:embed")).filter((r) => r !== void 0)));
+    const kept = fs >= 0 && fe > fs ? seg.slice(0, fs) + stripEmitted(seg.slice(fs, fe), emitted) + seg.slice(fe) : seg;
     out += xml.slice(pos, m.index) + drawings.join("") + kept;
     pos = end;
   }
@@ -583,18 +614,6 @@ var partOf = (seg, name) => {
   const e = findClose(seg, name, i);
   return e > i ? seg.slice(i, e) : "";
 };
-function rangesOf(s, name) {
-  const out = [];
-  const re = new RegExp(`<${name}(?=[\\s>/])`, "g");
-  let m;
-  while (m = re.exec(s)) {
-    const e = findClose(s, name, m.index);
-    if (e < 0) break;
-    out.push([m.index, e]);
-    re.lastIndex = e;
-  }
-  return out;
-}
 function drawingPics(seg, at, kinds) {
   if (!seg.includes("<pic:pic")) return [];
   const alt = docPrAlt(seg);
@@ -627,13 +646,7 @@ function picturesIn(c, at) {
   }
   return out;
 }
-function stripPictures(s) {
-  let out = s.replace(/<v:imagedata(?=[\s/>])[^>]*?(?:\/>|>\s*<\/v:imagedata>|>)/g, "");
-  const ds = rangesOf(out, "w:drawing").filter(([a, b]) => out.slice(a, b).includes("<pic:pic"));
-  for (let i = ds.length - 1; i >= 0; i--) out = out.slice(0, ds[i][0]) + out.slice(ds[i][1]);
-  return out;
-}
-var inline2 = (p) => `<w:drawing><wp:inline><wp:docPr id="0" name="nxm" descr="${p.kinds ? `nxm:${p.kinds}|` : ""}${escAttr(p.alt)}"/><a:graphic><a:graphicData uri="${PIC_NS2}"><pic:pic xmlns:pic="${PIC_NS2}"><pic:blipFill><a:blip r:embed="${p.rid}"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing>`;
+var inline2 = (p) => `<w:drawing><wp:inline${docxTestHooks.undeclaredNs ? "" : " " + DRAWING_NS}><wp:docPr id="0" name="nxm" descr="${p.kinds ? `nxm:${p.kinds}|` : ""}${escAttr(p.alt)}"/><a:graphic><a:graphicData uri="${PIC_NS2}"><pic:pic xmlns:pic="${PIC_NS2}"><pic:blipFill><a:blip r:embed="${p.rid}"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing>`;
 function liftHost(seg, kind) {
   if (kind === "w:pict") {
     const boxes2 = rangesOf(seg, "w:txbxContent");
@@ -643,7 +656,7 @@ function liftHost(seg, kind) {
       if (rid) pics2.push({ rid, alt: attrOf(b[0], "o:title") ?? "", at: b.index, kinds: boxes2.some(([s, e]) => b.index > s && b.index < e) ? "t" : "" });
     }
     for (const d of rangesOf(seg, "w:drawing")) if (boxes2.some(([s, e]) => d[0] > s && d[0] < e)) pics2.push(...drawingPics(seg.slice(d[0], d[1]), d[0], "t"));
-    return pics2.length ? { pics: pics2.sort((a, b) => a.at - b.at), text: stripPictures(seg) } : void 0;
+    return pics2.length ? { pics: pics2.sort((a, b) => a.at - b.at), text: stripEmitted(seg, new Set(pics2.map((p) => p.rid))) } : void 0;
   }
   let src = seg;
   let isAc = false;
@@ -674,7 +687,7 @@ function liftHost(seg, kind) {
   if (!isAc) return { pics, text: seg };
   const fs = seg.indexOf("<mc:Fallback");
   const fe = fs >= 0 ? findClose(seg, "mc:Fallback", fs) : -1;
-  return { pics, text: fe > fs && fs >= 0 ? seg.slice(0, fs) + stripPictures(seg.slice(fs, fe)) + seg.slice(fe) : seg };
+  return { pics, text: fe > fs && fs >= 0 ? seg.slice(0, fs) + stripEmitted(seg.slice(fs, fe), new Set(pics.map((p) => p.rid))) + seg.slice(fe) : seg };
 }
 function liftPictures(xml) {
   if (!/<(w:txbxContent|wps:wsp|v:imagedata|mc:AlternateContent)/.test(xml)) return { xml, lifted: 0 };
@@ -1118,7 +1131,7 @@ async function collectImages(ctx, entries, mediaNames, docXml, grabbed, placed, 
   }
   const xml = bytesToText(docXml);
   let linked = 0;
-  for (const m of xml.matchAll(/<a:blip\b[^>]*>/g)) if (/\br:link\s*=/.test(m[0]) && !/\br:embed\s*=/.test(m[0])) linked++;
+  for (const m of xml.matchAll(/<a:blip\b[^>]*>/g)) if (/(?<![\w:.-])r:link\s*=/.test(m[0]) && !/(?<![\w:.-])r:embed\s*=/.test(m[0])) linked++;
   if (linked) warn(`${linked} linked (external) image(s) are not stored in the document: no bytes to extract`);
   const out = [];
   const unsupported = /* @__PURE__ */ new Map();
@@ -1178,13 +1191,13 @@ async function collectImages(ctx, entries, mediaNames, docXml, grabbed, placed, 
   if (relsRaw) for (const m of bytesToText(relsRaw).matchAll(/<Relationship\b[^>]*>/g)) {
     const id = attrOf(m[0], "Id");
     const target = attrOf(m[0], "Target");
-    if (!id || !target || /\bTargetMode\s*=\s*"External"/i.test(m[0])) continue;
+    if (!id || !target || /\bTargetMode\s*=\s*["']External["']/i.test(m[0])) continue;
     const e = entries.get(target.startsWith("/") ? target.slice(1) : "word/" + target);
     if (e && mediaNames.includes(target.startsWith("/") ? target.slice(1) : "word/" + target)) shaOfRid.set(id, await sha256Hex(e));
   }
   const referenced = /* @__PURE__ */ new Set();
-  for (const m of xml.matchAll(/\br:(?:embed|id|link)\s*=\s*"([^"]*)"/g)) {
-    const h = shaOfRid.get(m[1]);
+  for (const m of xml.matchAll(/(?<![\w:.-])r:(?:embed|id|link)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
+    const h = shaOfRid.get(m[1] ?? m[2]);
     if (h) referenced.add(h);
   }
   const unreadShas = /* @__PURE__ */ new Set();
@@ -1233,18 +1246,23 @@ var docxExtractor = {
     let groups = [];
     let unreadRids = [];
     const cd = clean2["word/document.xml"];
+    let plainDoc;
     if (wantImages && cd) {
       const before = bytesToText(cd);
       let x = before;
       const dang = dropDanglingPictures(x, relationshipIds(clean2["word/_rels/document.xml.rels"] ? bytesToText(clean2["word/_rels/document.xml.rels"]) : ""));
       x = dang.xml;
       if (dang.missing.size) warn(`${dang.missing.size} picture reference(s) point at a part that is not in the file`);
-      const f = flattenGroups(x);
-      x = f.xml;
-      if (f.groups.length) groups = f.groups;
-      unreadRids = f.unreadRids;
-      if (f.unread) warn(`${f.unread} picture(s) in a drawing group could not be read (the group's layout is not one this reader knows)`);
-      x = liftPictures(x).xml;
+      const plainXml = x;
+      if (!docxTestHooks.plainOnly) {
+        const f = flattenGroups(x);
+        x = f.xml;
+        if (f.groups.length) groups = f.groups;
+        unreadRids = f.unreadRids;
+        if (f.unread) warn(`${f.unread} picture(s) in a drawing group could not be read (the group's layout is not one this reader knows)`);
+        x = liftPictures(x).xml;
+        if (x !== plainXml) plainDoc = new TextEncoder().encode(plainXml);
+      }
       if (x !== before) clean2["word/document.xml"] = new TextEncoder().encode(x);
     }
     let html = "";
@@ -1279,15 +1297,29 @@ var docxExtractor = {
       grabbed.set(n, rec);
       return { src: IMG_SRC_PREFIX + n };
     }) : mammoth.images.imgElement(() => Promise.resolve({ src: "" }));
-    try {
-      const r = await mammoth.convertToHtml(mammothInput(zipSync(clean2, { level: 1 })), { convertImage, ignoreEmptyParagraphs: true });
-      html = r.value;
-      messages = r.messages.length;
-      firstMessage = r.messages[0]?.message ?? "";
-    } catch (e) {
-      throw new ExtractError("corrupt", "Word document could not be converted: " + oneLine(e));
+    const convert = async (doc) => {
+      try {
+        const r = await mammoth.convertToHtml(mammothInput(zipSync(doc, { level: 1 })), { convertImage, ignoreEmptyParagraphs: true });
+        return { html: r.value, messages: r.messages.length, first: r.messages[0]?.message ?? "" };
+      } catch (e) {
+        throw new ExtractError("corrupt", "Word document could not be converted: " + oneLine(e));
+      }
+    };
+    {
+      const r = await convert(clean2);
+      html = r.html;
+      messages = r.messages;
+      firstMessage = r.first;
     }
     if (messages) warn(`mammoth reported ${messages} conversion message(s); first: ${oneLine(firstMessage)}`);
+    let plainHtml;
+    if (plainDoc) {
+      try {
+        plainHtml = (await convert({ ...clean2, "word/document.xml": plainDoc })).html;
+      } catch {
+        plainHtml = void 0;
+      }
+    }
     const items = htmlToBlocks(html, wantImages ? { images: true } : {});
     const paras = [];
     const counters = { lr: 0, br: 0 };
@@ -1300,46 +1332,81 @@ var docxExtractor = {
     const pageOf = (p) => mode === "lr" ? 1 + p.lr : mode === "br" ? 1 + p.br : void 0;
     if (mode === "br") warn("page numbers are hints from hard page breaks only (this file carries no layout page marks)");
     if (mode === "lr") warn("page numbers are hints from the last saved layout (approximate)");
-    const blocks = [];
-    let ptr = 0;
-    let page;
-    let path = [];
-    const placed = [];
-    const emitBoxes = (p, at) => {
-      for (const t of p.boxes) {
-        const anchor = { headingPath: [...path] };
-        if (at !== void 0) anchor.page = at;
-        blocks.push({ kind: "note", text: "Text box: " + norm(t), anchor });
+    const lay = (its) => {
+      const blocks2 = [];
+      let ptr = 0;
+      let page2;
+      let path = [];
+      const placed2 = [];
+      const emitBoxes = (p, at) => {
+        for (const t of p.boxes) {
+          const anchor = { headingPath: [...path] };
+          if (at !== void 0) anchor.page = at;
+          blocks2.push({ kind: "note", text: "Text box: " + norm(t), anchor });
+        }
+      };
+      for (const it of its) {
+        if (!it.block) {
+          for (const h of it.imgs ?? []) placed2.push({ n: h.n, blockIndex: blocks2.length - 1, pidx: h.pidx, ...page2 !== void 0 ? { page: page2 } : {} });
+          continue;
+        }
+        let hostBoxes = null;
+        const k = norm(it.key).slice(0, 40);
+        if (k && ptr < paras.length) {
+          let j = -1;
+          for (let q = ptr; q < Math.min(paras.length, ptr + 80); q++) if (norm(paras[q].text).startsWith(k)) {
+            j = q;
+            break;
+          }
+          if (j >= 0) {
+            for (let q = ptr; q < j; q++) emitBoxes(paras[q], pageOf(paras[q]) ?? page2);
+            page2 = pageOf(paras[j]) ?? page2;
+            hostBoxes = paras[j];
+            ptr = j + 1;
+          }
+        }
+        if (page2 !== void 0) it.block.anchor.page = page2;
+        if (it.block.anchor.headingPath) path = it.block.anchor.headingPath;
+        blocks2.push(it.block);
+        for (const h of it.imgs ?? []) placed2.push({ n: h.n, blockIndex: blocks2.length - 1, ...h.row !== void 0 ? { row: h.row } : {}, pidx: h.pidx, ...page2 !== void 0 ? { page: page2 } : {} });
+        if (hostBoxes) emitBoxes(hostBoxes, page2);
       }
+      for (; ptr < paras.length; ptr++) emitBoxes(paras[ptr], pageOf(paras[ptr]) ?? page2);
+      return { blocks: blocks2, placed: placed2, page: page2 };
     };
-    for (const it of items) {
-      if (!it.block) {
-        for (const h of it.imgs ?? []) placed.push({ n: h.n, blockIndex: blocks.length - 1, pidx: h.pidx, ...page !== void 0 ? { page } : {} });
-        continue;
-      }
-      let hostBoxes = null;
-      const k = norm(it.key).slice(0, 40);
-      if (k && ptr < paras.length) {
-        let j = -1;
-        for (let q = ptr; q < Math.min(paras.length, ptr + 80); q++) if (norm(paras[q].text).startsWith(k)) {
-          j = q;
-          break;
-        }
-        if (j >= 0) {
-          for (let q = ptr; q < j; q++) emitBoxes(paras[q], pageOf(paras[q]) ?? page);
-          page = pageOf(paras[j]) ?? page;
-          hostBoxes = paras[j];
-          ptr = j + 1;
-        }
-      }
-      if (page !== void 0) it.block.anchor.page = page;
-      if (it.block.anchor.headingPath) path = it.block.anchor.headingPath;
-      blocks.push(it.block);
-      for (const h of it.imgs ?? []) placed.push({ n: h.n, blockIndex: blocks.length - 1, ...h.row !== void 0 ? { row: h.row } : {}, pidx: h.pidx, ...page !== void 0 ? { page } : {} });
-      if (hostBoxes) emitBoxes(hostBoxes, page);
-    }
-    for (; ptr < paras.length; ptr++) emitBoxes(paras[ptr], pageOf(paras[ptr]) ?? page);
+    const main = lay(items);
+    const blocks = main.blocks;
+    let placed = main.placed;
+    const page = main.page;
     const bodyCount = blocks.length;
+    if (plainHtml !== void 0) {
+      const have = /* @__PURE__ */ new Set();
+      for (const p of placed) {
+        const b = grabbed.get(p.n)?.bytes;
+        if (b?.length) have.add(await sha256Hex(b));
+      }
+      const extra = [];
+      const seenPlain = /* @__PURE__ */ new Set();
+      for (const p of lay(htmlToBlocks(plainHtml, { images: true })).placed) {
+        const b = grabbed.get(p.n)?.bytes;
+        if (!b?.length) continue;
+        const h = await sha256Hex(b);
+        if (have.has(h) || seenPlain.has(h)) continue;
+        seenPlain.add(h);
+        extra.push({ ...p, blockIndex: Math.min(p.blockIndex, bodyCount - 1) });
+      }
+      if (extra.length) {
+        const keyLess = (a, b) => a.blockIndex < b.blockIndex || a.blockIndex === b.blockIndex && a.pidx < b.pidx;
+        const merged = [...placed];
+        for (const e of extra) {
+          let i = merged.findIndex((m) => keyLess(e, m));
+          if (i < 0) i = merged.length;
+          merged.splice(i, 0, e);
+        }
+        placed = merged;
+        warn(`${extra.length} picture(s) were read the plain way because the shape reader missed them`);
+      }
+    }
     for (const t of headerFooterNotes(entries, warn)) blocks.push({ kind: "note", text: t, anchor: {} });
     const meta = coreMeta(entries);
     if (mode && page !== void 0) meta.pages = 1 + (mode === "lr" ? counters.lr : counters.br);
@@ -1874,4 +1941,4 @@ export {
   extractorForExtension,
   resolveExtractor
 };
-//# sourceMappingURL=chunk-27YN7BU7.js.map
+//# sourceMappingURL=chunk-QY745WIR.js.map

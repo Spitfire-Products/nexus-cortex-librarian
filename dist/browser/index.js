@@ -504,7 +504,7 @@ async function runExtractor(x, notes, file, bytes, sha256, cfg, base, known) {
 
 // src/extract/browser.ts
 var LOADERS = {
-  "docx-mammoth": async () => (await import("./chunks/docx-NQSY3OZA.js")).docxExtractor,
+  "docx-mammoth": async () => (await import("./chunks/docx-UVQZUGCE.js")).docxExtractor,
   "xlsx-own": async () => (await import("./chunks/xlsx-QLGZWO5Z.js")).xlsxExtractor,
   "pdf-pdfjs": async () => (await import("./chunks/pdf-YMVX4Z3F.js")).pdfExtractor,
   "csv-table": async () => (await import("./chunks/csv-LAZVIS3A.js")).csvExtractor

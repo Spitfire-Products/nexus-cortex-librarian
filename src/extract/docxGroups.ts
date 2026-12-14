@@ -9,8 +9,31 @@ export interface FlattenResult { xml: string; groups: GroupRec[]; /** Drawing gr
 /** The prefix marker a flattened picture's description carries. */
 export const GROUP_TOKEN = /^nxg:(\d+):(\d+)\|/;
 
+/** Test-only switches (not exported by the package entries). `plainOnly`: read the pictures the way 0.2.6 did, without the shape reader. `undeclaredNs`: write the pictures the shape reader adds without declaring the DrawingML prefixes (the way 0.2.7 wrote them), to prove the plain-reading guard. */
+export const docxTestHooks = { plainOnly: false, undeclaredNs: false };
+
+/** Outermost ranges of an element name inside a text. */
+export function rangesOf(s: string, name: string): Array<[number, number]> {
+  const out: Array<[number, number]> = []; const re = new RegExp(`<${name}(?=[\\s>/])`, 'g'); let m: RegExpExecArray | null;
+  while ((m = re.exec(s))) { const e = findClose(s, name, m.index); if (e < 0) break; out.push([m.index, e]); re.lastIndex = e; }
+  return out;
+}
+/** Take out of a text the copies of pictures this reader has itself emitted (`emitted` = their relationship ids): VML pictures and drawings holding a plain picture. A copy whose relationship id was not emitted is left where it is, for the converter to read as it always did. */
+export function stripEmitted(s: string, emitted: Set<string>): string {
+  let out = s.replace(/<v:imagedata(?=[\s/>])[^>]*?(?:\/>|>\s*<\/v:imagedata>|>)/g, (t) => { const rid = attrOf(t, 'r:id'); return rid !== undefined && emitted.has(rid) ? '' : t; });
+  const ds = rangesOf(out, 'w:drawing').filter(([a, b]) => {
+    const seg = out.slice(a, b); if (!seg.includes('<pic:pic')) return false;
+    const rids = [...seg.matchAll(/<a:blip\b[^>]*>/g)].map((m) => attrOf(m[0], 'r:embed')); return rids.length > 0 && rids.every((r) => r !== undefined && emitted.has(r));
+  });
+  for (let i = ds.length - 1; i >= 0; i--) out = out.slice(0, ds[i]![0]) + out.slice(ds[i]![1]);
+  return out;
+}
+
 export const escAttr = (s: string): string => s.replace(/"/g, '&quot;');
-export const attrOf = (tag: string, name: string): string | undefined => { const m = new RegExp(`\\b${name}\\s*=\\s*"([^"]*)"`).exec(tag); return m ? m[1] : undefined; };
+/** The value of an attribute of a tag text, written with double or single quotes. */
+export const attrOf = (tag: string, name: string): string | undefined => { const m = new RegExp(`(?<![\\w:.-])${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`).exec(tag); return m ? (m[1] ?? m[2]) : undefined; };
+/** The namespaces an inline drawing this reader writes needs. Word's document root does NOT declare `a` (nor `pic`): every drawing declares them on itself, and the converter resolves a prefix only where it is declared, so a drawing written without them is read as nothing. */
+export const DRAWING_NS = 'xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
 const num = (v: string | undefined): number | undefined => { if (v === undefined) return undefined; const n = Number(v); return Number.isFinite(n) ? n : undefined; };
 const round = (n: number): number => Math.round(n * 1e6) / 1e6;
 
@@ -62,7 +85,8 @@ function flattenDrawing(d: string, id: number): { drawings: string[]; rec: Group
   const chOff = /<a:chOff\b[^>]*>/.exec(grp)?.[0]; const chExt = /<a:chExt\b[^>]*>/.exec(grp)?.[0];
   let space: { ox: number; oy: number; cx: number; cy: number } | undefined;
   if (chOff && chExt) { const ox = num(attrOf(chOff, 'x')), oy = num(attrOf(chOff, 'y')), cx = num(attrOf(chExt, 'cx')), cy = num(attrOf(chExt, 'cy')); if (ox !== undefined && oy !== undefined && cx && cy && cx > 0 && cy > 0) space = { ox, oy, cx, cy }; }
-  const pics: Array<{ xml: string; depth: number; boxXml: string; shape?: boolean; alt?: string }> = [];
+  const boxes = rangesOf(d, 'w:txbxContent'); const inBox = (i: number): boolean => boxes.some(([a, b]) => i > a && i < b);   // a picture inside a text box of the group
+  const pics: Array<{ xml: string; depth: number; boxXml: string; shape?: boolean; alt?: string; tb?: boolean }> = [];
   // A picture of a group is a DrawingML picture (`pic:pic`); a group written with the group namespace's own picture element (`wpg:pic`) is read the
   // same way. A group inside the group (`wpg:grpSp`) is one level deeper: its pictures are returned, without a box.
   // A shape whose fill is a picture (`wps:wsp` with `a:blipFill` in its shape properties) is one picture too. A `wpg:pic` that WRAPS a `pic:pic` (a hand-built shape) is read through the inner picture.
@@ -71,8 +95,9 @@ function flattenDrawing(d: string, id: number): { drawings: string[]; rec: Group
     if (m[2] === 'wpg:wgp' || m[2] === 'wpg:grpSp') { if (m[1]) depth--; else if (!m[3]) depth++; continue; }
     if (m[1] || m[3]) continue;
     const end = findClose(d, m[2]!, m.index); if (end < 0) break;
-    const seg = d.slice(m.index, end); re.lastIndex = end;
-    if (m[2] === 'wps:wsp') { const sp = shapeFill(seg); if (sp) pics.push({ xml: sp.pic, depth, boxXml: sp.pic, shape: true, ...(sp.alt ? { alt: sp.alt } : {}) }); continue; }
+    const seg = d.slice(m.index, end);
+    if (m[2] === 'wps:wsp') { const sp = shapeFill(seg); if (sp && !inBox(m.index)) pics.push({ xml: sp.pic, depth, boxXml: sp.pic, shape: true, ...(sp.alt ? { alt: sp.alt } : {}) }); continue; }   // the shape's own fill; the pictures of its text box are found as the scan goes on inside it
+    re.lastIndex = end;
     if (m[2] === 'wpg:pic') {
       const is = /<pic:pic(?=[\s/>])/.exec(seg); const ie = is ? findClose(seg, 'pic:pic', is.index) : -1;
       if (is && ie > 0) {
@@ -83,15 +108,15 @@ function flattenDrawing(d: string, id: number): { drawings: string[]; rec: Group
         continue;
       }
     }
-    const x = asPicPic(seg, m[2]!); pics.push({ xml: x, depth, boxXml: x });
+    const x = asPicPic(seg, m[2]!); pics.push({ xml: x, depth, boxXml: x, ...(inBox(m.index) ? { tb: true } : {}) });
   }
   if (!pics.length) return undefined;
   const rec: GroupRec = { id, count: pics.length, boxes: [] };
   const drawings = pics.map((p, i) => {
-    rec.boxes.push(p.depth === 1 ? box(p.boxXml, space) : undefined);   // a picture in a group inside the group has offsets in that inner group's own space: no box
+    rec.boxes.push(p.depth === 1 && !p.tb ? box(p.boxXml, space) : undefined);   // a picture in a group inside the group has offsets in that inner group's own space: no box
     const own = /<pic:cNvPr\b[^>]*>/.exec(p.xml)?.[0] ?? '';
     const alt = attrOf(own, 'descr')?.trim() ? attrOf(own, 'descr')! : attrOf(own, 'title')?.trim() ? attrOf(own, 'title')! : p.alt ?? groupAlt;
-    return `<w:drawing><wp:inline><wp:docPr id="0" name="nxg" descr="nxg:${id}:${i}|${p.shape ? 'nxm:s|' : ''}${escAttr(alt)}"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">${p.xml}</a:graphicData></a:graphic></wp:inline></w:drawing>`;
+    return `<w:drawing><wp:inline ${DRAWING_NS}><wp:docPr id="0" name="nxg" descr="nxg:${id}:${i}|${p.shape || p.tb ? `nxm:${p.shape ? 's' : ''}${p.tb ? 't' : ''}|` : ''}${escAttr(alt)}"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">${p.xml}</a:graphicData></a:graphic></wp:inline></w:drawing>`;
   });
   return { drawings, rec };
 }
@@ -100,8 +125,8 @@ function flattenDrawing(d: string, id: number): { drawings: string[]; rec: Group
 export function flattenGroups(xml: string): FlattenResult {
   if (!xml.includes('<wpg:wgp')) return { xml, groups: [], unread: 0, unreadRids: [] };
   const groups: GroupRec[] = []; let out = ''; let pos = 0; let unread = 0; const unreadRids: string[] = [];
-  const ridsOf = (seg: string): string[] => [...seg.matchAll(/\br:embed\s*=\s*"([^"]*)"/g)].map((x) => x[1]!);
-  const embeds = (seg: string): number => (seg.match(/\br:embed\s*=/g) ?? []).length;
+  const ridsOf = (seg: string): string[] => [...seg.matchAll(/(?<![\w:.-])r:embed\s*=\s*(?:"([^"]*)"|'([^']*)')/g)].map((x) => (x[1] ?? x[2])!);
+  const embeds = (seg: string): number => (seg.match(/(?<![\w:.-])r:embed\s*=/g) ?? []).length;
   const re = /<(w:drawing|mc:AlternateContent)(?=[\s>])/g; let m: RegExpExecArray | null;
   while ((m = re.exec(xml))) {
     const name = m[1]!; const end = findClose(xml, name, m.index); if (end < 0) break;
@@ -128,7 +153,8 @@ export function flattenGroups(xml: string): FlattenResult {
     if (!drawings.length) continue;
     // keep the Fallback's text (a text box is still read); its pictures are the same pictures
     const fs = seg.indexOf('<mc:Fallback'); const fe = fs >= 0 ? findClose(seg, 'mc:Fallback', fs) : -1;
-    const kept = fs >= 0 && fe > fs ? seg.slice(0, fs) + seg.slice(fs, fe).replace(/<v:imagedata(?=[\s/>])[^>]*?(?:\/>|>\s*<\/v:imagedata>|>)/g, '') + seg.slice(fe) : seg;
+    const emitted = new Set(drawings.flatMap((x) => [...x.matchAll(/<a:blip\b[^>]*>/g)].map((b) => attrOf(b[0], 'r:embed')).filter((r): r is string => r !== undefined)));
+    const kept = fs >= 0 && fe > fs ? seg.slice(0, fs) + stripEmitted(seg.slice(fs, fe), emitted) + seg.slice(fe) : seg;   // the Fallback's copies of the pictures emitted here go; any other picture there stays for the converter
     out += xml.slice(pos, m.index) + drawings.join('') + kept; pos = end;
   }
   return { xml: out + xml.slice(pos), groups, unread, unreadRids };

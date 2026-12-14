@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Spitfire-Commercial
 // Copyright (c) 2025-2026 Spitfire Products. See LICENSE and LICENSE-COMMERCIAL.md.
 /** Pictures the converter (mammoth) never places, for the picture option only: pictures inside TEXT BOXES, SHAPES FILLED WITH A PICTURE, pictures inside `mc:AlternateContent` whose `Choice` the converter does not read, and VML pictures (`w:pict > v:shape > v:imagedata`). The converter reads, of an `mc:AlternateContent`, only its `Fallback`; of a drawing it reads only a plain `pic:pic` (a text box's `w:txbxContent` and a shape's `a:blipFill` are not visited); and a VML picture comes back as a loose element between the body's paragraphs, which nothing places. Like docxGroups.ts this rewrites the text of word/document.xml (the guarded copy only): each such picture is added ONCE as an ordinary inline drawing right after the element that hosts it (so it sits in the host paragraph, after the pictures that come before it there), and the copies the converter would read (the Fallback's, the VML's) are taken out, so a picture is never returned twice. The kind of a picture travels in a `nxm:KINDS|` prefix of the drawing's description (`t` text box, `s` shape fill), read and removed by the image hook. Text is never touched. Pure string code, no `node:` module (it runs in the browser entry). */
-import { attrOf, escAttr, findClose, shapeFill } from './docxGroups.js';
+import { attrOf, docxTestHooks, DRAWING_NS, escAttr, findClose, rangesOf, shapeFill, stripEmitted } from './docxGroups.js';
 
 /** The prefix marker a lifted picture's description carries. */
 export const MARK_TOKEN = /^nxm:([ts]+)\|/;
@@ -34,12 +34,6 @@ export function dropDanglingPictures(xml: string, ok: Set<string>): { xml: strin
 
 const docPrAlt = (s: string): string => { const t = /<wp:docPr\b[^>]*>/.exec(s)?.[0] ?? ''; return attrOf(t, 'descr')?.trim() ? attrOf(t, 'descr')! : attrOf(t, 'title') ?? ''; };
 const partOf = (seg: string, name: string): string => { const i = seg.search(new RegExp(`<${name}(?=[\\s>/])`)); if (i < 0) return ''; const e = findClose(seg, name, i); return e > i ? seg.slice(i, e) : ''; };
-/** Outermost ranges of an element name inside a text. */
-function rangesOf(s: string, name: string): Array<[number, number]> {
-  const out: Array<[number, number]> = []; const re = new RegExp(`<${name}(?=[\\s>/])`, 'g'); let m: RegExpExecArray | null;
-  while ((m = re.exec(s))) { const e = findClose(s, name, m.index); if (e < 0) break; out.push([m.index, e]); re.lastIndex = e; }
-  return out;
-}
 /** The pictures of one `w:drawing` that holds a plain `pic:pic` (a picture nested in a drawing's text box included). */
 function drawingPics(seg: string, at: number, kinds: string): Pic[] {
   if (!seg.includes('<pic:pic')) return [];
@@ -61,15 +55,7 @@ function picturesIn(c: string, at: number): Pic[] {
   return out;
 }
 
-/** Take out of a text every picture the converter would read there (VML pictures; drawings holding a plain picture). */
-function stripPictures(s: string): string {
-  let out = s.replace(/<v:imagedata(?=[\s/>])[^>]*?(?:\/>|>\s*<\/v:imagedata>|>)/g, '');
-  const ds = rangesOf(out, 'w:drawing').filter(([a, b]) => out.slice(a, b).includes('<pic:pic'));
-  for (let i = ds.length - 1; i >= 0; i--) out = out.slice(0, ds[i]![0]) + out.slice(ds[i]![1]);
-  return out;
-}
-
-const inline = (p: Pic): string => `<w:drawing><wp:inline><wp:docPr id="0" name="nxm" descr="${p.kinds ? `nxm:${p.kinds}|` : ''}${escAttr(p.alt)}"/><a:graphic><a:graphicData uri="${PIC_NS}"><pic:pic xmlns:pic="${PIC_NS}"><pic:blipFill><a:blip r:embed="${p.rid}"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing>`;
+const inline = (p: Pic): string => `<w:drawing><wp:inline${docxTestHooks.undeclaredNs ? '' : ' ' + DRAWING_NS}><wp:docPr id="0" name="nxm" descr="${p.kinds ? `nxm:${p.kinds}|` : ''}${escAttr(p.alt)}"/><a:graphic><a:graphicData uri="${PIC_NS}"><pic:pic xmlns:pic="${PIC_NS}"><pic:blipFill><a:blip r:embed="${p.rid}"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing>`;
 
 /** The pictures a host element carries that the converter does not place, and the host text with the copies the converter would read taken out; undefined when there is nothing to lift. */
 function liftHost(seg: string, kind: string): { pics: Pic[]; text: string } | undefined {
@@ -77,7 +63,7 @@ function liftHost(seg: string, kind: string): { pics: Pic[]; text: string } | un
     const boxes = rangesOf(seg, 'w:txbxContent'); const pics: Pic[] = [];
     for (const b of seg.matchAll(/<v:imagedata\b[^>]*>/g)) { const rid = attrOf(b[0], 'r:id'); if (rid) pics.push({ rid, alt: attrOf(b[0], 'o:title') ?? '', at: b.index!, kinds: boxes.some(([s, e]) => b.index! > s && b.index! < e) ? 't' : '' }); }
     for (const d of rangesOf(seg, 'w:drawing')) if (boxes.some(([s, e]) => d[0] > s && d[0] < e)) pics.push(...drawingPics(seg.slice(d[0], d[1]), d[0], 't'));
-    return pics.length ? { pics: pics.sort((a, b) => a.at - b.at), text: stripPictures(seg) } : undefined;
+    return pics.length ? { pics: pics.sort((a, b) => a.at - b.at), text: stripEmitted(seg, new Set(pics.map((p) => p.rid))) } : undefined;
   }
   let src = seg; let isAc = false;
   if (kind === 'mc:AlternateContent') {
@@ -96,7 +82,7 @@ function liftHost(seg: string, kind: string): { pics: Pic[]; text: string } | un
   pics.sort((a, b) => a.at - b.at);
   if (!isAc) return { pics, text: seg };
   const fs = seg.indexOf('<mc:Fallback'); const fe = fs >= 0 ? findClose(seg, 'mc:Fallback', fs) : -1;
-  return { pics, text: fe > fs && fs >= 0 ? seg.slice(0, fs) + stripPictures(seg.slice(fs, fe)) + seg.slice(fe) : seg };
+  return { pics, text: fe > fs && fs >= 0 ? seg.slice(0, fs) + stripEmitted(seg.slice(fs, fe), new Set(pics.map((p) => p.rid))) + seg.slice(fe) : seg };
 }
 
 /** Add the pictures the converter does not place (see the file header). `xml` is returned unchanged when there are none. */

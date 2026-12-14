@@ -48,6 +48,12 @@ Parts List.xlsx › Parts!A12:F18             (sheet and cell range; CSV: the fi
 ```
 `"sensitive": true` keeps passages off any answer model that is not on this machine or a private network (the answer stays extractive and says so). Upgrading from 0.1.x: the stored index is rebuilt once on the next search or `index` (text files are re-read, nothing is lost).
 
+## 0.2.8 (pictures: never fewer than the plain reading)
+
+- With `images: true`, 0.2.7 could return fewer pictures than 0.2.6 for a Word file with text boxes (in some files none): the pictures it added were written without declaring the DrawingML prefixes, which Word's own files do not declare at the document root, so the converter read them as nothing while the copies it had read before were taken out.
+- Now the result never holds fewer pictures than the plain reading of the same file: when the shape reader changed the document text, the plain reading runs too and any picture only it found is added (a warning says "N picture(s) were read the plain way because the shape reader missed them"), and a copy is taken out only when the same picture was actually added in its place.
+- Pictures in text boxes written the way Word writes them (inside `mc:AlternateContent`, a drawing group or a canvas, a nested `mc:AlternateContent`, a VML copy, a picture fill, single-quoted attributes, boxes in table cells) are returned with `inTextBox: true`. The text is unchanged.
+
 ## 0.2.7 (pictures in text boxes and shapes, field fixes)
 
 - Numbered lists keep counting across a picture: a list that a picture interrupts continues with the next number instead of starting again at 1.
@@ -184,6 +190,6 @@ nexus-librarian doctor [--corpus ID] [--all] [--json]
 A degraded library gets a plain sentence (what it means and what to do); results from it use word matching only. **Exit code 0** when every library is ok or off by choice, **1** when any library is degraded (3 for an unknown `--corpus`), so a script can gate on it. `cortex librarian status` shows the same verdict as one line. `LIBRARIAN_SGREP_TIMEOUT_MS` (default `8000`) sets the limit for one sgrep run, in searches and in `doctor` alike (a package-level variable, not a harness lever). `corpus_search` / `corpus_answer` and `search --json` keep their output exactly as before; `doctor` is the one place the leg's state is reported (the worker thread that serves the MCP tools keeps its own record, which `doctor` does not read: it runs its own probe in the calling process).
 
 Retrieval = BM25 (pure TypeScript) fused with the harness's `sgrep` semantic search when installed, with floors so an unrelated question returns nothing instead of a stray hit.
-Answers cite the passages they came from (`[n]` → file › heading : lines). Status: 0.2.7.
+Answers cite the passages they came from (`[n]` → file › heading : lines). Status: 0.2.8.
 
 License: AGPL-3.0-only OR a Spitfire commercial licence (see LICENSE, LICENSE-COMMERCIAL.md) — the same terms as `@nexus-cortex/browser` and `@nexus-cortex/desktop`.
