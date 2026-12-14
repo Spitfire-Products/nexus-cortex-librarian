@@ -66,6 +66,7 @@ export function normalize(doc: Pick<ExtractedDocument, 'blocks'>, opts: Normaliz
     put(`<!-- sheet:${safeName(sheet)} range:${range ?? 'A1'} -->`);
   };
   const para = (lines: string[]): void => { put(...lines); put(''); };
+  const listRun = { at: -2, top: 0 };   // the last numbered list block and the number its top level reached
   for (const [bi, b] of doc.blocks.entries()) {
     const done = (first: number, rows?: number[]): void => { if (opts.lines) opts.lines[bi] = { first, last: Math.max(lc - 1, first), ...(rows ? { rows } : {}) }; };
     if (b.kind === 'heading') {
@@ -77,10 +78,15 @@ export function normalize(doc: Pick<ExtractedDocument, 'blocks'>, opts: Normaliz
       mark(b.anchor.page); const f = lc + 1; para(b.text.split(/\r?\n+/).map((l) => '> ' + l.trimEnd()).filter((l) => l !== '> ')); done(f);
     } else if (b.kind === 'list') {
       mark(b.anchor.page); const f = lc + 1; const counters: number[] = []; const lines: string[] = [];
+      // A numbered list that directly follows another numbered list is the SAME list in the source, cut in two by something that left no text (a picture
+      // between two steps): its numbering goes on instead of starting at 1 again. Text, a heading or a table in between starts a new count.
+      const prev = bi > 0 ? doc.blocks[bi - 1] : undefined;
+      if (b.ordered && prev && prev.kind === 'list' && prev.ordered && listRun.at === bi - 1) counters[0] = listRun.top;
       for (const raw of b.items) {
         const lead = raw.length - raw.trimStart().length; const depth = Math.floor(lead / 2); counters.length = depth + 1; counters[depth] = (counters[depth] ?? 0) + 1;
         lines.push(' '.repeat(depth * 2) + (b.ordered ? `${counters[depth]}. ` : '- ') + oneLine(raw));
       }
+      if (b.ordered) { listRun.at = bi; listRun.top = counters[0] ?? 0; }
       para(lines); done(f, lines.map((_, k) => f + k));
     } else if (b.kind === 'table') {
       let f = 0; const rows: number[] = [];

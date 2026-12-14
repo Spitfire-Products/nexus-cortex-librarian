@@ -33,10 +33,15 @@ export function picPara(rid: string, o: { alt?: string; text?: string; linked?: 
   return `<w:p>${o.text ? `<w:r><w:t xml:space="preserve">${esc(o.text)}</w:t></w:r>` : ''}<w:r><w:drawing><wp:inline><wp:extent cx="914400" cy="685800"/><wp:docPr id="1" name="Picture"${o.alt ? ` descr="${esc(o.alt)}"` : ''}/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic ${PIC_NS}><pic:blipFill>${blip}</pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`;
 }
 const WPG_NS = 'xmlns:wpg="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup"';
-export interface GroupPic { rid: string; off?: [number, number]; ext?: [number, number]; alt?: string }
+export interface GroupPic { rid: string; off?: [number, number]; ext?: [number, number]; alt?: string; /** a picture-filled shape (`wps:wsp` with a blip fill) instead of a `pic:pic` */ shape?: boolean; /** a `wpg:pic` element that wraps the `pic:pic` (a hand-built shape) */ wrapped?: boolean }
 /** The drawing of a Word drawing group (`wpg:wgp`) in a 1000 x 500 child space: every picture is a `pic:pic` with its own offset and extent (omit `off` / `ext` for a picture without them; `noSpace` leaves the group without chOff / chExt). */
 export function groupDrawing(pics: GroupPic[], o: { noSpace?: boolean; alt?: string } = {}): string {
-  const body = pics.map((p, i) => `<pic:pic ${PIC_NS}><pic:nvPicPr><pic:cNvPr id="${50 + i}" name="g${i}"${p.alt ? ` descr="${esc(p.alt)}"` : ''}/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${p.rid}"/></pic:blipFill><pic:spPr>${p.off && p.ext ? `<a:xfrm><a:off x="${p.off[0]}" y="${p.off[1]}"/><a:ext cx="${p.ext[0]}" cy="${p.ext[1]}"/></a:xfrm>` : ''}</pic:spPr></pic:pic>`).join('');
+  const xfrm = (p: GroupPic): string => (p.off && p.ext ? `<a:xfrm><a:off x="${p.off[0]}" y="${p.off[1]}"/><a:ext cx="${p.ext[0]}" cy="${p.ext[1]}"/></a:xfrm>` : '');
+  const body = pics.map((p, i) => p.shape
+    ? `<wps:wsp><wps:cNvPr id="${70 + i}" name="s${i}"${p.alt ? ` descr="${esc(p.alt)}"` : ''}/><wps:cNvSpPr/><wps:spPr>${xfrm(p)}<a:prstGeom prst="rect"/><a:blipFill><a:blip r:embed="${p.rid}"/><a:stretch/></a:blipFill></wps:spPr><wps:bodyPr/></wps:wsp>`
+    : p.wrapped
+      ? `<wpg:pic><wpg:cNvPr id="${60 + i}" name="w${i}"/><wpg:spPr>${xfrm(p)}</wpg:spPr><pic:pic ${PIC_NS}><pic:nvPicPr><pic:cNvPr id="${50 + i}" name="inner${i}"${p.alt ? ` descr="${esc(p.alt)}"` : ''}/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${p.rid}"/></pic:blipFill><pic:spPr/></pic:pic></wpg:pic>`
+      : `<pic:pic ${PIC_NS}><pic:nvPicPr><pic:cNvPr id="${50 + i}" name="g${i}"${p.alt ? ` descr="${esc(p.alt)}"` : ''}/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${p.rid}"/></pic:blipFill><pic:spPr>${p.off && p.ext ? `<a:xfrm><a:off x="${p.off[0]}" y="${p.off[1]}"/><a:ext cx="${p.ext[0]}" cy="${p.ext[1]}"/></a:xfrm>` : ''}</pic:spPr></pic:pic>`).join('');
   const space = o.noSpace ? '' : '<a:chOff x="0" y="0"/><a:chExt cx="1000" cy="500"/>';
   return `<w:drawing><wp:inline><wp:extent cx="1000" cy="500"/><wp:docPr id="9" name="Group"${o.alt ? ` descr="${esc(o.alt)}"` : ''}/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup"><wpg:wgp ${WPG_NS}><wpg:cNvGrpSpPr/><wpg:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1000" cy="500"/>${space}</a:xfrm></wpg:grpSpPr>${body}</wpg:wgp></a:graphicData></a:graphic></wp:inline></w:drawing>`;
 }
@@ -49,6 +54,40 @@ export function groupAlternateContent(pics: GroupPic[], o: { text?: string; fall
   const vml = pics.map((p) => `<v:shape type="#_x0000_t75"><v:imagedata r:id="${p.rid}"/></v:shape>`).join('');
   const tb = o.fallbackText ? `<v:shape><v:textbox><w:txbxContent><w:p><w:r><w:t>${esc(o.fallbackText)}</w:t></w:r></w:p></w:txbxContent></v:textbox></v:shape>` : '';
   return `<w:p>${o.text ? `<w:r><w:t xml:space="preserve">${esc(o.text)}</w:t></w:r>` : ''}<w:r><mc:AlternateContent><mc:Choice Requires="wpg">${groupDrawing(pics)}</mc:Choice><mc:Fallback><w:pict><v:group id="g1" style="width:100pt;height:50pt">${vml}${tb}</v:group></w:pict></mc:Fallback></mc:AlternateContent></w:r></w:p>`;
+}
+/** A drawing with one plain picture, inline or anchored (the form a Word file writes for a picture inside a text box). */
+export function picDrawing(rid: string, o: { alt?: string; anchor?: boolean } = {}): string {
+  const k = o.anchor ? 'anchor' : 'inline';
+  return `<w:drawing><wp:${k}><wp:extent cx="914400" cy="685800"/><wp:docPr id="31" name="Picture"${o.alt ? ` descr="${esc(o.alt)}"` : ''}/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic ${PIC_NS}><pic:blipFill><a:blip r:embed="${rid}"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:${k}></w:drawing>`;
+}
+/** A VML picture: `w:pict > v:shape > v:imagedata r:id` (what a file saved by an older Word, or a Fallback, holds). */
+export const vmlPicture = (rid: string, title?: string): string => `<w:pict><v:shape type="#_x0000_t75" style="width:72pt;height:54pt"><v:imagedata r:id="${rid}"${title ? ` o:title="${esc(title)}"` : ''}/></v:shape></w:pict>`;
+/** A paragraph that holds only a VML picture, optionally with text before it. */
+export const vmlPicPara = (rid: string, o: { text?: string; title?: string } = {}): string => `<w:p>${o.text ? `<w:r><w:t xml:space="preserve">${esc(o.text)}</w:t></w:r>` : ''}<w:r>${vmlPicture(rid, o.title)}</w:r></w:p>`;
+
+export interface BoxPic { rid: string; alt?: string; anchor?: boolean }
+/** The run Word writes for a text box: `mc:AlternateContent` with a `Choice` holding `wps:wsp > wps:txbx > w:txbxContent` and a VML copy (`w:pict > v:shape > v:textbox > w:txbxContent`) in the `Fallback`. The box holds a paragraph with `text` and the given pictures (each a `w:drawing`). `fallback`: `same` = the Fallback copies the box content with its drawings (default), `vml` = the Fallback's pictures are `v:imagedata`, `text` = the Fallback has the text only, `none` = no Fallback, `fallbackOnly` = only the VML text box (no Choice). */
+export function textBoxRun(o: { text: string; pics?: BoxPic[]; fallback?: 'same' | 'vml' | 'text' | 'none' | 'fallbackOnly' }): string {
+  const pics = o.pics ?? []; const fb = o.fallback ?? 'same';
+  const para = (mk: (p: BoxPic) => string): string => `<w:p><w:r><w:t xml:space="preserve">${esc(o.text)}</w:t></w:r>${pics.map((p) => `<w:r>${mk(p)}</w:r>`).join('')}</w:p>`;
+  const choiceBody = para((p) => picDrawing(p.rid, p));
+  const choice = `<mc:Choice Requires="wps"><w:drawing><wp:anchor><wp:extent cx="1828800" cy="914400"/><wp:docPr id="20" name="Text Box"/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1828800" cy="914400"/></a:xfrm><a:prstGeom prst="rect"/></wps:spPr><wps:txbx><w:txbxContent>${choiceBody}</w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></mc:Choice>`;
+  const fbBody = fb === 'text' ? para(() => '') .replace(/<w:r><\/w:r>/g, '') : fb === 'vml' ? para((p) => vmlPicture(p.rid)) : choiceBody;
+  const fallback = fb === 'none' ? '' : `<mc:Fallback><w:pict><v:shape type="#_x0000_t202" style="width:144pt;height:72pt"><v:textbox><w:txbxContent>${fbBody}</w:txbxContent></v:textbox></v:shape></w:pict></mc:Fallback>`;
+  if (fb === 'fallbackOnly') return `<w:r><w:pict><v:shape type="#_x0000_t202"><v:textbox><w:txbxContent>${choiceBody}</w:txbxContent></v:textbox></v:shape></w:pict></w:r>`;
+  return `<w:r><mc:AlternateContent>${choice}${fallback}</mc:AlternateContent></w:r>`;
+}
+/** A paragraph with `lead` run xml (pictures, text), then a text box, then `tail` run xml. */
+export function textBoxPara(box: Parameters<typeof textBoxRun>[0], o: { lead?: string; tail?: string } = {}): string {
+  return `<w:p>${o.lead ?? ''}${textBoxRun(box)}${o.tail ?? ''}</w:p>`;
+}
+/** The run Word writes for a shape whose fill is a picture: `mc:AlternateContent` with a `Choice` holding `wps:wsp` whose `wps:spPr` carries `a:blipFill > a:blip r:embed`, and a VML rectangle in the `Fallback`. `bare` = the drawing without AlternateContent. */
+export function shapeFillRun(rid: string, o: { alt?: string; title?: string; bare?: boolean; text?: string } = {}): string {
+  const attrs = (o.alt ? ` descr="${esc(o.alt)}"` : '') + (o.title ? ` title="${esc(o.title)}"` : '');
+  const tx = o.text ? `<wps:txbx><w:txbxContent><w:p><w:r><w:t>${esc(o.text)}</w:t></w:r></w:p></w:txbxContent></wps:txbx>` : '';
+  const drawing = `<w:drawing><wp:anchor><wp:extent cx="914400" cy="685800"/><wp:docPr id="21" name="Rectangle"${attrs}/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:cNvSpPr/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="685800"/></a:xfrm><a:prstGeom prst="rect"/><a:blipFill dpi="0" rotWithShape="1"><a:blip r:embed="${rid}"/><a:srcRect/><a:stretch><a:fillRect/></a:stretch></a:blipFill></wps:spPr>${tx}<wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing>`;
+  if (o.bare) return `<w:r>${drawing}</w:r>`;
+  return `<w:r><mc:AlternateContent><mc:Choice Requires="wps">${drawing}</mc:Choice><mc:Fallback><w:pict><v:rect style="width:72pt;height:54pt"><v:fill type="frame" r:id="${rid}"/></v:rect></w:pict></mc:Fallback></mc:AlternateContent></w:r>`;
 }
 /** A table whose second row holds a text cell and a cell with a picture. */
 export function picTable(rid: string, rowText: string): string {

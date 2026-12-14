@@ -85,6 +85,7 @@ function normalize(doc, opts = {}) {
     put(...lines);
     put("");
   };
+  const listRun = { at: -2, top: 0 };
   for (const [bi, b] of doc.blocks.entries()) {
     const done = (first, rows) => {
       if (opts.lines) opts.lines[bi] = { first, last: Math.max(lc - 1, first), ...rows ? { rows } : {} };
@@ -110,12 +111,18 @@ function normalize(doc, opts = {}) {
       const f = lc + 1;
       const counters = [];
       const lines = [];
+      const prev = bi > 0 ? doc.blocks[bi - 1] : void 0;
+      if (b.ordered && prev && prev.kind === "list" && prev.ordered && listRun.at === bi - 1) counters[0] = listRun.top;
       for (const raw of b.items) {
         const lead = raw.length - raw.trimStart().length;
         const depth = Math.floor(lead / 2);
         counters.length = depth + 1;
         counters[depth] = (counters[depth] ?? 0) + 1;
         lines.push(" ".repeat(depth * 2) + (b.ordered ? `${counters[depth]}. ` : "- ") + oneLine(raw));
+      }
+      if (b.ordered) {
+        listRun.at = bi;
+        listRun.top = counters[0] ?? 0;
       }
       para(lines);
       done(f, lines.map((_, k) => f + k));
@@ -227,4 +234,4 @@ export {
   locForLine,
   locForRange
 };
-//# sourceMappingURL=chunk-SNH344O3.js.map
+//# sourceMappingURL=chunk-XVHLTCIY.js.map

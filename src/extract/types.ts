@@ -95,7 +95,7 @@ export interface ImageGroup {
   /** Where the picture sits inside the group's box, as fractions 0..1 of the group's width and height (`x`, `y` = top left corner, `w`, `h` = size), from the group's child offsets and extents. Absent when the file does not carry them, or for a picture in a group nested inside the group. */
   box?: { x: number; y: number; w: number; h: number };
 }
-export interface DocImage { mediaType: string; bytes: Uint8Array; sha256: string; width?: number; height?: number; name?: string; alt?: string; place: ImagePlace; group?: ImageGroup }
+export interface DocImage { mediaType: string; bytes: Uint8Array; sha256: string; width?: number; height?: number; name?: string; alt?: string; place: ImagePlace; group?: ImageGroup; inTextBox?: boolean; shapeFill?: boolean }
 
 /** Where a picture sits in `ExtractResult.markdown`. All line numbers are 1-based lines of that exact text (the numbering passage locators use). */
 export interface ImageAnchor {
@@ -127,6 +127,10 @@ export interface ExtractedImage {
   anchor: ImageAnchor;
   /** Word: set when the picture is one of the pictures of a drawing group. Pictures of one group are consecutive in the list and share the same `anchor`. */
   group?: ImageGroup;
+  /** Word: set when the picture sits inside a text box. It is returned once, anchored to the paragraph that hosts the text box (the same anchor as a picture placed in that paragraph), in document order after the pictures that precede the text box there. */
+  inTextBox?: boolean;
+  /** Word: set when the picture is the fill of a shape (a rectangle, an oval, a frame filled with a picture) rather than a picture element; `alt` is the drawing's description. In a drawing group it also carries `group`. */
+  shapeFill?: boolean;
 }
 
 /** `empty` = no text at all (a scanned or image-only page: NOT indexed); `sparse` = 1 to 24 characters (indexed; a title page, or a scan that carries only a stamped page number). */

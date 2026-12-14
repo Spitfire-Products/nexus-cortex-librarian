@@ -3,7 +3,7 @@ import {
   locForLine,
   locForRange,
   normalize
-} from "./chunk-SNH344O3.js";
+} from "./chunk-XVHLTCIY.js";
 import {
   DEFAULT_MAX_IMAGES,
   DEFAULT_MAX_IMAGE_BYTES,
@@ -18,7 +18,7 @@ import {
   resolveFormat,
   sniffFormat,
   utf8Length
-} from "./chunk-44M5WR5T.js";
+} from "./chunk-27YN7BU7.js";
 import "./chunk-XLPLZCPL.js";
 
 // src/extract/index.ts
@@ -273,4 +273,4 @@ export {
   sniffFormat,
   truncateText
 };
-//# sourceMappingURL=extract-5J57RUTS.js.map
+//# sourceMappingURL=extract-7QYOPNYT.js.map

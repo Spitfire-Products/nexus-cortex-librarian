@@ -9,7 +9,7 @@ import {
   formatStatus,
   libraryStatus,
   loadCases
-} from "./chunk-MFGT4BLR.js";
+} from "./chunk-6BUYT2TV.js";
 import {
   SetupError,
   VERSION,
@@ -25,7 +25,7 @@ import {
   removeCorpus,
   scopeNote,
   setCorpusScope
-} from "./chunk-VLEF3DYU.js";
+} from "./chunk-Z4O2IZJU.js";
 import {
   buildIndex,
   describePlan,
@@ -33,8 +33,8 @@ import {
   openLibrary,
   planJson,
   storeRoot
-} from "./chunk-V5ZRTZBF.js";
-import "./chunk-SNH344O3.js";
+} from "./chunk-PKXDLUNF.js";
+import "./chunk-XVHLTCIY.js";
 import "./chunk-XLPLZCPL.js";
 
 // src/cli.ts

@@ -22,14 +22,14 @@ import {
   scanDirectory,
   storeRoot,
   writeIndexFile
-} from "./chunk-V5ZRTZBF.js";
+} from "./chunk-PKXDLUNF.js";
 import {
   isExtractExt,
   resolveExtractConfig
 } from "./chunk-XLPLZCPL.js";
 
 // src/version.ts
-var VERSION = "0.2.6";
+var VERSION = "0.2.7";
 
 // src/extractPhase.ts
 import fs from "node:fs";
@@ -84,8 +84,8 @@ async function extractCorpus(corpus, storeDir, o = {}) {
     const e = prev?.files[f];
     if (e) files[f] = e;
   }
-  const reg = await import("./registry-L74D4WWC.js");
-  const { extractFile } = await import("./extract-5J57RUTS.js");
+  const reg = await import("./registry-QZX3IUEL.js");
+  const { extractFile } = await import("./extract-7QYOPNYT.js");
   let textBytes = Object.entries(files).reduce((n, [, e]) => n + entryBytes(e), 0);
   const summary = { ...empty };
   const flushEvery = Math.max(1, o.flushEvery ?? 20);
@@ -670,4 +670,4 @@ export {
   formatScope,
   formatScopeChange
 };
-//# sourceMappingURL=chunk-VLEF3DYU.js.map
+//# sourceMappingURL=chunk-Z4O2IZJU.js.map

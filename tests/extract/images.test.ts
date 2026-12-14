@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { extractBytes } from '../../src/extract/browser.js';
 import { extractFile } from '../../src/extract/index.js';
 import { sniffImage } from '../../src/extract/imageInfo.js';
-import { docxWithPictures, emfStub, groupAlternateContent, groupPara, jpegOf, picPara, picTable, pdfWithPictures, pngOf, wp } from './imageFixtures.js';
+import { docxWithPictures, emfStub, groupAlternateContent, groupPara, jpegOf, picDrawing, picPara, picTable, pdfWithPictures, pngOf, shapeFillRun, textBoxPara, vmlPicPara, wp } from './imageFixtures.js';
 
 const sha = (b: Uint8Array): string => createHash('sha256').update(b).digest('hex');
 const A = pngOf(40, 30, [200, 30, 30]); const B = jpegOf(64, 48); const C = pngOf(20, 10, [30, 30, 200]);
@@ -207,6 +207,107 @@ describe('Word drawing groups', () => {
   it('adds no group field to ordinary pictures', async () => {
     const r = await extractBytes({ name: 'proc.docx', bytes: doc() }, { images: true });
     for (const x of r.images!) expect(x).not.toHaveProperty('group');
+  });
+});
+
+describe('Word pictures in text boxes, picture-filled shapes and VML', () => {
+  const warns = (r: { warnings: string[] }): string => r.warnings.join('|');
+  const stripWs = (r: { images?: Array<{ group?: unknown }> }): unknown[] => (r.images ?? []).map((x) => x.group ?? null);
+  const onOff = async (name: string, bytes: Uint8Array) => { const on = await extractBytes({ name, bytes }, { images: true }); const off = await extractBytes({ name, bytes }); expect(off.markdown).toBe(on.markdown); expect(off).not.toHaveProperty('images'); return on; };
+
+  it('returns a picture inside a text box once (Choice + drawing Fallback), flagged, anchored to the host paragraph, with the text unchanged', async () => {
+    const r = await onOff('tb.docx', docxWithPictures(wp('Lead ZQT1') + textBoxPara({ text: 'Box ZQT2', pics: [{ rid: 'rIdImg0', alt: 'In the box' }] }) + wp('Tail ZQT3'), media));
+    expect(r.images!.map((x) => x.sha256)).toEqual([sha(A)]);
+    expect(r.images![0]).toMatchObject({ inTextBox: true, alt: 'In the box', anchor: { line: lineOf(r.markdown!, 'ZQT1'), nextLine: lineOf(r.markdown!, 'ZQT2') } });
+    expect(r.images![0]).not.toHaveProperty('shapeFill'); expect(r.images![0]).not.toHaveProperty('group');
+    expect(r.markdown).toContain('Text box: Box ZQT2');
+    expect(warns(r)).toMatch(/^2 picture file\(s\) in the package are not in the document body/);   // b and c are unused; a is not counted
+  });
+
+  it('returns it once whatever the Fallback holds: VML picture, text only, nothing, or a text box with no Choice', async () => {
+    for (const fallback of ['vml', 'text', 'none', 'fallbackOnly'] as const) {
+      const r = await onOff('tbf.docx', docxWithPictures(wp('Lead') + textBoxPara({ text: 'Box ZQF', pics: [{ rid: 'rIdImg2' }], fallback }) + wp('Tail'), media));
+      expect(r.images!.map((x) => [x.sha256, x.inTextBox]), fallback).toEqual([[sha(C), true]]);
+    }
+  });
+
+  it('puts a text box picture after the pictures before the text box in its paragraph and before those after it', async () => {
+    const run = (rid: string): string => picPara(rid).slice('<w:p>'.length, -'</w:p>'.length);
+    const para = textBoxPara({ text: 'Box ZQO', pics: [{ rid: 'rIdImg1' }] }, { lead: '<w:r><w:t xml:space="preserve">Host ZQO1 </w:t></w:r>' + run('rIdImg0'), tail: run('rIdImg2') });
+    const r = await onOff('order.docx', docxWithPictures(wp('Before ZQO0') + para + wp('After ZQO2'), media));
+    expect(r.images!.map((x) => [x.sha256, x.inTextBox === true])).toEqual([[sha(A), false], [sha(B), true], [sha(C), false]]);
+    for (const x of r.images!) expect(x.anchor).toEqual(r.images![0]!.anchor);
+    expect(r.images![0]!.anchor.line).toBe(lineOf(r.markdown!, 'ZQO1'));
+    expect(warns(r)).not.toMatch(/not in the document body/);
+  });
+
+  it('returns two pictures of one text box and a picture of an anchored drawing in the box', async () => {
+    const r = await onOff('two.docx', docxWithPictures(wp('Lead ZQ2A') + textBoxPara({ text: 'Box', pics: [{ rid: 'rIdImg0' }, { rid: 'rIdImg2', anchor: true }] }) + wp('Tail'), media));
+    expect(r.images!.map((x) => x.sha256)).toEqual([sha(A), sha(C)]); expect(r.images!.every((x) => x.inTextBox)).toBe(true);
+  });
+
+  it('returns a picture-filled shape as a picture: shapeFill, alt from the drawing, once (with or without AlternateContent)', async () => {
+    const host = (run: string): string => `<w:p><w:r><w:t xml:space="preserve">Host ZQS1</w:t></w:r>${run}</w:p>`;
+    const a = await onOff('s.docx', docxWithPictures(wp('Lead') + host(shapeFillRun('rIdImg0', { alt: 'Frame picture' })) + wp('Tail'), media));
+    expect(a.images!.map((x) => [x.sha256, x.shapeFill, x.alt])).toEqual([[sha(A), true, 'Frame picture']]);
+    expect(a.images![0]).not.toHaveProperty('inTextBox'); expect(a.images![0]!.anchor.line).toBe(lineOf(a.markdown!, 'ZQS1'));
+    const b = await onOff('sb.docx', docxWithPictures(wp('Lead') + host(shapeFillRun('rIdImg2', { title: 'Titled', bare: true, text: 'Label ZQS2' })) + wp('Tail'), media));
+    expect(b.images!.map((x) => [x.sha256, x.shapeFill, x.alt])).toEqual([[sha(C), true, 'Titled']]); expect(b.markdown).toContain('Text box: Label ZQS2');
+  });
+
+  it('gives a picture-filled shape inside a drawing group the group fields, and reads a wpg:pic that wraps a pic:pic', async () => {
+    const pics = [{ rid: 'rIdImg0', off: [0, 0] as [number, number], ext: [1000, 500] as [number, number] }, { rid: 'rIdImg2', off: [500, 0] as [number, number], ext: [500, 250] as [number, number], shape: true, alt: 'Inset' }];
+    const g = await onOff('gs.docx', docxWithPictures(wp('Lead ZQG') + groupPara(pics) + wp('Tail'), media));
+    expect(g.images!.map((x) => [x.sha256, x.shapeFill === true, x.alt ?? ''])).toEqual([[sha(A), false, ''], [sha(C), true, 'Inset']]);
+    expect(stripWs(g)).toEqual([{ id: 1, index: 0, count: 2, box: { x: 0, y: 0, w: 1, h: 1 } }, { id: 1, index: 1, count: 2, box: { x: 0.5, y: 0, w: 0.5, h: 0.5 } }]);
+    expect(warns(g)).not.toMatch(/drawing group/);
+    const w = await onOff('gw.docx', docxWithPictures(wp('Lead ZQW') + groupPara([{ ...pics[0]!, wrapped: true }, { ...pics[1]!, shape: false, wrapped: true }]) + wp('Tail'), media));
+    expect(w.images!.map((x) => x.sha256)).toEqual([sha(A), sha(C)]);
+    expect(stripWs(w)[1]).toEqual({ id: 1, index: 1, count: 2, box: { x: 0.5, y: 0, w: 0.5, h: 0.5 } });
+  });
+
+  it('a reference to a part that is not in the file does not fail the file: the other pictures come back, one warning says so', async () => {
+    const bytes = docxWithPictures(wp('Lead ZQD') + picPara('rIdImg0') + picPara('rIdMissing') + vmlPicPara('rIdMissing2') + textBoxPara({ text: 'Box', pics: [{ rid: 'rIdMissing3' }, { rid: 'rIdImg2' }] }) + wp('Tail'), media);
+    const r = await extractBytes({ name: 'd.docx', bytes }, { images: true });
+    expect(r.status).toBe('ok'); expect(r.images!.map((x) => x.sha256)).toEqual([sha(A), sha(C)]);
+    expect(warns(r)).toMatch(/3 picture reference\(s\) point at a part that is not in the file/);
+  });
+
+  it('returns a VML picture (w:pict > v:shape > v:imagedata) once, in its paragraph, with its title as alt text', async () => {
+    const r = await onOff('v.docx', docxWithPictures(wp('Lead') + vmlPicPara('rIdImg1', { text: 'Host ZQV1', title: 'Old style' }) + wp('Tail ZQV2'), media));
+    expect(r.images!.map((x) => [x.sha256, x.alt])).toEqual([[sha(B), 'Old style']]);
+    expect(r.images![0]).not.toHaveProperty('inTextBox'); expect(r.images![0]!.anchor.line).toBe(lineOf(r.markdown!, 'ZQV1'));
+  });
+
+  it('returns a plain picture written as AlternateContent (drawing Choice, VML Fallback) once', async () => {
+    const ac = `<w:p><w:r><w:t>Host ZQAC</w:t></w:r><w:r><mc:AlternateContent><mc:Choice Requires="wps">${picDrawing('rIdImg2', { anchor: true })}</mc:Choice><mc:Fallback><w:pict><v:shape><v:imagedata r:id="rIdImg2"/></v:shape></w:pict></mc:Fallback></mc:AlternateContent></w:r></w:p>`;
+    const r = await onOff('ac.docx', docxWithPictures(wp('Lead') + ac + wp('Tail'), media));
+    expect(r.images!.map((x) => x.sha256)).toEqual([sha(C)]);
+  });
+
+  it('counts the picture files of each case in the general warning only when no body element uses them', async () => {
+    // a is used by a text box, c by a shape, b by nothing: only b is "not in the body"
+    const bytes = docxWithPictures(wp('Lead') + textBoxPara({ text: 'Box', pics: [{ rid: 'rIdImg0' }] }) + `<w:p>${shapeFillRun('rIdImg2')}</w:p>`, media);
+    const r = await extractBytes({ name: 'cnt.docx', bytes }, { images: true });
+    expect(r.images).toHaveLength(2); expect(warns(r)).toMatch(/1 picture file\(s\) in the package are not in the document body/);
+    // a picture the body uses but this reader does not follow is named by its own warning, not by the general one
+    const odd = `<w:p><w:r><w:drawing><wp:inline><wp:docPr id="1" name="x"/><a:graphic><a:graphicData uri="urn:odd"><odd:thing><a:blip r:embed="rIdImg1"/></odd:thing></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`;
+    const o = await extractBytes({ name: 'odd.docx', bytes: docxWithPictures(wp('Lead') + odd, media) }, { images: true });
+    expect(warns(o)).toMatch(/1 picture\(s\) in the document body are in a place this reader does not follow/);
+    expect(warns(o)).toMatch(/^.*2 picture file\(s\) in the package are not in the document body/);
+  });
+
+  it('a text box or shape picture of an unsupported type lands in the type warning, not in "not in the document body"', async () => {
+    const m = [{ name: 'v.emf', bytes: emfStub() }, { name: 'w.emf', bytes: emfStub() }];
+    const r = await extractBytes({ name: 'emf.docx', bytes: docxWithPictures(wp('Lead') + textBoxPara({ text: 'Box', pics: [{ rid: 'rIdImg0' }] }) + `<w:p>${shapeFillRun('rIdImg1')}</w:p>`, m) }, { images: true });
+    expect(r.images).toEqual([]); expect(warns(r)).toMatch(/2 image\(s\) of type image\/x-emf not extracted/); expect(warns(r)).not.toMatch(/not in the document body/);
+  });
+
+  it('pictures of ordinary documents and text-only boxes get none of the new fields', async () => {
+    const r = await extractBytes({ name: 'proc.docx', bytes: doc() }, { images: true });
+    for (const x of r.images!) { expect(x).not.toHaveProperty('inTextBox'); expect(x).not.toHaveProperty('shapeFill'); }
+    const t = await extractBytes({ name: 'tt.docx', bytes: docxWithPictures(wp('Lead') + textBoxPara({ text: 'Only text ZQTT' }), media) }, { images: true });
+    expect(t.images).toEqual([]);
   });
 });
 

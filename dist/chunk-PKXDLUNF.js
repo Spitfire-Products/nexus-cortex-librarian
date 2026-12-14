@@ -1,7 +1,7 @@
 import {
   locForLine,
   locForRange
-} from "./chunk-SNH344O3.js";
+} from "./chunk-XVHLTCIY.js";
 import {
   cleanExtractSettings,
   formatOfExt,
@@ -1166,4 +1166,4 @@ export {
   openLibrary,
   formatAnswer
 };
-//# sourceMappingURL=chunk-V5ZRTZBF.js.map
+//# sourceMappingURL=chunk-PKXDLUNF.js.map

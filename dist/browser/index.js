@@ -102,6 +102,7 @@ function normalize(doc, opts = {}) {
     put(...lines);
     put("");
   };
+  const listRun = { at: -2, top: 0 };
   for (const [bi, b] of doc.blocks.entries()) {
     const done = (first, rows) => {
       if (opts.lines) opts.lines[bi] = { first, last: Math.max(lc - 1, first), ...rows ? { rows } : {} };
@@ -127,12 +128,18 @@ function normalize(doc, opts = {}) {
       const f = lc + 1;
       const counters = [];
       const lines = [];
+      const prev = bi > 0 ? doc.blocks[bi - 1] : void 0;
+      if (b.ordered && prev && prev.kind === "list" && prev.ordered && listRun.at === bi - 1) counters[0] = listRun.top;
       for (const raw of b.items) {
         const lead = raw.length - raw.trimStart().length;
         const depth = Math.floor(lead / 2);
         counters.length = depth + 1;
         counters[depth] = (counters[depth] ?? 0) + 1;
         lines.push(" ".repeat(depth * 2) + (b.ordered ? `${counters[depth]}. ` : "- ") + oneLine2(raw));
+      }
+      if (b.ordered) {
+        listRun.at = bi;
+        listRun.top = counters[0] ?? 0;
       }
       para(lines);
       done(f, lines.map((_, k) => f + k));
@@ -497,7 +504,7 @@ async function runExtractor(x, notes, file, bytes, sha256, cfg, base, known) {
 
 // src/extract/browser.ts
 var LOADERS = {
-  "docx-mammoth": async () => (await import("./chunks/docx-FDR7HGOE.js")).docxExtractor,
+  "docx-mammoth": async () => (await import("./chunks/docx-NQSY3OZA.js")).docxExtractor,
   "xlsx-own": async () => (await import("./chunks/xlsx-QLGZWO5Z.js")).xlsxExtractor,
   "pdf-pdfjs": async () => (await import("./chunks/pdf-YMVX4Z3F.js")).pdfExtractor,
   "csv-table": async () => (await import("./chunks/csv-LAZVIS3A.js")).csvExtractor

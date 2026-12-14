@@ -8,6 +8,18 @@ import type { Block } from '../../src/extract/types.js';
 import { renderTable } from '../../src/extract/tableRender.js';
 
 describe('normalize', () => {
+  it('goes on numbering when a numbered list directly follows another (a picture between two steps), and starts again after text', () => {
+    const a = { headingPath: [] as string[] };
+    const md = normalize({ blocks: [
+      { kind: 'list', ordered: true, items: ['Isolate the pump.', 'Remove the bolts.'], anchor: a },
+      { kind: 'list', ordered: true, items: ['Inspect the gasket.', '  Look for cuts.', 'Clean the faces.'], anchor: a },
+      { kind: 'list', ordered: false, items: ['a bullet'], anchor: a },
+      { kind: 'list', ordered: true, items: ['Refit the cover.'], anchor: a },
+      { kind: 'para', text: 'Second procedure.', anchor: a },
+      { kind: 'list', ordered: true, items: ['Start over.'], anchor: a },
+    ] } as never);
+    expect(md.split('\n').filter(Boolean)).toEqual(['1. Isolate the pump.', '2. Remove the bolts.', '3. Inspect the gasket.', '  1. Look for cuts.', '4. Clean the faces.', '- a bullet', '1. Refit the cover.', 'Second procedure.', '1. Start over.']);
+  });
   it('lays blocks out as Markdown with one page marker per page change', () => {
     const blocks: Block[] = [
       { kind: 'heading', level: 1, text: 'Manual', anchor: { page: 1, headingPath: ['Manual'] } },
