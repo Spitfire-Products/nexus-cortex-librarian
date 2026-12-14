@@ -4,7 +4,7 @@
 
 export interface GroupBox { x: number; y: number; w: number; h: number }
 export interface GroupRec { id: number; count: number; boxes: Array<GroupBox | undefined> }
-export interface FlattenResult { xml: string; groups: GroupRec[] }
+export interface FlattenResult { xml: string; groups: GroupRec[]; /** Drawing groups that reference embedded pictures but in which no picture element was recognised. */ unread: number }
 
 /** The prefix marker a flattened picture's description carries. */
 export const GROUP_TOKEN = /^nxg:(\d+):(\d+)\|/;
@@ -34,6 +34,14 @@ function box(pic: string, space: { ox: number; oy: number; cx: number; cy: numbe
   return { x: round((x - space.ox) / space.cx), y: round((y - space.oy) / space.cy), w: round(w / space.cx), h: round(h / space.cy) };
 }
 
+const PIC_NS = 'http://schemas.openxmlformats.org/drawingml/2006/picture';
+/** A `wpg:pic` element rewritten as the DrawingML `pic:pic` the converter reads (same children, picture namespace). */
+function asPicPic(xml: string, name: string): string {
+  if (name === 'pic:pic') return xml;
+  const t = xml.replace(/<(\/?)wpg:(pic|nvPicPr|cNvPr|cNvPicPr|blipFill|spPr)(?=[\s/>])/g, '<$1pic:$2');
+  return /^<pic:pic\b[^>]*\bxmlns:pic=/.test(t) ? t : t.replace(/^<pic:pic/, `<pic:pic xmlns:pic="${PIC_NS}"`);
+}
+
 /** One drawing that holds a group -> one inline drawing per picture. Returns undefined when it holds no picture. */
 function flattenDrawing(d: string, id: number): { drawings: string[]; rec: GroupRec } | undefined {
   const docPr = /<wp:docPr\b[^>]*>/.exec(d)?.[0] ?? '';
@@ -43,12 +51,14 @@ function flattenDrawing(d: string, id: number): { drawings: string[]; rec: Group
   let space: { ox: number; oy: number; cx: number; cy: number } | undefined;
   if (chOff && chExt) { const ox = num(attrOf(chOff, 'x')), oy = num(attrOf(chOff, 'y')), cx = num(attrOf(chExt, 'cx')), cy = num(attrOf(chExt, 'cy')); if (ox !== undefined && oy !== undefined && cx && cy && cx > 0 && cy > 0) space = { ox, oy, cx, cy }; }
   const pics: Array<{ xml: string; depth: number }> = [];
-  const re = /<(\/?)(wpg:wgp|pic:pic)(?=[\s/>])[^>]*?(\/?)>/g; let depth = 0; let m: RegExpExecArray | null;
+  // A picture of a group is a DrawingML picture (`pic:pic`); a group written with the group namespace's own picture element (`wpg:pic`) is read the
+  // same way. A group inside the group (`wpg:grpSp`) is one level deeper: its pictures are returned, without a box.
+  const re = /<(\/?)(wpg:wgp|wpg:grpSp|pic:pic|wpg:pic)(?=[\s/>])[^>]*?(\/?)>/g; let depth = 0; let m: RegExpExecArray | null;
   while ((m = re.exec(d))) {
-    if (m[2] === 'wpg:wgp') { if (m[1]) depth--; else if (!m[3]) depth++; continue; }
+    if (m[2] === 'wpg:wgp' || m[2] === 'wpg:grpSp') { if (m[1]) depth--; else if (!m[3]) depth++; continue; }
     if (m[1] || m[3]) continue;
-    const end = findClose(d, 'pic:pic', m.index); if (end < 0) break;
-    pics.push({ xml: d.slice(m.index, end), depth }); re.lastIndex = end;
+    const end = findClose(d, m[2]!, m.index); if (end < 0) break;
+    pics.push({ xml: asPicPic(d.slice(m.index, end), m[2]!), depth }); re.lastIndex = end;
   }
   if (!pics.length) return undefined;
   const rec: GroupRec = { id, count: pics.length, boxes: [] };
@@ -63,8 +73,9 @@ function flattenDrawing(d: string, id: number): { drawings: string[]; rec: Group
 
 /** Rewrite the groups of a word/document.xml text (see the file header). `xml` is returned unchanged when there is no group with a picture. */
 export function flattenGroups(xml: string): FlattenResult {
-  if (!xml.includes('<wpg:wgp')) return { xml, groups: [] };
-  const groups: GroupRec[] = []; let out = ''; let pos = 0;
+  if (!xml.includes('<wpg:wgp')) return { xml, groups: [], unread: 0 };
+  const groups: GroupRec[] = []; let out = ''; let pos = 0; let unread = 0;
+  const embeds = (seg: string): number => (seg.match(/\br:embed\s*=/g) ?? []).length;
   const re = /<(w:drawing|mc:AlternateContent)(?=[\s>])/g; let m: RegExpExecArray | null;
   while ((m = re.exec(xml))) {
     const name = m[1]!; const end = findClose(xml, name, m.index); if (end < 0) break;
@@ -72,7 +83,7 @@ export function flattenGroups(xml: string): FlattenResult {
     if (!seg.includes('<wpg:wgp')) { if (name === 'w:drawing') re.lastIndex = end; continue; }   // an AlternateContent without a group may still hold a drawing with one: look inside it
     if (name === 'w:drawing') {
       const f = flattenDrawing(seg, groups.length + 1); re.lastIndex = end;
-      if (!f) continue;
+      if (!f) { unread += embeds(seg); continue; }
       groups.push(f.rec); out += xml.slice(pos, m.index) + f.drawings.join(''); pos = end; continue;
     }
     // mc:AlternateContent: only when its Choice holds the group
@@ -85,7 +96,7 @@ export function flattenGroups(xml: string): FlattenResult {
       const de = findClose(choice, 'w:drawing', dm.index); if (de < 0) break;
       dre.lastIndex = de; const dseg = choice.slice(dm.index, de);
       if (!dseg.includes('<wpg:wgp')) continue;
-      const f = flattenDrawing(dseg, groups.length + 1); if (!f) continue;
+      const f = flattenDrawing(dseg, groups.length + 1); if (!f) { unread += embeds(dseg); continue; }
       groups.push(f.rec); drawings.push(...f.drawings);
     }
     if (!drawings.length) continue;
@@ -94,5 +105,5 @@ export function flattenGroups(xml: string): FlattenResult {
     const kept = fs >= 0 && fe > fs ? seg.slice(0, fs) + seg.slice(fs, fe).replace(/<v:imagedata(?=[\s/>])[^>]*?(?:\/>|>\s*<\/v:imagedata>|>)/g, '') + seg.slice(fe) : seg;
     out += xml.slice(pos, m.index) + drawings.join('') + kept; pos = end;
   }
-  return { xml: out + xml.slice(pos), groups };
+  return { xml: out + xml.slice(pos), groups, unread };
 }

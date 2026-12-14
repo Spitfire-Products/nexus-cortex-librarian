@@ -189,6 +189,21 @@ describe('Word drawing groups', () => {
     expect(r.warnings.join('|')).toMatch(/2 picture\(s\) inside a drawing group not extracted/);
   });
 
+  it('reads a group whose pictures use the group namespace element (wpg:pic) and pictures of a group inside the group', async () => {
+    const asWpg = (xml: string): string => xml.replace(/<(\/?)pic:(pic|nvPicPr|cNvPr|cNvPicPr|blipFill|spPr)(?=[\s\/>])/g, '<$1wpg:$2').replace(/ xmlns:pic="[^"]*"/g, '');
+    const a = await extractBytes({ name: 'g.docx', bytes: docxWithPictures(wp('Step ZQW1') + asWpg(groupPara([{ rid: 'rIdImg0', off: [0, 0], ext: [500, 500] }, { rid: 'rIdImg2', off: [500, 250], ext: [400, 250] }])) + wp('After ZQW2'), media) }, { images: true });
+    expect(a.images!.map((x) => x.group)).toEqual([{ id: 1, index: 0, count: 2, box: { x: 0, y: 0, w: 0.5, h: 1 } }, { id: 1, index: 1, count: 2, box: { x: 0.5, y: 0.5, w: 0.4, h: 0.5 } }]);
+    expect(a.warnings.join('|')).not.toMatch(/drawing group/);
+    const nested = groupPara([{ rid: 'rIdImg0', off: [0, 0], ext: [1000, 500] }]).replace('</wpg:wgp>', '<wpg:grpSp><wpg:cNvGrpSpPr/><wpg:grpSpPr/>' + /<pic:pic[\s\S]*?<\/pic:pic>/.exec(groupPara([{ rid: 'rIdImg2', off: [0, 0], ext: [10, 10] }]))![0] + '</wpg:grpSp></wpg:wgp>');
+    const b = await extractBytes({ name: 'n.docx', bytes: docxWithPictures(wp('Step ZQN1') + nested, media) }, { images: true });
+    expect(b.images!.map((x) => x.group)).toEqual([{ id: 1, index: 0, count: 2, box: { x: 0, y: 0, w: 1, h: 1 } }, { id: 1, index: 1, count: 2 }]);
+  });
+  it('says so when a group references pictures but none of its elements is one this reader knows', async () => {
+    const odd = groupPara([{ rid: 'rIdImg0', off: [0, 0], ext: [10, 10] }, { rid: 'rIdImg2', off: [0, 0], ext: [10, 10] }]).replace(/<(\/?)pic:pic(?=[\s\/>])/g, '<$1wps:strange');
+    const r = await extractBytes({ name: 'o.docx', bytes: docxWithPictures(wp('Text ZQX') + odd, media) }, { images: true });
+    expect(r.images).toEqual([]);
+    expect(r.warnings.join('|')).toMatch(/2 picture\(s\) in a drawing group could not be read/);
+  });
   it('adds no group field to ordinary pictures', async () => {
     const r = await extractBytes({ name: 'proc.docx', bytes: doc() }, { images: true });
     for (const x of r.images!) expect(x).not.toHaveProperty('group');

@@ -10,10 +10,10 @@ import {
   libraryStatus,
   loadCases,
   parseCases
-} from "./chunk-33PF3JUE.js";
+} from "./chunk-MFGT4BLR.js";
 import {
   createLibrarianMCP
-} from "./chunk-PJYPGHEL.js";
+} from "./chunk-OJ5VTTW4.js";
 import {
   REFUSED_PATHS,
   SetupError,
@@ -31,7 +31,7 @@ import {
   scopeNote,
   setCorpusScope,
   validateRoot
-} from "./chunk-3WHOHON7.js";
+} from "./chunk-VLEF3DYU.js";
 import "./chunk-TAXDSAKC.js";
 import {
   BUILTIN_CORPUS_ID,

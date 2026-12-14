@@ -18851,6 +18851,12 @@ function box(pic, space) {
   if (x === void 0 || y === void 0 || w === void 0 || h === void 0) return void 0;
   return { x: round((x - space.ox) / space.cx), y: round((y - space.oy) / space.cy), w: round(w / space.cx), h: round(h / space.cy) };
 }
+var PIC_NS = "http://schemas.openxmlformats.org/drawingml/2006/picture";
+function asPicPic(xml, name) {
+  if (name === "pic:pic") return xml;
+  const t = xml.replace(/<(\/?)wpg:(pic|nvPicPr|cNvPr|cNvPicPr|blipFill|spPr)(?=[\s/>])/g, "<$1pic:$2");
+  return /^<pic:pic\b[^>]*\bxmlns:pic=/.test(t) ? t : t.replace(/^<pic:pic/, `<pic:pic xmlns:pic="${PIC_NS}"`);
+}
 function flattenDrawing(d, id) {
   const docPr = /<wp:docPr\b[^>]*>/.exec(d)?.[0] ?? "";
   const groupAlt = attrOf(docPr, "descr")?.trim() ? attrOf(docPr, "descr") : attrOf(docPr, "title") ?? "";
@@ -18863,19 +18869,19 @@ function flattenDrawing(d, id) {
     if (ox !== void 0 && oy !== void 0 && cx && cy && cx > 0 && cy > 0) space = { ox, oy, cx, cy };
   }
   const pics = [];
-  const re = /<(\/?)(wpg:wgp|pic:pic)(?=[\s/>])[^>]*?(\/?)>/g;
+  const re = /<(\/?)(wpg:wgp|wpg:grpSp|pic:pic|wpg:pic)(?=[\s/>])[^>]*?(\/?)>/g;
   let depth = 0;
   let m;
   while (m = re.exec(d)) {
-    if (m[2] === "wpg:wgp") {
+    if (m[2] === "wpg:wgp" || m[2] === "wpg:grpSp") {
       if (m[1]) depth--;
       else if (!m[3]) depth++;
       continue;
     }
     if (m[1] || m[3]) continue;
-    const end = findClose(d, "pic:pic", m.index);
+    const end = findClose(d, m[2], m.index);
     if (end < 0) break;
-    pics.push({ xml: d.slice(m.index, end), depth });
+    pics.push({ xml: asPicPic(d.slice(m.index, end), m[2]), depth });
     re.lastIndex = end;
   }
   if (!pics.length) return void 0;
@@ -18889,10 +18895,12 @@ function flattenDrawing(d, id) {
   return { drawings, rec };
 }
 function flattenGroups(xml) {
-  if (!xml.includes("<wpg:wgp")) return { xml, groups: [] };
+  if (!xml.includes("<wpg:wgp")) return { xml, groups: [], unread: 0 };
   const groups = [];
   let out = "";
   let pos = 0;
+  let unread = 0;
+  const embeds = (seg) => (seg.match(/\br:embed\s*=/g) ?? []).length;
   const re = /<(w:drawing|mc:AlternateContent)(?=[\s>])/g;
   let m;
   while (m = re.exec(xml)) {
@@ -18907,7 +18915,10 @@ function flattenGroups(xml) {
     if (name === "w:drawing") {
       const f = flattenDrawing(seg, groups.length + 1);
       re.lastIndex = end;
-      if (!f) continue;
+      if (!f) {
+        unread += embeds(seg);
+        continue;
+      }
       groups.push(f.rec);
       out += xml.slice(pos, m.index) + f.drawings.join("");
       pos = end;
@@ -18928,7 +18939,10 @@ function flattenGroups(xml) {
       const dseg = choice.slice(dm.index, de);
       if (!dseg.includes("<wpg:wgp")) continue;
       const f = flattenDrawing(dseg, groups.length + 1);
-      if (!f) continue;
+      if (!f) {
+        unread += embeds(dseg);
+        continue;
+      }
       groups.push(f.rec);
       drawings.push(...f.drawings);
     }
@@ -18939,7 +18953,7 @@ function flattenGroups(xml) {
     out += xml.slice(pos, m.index) + drawings.join("") + kept;
     pos = end;
   }
-  return { xml: out + xml.slice(pos), groups };
+  return { xml: out + xml.slice(pos), groups, unread };
 }
 
 // src/extract/docx.ts
@@ -19172,6 +19186,7 @@ var docxExtractor = {
         groups = f.groups;
         clean2["word/document.xml"] = new TextEncoder().encode(f.xml);
       }
+      if (f.unread) warn(`${f.unread} picture(s) in a drawing group could not be read (the group's layout is not one this reader knows)`);
     }
     let html = "";
     let messages = 0;

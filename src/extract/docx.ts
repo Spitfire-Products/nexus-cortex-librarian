@@ -142,7 +142,7 @@ export const docxExtractor: Extractor = {
     // Picture mode: each picture of a drawing group becomes an ordinary inline picture for the converter (the guarded copy only)
     let groups: GroupRec[] = [];
     const cd = clean['word/document.xml'];
-    if (wantImages && cd) { const f = flattenGroups(bytesToText(cd)); if (f.groups.length) { groups = f.groups; clean['word/document.xml'] = new TextEncoder().encode(f.xml); } }
+    if (wantImages && cd) { const f = flattenGroups(bytesToText(cd)); if (f.groups.length) { groups = f.groups; clean['word/document.xml'] = new TextEncoder().encode(f.xml); } if (f.unread) warn(`${f.unread} picture(s) in a drawing group could not be read (the group's layout is not one this reader knows)`); }
     let html = ''; let messages = 0; let firstMessage = '';
     // Picture mode: mammoth calls this once per picture it converts; the picture's bytes are read here and a marker (`nxi:N`) is written as the <img> src, so the picture's place in the HTML (and so in the text) is known. Off: the same empty src as always.
     const grabbed = new Map<number, { bytes?: Uint8Array; contentType: string; alt?: string; failed?: boolean; group?: { id: number; index: number } }>(); let seq = 0;

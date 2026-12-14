@@ -48,6 +48,11 @@ Parts List.xlsx › Parts!A12:F18             (sheet and cell range; CSV: the fi
 ```
 `"sensitive": true` keeps passages off any answer model that is not on this machine or a private network (the answer stays extractive and says so). Upgrading from 0.1.x: the stored index is rebuilt once on the next search or `index` (text files are re-read, nothing is lost).
 
+## 0.2.6 (drawing groups, field fixes)
+
+- A drawing group is read whichever picture element its pictures use (the DrawingML picture or the group namespace's own), and the pictures of a group inside a group are returned too (without a box).
+- When a group references pictures but none can be read, the warning says so: "N picture(s) in a drawing group could not be read", instead of the general "not in the document body" line.
+
 ## 0.2.5 (pictures inside drawing groups)
 
 - With `images: true`, pictures placed inside a Word drawing group (a main picture with an inset detail, for example) are returned like any other picture, each once, in order, with the group's anchor. Each carries `group: { id, index, count, box? }`; `box` is the picture's place inside the group as fractions of the group's box.
@@ -168,6 +173,6 @@ nexus-librarian doctor [--corpus ID] [--all] [--json]
 A degraded library gets a plain sentence (what it means and what to do); results from it use word matching only. **Exit code 0** when every library is ok or off by choice, **1** when any library is degraded (3 for an unknown `--corpus`), so a script can gate on it. `cortex librarian status` shows the same verdict as one line. `LIBRARIAN_SGREP_TIMEOUT_MS` (default `8000`) sets the limit for one sgrep run, in searches and in `doctor` alike (a package-level variable, not a harness lever). `corpus_search` / `corpus_answer` and `search --json` keep their output exactly as before; `doctor` is the one place the leg's state is reported (the worker thread that serves the MCP tools keeps its own record, which `doctor` does not read: it runs its own probe in the calling process).
 
 Retrieval = BM25 (pure TypeScript) fused with the harness's `sgrep` semantic search when installed, with floors so an unrelated question returns nothing instead of a stray hit.
-Answers cite the passages they came from (`[n]` → file › heading : lines). Status: 0.2.5.
+Answers cite the passages they came from (`[n]` → file › heading : lines). Status: 0.2.6.
 
 License: AGPL-3.0-only OR a Spitfire commercial licence (see LICENSE, LICENSE-COMMERCIAL.md) — the same terms as `@nexus-cortex/browser` and `@nexus-cortex/desktop`.
