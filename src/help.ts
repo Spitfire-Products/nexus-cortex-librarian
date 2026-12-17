@@ -44,3 +44,17 @@ Neural embeddings (an "embedding" block is configured):
                                               an endpoint outside this machine and private networks needs --yes; a "sensitive" library never uses one; --force embeds everything again
   doctor / status                             say whether the neural leg answers (level 2) or what answers instead; LIBRARIAN_EMBEDDING=off switches the leg off`;
 }
+
+/** Printed after the help only when the configuration has a `metadata` block (the help of a library without one is unchanged). */
+export function metadataHelp(cfg: LibrarianConfig): string {
+  if (!cfg.metadata && !cfg.corpora.some((c) => c.metadata && typeof c.metadata === 'object')) return '';
+  return `
+
+Document metadata (a "metadata" block is configured):
+  documents [--corpus id] [--all] [--meta key=value ...] [--sort field] [--json | --csv]
+      nexus-librarian documents --corpus sops --meta status=effective --sort -revised_date --csv     one row per document with its doc_id, revision, status, dates ...
+  search <query> --meta key=value [--meta ...]
+      nexus-librarian search "torque" --meta revision=B --meta effective_date=2025-01-01..2025-06-30     only passages of documents whose metadata matches (a comma = any of; a..b = a range of dates)
+  index / refresh             also read each document's header block, first page and .meta.json sidecar; prints "<id>: metadata read for N of M documents (P with placeholders, Q without a block)"
+  doctor                      counts the documents with a block, with placeholders and without a block, per library`;
+}

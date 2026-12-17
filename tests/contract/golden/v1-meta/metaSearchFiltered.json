@@ -1,0 +1,66 @@
+{
+  "query": "calibration interval gauges",
+  "hits": [
+    {
+      "n": 1,
+      "corpus": "sops",
+      "file": "<TMP>/docs/sops/Gauge Calibration.docx",
+      "rel": "Gauge Calibration.docx",
+      "heading": "Purpose",
+      "start": 1,
+      "end": 5,
+      "text": "# Purpose\n\nPin gauges follow the twelve month calibration interval and are tagged after every check ZQSOPB.\n\n> Header: Example Co Quality System Process No QMS-1042 Issued 01/15/2020 Revision B Effective Date 03/04/2025 Approved 2025-03-04 - J. Smith Owner Quality Manager Department Quality Class SOP Status Effective Title Gauge Calibration",
+      "score": 0.03279,
+      "docKey": "Gauge Calibration.docx",
+      "via": [
+        "bm25"
+      ],
+      "cover": 1,
+      "loc": {
+        "headingPath": [
+          "Purpose"
+        ],
+        "src": "<TMP>/docs/sops/Gauge Calibration.docx"
+      },
+      "cite": "Gauge Calibration.docx › Purpose",
+      "open": {
+        "path": "<TMP>/docs/sops/Gauge Calibration.docx",
+        "hint": "Open Gauge Calibration.docx and find the heading \"Purpose\"."
+      },
+      "meta": {
+        "doc_id": "QMS-1042",
+        "title": "Gauge Calibration",
+        "class": "SOP",
+        "department": "Quality",
+        "revision": "B",
+        "effective_date": "2025-03-04",
+        "issued_date": "2020-01-15",
+        "approved": "2025-03-04 - J. Smith",
+        "owner": "Quality Manager",
+        "status": "effective",
+        "provenance": {
+          "doc_id": "header",
+          "title": "header",
+          "class": "header",
+          "department": "header",
+          "revision": "header",
+          "effective_date": "header",
+          "issued_date": "header",
+          "approved": "header",
+          "owner": "header",
+          "status": "header"
+        },
+        "placeholders": [],
+        "raw": {
+          "effective_date": "03/04/2025",
+          "issued_date": "01/15/2020",
+          "status": "Effective"
+        }
+      }
+    }
+  ],
+  "searched": [
+    "sops"
+  ],
+  "notSearched": []
+}

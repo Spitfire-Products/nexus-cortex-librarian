@@ -7,7 +7,7 @@
  *  set up:  add <dir> [--id x] [--title t] [--ext .md,.txt] [--exclude a,b] [--project] [--everywhere] [--dry-run] [--force] [--json] | remove <id> [--delete-index] | refresh [id] [--force] | scope | scope <id> --everywhere|--local
  *  exit codes: 0 ok · 1 unexpected error · 2 usage · 3 refused or failed precondition (nothing configured, bad path, over the size cap, corrupt registry, read-only) */
 import { evaluateAsync, loadCases } from './eval.js';
-import { embeddingHelp, HELP, NO_LIBRARY } from './help.js';
+import { embeddingHelp, HELP, metadataHelp, NO_LIBRARY } from './help.js';
 import { VERSION } from './version.js';
 import { describePlan, formatAnswer, openLibrary, planJson } from './library.js';
 import { buildIndex } from './store.js';
@@ -17,16 +17,26 @@ import { embedIndex } from './neural.js';
 import { loadConfig, storeRoot } from './config.js';
 import { addCorpus, describeScope, formatRefresh, formatScope, formatScopeChange, formatSetupSummary, refreshCorpus, removeCorpus, scopeNote, setCorpusScope, SetupError } from './setup.js';
 import { formatStatus, libraryStatus } from './status.js';
+import { documentsCsv, formatDocuments, listDocuments, metaFieldsOf } from './documents.js';
+import { parseMetaFlags, validateMetaFilter } from './metaFilter.js';
+import { formatMetaSummary, metaCorpus } from './metaPhase.js';
+import type { MetaFilter } from './metaTypes.js';
 
 const args = process.argv.slice(2); const cmd = args[0];
 if (cmd === '--version' || cmd === '-v' || cmd === 'version') { console.log(VERSION); process.exit(0); }
-if (cmd === undefined || args.includes('--help') || args.includes('-h') || cmd === 'help') { console.log(HELP + embeddingHelp(loadConfig())); process.exit(0); }
+if (cmd === undefined || args.includes('--help') || args.includes('-h') || cmd === 'help') { const hc = loadConfig(); console.log(HELP + embeddingHelp(hc) + metadataHelp(hc)); process.exit(0); }
 const flag = (n: string): string | undefined => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : undefined; };
 const has = (n: string): boolean => args.includes(n);
-const VALUE_FLAGS = ['--corpus', '-k', '--per-file', '--id', '--title', '--ext', '--exclude'];
+const VALUE_FLAGS = ['--corpus', '-k', '--per-file', '--id', '--title', '--ext', '--exclude', '--meta', '--sort'];
 const positional = args.slice(1).filter((a, i, all) => !a.startsWith('-') && !VALUE_FLAGS.includes(all[i - 1] ?? ''));
 const lib = openLibrary(); const corpus = flag('--corpus'); const k = Number(flag('-k') ?? 6); const perFile = flag('--per-file') ? Number(flag('--per-file')) : undefined;
-const all = has('--all');
+const all = has('--all'); const metaFlags = args.flatMap((a, i) => (a === '--meta' && args[i + 1] !== undefined ? [args[i + 1]!] : []));
+/** `--meta key=value` as a checked filter for the libraries a command reads; a mistake ends the command with exit code 2. */
+const metaFilter = (ids: readonly string[]): MetaFilter | undefined => {
+  if (!metaFlags.length) return undefined;
+  try { const f = metaFieldsOf(lib.cfg, lib.cfg.corpora.filter((c) => ids.includes(c.id))); return validateMetaFilter(parseMetaFlags(metaFlags), f.names, '--meta', f.dates); }
+  catch (e) { console.error(`nexus-librarian: ${(e as Error).message}${/unknown metadata field/.test((e as Error).message) ? ' (--meta needs a "metadata" block in the configuration of the library it searches)' : ''}`); return process.exit(2); }
+};
 const usage = (): never => { console.error('(nexus-librarian --help shows every command with an example)\nusage: nexus-librarian list | index [corpus] [--force] | search <query> | ask <query> | eval <cases.tsv> [-k N] [--corpus ID] [--all] [--json]\n       nexus-librarian doctor [--corpus ID] [--all] [--json]   (is semantic search answering? exit 0 = ok or off by choice, 1 = degraded: word matching only)\n       nexus-librarian add <dir> [--id x] [--title t] [--ext .md,.txt] [--exclude a,b] [--project] [--everywhere] [--dry-run] [--force] [--json] | remove <id> [--delete-index] | refresh [id] [--force] | scope | scope <id> --everywhere|--local\n       nexus-librarian status [--json]   (every registered library: root, in scope here, everywhere, files, last indexed)'); return process.exit(2); };
 
 /** The set-up commands: they work with nothing configured yet (that is what they are for). */
@@ -60,7 +70,7 @@ async function setupCommand(): Promise<boolean> {
 }
 if (await setupCommand()) process.exit(process.exitCode ?? 0);
 
-if (!['list', 'index', 'search', 'ask', 'eval', 'doctor'].includes(cmd ?? '')) { console.error(`nexus-librarian: unknown command "${cmd}".\n\n${HELP}`); process.exit(2); }
+if (!['list', 'index', 'search', 'ask', 'eval', 'doctor', 'documents'].includes(cmd ?? '')) { console.error(`nexus-librarian: unknown command "${cmd}".\n\n${HELP}`); process.exit(2); }
 if (!lib.cfg.corpora.length && cmd !== 'doctor') { console.error(`${NO_LIBRARY}\n(The built-in cortex-docs library is missing or switched off with "builtin": false. Config files read: ~/.cortex/corpora.json, ./.cortex/corpora.json, $LIBRARIAN_CONFIG.)`); process.exit(3); }
 const unknownCorpus = (): void => { if (corpus && !lib.cfg.corpora.some((c) => c.id === corpus)) { console.error(`No library "${corpus}". Known: ${lib.cfg.corpora.map((c) => c.id).join(', ')}.`); process.exit(3); } };
 switch (cmd) {
@@ -70,13 +80,14 @@ switch (cmd) {
     const x = await extractCorpus(c, storeRoot(lib.cfg), { ...(has('--force') ? { force: true } : {}), onProgress: (p) => { if (p.total <= 200 || p.done % 10 === 0 || (p.status !== 'ok' && p.status !== 'partial') || p.done === p.total) console.error(`  [${p.done}/${p.total}] ${p.rel}  ${p.status}${p.cached ? ' (unchanged or cached)' : ` (${p.ms} ms)`}`); } });
     if (x.total) console.log(formatExtractSummary(x));
     const r = buildIndex(c, storeRoot(lib.cfg)); console.log(`${c.id}: ${r.chunks.length} chunks (${r.reparsed} files parsed, ${r.reused} reused, ${r.removed} removed)`);
+    // the metadata step (only for a library with a `metadata` block): headers, first pages and sidecar files are read HERE, never by a search; one summary line
+    const mx = await metaCorpus(c, lib.cfg, storeRoot(lib.cfg), has('--force') ? { force: true } : {}); if (mx) console.log(formatMetaSummary(mx));
     // the neural embeddings (only when an `embedding` block applies to this library; nothing is printed and nothing is sent otherwise)
     const e = await embedIndex(c, lib.cfg, storeRoot(lib.cfg), process.env, { ...(has('--yes') ? { yes: true } : {}), ...(has('--dry-run') ? { dryRun: true } : {}), ...(has('--force') ? { force: true } : {}), onProgress: (p) => console.error(`  embedding [${p.done}/${p.total}] passages (${p.ms} ms)`) });
     for (const l of e.lines) console.log(l);
     if (e.exitCode) process.exitCode = Math.max(Number(process.exitCode ?? 0), e.exitCode);
   } break;
-  case 'search': { const q = positional.join(' '); if (!q) usage(); unknownCorpus(); const found = await lib.searchAsync(q, { ...(corpus ? { corpus } : {}), k, ...(perFile ? { perFile } : {}), ...(all ? { all } : {}) }); const hits = found.hits;
-    const plan = lib.plan({ ...(corpus ? { corpus } : {}), ...(all ? { all } : {}) }); const better = lib.better(q, hits, plan); const pend = lib.pending(plan);
+  case 'search': { const q = positional.join(' '); if (!q) usage(); unknownCorpus(); const plan = lib.plan({ ...(corpus ? { corpus } : {}), ...(all ? { all } : {}) }); const meta = metaFilter(plan.searched.map((e) => e.id)); const found = await lib.searchAsync(q, { ...(corpus ? { corpus } : {}), k, ...(perFile ? { perFile } : {}), ...(all ? { all } : {}), ...(meta ? { meta } : {}) }); const hits = found.hits; const better = lib.better(q, hits, plan); const pend = lib.pending(plan);
     // --json: ONE object (0.1.2; 0.1.0/0.1.1 printed a bare array of hits): the passages plus which libraries were and were not read, the same keys `ask --json` and the corpus_search tool carry
     console.log(has('--json') ? JSON.stringify({ hits, ...planJson(plan), ...(pend.length ? { notExtracted: pend } : {}), ...(better ? { better: { corpus: better.corpus, file: better.rel } } : {}), ...(found.note ? { note: found.note } : {}) }, null, 2) : `${hits.map((h) => `[${h.n}] ${h.cite ?? `${h.rel}${h.heading ? ' › ' + h.heading : ''}:${h.start}-${h.end}`}  (${h.score}, ${h.via.join('+')})\n    ${h.text.replace(/\s+/g, ' ').slice(0, 200)}`).join('\n') || 'No matches.'}\n\n${describePlan(plan, 'cli', better, pend).join('\n')}${found.note ? `\n${found.note}` : ''}`); break; }
   case 'ask': { const q = positional.join(' '); if (!q) usage(); unknownCorpus(); const r = await lib.ask(q, { ...(corpus ? { corpus } : {}), k, ...(all ? { all } : {}) }); console.log(has('--json') ? JSON.stringify({ answer: r.answer, sources: r.answer.sources, hits: r.hits, ...planJson(r.plan), ...(lib.pending(r.plan).length ? { notExtracted: lib.pending(r.plan) } : {}), ...(r.better ? { better: { corpus: r.better.corpus, file: r.better.rel } } : {}), ...(r.note ? { note: r.note } : {}) }, null, 2) : `${formatAnswer(r.answer)}\n\n${describePlan(r.plan, 'cli', r.better, lib.pending(r.plan)).join('\n')}${r.note ? `\n${r.note}` : ''}`); break; }
@@ -86,6 +97,14 @@ switch (cmd) {
     if (corpus && !lib.cfg.corpora.some((c) => c.id === corpus)) { console.error(`No corpus "${corpus}". Known: ${lib.cfg.corpora.map((c) => c.id).join(', ')}.`); process.exit(3); }
     const r = await doctorReportAsync(lib.cfg, { ...(corpus ? { corpus } : {}), ...(all ? { all } : {}) });
     console.log(has('--json') ? JSON.stringify(r, null, 2) : formatDoctor(r)); process.exitCode = doctorExitCode(r); break;
+  }
+  case 'documents': {   // one row per original document of the libraries a search would read (--corpus, --all); with a `metadata` block each row carries its metadata
+    unknownCorpus(); const plan = lib.plan({ ...(corpus ? { corpus } : {}), ...(all ? { all } : {}) }); const libs = lib.cfg.corpora.filter((c) => plan.searched.some((e) => e.id === c.id));
+    const meta = metaFilter(plan.searched.map((e) => e.id)); const sort = flag('--sort');
+    let rows; try { rows = listDocuments(lib.cfg, libs, process.env, { ...(meta ? { filter: { meta } } : {}), ...(sort ? { sort } : {}) }); } catch (e) { console.error(`nexus-librarian: ${(e as Error).message}`); process.exit(2); }
+    if (has('--json')) console.log(JSON.stringify(rows, null, 2)); else if (has('--csv')) process.stdout.write(documentsCsv(rows)); else console.log(formatDocuments(rows));
+    if (!libs.length) console.error(describePlan(plan, 'cli').join('\n'));   // (nothing was read: say which libraries were not and the way in)
+    break;
   }
   default: console.error(`nexus-librarian: unknown command "${cmd}".\n\n${HELP}`); process.exit(2);
 }

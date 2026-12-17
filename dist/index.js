@@ -1,57 +1,63 @@
 import {
   PROBE_QUERY,
+  compareRevision,
+  copyMeta,
   degradedSentence,
   doctorExitCode,
   doctorReport,
   doctorReportAsync,
   doctorScope,
+  documentsCsv,
   evaluate,
   evaluateAsync,
   formatDoctor,
+  formatDocuments,
   formatLevel,
   formatStatus,
   levelOf,
   libraryStatus,
+  listDocuments,
   loadCases,
-  parseCases
-} from "./chunk-OLQFCVID.js";
+  metaFieldsOf,
+  parseCases,
+  sortDocuments
+} from "./chunk-UJJLMJHW.js";
 import {
   createLibrarianMCP
-} from "./chunk-WDONHT4Y.js";
+} from "./chunk-72A7SOTG.js";
 import {
   REFUSED_PATHS,
   SetupError,
   addCorpus,
   deriveId,
   describeScope,
+  formatMetaReport,
+  formatMetaSummary,
   formatRefresh,
   formatScope,
   formatScopeChange,
   formatSetupSummary,
   isReadOnly,
+  metaCorpus,
+  metaReport,
   refreshCorpus,
   registryPath,
   removeCorpus,
   scopeNote,
   setCorpusScope,
   validateRoot
-} from "./chunk-JL2I2HGO.js";
-import "./chunk-V4TDLEMA.js";
+} from "./chunk-6CXRUQFA.js";
+import "./chunk-ANGVZKHT.js";
 import {
   BUILTIN_CORPUS_ID,
   Bm25,
   DEFAULT_BATCH,
-  DEFAULT_EXCLUDES,
   DEFAULT_INDEX_TIMEOUT_MS,
   DEFAULT_QUERY_TIMEOUT_MS,
   DEFAULT_SEMANTIC_MIN,
   DEFAULT_SGREP_TIMEOUT_MS,
   EmbedError,
   LibrarianError,
-  MAX_CANDIDATE_BYTES,
-  MAX_CANDIDATE_FILES,
-  MAX_FILE_BYTES,
-  SETUP_DEFAULT_EXTENSIONS,
   VECTORS_BIN,
   VECTORS_META,
   answer,
@@ -62,7 +68,7 @@ import {
   builtinCorpusDir,
   chunkKey,
   chunkText,
-  compileGitignore,
+  compileMetaFilter,
   configFiles,
   describePlan,
   embedIndex,
@@ -74,7 +80,6 @@ import {
   formatAnswer,
   formatSgrep,
   isInside,
-  isSecretLike,
   l2normalize,
   listFiles,
   loadConfig,
@@ -86,6 +91,7 @@ import {
   openAt,
   openLibrary,
   packageDir,
+  parseMetaFlags,
   planJson,
   planSearch,
   probeNeural,
@@ -96,7 +102,6 @@ import {
   resolveEmbedding,
   resolveScope,
   restrictConfig,
-  scanDirectory,
   search,
   searchAsync,
   semanticHealth,
@@ -108,11 +113,48 @@ import {
   storeRoot,
   tokenize,
   unknownCorpusError,
+  validateMetaFilter,
   vectorCompat,
   writeVectors
-} from "./chunk-SVHAZDSX.js";
-import "./chunk-XVHLTCIY.js";
-import "./chunk-XLPLZCPL.js";
+} from "./chunk-MYCOTHX3.js";
+import "./chunk-JP2PHET5.js";
+import "./chunk-B3UDNYKL.js";
+import {
+  DEFAULT_CLASS_MAP,
+  DEFAULT_EXCLUDES,
+  DEFAULT_FIELDS,
+  DEFAULT_FIELD_NAMES,
+  DEFAULT_SOURCES,
+  DEFAULT_STATUS_MAP,
+  MAX_CANDIDATE_BYTES,
+  MAX_CANDIDATE_FILES,
+  MAX_FILE_BYTES,
+  READER_VERSION,
+  SETUP_DEFAULT_EXTENSIONS,
+  acceptValue,
+  cleanMetadataBlock,
+  comparable,
+  compileGitignore,
+  defaultMetadata,
+  findDate,
+  interpretSources,
+  isPlaceholder,
+  isSecretLike,
+  mergeMetadataBlocks,
+  metaFieldNames,
+  metaFound,
+  normLabel,
+  normalizeDate,
+  normalizeRevision,
+  readBlocks,
+  readHeaderBlock,
+  readSidecar,
+  resolveBlocks,
+  resolveMetadata,
+  scanDirectory,
+  textToBlocks
+} from "./chunk-5NNZE6JE.js";
+import "./chunk-5BM2ABLE.js";
 
 // src/api.ts
 import fs from "node:fs";
@@ -181,13 +223,15 @@ function parseOptions(o) {
       if (!Array.isArray(c) || c.some((x) => typeof x !== "string")) throw invalid("filter.corpora must be an array of library ids.");
       out.corpora = [...c];
     }
+    const m = f["meta"];
+    if (m !== void 0) out.meta = m;
   }
   if (out.corpus !== void 0 && out.corpora !== void 0) throw invalid("give corpus or filter.corpora, not both.");
   return out;
 }
 var copyLoc = (l) => ({ ...l.page !== void 0 ? { page: l.page } : {}, ...l.pageEnd !== void 0 ? { pageEnd: l.pageEnd } : {}, ...l.headingPath ? { headingPath: [...l.headingPath] } : {}, ...l.sheet !== void 0 ? { sheet: l.sheet } : {}, ...l.range !== void 0 ? { range: l.range } : {}, ...l.ocr ? { ocr: true } : {}, src: l.src });
 var copyOpen = (o) => ({ path: o.path, ...o.page !== void 0 ? { page: o.page } : {}, ...o.sheet !== void 0 ? { sheet: o.sheet } : {}, ...o.range !== void 0 ? { range: o.range } : {}, hint: o.hint });
-var toHit = (h) => ({ n: h.n, corpus: h.corpus, file: h.file, rel: h.rel, heading: h.heading, start: h.start, end: h.end, text: h.text, score: h.score, docKey: h.rel, via: [...h.via], cover: h.cover, ...h.loc ? { loc: copyLoc(h.loc) } : {}, ...h.cite !== void 0 ? { cite: h.cite } : {}, ...h.open ? { open: copyOpen(h.open) } : {}, ...h.alsoIn?.length ? { alsoIn: [...h.alsoIn] } : {} });
+var toHit = (h) => ({ n: h.n, corpus: h.corpus, file: h.file, rel: h.rel, heading: h.heading, start: h.start, end: h.end, text: h.text, score: h.score, docKey: h.rel, via: [...h.via], cover: h.cover, ...h.loc ? { loc: copyLoc(h.loc) } : {}, ...h.cite !== void 0 ? { cite: h.cite } : {}, ...h.open ? { open: copyOpen(h.open) } : {}, ...h.alsoIn?.length ? { alsoIn: [...h.alsoIn] } : {}, ...h.meta ? { meta: copyMeta(h.meta) } : {} });
 var stemOf = (rel) => {
   const x = path.extname(rel);
   return x ? rel.slice(0, -x.length) : rel;
@@ -270,7 +314,7 @@ function createLibrarian(opts = {}) {
     }), ...own];
   };
   const current = () => restrictConfig(base(), allowed);
-  const engine = (p, scope) => ({ ...scope, ...p.k ? { k: p.k } : {}, ...p.lexical ? { lexical: true } : {}, ...p.dedupe !== "none" ? { pool: Math.min(Math.max(p.k ?? 6, 1) * 3, 60), refine: dedupeBy(p.dedupe) } : {} });
+  const engine = (p, scope, meta) => ({ ...scope, ...p.k ? { k: p.k } : {}, ...p.lexical ? { lexical: true } : {}, ...meta ? { meta } : {}, ...p.dedupe !== "none" ? { pool: Math.min(Math.max(p.k ?? 6, 1) * 3, 60), refine: dedupeBy(p.dedupe) } : {} });
   const target = (cfg, p) => {
     const names = p.corpus !== void 0 ? [p.corpus] : p.corpora;
     if (!names) return cfg;
@@ -279,13 +323,19 @@ function createLibrarian(opts = {}) {
     return restrictConfig(cfg, names);
   };
   const scopeOf = (p) => ({ ...p.all ? { all: true } : {}, ...cwd ? { cwd } : {} });
+  const metaOf = (cfg, ids, p) => {
+    if (p.meta === void 0) return void 0;
+    const f = metaFieldsOf(cfg, cfg.corpora.filter((c) => ids.includes(c.id)));
+    return validateMetaFilter(p.meta, f.names, "filter.meta", f.dates);
+  };
   return {
     list: () => guard(() => {
       const cfg = current();
       const st = new Map(libraryStatus(here(), { env, light: true }, cfg).libraries.map((l) => [l.id, l]));
       return cfg.corpora.map((c) => {
         const s = st.get(c.id);
-        return { id: c.id, title: c.title ?? c.id, paths: [...c.paths], ...c.root ? { root: c.root } : {}, ...c.builtin ? { builtin: true } : {}, inScope: s.inScope, everywhere: s.everywhere, files: s.files, chunks: s.passages, lastIndexed: s.lastIndexed, level: s.level, levelNote: s.levelNote, ...c.sensitive === true ? { sensitive: true } : {} };
+        const rm = resolveMetadata(cfg, c);
+        return { id: c.id, title: c.title ?? c.id, paths: [...c.paths], ...c.root ? { root: c.root } : {}, ...c.builtin ? { builtin: true } : {}, inScope: s.inScope, everywhere: s.everywhere, files: s.files, chunks: s.passages, lastIndexed: s.lastIndexed, level: s.level, levelNote: s.levelNote, ...c.sensitive === true ? { sensitive: true } : {}, ...rm ? { metadata: { sources: [...rm.sources], fields: rm.fields.map((f) => f.name), ...rm.problems.length ? { problems: [...rm.problems] } : {} } } : {} };
       });
     }),
     search: (query, o) => guard(async () => {
@@ -296,7 +346,8 @@ function createLibrarian(opts = {}) {
       const lib = openLibrary(scoped, env);
       const scope = scopeOf(p);
       const plan = lib.plan(scope);
-      const found = await lib.searchAsync(q, engine(p, scope));
+      const meta = metaOf(scoped, plan.searched.map((e) => e.id), p);
+      const found = await lib.searchAsync(q, engine(p, scope, meta));
       const better = p.lexical ? null : lib.better(q, found.hits, plan);
       const searched = plan.searched.map((e) => e.id);
       return { query, hits: found.hits.map(toHit), searched, notSearched: plan.notSearched.map((e) => e.id), ...found.note ? { note: found.note } : {}, ...toNotExtracted(lib.pending(plan)), ...better ? { better: { corpus: better.corpus, file: better.rel } } : {} };
@@ -308,7 +359,8 @@ function createLibrarian(opts = {}) {
       const scoped = target(cfg, p);
       const lib = openLibrary(scoped, env);
       const scope = scopeOf(p);
-      const r = await lib.ask(q, engine(p, scope));
+      const meta = metaOf(scoped, lib.plan(scope).searched.map((e) => e.id), p);
+      const r = await lib.ask(q, engine(p, scope, meta));
       const searched = r.plan.searched.map((e) => e.id);
       const sources = r.answer.sources.map(toSource);
       return { query, answer: { text: r.answer.text, mode: r.answer.mode, sources: r.answer.sources.map(toSource), ...r.answer.note ? { note: r.answer.note } : {} }, sources, hits: r.hits.map(toHit), searched, notSearched: r.plan.notSearched.map((e) => e.id), ...toNotExtracted(lib.pending(r.plan)), ...r.better ? { better: { corpus: r.better.corpus, file: r.better.rel } } : {}, ...r.note ? { note: r.note } : {} };
@@ -356,7 +408,8 @@ function createLibrarian(opts = {}) {
       const ex = r.extraction;
       const extracted = ex?.processed ?? 0;
       const noText = Object.entries(ex?.byStatus ?? {}).filter(([s]) => s !== "ok" && s !== "partial").reduce((n, [, v]) => n + v, 0);
-      return { id: r.id, files: r.files, extracted, unchanged: Math.max(0, r.reused - extracted), chunks: r.chunks, unreadable: noText + (r.skipped?.unreadable ?? 0), ms: r.ms };
+      const m = r.metadata;
+      return { id: r.id, files: r.files, extracted, unchanged: Math.max(0, r.reused - extracted), chunks: r.chunks, unreadable: noText + (r.skipped?.unreadable ?? 0), ms: r.ms, ...m ? { metadata: { documents: m.documents, read: m.read, withPlaceholders: m.withPlaceholders, withoutBlock: m.withoutBlock, unchanged: m.unchanged, opened: m.opened, ...m.problems?.length ? { problems: [...m.problems] } : {} } } : {} };
     }),
     doctor: (id) => guard(async () => {
       if (id !== void 0 && (typeof id !== "string" || id === "")) throw invalid("doctor() takes a library id (a non-empty string) or nothing.");
@@ -364,6 +417,27 @@ function createLibrarian(opts = {}) {
       if (id !== void 0 && !cfg.corpora.some((c) => c.id === id)) throw unknownCorpusError(id, cfg);
       const read = filesRead();
       return doctorReportAsync(cfg, { env, ...cwd ? { cwd } : {}, ...id !== void 0 ? { corpus: id } : {}, ...read ? { configRead: read } : {} });
+    }),
+    documents: (corpusId, o) => guard(() => {
+      if (corpusId !== void 0 && (typeof corpusId !== "string" || corpusId === "")) throw invalid("documents() takes a library id (a non-empty string) or nothing.");
+      if (o !== void 0 && (typeof o !== "object" || o === null || Array.isArray(o))) throw invalid("options must be an object.");
+      const opt = o ?? {};
+      if (opt["all"] !== void 0 && typeof opt["all"] !== "boolean") throw invalid("all must be true or false.");
+      const cfg = current();
+      if (corpusId !== void 0 && !cfg.corpora.some((c) => c.id === corpusId)) throw unknownCorpusError(corpusId, cfg);
+      const lib = openLibrary(cfg, env);
+      const plan = lib.plan({ ...corpusId !== void 0 ? { corpus: corpusId } : {}, ...opt["all"] === true ? { all: true } : {}, ...cwd ? { cwd } : {} });
+      const libs = cfg.corpora.filter((c) => plan.searched.some((e) => e.id === c.id));
+      const f = metaFieldsOf(cfg, libs);
+      let filter;
+      if (opt["filter"] !== void 0) {
+        const fr = opt["filter"];
+        if (typeof fr !== "object" || fr === null || Array.isArray(fr)) throw invalid("filter must be an object.");
+        if (fr["meta"] !== void 0) filter = { meta: validateMetaFilter(fr["meta"], f.names, "filter.meta", f.dates) };
+      }
+      const sort = opt["sort"];
+      if (sort !== void 0 && typeof sort !== "string" && (typeof sort !== "object" || sort === null || Array.isArray(sort))) throw invalid("sort must be a field name or { by, dir }.");
+      return listDocuments(cfg, libs, env, { ...filter ? { filter } : {}, ...sort !== void 0 ? { sort } : {} });
     })
   };
 }
@@ -372,22 +446,29 @@ export {
   Bm25,
   CONTRACT_VERSION,
   DEFAULT_BATCH,
+  DEFAULT_CLASS_MAP,
   DEFAULT_EXCLUDES,
+  DEFAULT_FIELDS,
+  DEFAULT_FIELD_NAMES,
   DEFAULT_INDEX_TIMEOUT_MS,
   DEFAULT_QUERY_TIMEOUT_MS,
   DEFAULT_SEMANTIC_MIN,
   DEFAULT_SGREP_TIMEOUT_MS,
+  DEFAULT_SOURCES,
+  DEFAULT_STATUS_MAP,
   EmbedError,
   LibrarianError,
   MAX_CANDIDATE_BYTES,
   MAX_CANDIDATE_FILES,
   MAX_FILE_BYTES,
   PROBE_QUERY,
+  READER_VERSION,
   REFUSED_PATHS,
   SETUP_DEFAULT_EXTENSIONS,
   SetupError,
   VECTORS_BIN,
   VECTORS_META,
+  acceptValue,
   addCorpus,
   answer,
   applySgrepPath,
@@ -397,10 +478,15 @@ export {
   builtinCorpusDir,
   chunkKey,
   chunkText,
+  cleanMetadataBlock,
+  comparable,
+  compareRevision,
   compileGitignore,
+  compileMetaFilter,
   configFiles,
   createLibrarian,
   createLibrarianMCP,
+  defaultMetadata,
   degradedSentence,
   deriveId,
   describePlan,
@@ -409,6 +495,7 @@ export {
   doctorReport,
   doctorReportAsync,
   doctorScope,
+  documentsCsv,
   embedIndex,
   embedQuery,
   embedTexts,
@@ -417,43 +504,64 @@ export {
   evaluate,
   evaluateAsync,
   extractiveAnswer,
+  findDate,
   formatAnswer,
   formatDoctor,
+  formatDocuments,
   formatLevel,
+  formatMetaReport,
+  formatMetaSummary,
   formatRefresh,
   formatScope,
   formatScopeChange,
   formatSetupSummary,
   formatSgrep,
   formatStatus,
+  interpretSources,
   isInside,
+  isPlaceholder,
   isReadOnly,
   isSecretLike,
   l2normalize,
   levelOf,
   libraryStatus,
+  listDocuments,
   listFiles,
   loadCases,
   loadConfig,
   loadConfigFile,
   mergeConfigs,
+  mergeMetadataBlocks,
+  metaCorpus,
+  metaFieldNames,
+  metaFound,
+  metaReport,
   neuralHealth,
   neuralReport,
+  normLabel,
   normalizeAllowList,
+  normalizeDate,
+  normalizeRevision,
   openLibrary,
   packageDir,
   parseCases,
+  parseMetaFlags,
   planJson,
   planSearch,
   probeNeural,
   quantizeInt8,
+  readBlocks,
+  readHeaderBlock,
+  readSidecar,
   readVectors,
   refreshCorpus,
   registryPath,
   removeCorpus,
   resetNeuralHealth,
   resetSemanticHealth,
+  resolveBlocks,
   resolveEmbedding,
+  resolveMetadata,
   resolveScope,
   restrictConfig,
   scanDirectory,
@@ -467,8 +575,11 @@ export {
   sgrepResolve,
   sgrepSearch,
   sgrepTimeoutMs,
+  sortDocuments,
   storeRoot,
+  textToBlocks,
   tokenize,
+  validateMetaFilter,
   validateRoot,
   vectorCompat,
   writeVectors

@@ -4,13 +4,18 @@ import {
   NO_LIBRARY,
   doctorExitCode,
   doctorReportAsync,
+  documentsCsv,
   embeddingHelp,
   evaluateAsync,
   formatDoctor,
+  formatDocuments,
   formatStatus,
   libraryStatus,
-  loadCases
-} from "./chunk-OLQFCVID.js";
+  listDocuments,
+  loadCases,
+  metaFieldsOf,
+  metadataHelp
+} from "./chunk-UJJLMJHW.js";
 import {
   SetupError,
   VERSION,
@@ -18,15 +23,17 @@ import {
   describeScope,
   extractCorpus,
   formatExtractSummary,
+  formatMetaSummary,
   formatRefresh,
   formatScope,
   formatScopeChange,
   formatSetupSummary,
+  metaCorpus,
   refreshCorpus,
   removeCorpus,
   scopeNote,
   setCorpusScope
-} from "./chunk-JL2I2HGO.js";
+} from "./chunk-6CXRUQFA.js";
 import {
   buildIndex,
   describePlan,
@@ -34,11 +41,15 @@ import {
   formatAnswer,
   loadConfig,
   openLibrary,
+  parseMetaFlags,
   planJson,
-  storeRoot
-} from "./chunk-SVHAZDSX.js";
-import "./chunk-XVHLTCIY.js";
-import "./chunk-XLPLZCPL.js";
+  storeRoot,
+  validateMetaFilter
+} from "./chunk-MYCOTHX3.js";
+import "./chunk-JP2PHET5.js";
+import "./chunk-B3UDNYKL.js";
+import "./chunk-5NNZE6JE.js";
+import "./chunk-5BM2ABLE.js";
 
 // src/cli.ts
 var args = process.argv.slice(2);
@@ -48,7 +59,8 @@ if (cmd === "--version" || cmd === "-v" || cmd === "version") {
   process.exit(0);
 }
 if (cmd === void 0 || args.includes("--help") || args.includes("-h") || cmd === "help") {
-  console.log(HELP + embeddingHelp(loadConfig()));
+  const hc = loadConfig();
+  console.log(HELP + embeddingHelp(hc) + metadataHelp(hc));
   process.exit(0);
 }
 var flag = (n) => {
@@ -56,13 +68,24 @@ var flag = (n) => {
   return i >= 0 ? args[i + 1] : void 0;
 };
 var has = (n) => args.includes(n);
-var VALUE_FLAGS = ["--corpus", "-k", "--per-file", "--id", "--title", "--ext", "--exclude"];
+var VALUE_FLAGS = ["--corpus", "-k", "--per-file", "--id", "--title", "--ext", "--exclude", "--meta", "--sort"];
 var positional = args.slice(1).filter((a, i, all2) => !a.startsWith("-") && !VALUE_FLAGS.includes(all2[i - 1] ?? ""));
 var lib = openLibrary();
 var corpus = flag("--corpus");
 var k = Number(flag("-k") ?? 6);
 var perFile = flag("--per-file") ? Number(flag("--per-file")) : void 0;
 var all = has("--all");
+var metaFlags = args.flatMap((a, i) => a === "--meta" && args[i + 1] !== void 0 ? [args[i + 1]] : []);
+var metaFilter = (ids) => {
+  if (!metaFlags.length) return void 0;
+  try {
+    const f = metaFieldsOf(lib.cfg, lib.cfg.corpora.filter((c) => ids.includes(c.id)));
+    return validateMetaFilter(parseMetaFlags(metaFlags), f.names, "--meta", f.dates);
+  } catch (e) {
+    console.error(`nexus-librarian: ${e.message}${/unknown metadata field/.test(e.message) ? ' (--meta needs a "metadata" block in the configuration of the library it searches)' : ""}`);
+    return process.exit(2);
+  }
+};
 var usage = () => {
   console.error("(nexus-librarian --help shows every command with an example)\nusage: nexus-librarian list | index [corpus] [--force] | search <query> | ask <query> | eval <cases.tsv> [-k N] [--corpus ID] [--all] [--json]\n       nexus-librarian doctor [--corpus ID] [--all] [--json]   (is semantic search answering? exit 0 = ok or off by choice, 1 = degraded: word matching only)\n       nexus-librarian add <dir> [--id x] [--title t] [--ext .md,.txt] [--exclude a,b] [--project] [--everywhere] [--dry-run] [--force] [--json] | remove <id> [--delete-index] | refresh [id] [--force] | scope | scope <id> --everywhere|--local\n       nexus-librarian status [--json]   (every registered library: root, in scope here, everywhere, files, last indexed)");
   return process.exit(2);
@@ -125,7 +148,7 @@ async function setupCommand() {
   }
 }
 if (await setupCommand()) process.exit(process.exitCode ?? 0);
-if (!["list", "index", "search", "ask", "eval", "doctor"].includes(cmd ?? "")) {
+if (!["list", "index", "search", "ask", "eval", "doctor", "documents"].includes(cmd ?? "")) {
   console.error(`nexus-librarian: unknown command "${cmd}".
 
 ${HELP}`);
@@ -154,6 +177,8 @@ switch (cmd) {
       if (x.total) console.log(formatExtractSummary(x));
       const r = buildIndex(c, storeRoot(lib.cfg));
       console.log(`${c.id}: ${r.chunks.length} chunks (${r.reparsed} files parsed, ${r.reused} reused, ${r.removed} removed)`);
+      const mx = await metaCorpus(c, lib.cfg, storeRoot(lib.cfg), has("--force") ? { force: true } : {});
+      if (mx) console.log(formatMetaSummary(mx));
       const e = await embedIndex(c, lib.cfg, storeRoot(lib.cfg), process.env, { ...has("--yes") ? { yes: true } : {}, ...has("--dry-run") ? { dryRun: true } : {}, ...has("--force") ? { force: true } : {}, onProgress: (p) => console.error(`  embedding [${p.done}/${p.total}] passages (${p.ms} ms)`) });
       for (const l of e.lines) console.log(l);
       if (e.exitCode) process.exitCode = Math.max(Number(process.exitCode ?? 0), e.exitCode);
@@ -163,9 +188,10 @@ switch (cmd) {
     const q = positional.join(" ");
     if (!q) usage();
     unknownCorpus();
-    const found = await lib.searchAsync(q, { ...corpus ? { corpus } : {}, k, ...perFile ? { perFile } : {}, ...all ? { all } : {} });
-    const hits = found.hits;
     const plan = lib.plan({ ...corpus ? { corpus } : {}, ...all ? { all } : {} });
+    const meta = metaFilter(plan.searched.map((e) => e.id));
+    const found = await lib.searchAsync(q, { ...corpus ? { corpus } : {}, k, ...perFile ? { perFile } : {}, ...all ? { all } : {}, ...meta ? { meta } : {} });
+    const hits = found.hits;
     const better = lib.better(q, hits, plan);
     const pend = lib.pending(plan);
     console.log(has("--json") ? JSON.stringify({ hits, ...planJson(plan), ...pend.length ? { notExtracted: pend } : {}, ...better ? { better: { corpus: better.corpus, file: better.rel } } : {}, ...found.note ? { note: found.note } : {} }, null, 2) : `${hits.map((h) => `[${h.n}] ${h.cite ?? `${h.rel}${h.heading ? " \u203A " + h.heading : ""}:${h.start}-${h.end}`}  (${h.score}, ${h.via.join("+")})
@@ -202,6 +228,25 @@ ${r.note}` : ""}`);
     const r = await doctorReportAsync(lib.cfg, { ...corpus ? { corpus } : {}, ...all ? { all } : {} });
     console.log(has("--json") ? JSON.stringify(r, null, 2) : formatDoctor(r));
     process.exitCode = doctorExitCode(r);
+    break;
+  }
+  case "documents": {
+    unknownCorpus();
+    const plan = lib.plan({ ...corpus ? { corpus } : {}, ...all ? { all } : {} });
+    const libs = lib.cfg.corpora.filter((c) => plan.searched.some((e) => e.id === c.id));
+    const meta = metaFilter(plan.searched.map((e) => e.id));
+    const sort = flag("--sort");
+    let rows;
+    try {
+      rows = listDocuments(lib.cfg, libs, process.env, { ...meta ? { filter: { meta } } : {}, ...sort ? { sort } : {} });
+    } catch (e) {
+      console.error(`nexus-librarian: ${e.message}`);
+      process.exit(2);
+    }
+    if (has("--json")) console.log(JSON.stringify(rows, null, 2));
+    else if (has("--csv")) process.stdout.write(documentsCsv(rows));
+    else console.log(formatDocuments(rows));
+    if (!libs.length) console.error(describePlan(plan, "cli").join("\n"));
     break;
   }
   default:

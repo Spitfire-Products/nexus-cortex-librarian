@@ -1,5 +1,6 @@
 import { type LibrarianConfig } from './config.js';
 import { type DoctorReport } from './doctor.js';
+import type { DocumentInfo, DocumentMeta, MetaFilter } from './metaTypes.js';
 /** The version of the shapes in this file. It changes only when a shape changes in a way that can break a caller (see the promise above). */
 export declare const CONTRACT_VERSION = 1;
 /** Where a passage of an extracted document (Word, Excel, PDF, CSV) sits in the original file. */
@@ -43,6 +44,7 @@ export interface LibrarianHit {
     /** only with `loc`: the citation to show, for example `Quality Manual.pdf, p.7` or `Parts.xlsx › Parts!A12:F18` */ cite?: string;
     /** only with `loc`: where to open the original (the same as `Librarian.open(hit)` without `headingPath`) */ open?: HitOpen;
     /** only with `dedupe: 'stem'`, and only when siblings were folded into this hit: their paths relative to the library's folder (for example `Manual.pdf` for a hit on `Manual.docx`) */ alsoIn?: string[];
+    /** only when a `metadata` block applies to the library and `refresh` has read the document: its document metadata (doc_id, revision, status ... with the source of each field and the fields that held only placeholder text) */ meta?: DocumentMeta;
 }
 /** Document files of a library that are not extracted yet: a search never extracts them, `refresh` does. */
 export interface NotExtracted {
@@ -144,6 +146,12 @@ export interface LibraryInfo {
     levelNote: string;
     /** present (true) only when the library is marked sensitive: passages are never sent to an answer model outside this machine or a private network */
     sensitive?: true;
+    /** present only when a `metadata` block applies to the library: the sources it reads, the fields it fills (a filter may name these) and any mistake found in the block */
+    metadata?: {
+        sources: string[];
+        fields: string[];
+        problems?: string[];
+    };
 }
 /** Where to open the original of a hit. */
 export interface OpenTarget {
@@ -169,6 +177,18 @@ export interface RefreshResult {
     /** passages that can be found now */ chunks: number;
     /** document files that yielded no text (failed, password-protected, unsupported, skipped, or empty), plus files that could not be read */ unreadable: number;
     /** milliseconds the refresh took */ ms: number;
+    /** present only when a `metadata` block applies to the library: what the metadata step did (`refresh` prints it as `<id>: metadata read for N of M documents (P with placeholders, Q without a block)`) */
+    metadata?: RefreshMetadata;
+}
+/** What the metadata step of a refresh did to one library. */
+export interface RefreshMetadata {
+    /** documents in the library */ documents: number;
+    /** documents with a header block (or sidecar data): N of `documents` */ read: number;
+    /** documents where template text stood in for a value */ withPlaceholders: number;
+    /** documents with no header block */ withoutBlock: number;
+    /** documents whose stored reading was current: nothing was read for them */ unchanged: number;
+    /** documents whose file was opened in this run */ opened: number;
+    /** mistakes in the metadata block or in a sidecar file */ problems?: string[];
 }
 /** What `doctor()` returns: the JSON of `nexus-librarian doctor --json`, limited to the libraries visible to this Librarian (with an allow-list `configRead` is an empty list). */
 export type DoctorResult = DoctorReport;
@@ -179,9 +199,21 @@ export interface LibrarianSearchOptions {
     /** words only: skip the semantic search (faster, deterministic) */ lexical?: boolean;
     /** without an allow-list: search every registered library whatever the directory (the CLI's `--all`). With one it changes nothing: the allow-list already is the whole scope. */ all?: boolean;
     /** What to do with several passages of one document (or of twin files of one document). `none` (default): nothing, the result is the ranked passages as they are. `document`: keep only the best passage of each original file. `stem`: keep only the best passage of each file-name stem within a library, so `Manual.docx` and `Manual.pdf` count once; the siblings that were folded are named in the kept hit's `alsoIn`. Applied after ranking and before the cut to `k`, over a wider candidate list (up to three times `k`, at most 60 per library; the retrieval itself offers about 20 per library). */ dedupe?: 'none' | 'document' | 'stem';
-    /** narrow the search; give `corpus` OR `filter.corpora`, not both. `corpora`: search only these libraries (each must be visible, else `unknown_corpus`); `[]` searches nothing. */ filter?: {
+    /** narrow the search; give `corpus` OR `filter.corpora`, not both. `corpora`: search only these libraries (each must be visible, else `unknown_corpus`); `[]` searches nothing. `meta`: only passages of documents whose metadata matches, for example `{ revision: 'B', status: ['effective', 'in_review'], effective_date: { from: '2025-01-01' } }` (a value is compared after the normalisation the stored value went through; a list means any of them; every field given must match; a library with no `metadata` block cannot match and is named in `note`; a field name that no visible library reads is `invalid_argument`). */ filter?: {
         corpora?: readonly string[];
+        meta?: MetaFilter;
     };
+}
+/** Options of `documents()`. */
+export interface DocumentsOptions {
+    /** only the documents whose metadata matches (the same `meta` filter as `search`) */ filter?: {
+        meta?: MetaFilter;
+    };
+    /** the order: a field name (`'effective_date'`, a metadata field, or `'rel'`, `'size'`, `'mtime'`, `'corpus'`; a leading `-` is descending) or `{ by, dir }`. Rows with no value come last. Default: library, then path. */ sort?: string | {
+        by: string;
+        dir?: 'asc' | 'desc';
+    };
+    /** without an allow-list and without a library id: every registered library whatever the directory (as `all` of `search`) */ all?: boolean;
 }
 /** The options of `createLibrarian()`. */
 export interface LibrarianOptions {
@@ -215,6 +247,8 @@ export interface Librarian {
     refresh(id: string): Promise<RefreshResult>;
     /** Is semantic search answering? `doctor()` = every visible library in scope; `doctor(id)` = one. */
     doctor(id?: string): Promise<DoctorResult>;
+    /** The register of a library: one row per ORIGINAL document (a Word, PDF, Excel, CSV or text file) with its path, size, change time and, when a `metadata` block applies, its metadata. `documents(id)` = one library; without an id the libraries a search would read (every library on the allow-list; without one, the CLI's directory rule). Reads the stored index and the stored metadata, opens no document. */
+    documents(corpusId?: string, opts?: DocumentsOptions): Promise<DocumentInfo[]>;
 }
 /** Create a Librarian. See `LibrarianOptions`. Nothing is read or indexed until a method is called. Instances are independent: each keeps its own copy of its allow-list, and instances with different lists in one process cannot see each other's libraries. */
 export declare function createLibrarian(opts?: LibrarianOptions): Librarian;

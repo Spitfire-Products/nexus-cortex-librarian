@@ -2,6 +2,7 @@ import { type OpenAt } from './cite.js';
 import type { ChunkLoc } from './chunk.js';
 import { type CorpusConfig, type LibrarianConfig } from './config.js';
 import { type NeuralCtx } from './neural.js';
+import type { DocumentMeta } from './metaTypes.js';
 export interface Hit {
     n: number;
     corpus: string;
@@ -17,9 +18,15 @@ export interface Hit {
     loc?: ChunkLoc; /** only with `loc`: the citation to show, e.g. `Quality Manual.pdf, p.7` */
     cite?: string; /** only with `loc`: where to open the original (file, page or sheet and range, one sentence for a person) */
     open?: OpenAt; /** only set by the programmatic API's dedupe by file-name stem: the relative paths of the sibling files (X.docx / X.pdf) that were folded into this hit */
-    alsoIn?: string[];
+    alsoIn?: string[]; /** only when a `metadata` block applies to the library and the document was read by `index` / `refresh`: its document metadata */
+    meta?: DocumentMeta;
 }
-export declare function search(corpus: CorpusConfig, query: string, k: number, storeDir: string, env?: NodeJS.ProcessEnv): Hit[];
+/** The metadata of a library for one search (library.ts builds it, only for a library with a `metadata` block): the stored reading of each document by the path of the original file, and, with a filter, the test a document must pass: the search then looks ONLY at passages of documents that pass (before the cut to k, so a filter never leaves the result short). */
+export interface SearchMeta {
+    docs: Map<string, DocumentMeta>;
+    test?: (m: DocumentMeta | undefined) => boolean;
+}
+export declare function search(corpus: CorpusConfig, query: string, k: number, storeDir: string, env?: NodeJS.ProcessEnv, mo?: SearchMeta): Hit[];
 /** Semantic hits above the floor, best first, one per (file, line range), cut to `keep`. Exported for tests. */
 export declare function rankSemantic<T extends {
     file: string;
@@ -27,6 +34,7 @@ export declare function rankSemantic<T extends {
     end: number;
     score: number;
 }>(hits: T[], floor: number, keep: number): T[];
+export declare const relTo: (roots: string[], f: string) => string;
 export interface AsyncSearch {
     hits: Hit[]; /** only when an `embedding` block applies and the neural leg did not (fully) answer, or was switched off: what happened and what answered instead */
     note?: string;
@@ -35,4 +43,4 @@ export interface AsyncSearch {
  *  added: the question is embedded (one call), the stored vectors are scanned flat, and the hits are fused with BM25 by the same reciprocal-rank fusion. `semantic.engine` decides what the neural leg does to sgrep:
  *  auto (default) = it REPLACES sgrep while it answers, and sgrep (if installed) or words alone take over when it does not; embedding = neural only (words alone when it fails); both = the two semantic legs together;
  *  sgrep = the embedding block is ignored. Every fallback is recorded (neuralHealth) and returned as `note`. This function mirrors `search`: keep the two in step (the test "an empty neural leg gives search's result" guards it). */
-export declare function searchAsync(corpus: CorpusConfig, cfg: LibrarianConfig, query: string, k: number, storeDir: string, env?: NodeJS.ProcessEnv, ctx?: NeuralCtx): Promise<AsyncSearch>;
+export declare function searchAsync(corpus: CorpusConfig, cfg: LibrarianConfig, query: string, k: number, storeDir: string, env?: NodeJS.ProcessEnv, ctx?: NeuralCtx, mo?: SearchMeta): Promise<AsyncSearch>;

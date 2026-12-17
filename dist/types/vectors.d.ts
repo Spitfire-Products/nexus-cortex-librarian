@@ -80,7 +80,7 @@ export interface Alignment {
 /** Which passages of the current index have a stored vector (computed once per index array and vector file). */
 export declare function alignChunks(set: VectorSet, corpus: CorpusConfig, storeDir: string, chunks: Chunk[]): Alignment;
 /** The `k` best passages by cosine similarity, best first, each at least `min`. Ties keep index order. */
-export declare function topK(set: VectorSet, q: Float32Array, al: Alignment, k: number, min: number): Array<{
+export declare function topK(set: VectorSet, q: Float32Array, al: Alignment, k: number, min: number, allow?: (index: number) => boolean): Array<{
     index: number;
     score: number;
 }>;

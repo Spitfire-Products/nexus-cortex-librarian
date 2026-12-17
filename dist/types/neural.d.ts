@@ -25,7 +25,7 @@ export interface NeuralOutcome {
 export declare function neuralHealth(): Record<string, NeuralOutcome>;
 export declare function resetNeuralHealth(): void;
 /** The passages the neural leg proposes for a question (best first, at least `semanticMin`) and how the call went. Never throws: every failure is an outcome. */
-export declare function neuralHits(corpus: CorpusConfig, s: EmbeddingSettings, query: string, chunks: Chunk[], store: string, env: NodeJS.ProcessEnv, ctx: NeuralCtx, depth: number): Promise<{
+export declare function neuralHits(corpus: CorpusConfig, s: EmbeddingSettings, query: string, chunks: Chunk[], store: string, env: NodeJS.ProcessEnv, ctx: NeuralCtx, depth: number, allow?: (c: Chunk) => boolean): Promise<{
     hits: Array<{
         chunk: Chunk;
         score: number;

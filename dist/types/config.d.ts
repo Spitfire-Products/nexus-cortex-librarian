@@ -1,5 +1,6 @@
 import type { SgrepHint } from './sgrep.js';
 import { type ExtractSettings } from './extractFormats.js';
+import type { MetadataConfig } from './metaTypes.js';
 export interface CorpusConfig {
     id: string; /** true = in scope from EVERY directory (a company-wide library such as SOPs); default = only from inside `root` */
     everywhere?: boolean;
@@ -29,7 +30,8 @@ export interface CorpusConfig {
     extract?: ExtractSettings; /** true = no document bytes, page images or extracted text may leave the machine (a flag read in 0.2.0; the OCR / vision tiers that would honour it arrive later) */
     sensitive?: boolean; /** accepted and ignored in this version (OCR arrives in a later release) */
     ocr?: unknown; /** accepted and ignored in this version */
-    vision?: unknown;
+    vision?: unknown; /** per-document metadata for THIS library, over the top-level `metadata` block field by field; `false` = none for this library (README: "Document metadata") */
+    metadata?: MetadataConfig | false;
 }
 export interface AnswerConfig {
     provider?: 'extractive' | 'openai-compatible';
@@ -65,7 +67,8 @@ export interface LibrarianConfig {
     corpora: CorpusConfig[];
     answer?: AnswerConfig; /** only when an `embedding` block is configured */
     embedding?: EmbeddingConfig; /** only when a `semantic` block is configured */
-    semantic?: SemanticConfig;
+    semantic?: SemanticConfig; /** only when a top-level `metadata` block is configured: per-document metadata for every library that does not say otherwise */
+    metadata?: MetadataConfig;
     storeDir?: string; /** false = do not add the built-in cortex-docs corpus */
     builtin?: boolean; /** Set ONLY by `restrictConfig` (allow.ts), never read from a file: the caller of this configuration is limited to the libraries listed, `corpora` already holds nothing else, and the default search covers all of them whatever the directory. */
     allowedCorpora?: readonly string[];

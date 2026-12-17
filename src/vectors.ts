@@ -131,10 +131,11 @@ export function alignChunks(set: VectorSet, corpus: CorpusConfig, storeDir: stri
 }
 
 /** The `k` best passages by cosine similarity, best first, each at least `min`. Ties keep index order. */
-export function topK(set: VectorSet, q: Float32Array, al: Alignment, k: number, min: number): Array<{ index: number; score: number }> {
+export function topK(set: VectorSet, q: Float32Array, al: Alignment, k: number, min: number, allow?: (index: number) => boolean): Array<{ index: number; score: number }> {
   const best: Array<{ index: number; score: number }> = [];
   for (let i = 0; i < al.rows.length; i++) {
     const r = al.rows[i]!; if (r < 0) continue;
+    if (allow && !allow(i)) continue;
     const score = set.dot(q, r); if (score < min) continue;
     if (best.length >= k && score <= best[best.length - 1]!.score) continue;
     let j = best.length; while (j > 0 && best[j - 1]!.score < score) j--; best.splice(j, 0, { index: i, score }); if (best.length > k) best.pop();

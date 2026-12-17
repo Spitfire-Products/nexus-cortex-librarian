@@ -48,6 +48,12 @@ Parts List.xlsx › Parts!A12:F18             (sheet and cell range; CSV: the fi
 ```
 `"sensitive": true` keeps passages off any answer model that is not on this machine or a private network (the answer stays extractive and says so). Upgrading from 0.1.x: the stored index is rebuilt once on the next search or `index` (text files are re-read, nothing is lost).
 
+## 0.5.0 (document metadata)
+
+- **Per-document metadata, opt-in.** A `metadata` block reads each document's controlled-document header (process / document number, revision, issued / effective / revised dates, approved by, owner, replaces, department, class, status) from the Word header part, page 1 of a PDF or a sidecar file, writes the values in a normal form (dates as YYYY-MM-DD, a revision as an upper-case token), sets unfilled template text (`000`, `MM/DAY/YEAR`, `TBD`) aside as placeholders, and returns `meta` on every hit. See "Document metadata" below.
+- New: `documents(id?, { filter, sort })` (the register of a library), `filter: { meta: { revision: 'B', effective_date: { from: '2025-01-01' } } }` on `search` / `answer`, `nexus-librarian documents [--json | --csv]` and `search --meta key=value`.
+- With no `metadata` block every CLI, MCP and API output is identical to 0.4.0 (no new key, no new line, no new file in the store).
+
 ## 0.4.0 (programmatic API contract v1, caller-scoped allow-list, shipped types)
 
 - **`createLibrarian({ allowedCorpora, config | configFile, isolated, sgrepPath })`**: a stable programmatic API (`list`, `search`, `answer`, `open`, `refresh`, `doctor`) with a frozen JSON contract (`CONTRACT_VERSION = 1`) and shipped TypeScript declarations. See "Programmatic API (contract v1)" below.
@@ -243,6 +249,78 @@ The block can also sit inside one library (`"embedding": { "model": "…" }` ove
 - **Switch:** `LIBRARIAN_EMBEDDING=off` (also `0`, `false`, `no`) makes the package ignore every `embedding` block: no embedding call, no stored vector read, today's Level 1 behaviour (a note says so). Its other variables are the ones above (`LIBRARIAN_SGREP_TIMEOUT_MS`, `LIBRARIAN_NO_WORKER`, `LIBRARIAN_WORKER_TIMEOUT_MS`, `LIBRARIAN_READONLY`, `LIBRARIAN_CONFIG`); the key variable is the one YOU name in `apiKeyEnv`.
 - **Not checked against a real service in this release's tests:** the endpoint is a fake server on 127.0.0.1 with deterministic vectors. Calibrate `semanticMin` on questions of your own (`nexus-librarian eval cases.tsv`) before relying on a model; sgrep's floors (0.30 / 0.50) do not transfer to another model.
 
+## Document metadata
+
+A library of controlled documents (SOPs, work instructions, forms) carries a header block on every document: process / document number, issued and effective dates, revision letter, revised date, approved by, owner, replaces, department, class, status. With a `metadata` block the package reads it once, at `index` / `refresh` time, and every hit and every `documents()` row carries it, so a search server can show the revision next to a passage and filter by it. **Opt-in: with no `metadata` block nothing changes** (no new key in any output, no new line, no file in the store, no sidecar is looked for).
+
+**What is read, from where.** `sources` is the order they are asked in; for each field the first source that has a value wins.
+
+| source | what | for |
+|---|---|---|
+| `sidecar` | `<file>.meta.json` next to a document, or one `library.meta.json` at the library's folder (below) | any file |
+| `header` | the header and footer parts of a Word file (`word/header*.xml`, `footer*.xml`): a bordered header table is kept as a table (merged and multi-line cells, a line written with tab stops is one row of cells) | `.docx` `.docm` `.dotx` `.dotm` |
+| `page1` | page 1 of a PDF (cells split where the columns are); for a Word file with no header block, the first table and the first lines of the body; for a text file, its first lines (a `\|` table is a table, front matter `status: draft` works) | `.pdf`, Word, `.md` `.txt` `.rst` `.adoc` `.html` |
+
+(The extraction that makes a document searchable already put the Word header into the text as one flattened note at the end of the document, `Header: Process No QMS-1042 Revision B ...`, so a header could always be FOUND by its words; what it could not do is say which cell is a label and which a value. The metadata reader works on the table itself and does not change the extracted text.) Excel and CSV files have no header source: give them a sidecar.
+
+**The block** (top level of `corpora.json` = every library; inside a library = that library, over the top-level one field by field; `"metadata": false` = none for that library; `"metadata": true` or `{}` = on with the defaults):
+
+```json
+{ "metadata": {
+    "sources": ["sidecar", "header", "page1"],
+    "dateOrder": "mdy",
+    "fields": {
+      "doc_id":   { "labels": ["Process No", "Document No", "Doc ID"], "pattern": "[A-Z]{2,5}-\\d{3,6}" },
+      "revision": { "addLabels": ["Issue Letter"] },
+      "review_due": { "labels": ["Next Review"], "type": "date" },
+      "owner": false
+    },
+    "placeholders": ["to be assigned", "/^pending\\b/"],
+    "statusMap": { "Released": "effective", "Awaiting sign-off": "in_review", "Out of date": "superseded" },
+    "classMap":  { "Work Instr.": "work instruction", "Quality Manual": "QMS" }
+  },
+  "corpora": [
+    { "id": "sops", "paths": ["/srv/sops"], "extensions": [".docx", ".pdf", ".md"] },
+    { "id": "legal", "paths": ["/srv/legal"], "metadata": false } ] }
+```
+
+- **`fields`**: the built-in fields are `doc_id`, `title`, `class`, `department`, `revision`, `effective_date`, `revised_date`, `issued_date`, `issued_by`, `approved`, `owner`, `replaces`, `status`, each with default labels (`doc_id`: Process No, Document No, Doc No, Doc ID, Document ID, Process ID, Procedure No, SOP No, Form No, Control No ...; `revision`: Revision, Rev, Rev Level, Revision Level ...; `effective_date`: Effective Date, Effective, Eff Date ...; `revised_date`: Revised Date, Revision Date, Last Revised, Revised ...; `approved`: Approved, Approved By, Approver; `replaces`: Replaces, Supersedes, Supercedes; `status`: Status, Document Status ...; the full lists are `DEFAULT_FIELDS`). Labels are case-insensitive; a trailing colon does not matter and `No.` / `No` / `Number` / `#` are one word. A field of your own (`review_due` above) is any name of letters, digits and `_`. Per field: `labels` (the label texts: REPLACES the defaults of that field), `addLabels` (added to the defaults or to yours), `pattern` (a regular expression the value must match: with a capture group 1 that group is the value, else the whole match; it also picks `QMS-1042` out of `QMS-1042 Rev B`; not anchored unless you anchor it; a value that does not match is not used), `type` (`string`, `date` or `revision`; dates and the revision have their own types already). `"owner": false` switches a field off. A label is claimed by one field only (the first in the order above).
+- **`placeholders`** are texts that mean "not filled in", ADDED to the built-in ones (zero-only numbers `000` and `0-000`, `XXX` / `###` / `____`, `TBD`, `TBA`, `N/A`, `none`, date templates such as `MM/DAY/YEAR`, `MM/DD/YYYY` and `DD-MON-YYYY`, `{{anything}}`, `[Anything]`, `{anything}`, `<anything>` as the whole value, Word's `Click or tap here to enter text.`). A plain text is compared with the whole value, case-insensitively; `/regex/flags` is a regular expression. `"defaultPlaceholders": false` turns the built-in ones off. **A placeholder is never reported as a value**: the field is not set, and its name is listed in `meta.placeholders` (a revision `0` or `00` is a value, a doc_id `000` is not).
+- **`statusMap`** (raw status text to `draft`, `in_review`, `effective`, `superseded`) and **`classMap`** (raw class text to `QMS`, `SOP`, `work instruction`, `form`, `guide`, or your own) are laid over built-in maps (`active`, `current`, `released` = `effective`; `under review` = `in_review`; `obsolete`, `retired` = `superseded`; `wi` = `work instruction` ...); keys are case-insensitive; a text with no entry stays as written.
+- **`dateOrder`**: `mdy` (default, `03/04/2025` = 4 March 2025), `dmy` or `ymd`. A date that is impossible that way but possible the other way (`13/04/2025` under `mdy`) is read the other way; a year first (`2025-03-04`), a compact `20250304` and a written month (`4 March 2025`, `Mar 4th, 2025`) are never ambiguous. A date that cannot be read is NOT set (its text is kept in `raw`).
+- **Revisions** are normalised to an upper-case letter or number token: `Rev. b`, `REVISION: B (03/04/2025)` and `B` are `B`; `Draft` and `Original issue` are not tokens (not set, kept in `raw`).
+- A revision-history table (`Rev | Date | Description | Author`) is not read as the document's header.
+
+**The reading** (`readHeaderBlock(text | blocks, settings?)` is exported for your own use): label / value pairs from `Label: value` lines (several on one line), `label | value` table cells (two columns, four columns, a row of labels over a row of values, merged and multi-line cells, a label alone on a line with its value on the next), and, at the start of a short line, a label followed by a value of the right SHAPE with no colon (`Revision B Effective Date 03/04/2025`: a date, a revision token or your `pattern`). A value that is spelled like a label (`Status | Effective`) is a value when nothing follows it. Everything else in a header (a company name, `Page 1 of 3`, a logo cell, unknown labels) is ignored.
+
+**The sidecar.** `Manual.docx.meta.json` next to a file, or one `library.meta.json` in the library's folder mapping paths (relative to it, with `/`) to fields; the file's own sidecar wins field by field; a key starting with `$` or `_` is ignored. Values go through the same rules as a header (dates, revision, maps, placeholders), so `"03/04/2025"` and `"rev b"` are fine:
+
+```json
+{ "Quality Manual.docx": { "doc_id": "QMS-0001", "revision": "B", "status": "effective", "effective_date": "2025-03-04" },
+  "Archive/Old Manual.pdf": { "status": "superseded" } }
+```
+
+**What a hit carries** (`meta`, only when a block applies and `index` / `refresh` has read the document; never for a library without a block):
+
+```json
+{ "doc_id": "QMS-1042", "title": "Gauge Calibration", "class": "SOP", "department": "Quality", "revision": "B",
+  "effective_date": "2025-03-04", "issued_date": "2020-01-15", "approved": "2025-03-04 - J. Smith", "owner": "Quality Manager", "status": "effective",
+  "provenance": { "doc_id": "header", "revision": "header", "status": "header" },
+  "placeholders": [],
+  "raw": { "effective_date": "03/04/2025", "issued_date": "01/15/2020", "status": "Effective" } }
+```
+`provenance` says which source gave each field (`sidecar`, `header`, `page1`); `placeholders` lists the fields that held only template text (they are absent above); `raw` has the text as written for a value reading changed (and, for a field whose text could not be read, the text with the field itself absent). A document the reader found no block in has `{ "provenance": {}, "placeholders": [] }`; a document `index` has not read yet has no `meta`.
+
+**When it is read, and cached.** After the extraction and the index build, `index` / `refresh` / `add` read each document's header or first page, once per content: the key is the SHA-256 the extraction recorded (`mtime:size` for a text file), so a second run opens nothing and prints `unchanged`; a touched file with the same bytes is not read again; with only a SETTING changed the stored text (`meta.src.json`, next to the index) is read again, not the file; a changed sidecar re-reads that document only. `index` and `refresh` print one line when a block applies, on every run: `sops: metadata read for 6 of 7 documents (1 with placeholders, 1 without a block)` (read = documents with a header block or sidecar data; the placeholder count is a subset; a mistake in the block or in a sidecar file is listed under it). `doctor` shows the same three counts per library and says `not read with the current settings: run nexus-librarian index <id>` after a change. A search never reads a document header; it reads `meta.json`. Remove the block and the next `index` deletes `meta.json` and `meta.src.json`; hits stop carrying `meta` at once.
+
+**Filter and register.**
+
+```
+nexus-librarian documents --corpus sops --meta status=effective --sort -revised_date          # a table; --json for the rows; --csv for a spreadsheet
+nexus-librarian search "gauge interval" --meta revision=B --meta effective_date=2025-01-01..    # only passages of documents whose metadata matches
+```
+`--meta key=value` (repeat it: all must match; a comma = any of; `from..to` = a range of dates, either end may be empty). The same through the API: `search(q, { filter: { meta: { revision: 'B', status: ['effective', 'in_review'], effective_date: { from: '2025-01-01' } } } })` and `documents('sops', { filter: { meta: {...} }, sort: '-effective_date' })`. A value is compared after the normalisation the stored value went through (`revision: 'b'` finds `B`; `status: 'Active'` finds `effective`; `effective_date: '03/04/2025'` finds 2025-03-04), exactly, nothing partial. **The filter is applied BEFORE the cut to `k`** (the search looks only at passages of documents that match, in both the word and the semantic legs), so a filter never leaves the result short because better-ranked documents did not match. A document with no value for a field never matches a filter on it; a library with no block cannot match any filter and is named in `note` (CLI: the same line). An unknown field name is `invalid_argument` (the message lists the fields of the libraries this caller can see); so is an empty list, a range on a text field and a date not written `YYYY-MM-DD`.
+
 ## Programmatic API (contract v1)
 
 For a program that embeds the librarian in its own process (a search server per department, an agent tool, a back-office script) and wants JSON shapes it can rely on, with TypeScript types:
@@ -270,16 +348,17 @@ export async function ask(question: string) {
 
 | call | returns |
 |---|---|
-| `list()` | `LibraryInfo[]`: `id`, `title`, `paths`, `root?`, `builtin?`, `inScope`, `everywhere`, `files`, `chunks` (null until indexed), `lastIndexed`, `level` (1 or 2), `levelNote`, `sensitive?` |
+| `list()` | `LibraryInfo[]`: `id`, `title`, `paths`, `root?`, `builtin?`, `inScope`, `everywhere`, `files`, `chunks` (null until indexed), `lastIndexed`, `level` (1 or 2), `levelNote`, `sensitive?`, `metadata?` (`sources`, `fields`, `problems?`: only when a metadata block applies) |
 | `search(query, opts?)` | `SearchResult`: `query`, `hits`, `searched` (ids), `notSearched` (ids), `note?`, `notExtracted?`, `better?` |
 | `answer(query, opts?)` | `AnswerResult`: `query`, `answer` (`text`, `mode` `extractive`/`model`, `sources`, `note?`), `sources`, `hits`, `searched`, `notSearched`, `notExtracted?`, `better?`, `note?` (the JSON of `ask --json`) |
 | `open(hit)` | `OpenTarget`: `path`, `page?`, `sheet?`, `range?`, `headingPath?`, `hint`. Pure: reads no document |
-| `refresh(id)` | `RefreshResult`: `id`, `files`, `extracted`, `unchanged`, `chunks`, `unreadable`, `ms`. Extracts new and changed Word / Excel / PDF / CSV files and re-indexes; returns when done (no change events) |
+| `refresh(id)` | `RefreshResult`: `id`, `files`, `extracted`, `unchanged`, `chunks`, `unreadable`, `ms`, `metadata?` (`documents`, `read`, `withPlaceholders`, `withoutBlock`, `unchanged`, `opened`, `problems?`: only when a metadata block applies). Extracts new and changed Word / Excel / PDF / CSV files and re-indexes; returns when done (no change events) |
 | `doctor(id?)` | the JSON of `nexus-librarian doctor --json` for the libraries this instance can see |
+| `documents(id?, opts?)` | `DocumentInfo[]`: one row per original document of a library (`corpus`, `file`, `rel`, `docKey`, `size`, `mtime`, `extraction?`, `meta?`). `opts`: `filter: { meta }`, `sort` (a field, `'-field'` for descending, or `{ by, dir }`), `all`. Reads the stored index and metadata, opens no document; limited by the allow-list like every other call. See "Document metadata" |
 
-A **hit** (`LibrarianHit`) is what `search --json` prints, plus `docKey`: `n` (rank), `corpus` (library id), `file` (absolute path of the original), `rel` (path relative to the library folder), `heading`, `start`, `end` (lines), `text`, `score`, `docKey` (the original file's path relative to the library folder, never the extracted-text copy: two hits with the same `corpus` and `docKey` are from one document), `via` (`bm25` and / or `semantic`), `cover`, and, for a Word / Excel / PDF / CSV passage, `loc` (`page`, `pageEnd` when it runs across a page break, `headingPath`, `sheet`, `range`, `src`), `cite` and `open`; `alsoIn` only after `dedupe: 'stem'`.
+A **hit** (`LibrarianHit`) is what `search --json` prints, plus `docKey`: `n` (rank), `corpus` (library id), `file` (absolute path of the original), `rel` (path relative to the library folder), `heading`, `start`, `end` (lines), `text`, `score`, `docKey` (the original file's path relative to the library folder, never the extracted-text copy: two hits with the same `corpus` and `docKey` are from one document), `via` (`bm25` and / or `semantic`), `cover`, and, for a Word / Excel / PDF / CSV passage, `loc` (`page`, `pageEnd` when it runs across a page break, `headingPath`, `sheet`, `range`, `src`), `cite` and `open`; `alsoIn` only after `dedupe: 'stem'`; `meta` only when a `metadata` block applies to the library (see "Document metadata").
 
-Options of `search` and `answer`: `k` (1 to 20, default 6), `corpus` (one library id), `filter: { corpora: [...] }` (several; `[]` searches nothing), `lexical` (words only), `all` (without an allow-list: every registered library whatever the directory), `dedupe`. **`dedupe`** (default `'none'`: the ranked passages as they are): `'document'` keeps the best passage of each original file; `'stem'` keeps the best passage of each file-name stem within a library, so `Manual.docx` and `Manual.pdf` count once and the hit says which siblings were folded (`alsoIn: ['Manual.pdf']`). It is applied after ranking and before the cut to `k`, over a wider candidate list (up to three times `k`, at most 60 per library; the retrieval itself offers about 20 per library, so a very large `k` cannot dig deeper).
+Options of `search` and `answer`: `k` (1 to 20, default 6), `corpus` (one library id), `filter: { corpora: [...] }` (several; `[]` searches nothing) and `filter: { meta: {...} }` (document metadata, see above), `lexical` (words only), `all` (without an allow-list: every registered library whatever the directory), `dedupe`. **`dedupe`** (default `'none'`: the ranked passages as they are): `'document'` keeps the best passage of each original file; `'stem'` keeps the best passage of each file-name stem within a library, so `Manual.docx` and `Manual.pdf` count once and the hit says which siblings were folded (`alsoIn: ['Manual.pdf']`). It is applied after ranking and before the cut to `k`, over a wider candidate list (up to three times `k`, at most 60 per library; the retrieval itself offers about 20 per library, so a very large `k` cannot dig deeper).
 
 Options of `createLibrarian`: `allowedCorpora`, `config` (a configuration object), `configFile` (a path), `isolated`, `sgrepPath`, `env`, `cwd`.
 
@@ -293,7 +372,7 @@ Options of `createLibrarian`: `allowedCorpora`, `config` (a configuration object
 | code | meaning |
 |---|---|
 | `unknown_corpus` | the library named does not exist FOR THIS CALLER (`No library "x". Known: a, b.`, listing only the libraries the caller can see). A library outside the allow-list gets exactly this error, the same one as an id that was never registered |
-| `invalid_argument` | a missing, mistyped or out-of-range argument (an empty question, `k: 0`, a bad `dedupe`, an allow-list that is not an array of strings, a hit that does not belong to the library it names); never depends on which libraries exist |
+| `invalid_argument` | a missing, mistyped or out-of-range argument (an empty question, `k: 0`, a bad `dedupe`, an allow-list that is not an array of strings, a hit that does not belong to the library it names); apart from a `filter.meta` field name, which is checked against the libraries the caller can see, it never depends on which libraries exist |
 | `read_only` | the call would change the index and `LIBRARIAN_READONLY=1` is set |
 | `failed` | the operation failed (a library folder that is gone, an unreadable configuration file, an index that cannot be written); the message says why |
 
@@ -302,6 +381,6 @@ Options of `createLibrarian`: `allowedCorpora`, `config` (a configuration object
 How it works: one function, `restrictConfig`, removes the other libraries from the configuration before any other code sees it; every path for a limited caller (the API, the MCP server and its search worker thread, status, doctor, refresh) goes through it, so there is no per-operation check to forget and nothing for a message to leak. **Limits.** This is isolation between the callers of one process through this package's API, not an operating-system sandbox: the process can still read every file its user can read, and the index store of another library stays on disk (it is never opened by a limited caller). The configuration files are trusted: whoever can write `corpora.json` can redefine a library under an id on the list. The lower-level exports (`openLibrary` with an unrestricted configuration, `semanticHealth()`, `neuralHealth()`, `sgrepSearch`) are process-wide and not scoped: do not hand them to code that must stay inside its list. sgrep keeps its own on-disk cache under the store, which a limited caller never queries for a folder outside its libraries.
 
 Retrieval = BM25 (pure TypeScript) fused with the harness's `sgrep` semantic search when installed, with floors so an unrelated question returns nothing instead of a stray hit.
-Answers cite the passages they came from (`[n]` → file › heading : lines). Status: 0.4.0.
+Answers cite the passages they came from (`[n]` → file › heading : lines). Status: 0.5.0.
 
 License: AGPL-3.0-only OR a Spitfire commercial licence (see LICENSE, LICENSE-COMMERCIAL.md) — the same terms as `@nexus-cortex/browser` and `@nexus-cortex/desktop`.

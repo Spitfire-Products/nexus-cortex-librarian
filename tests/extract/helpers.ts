@@ -34,7 +34,21 @@ export function textBoxPara(text: string): string {
 const STYLES = `<?xml version="1.0" encoding="UTF-8"?><w:styles ${WNS}><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>${[1, 2, 3].map((n) => `<w:style w:type="paragraph" w:styleId="Heading${n}"><w:name w:val="heading ${n}"/><w:basedOn w:val="Normal"/></w:style>`).join('')}</w:styles>`;
 const NUMBERING = `<?xml version="1.0" encoding="UTF-8"?><w:numbering ${WNS}><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="bullet"/><w:lvlText w:val="-"/></w:lvl><w:lvl w:ilvl="1"><w:start w:val="1"/><w:numFmt w:val="bullet"/><w:lvlText w:val="-"/></w:lvl></w:abstractNum><w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num></w:numbering>`;
 
-export interface DocxOpts { body: string; headers?: string[]; footers?: string[]; macro?: boolean; extra?: Record<string, string | Uint8Array>; contentType?: string; docXmlPrefix?: string; core?: { title?: string; creator?: string } }
+/** One cell of a header table: text (or several lines = several paragraphs), a column span, a vertical merge (`restart` starts it, `cont` is a continuation cell). */
+export interface HCell { t?: string; lines?: string[]; span?: number; vm?: 'restart' | 'cont' }
+/** A bordered `w:tbl` as Word writes a header block: every cell has borders; `span` becomes `w:gridSpan`, `vm` a `w:vMerge`; `lines` are several paragraphs in one cell. */
+export function hdrTable(rows: Array<Array<string | HCell>>): string {
+  const cell = (c: string | HCell): string => {
+    const h: HCell = typeof c === 'string' ? { t: c } : c; const paras = (h.lines ?? [h.t ?? '']).map((x) => (x === '' ? '<w:p/>' : `<w:p><w:r><w:t xml:space="preserve">${esc(x)}</w:t></w:r></w:p>`)).join('');
+    const pr = `<w:tcPr><w:tcBorders><w:top w:val="single" w:sz="4"/><w:left w:val="single" w:sz="4"/><w:bottom w:val="single" w:sz="4"/><w:right w:val="single" w:sz="4"/></w:tcBorders>${h.span ? `<w:gridSpan w:val="${h.span}"/>` : ''}${h.vm === 'restart' ? '<w:vMerge w:val="restart"/>' : h.vm === 'cont' ? '<w:vMerge/>' : ''}</w:tcPr>`;
+    return `<w:tc>${pr}${paras}</w:tc>`;
+  };
+  return '<w:tbl><w:tblPr><w:tblBorders><w:top w:val="single"/><w:left w:val="single"/><w:bottom w:val="single"/><w:right w:val="single"/><w:insideH w:val="single"/><w:insideV w:val="single"/></w:tblBorders></w:tblPr>' + rows.map((r) => `<w:tr>${r.map(cell).join('')}</w:tr>`).join('') + '</w:tbl>';
+}
+/** The XML of a header (or footer) part around block content such as `hdrTable(...)`. */
+export const hdrPart = (inner: string, tag: 'hdr' | 'ftr' = 'hdr'): string => `<?xml version="1.0" encoding="UTF-8"?><w:${tag} ${WNS}>${inner}</w:${tag}>`;
+
+export interface DocxOpts { body: string; headers?: string[]; footers?: string[]; /** complete XML of more header parts (see `hdrPart`), numbered after `headers` */ headerParts?: string[]; macro?: boolean; extra?: Record<string, string | Uint8Array>; contentType?: string; docXmlPrefix?: string; core?: { title?: string; creator?: string } }
 export function docxFixture(o: DocxOpts): Uint8Array {
   const hf = [...(o.headers ?? []).map((t, i) => ({ name: `word/header${i + 1}.xml`, tag: 'hdr', t })), ...(o.footers ?? []).map((t, i) => ({ name: `word/footer${i + 1}.xml`, tag: 'ftr', t }))];
   const files: Record<string, string | Uint8Array> = {
@@ -45,6 +59,7 @@ export function docxFixture(o: DocxOpts): Uint8Array {
     'word/styles.xml': STYLES, 'word/numbering.xml': NUMBERING,
   };
   for (const h of hf) files[h.name] = `<?xml version="1.0" encoding="UTF-8"?><w:${h.tag} ${WNS}>${wp(h.t)}</w:${h.tag}>`;
+  (o.headerParts ?? []).forEach((x, i) => { files[`word/header${(o.headers ?? []).length + i + 1}.xml`] = x; });
   if (o.macro) files['word/vbaProject.bin'] = new Uint8Array([1, 2, 3, 4]);
   if (o.core) files['docProps/core.xml'] = `<?xml version="1.0"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/">${o.core.title ? `<dc:title>${esc(o.core.title)}</dc:title>` : ''}${o.core.creator ? `<dc:creator>${esc(o.core.creator)}</dc:creator>` : ''}</cp:coreProperties>`;
   Object.assign(files, o.extra ?? {});

@@ -1,0 +1,56 @@
+{
+  "query": "torque wrench wheel bolts card",
+  "hits": [
+    {
+      "n": 1,
+      "corpus": "sops",
+      "file": "<TMP>/docs/sops/Torque Wrench.docx",
+      "rel": "Torque Wrench.docx",
+      "heading": "Torque",
+      "start": 10,
+      "end": 12,
+      "text": "# Torque\n\nTighten the wheel bolts to the torque value on the card with the calibrated wrench ZQTORQUE.",
+      "score": 0.03279,
+      "docKey": "Torque Wrench.docx",
+      "via": [
+        "bm25"
+      ],
+      "cover": 1,
+      "loc": {
+        "headingPath": [
+          "Torque"
+        ],
+        "src": "<TMP>/docs/sops/Torque Wrench.docx"
+      },
+      "cite": "Torque Wrench.docx › Torque",
+      "open": {
+        "path": "<TMP>/docs/sops/Torque Wrench.docx",
+        "hint": "Open Torque Wrench.docx and find the heading \"Torque\"."
+      },
+      "meta": {
+        "doc_id": "WI-0007",
+        "class": "work instruction",
+        "department": "Assembly",
+        "revision": "C",
+        "status": "effective",
+        "provenance": {
+          "doc_id": "page1",
+          "class": "page1",
+          "department": "page1",
+          "revision": "page1",
+          "status": "page1"
+        },
+        "placeholders": [],
+        "raw": {
+          "class": "Work Instruction",
+          "revision": "Rev. C",
+          "status": "Active"
+        }
+      }
+    }
+  ],
+  "searched": [
+    "sops"
+  ],
+  "notSearched": []
+}

@@ -54,12 +54,14 @@ export class Bm25 {
     }
     this.avg = chunks.length ? total / chunks.length : 0;
   }
-  search(query: string, k = 10): Scored[] {
+  /** `allow` (metadata filter): only the passages it accepts are scored; the statistics of the whole library still weigh the words, so scores stay comparable with an unfiltered search. */
+  search(query: string, k = 10, allow?: (c: Chunk) => boolean): Scored[] {
     const q = [...new Set(tokenize(query, this.stem))]; const N = this.chunks.length; const out: Scored[] = [];
     if (!N || !q.length) return out;
     const idfOf = (t: string): number => Math.log(1 + (N - (this.df.get(t) ?? 0) + 0.5) / ((this.df.get(t) ?? 0) + 0.5));
     const idfAll = q.reduce((a, t) => a + idfOf(t), 0);
     for (let i = 0; i < N; i++) {
+      if (allow && !allow(this.chunks[i]!)) continue;
       let s = 0; let matched = 0; let idfHit = 0;
       for (const t of q) {
         const f = this.tf[i]!.get(t); if (!f) continue;

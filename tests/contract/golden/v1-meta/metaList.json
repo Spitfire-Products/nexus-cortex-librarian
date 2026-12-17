@@ -1,0 +1,39 @@
+[
+  {
+    "id": "sops",
+    "title": "Controlled documents",
+    "paths": [
+      "<TMP>/docs/sops"
+    ],
+    "root": "<TMP>/docs/sops",
+    "inScope": true,
+    "everywhere": true,
+    "files": 7,
+    "chunks": 8,
+    "lastIndexed": "<ISO>",
+    "level": 1,
+    "levelNote": "word matching only: semantic search off for this library",
+    "metadata": {
+      "sources": [
+        "sidecar",
+        "header",
+        "page1"
+      ],
+      "fields": [
+        "doc_id",
+        "title",
+        "class",
+        "department",
+        "revision",
+        "effective_date",
+        "revised_date",
+        "issued_date",
+        "issued_by",
+        "approved",
+        "owner",
+        "replaces",
+        "status"
+      ]
+    }
+  }
+]

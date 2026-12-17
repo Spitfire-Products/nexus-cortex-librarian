@@ -18,5 +18,6 @@ export declare class Bm25 {
     private df;
     private avg;
     constructor(chunks: Chunk[], k1?: number, b?: number, minMass?: number, stem?: boolean);
-    search(query: string, k?: number): Scored[];
+    /** `allow` (metadata filter): only the passages it accepts are scored; the statistics of the whole library still weigh the words, so scores stay comparable with an unfiltered search. */
+    search(query: string, k?: number, allow?: (c: Chunk) => boolean): Scored[];
 }

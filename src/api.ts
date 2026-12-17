@@ -22,6 +22,10 @@ import type { Hit } from './retrieve.js';
 import type { Answer } from './answer.js';
 import { refreshCorpus, SetupError } from './setup.js';
 import { libraryStatus } from './status.js';
+import { copyMeta, listDocuments, metaFieldsOf } from './documents.js';
+import { resolveMetadata } from './metaConfig.js';
+import { validateMetaFilter } from './metaFilter.js';
+import type { DocumentInfo, DocumentMeta, MetaFilter } from './metaTypes.js';
 
 /** The version of the shapes in this file. It changes only when a shape changes in a way that can break a caller (see the promise above). */
 export const CONTRACT_VERSION = 1;
@@ -70,6 +74,7 @@ export interface LibrarianHit {
   /** only with `loc`: the citation to show, for example `Quality Manual.pdf, p.7` or `Parts.xlsx › Parts!A12:F18` */ cite?: string;
   /** only with `loc`: where to open the original (the same as `Librarian.open(hit)` without `headingPath`) */ open?: HitOpen;
   /** only with `dedupe: 'stem'`, and only when siblings were folded into this hit: their paths relative to the library's folder (for example `Manual.pdf` for a hit on `Manual.docx`) */ alsoIn?: string[];
+  /** only when a `metadata` block applies to the library and `refresh` has read the document: its document metadata (doc_id, revision, status ... with the source of each field and the fields that held only placeholder text) */ meta?: DocumentMeta;
 }
 
 /** Document files of a library that are not extracted yet: a search never extracts them, `refresh` does. */
@@ -169,6 +174,8 @@ export interface LibraryInfo {
   levelNote: string;
   /** present (true) only when the library is marked sensitive: passages are never sent to an answer model outside this machine or a private network */
   sensitive?: true;
+  /** present only when a `metadata` block applies to the library: the sources it reads, the fields it fills (a filter may name these) and any mistake found in the block */
+  metadata?: { sources: string[]; fields: string[]; problems?: string[] };
 }
 
 /** Where to open the original of a hit. */
@@ -196,6 +203,18 @@ export interface RefreshResult {
   /** passages that can be found now */ chunks: number;
   /** document files that yielded no text (failed, password-protected, unsupported, skipped, or empty), plus files that could not be read */ unreadable: number;
   /** milliseconds the refresh took */ ms: number;
+  /** present only when a `metadata` block applies to the library: what the metadata step did (`refresh` prints it as `<id>: metadata read for N of M documents (P with placeholders, Q without a block)`) */
+  metadata?: RefreshMetadata;
+}
+/** What the metadata step of a refresh did to one library. */
+export interface RefreshMetadata {
+  /** documents in the library */ documents: number;
+  /** documents with a header block (or sidecar data): N of `documents` */ read: number;
+  /** documents where template text stood in for a value */ withPlaceholders: number;
+  /** documents with no header block */ withoutBlock: number;
+  /** documents whose stored reading was current: nothing was read for them */ unchanged: number;
+  /** documents whose file was opened in this run */ opened: number;
+  /** mistakes in the metadata block or in a sidecar file */ problems?: string[];
 }
 
 /** What `doctor()` returns: the JSON of `nexus-librarian doctor --json`, limited to the libraries visible to this Librarian (with an allow-list `configRead` is an empty list). */
@@ -208,7 +227,14 @@ export interface LibrarianSearchOptions {
   /** words only: skip the semantic search (faster, deterministic) */ lexical?: boolean;
   /** without an allow-list: search every registered library whatever the directory (the CLI's `--all`). With one it changes nothing: the allow-list already is the whole scope. */ all?: boolean;
   /** What to do with several passages of one document (or of twin files of one document). `none` (default): nothing, the result is the ranked passages as they are. `document`: keep only the best passage of each original file. `stem`: keep only the best passage of each file-name stem within a library, so `Manual.docx` and `Manual.pdf` count once; the siblings that were folded are named in the kept hit's `alsoIn`. Applied after ranking and before the cut to `k`, over a wider candidate list (up to three times `k`, at most 60 per library; the retrieval itself offers about 20 per library). */ dedupe?: 'none' | 'document' | 'stem';
-  /** narrow the search; give `corpus` OR `filter.corpora`, not both. `corpora`: search only these libraries (each must be visible, else `unknown_corpus`); `[]` searches nothing. */ filter?: { corpora?: readonly string[] };
+  /** narrow the search; give `corpus` OR `filter.corpora`, not both. `corpora`: search only these libraries (each must be visible, else `unknown_corpus`); `[]` searches nothing. `meta`: only passages of documents whose metadata matches, for example `{ revision: 'B', status: ['effective', 'in_review'], effective_date: { from: '2025-01-01' } }` (a value is compared after the normalisation the stored value went through; a list means any of them; every field given must match; a library with no `metadata` block cannot match and is named in `note`; a field name that no visible library reads is `invalid_argument`). */ filter?: { corpora?: readonly string[]; meta?: MetaFilter };
+}
+
+/** Options of `documents()`. */
+export interface DocumentsOptions {
+  /** only the documents whose metadata matches (the same `meta` filter as `search`) */ filter?: { meta?: MetaFilter };
+  /** the order: a field name (`'effective_date'`, a metadata field, or `'rel'`, `'size'`, `'mtime'`, `'corpus'`; a leading `-` is descending) or `{ by, dir }`. Rows with no value come last. Default: library, then path. */ sort?: string | { by: string; dir?: 'asc' | 'desc' };
+  /** without an allow-list and without a library id: every registered library whatever the directory (as `all` of `search`) */ all?: boolean;
 }
 
 /** The options of `createLibrarian()`. */
@@ -244,6 +270,8 @@ export interface Librarian {
   refresh(id: string): Promise<RefreshResult>;
   /** Is semantic search answering? `doctor()` = every visible library in scope; `doctor(id)` = one. */
   doctor(id?: string): Promise<DoctorResult>;
+  /** The register of a library: one row per ORIGINAL document (a Word, PDF, Excel, CSV or text file) with its path, size, change time and, when a `metadata` block applies, its metadata. `documents(id)` = one library; without an id the libraries a search would read (every library on the allow-list; without one, the CLI's directory rule). Reads the stored index and the stored metadata, opens no document. */
+  documents(corpusId?: string, opts?: DocumentsOptions): Promise<DocumentInfo[]>;
 }
 
 // ---- helpers ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -268,7 +296,7 @@ function checkQuery(q: unknown): string {
   if (q.length > MAX_QUERY) throw invalid(`query must be at most ${MAX_QUERY} characters.`);
   return q;
 }
-interface Parsed { k?: number; corpus?: string; lexical: boolean; all: boolean; corpora?: string[]; dedupe: 'none' | 'document' | 'stem' }
+interface Parsed { k?: number; corpus?: string; lexical: boolean; all: boolean; corpora?: string[]; dedupe: 'none' | 'document' | 'stem'; meta?: unknown }
 function parseOptions(o: unknown): Parsed {
   if (o === undefined) return { lexical: false, all: false, dedupe: 'none' };
   if (typeof o !== 'object' || o === null || Array.isArray(o)) throw invalid('options must be an object.');
@@ -282,6 +310,7 @@ function parseOptions(o: unknown): Parsed {
     const f = r['filter']; if (typeof f !== 'object' || f === null || Array.isArray(f)) throw invalid('filter must be an object.');
     const c = (f as Record<string, unknown>)['corpora'];
     if (c !== undefined) { if (!Array.isArray(c) || c.some((x) => typeof x !== 'string')) throw invalid('filter.corpora must be an array of library ids.'); out.corpora = [...(c as string[])]; }
+    const m = (f as Record<string, unknown>)['meta']; if (m !== undefined) out.meta = m;   // (checked against the libraries' fields in `search`, which knows them)
   }
   if (out.corpus !== undefined && out.corpora !== undefined) throw invalid('give corpus or filter.corpora, not both.');
   return out;
@@ -290,7 +319,7 @@ function parseOptions(o: unknown): Parsed {
 // copies with only the contract's keys: nothing the core adds later leaks into the JSON by accident, and the caller can never reach the core's cached objects through a result
 const copyLoc = (l: ChunkLoc): HitLocation => ({ ...(l.page !== undefined ? { page: l.page } : {}), ...(l.pageEnd !== undefined ? { pageEnd: l.pageEnd } : {}), ...(l.headingPath ? { headingPath: [...l.headingPath] } : {}), ...(l.sheet !== undefined ? { sheet: l.sheet } : {}), ...(l.range !== undefined ? { range: l.range } : {}), ...(l.ocr ? { ocr: true } : {}), src: l.src });
 const copyOpen = (o: NonNullable<Hit['open']>): HitOpen => ({ path: o.path, ...(o.page !== undefined ? { page: o.page } : {}), ...(o.sheet !== undefined ? { sheet: o.sheet } : {}), ...(o.range !== undefined ? { range: o.range } : {}), hint: o.hint });
-const toHit = (h: Hit): LibrarianHit => ({ n: h.n, corpus: h.corpus, file: h.file, rel: h.rel, heading: h.heading, start: h.start, end: h.end, text: h.text, score: h.score, docKey: h.rel, via: [...h.via], cover: h.cover, ...(h.loc ? { loc: copyLoc(h.loc) } : {}), ...(h.cite !== undefined ? { cite: h.cite } : {}), ...(h.open ? { open: copyOpen(h.open) } : {}), ...(h.alsoIn?.length ? { alsoIn: [...h.alsoIn] } : {}) });
+const toHit = (h: Hit): LibrarianHit => ({ n: h.n, corpus: h.corpus, file: h.file, rel: h.rel, heading: h.heading, start: h.start, end: h.end, text: h.text, score: h.score, docKey: h.rel, via: [...h.via], cover: h.cover, ...(h.loc ? { loc: copyLoc(h.loc) } : {}), ...(h.cite !== undefined ? { cite: h.cite } : {}), ...(h.open ? { open: copyOpen(h.open) } : {}), ...(h.alsoIn?.length ? { alsoIn: [...h.alsoIn] } : {}), ...(h.meta ? { meta: copyMeta(h.meta) } : {}) });
 
 /** The dedupe step handed to the search: the candidates arrive best first and the first hit of each group is the one kept (see `LibrarianSearchOptions.dedupe`). Not for `none`. */
 const stemOf = (rel: string): string => { const x = path.extname(rel); return x ? rel.slice(0, -x.length) : rel; };
@@ -344,7 +373,7 @@ export function createLibrarian(opts: LibrarianOptions = {}): Librarian {
   /** The configuration this caller may see, at this moment (THE choke point: allow.ts). */
   const current = (): LibrarianConfig => restrictConfig(base(), allowed);
   /** The options for the engine: scope, k, and (with `dedupe`) a wider candidate list and the dedupe step. */
-  const engine = (p: Parsed, scope: { all?: boolean; cwd?: string }) => ({ ...scope, ...(p.k ? { k: p.k } : {}), ...(p.lexical ? { lexical: true } : {}), ...(p.dedupe !== 'none' ? { pool: Math.min(Math.max(p.k ?? 6, 1) * 3, 60), refine: dedupeBy(p.dedupe) } : {}) });
+  const engine = (p: Parsed, scope: { all?: boolean; cwd?: string }, meta?: MetaFilter) => ({ ...scope, ...(p.k ? { k: p.k } : {}), ...(p.lexical ? { lexical: true } : {}), ...(meta ? { meta } : {}), ...(p.dedupe !== 'none' ? { pool: Math.min(Math.max(p.k ?? 6, 1) * 3, 60), refine: dedupeBy(p.dedupe) } : {}) });
 
   /** The libraries one call reads: everything visible by default (see the scope rule of the options), or the ones named by `corpus` / `filter.corpora`. A name that is not visible is `unknown_corpus`, denied or never registered alike. */
   const target = (cfg: LibrarianConfig, p: Parsed): LibrarianConfig => {
@@ -355,29 +384,34 @@ export function createLibrarian(opts: LibrarianOptions = {}): Librarian {
     return restrictConfig(cfg, names);
   };
   const scopeOf = (p: Parsed): { all?: boolean; cwd?: string } => ({ ...(p.all ? { all: true } : {}), ...(cwd ? { cwd } : {}) });
+  /** The metadata filter of a call, checked against the fields of the libraries that call reads (a name no visible library reads is `invalid_argument`; a custom field of a library this caller cannot see is unknown to it). */
+  const metaOf = (cfg: LibrarianConfig, ids: readonly string[], p: Parsed): MetaFilter | undefined => {
+    if (p.meta === undefined) return undefined; const f = metaFieldsOf(cfg, cfg.corpora.filter((c) => ids.includes(c.id)));
+    return validateMetaFilter(p.meta, f.names, 'filter.meta', f.dates);
+  };
 
   return {
     list: () => guard(() => {
       const cfg = current();
       const st = new Map(libraryStatus(here(), { env, light: true }, cfg).libraries.map((l) => [l.id, l]));
       return cfg.corpora.map((c): LibraryInfo => {
-        const s = st.get(c.id)!;
-        return { id: c.id, title: c.title ?? c.id, paths: [...c.paths], ...(c.root ? { root: c.root } : {}), ...(c.builtin ? { builtin: true as const } : {}), inScope: s.inScope, everywhere: s.everywhere, files: s.files, chunks: s.passages, lastIndexed: s.lastIndexed, level: s.level, levelNote: s.levelNote, ...(c.sensitive === true ? { sensitive: true as const } : {}) };
+        const s = st.get(c.id)!; const rm = resolveMetadata(cfg, c);
+        return { id: c.id, title: c.title ?? c.id, paths: [...c.paths], ...(c.root ? { root: c.root } : {}), ...(c.builtin ? { builtin: true as const } : {}), inScope: s.inScope, everywhere: s.everywhere, files: s.files, chunks: s.passages, lastIndexed: s.lastIndexed, level: s.level, levelNote: s.levelNote, ...(c.sensitive === true ? { sensitive: true as const } : {}), ...(rm ? { metadata: { sources: [...rm.sources], fields: rm.fields.map((f) => f.name), ...(rm.problems.length ? { problems: [...rm.problems] } : {}) } } : {}) };
       });
     }),
 
     search: (query, o) => guard(async () => {
       const q = checkQuery(query); const p = parseOptions(o); const cfg = current(); const scoped = target(cfg, p);
-      const lib = openLibrary(scoped, env); const scope = scopeOf(p); const plan = lib.plan(scope);
-      const found = await lib.searchAsync(q, engine(p, scope));
+      const lib = openLibrary(scoped, env); const scope = scopeOf(p); const plan = lib.plan(scope); const meta = metaOf(scoped, plan.searched.map((e) => e.id), p);
+      const found = await lib.searchAsync(q, engine(p, scope, meta));
       const better = p.lexical ? null : lib.better(q, found.hits, plan); const searched = plan.searched.map((e) => e.id);
       return { query, hits: found.hits.map(toHit), searched, notSearched: plan.notSearched.map((e) => e.id), ...(found.note ? { note: found.note } : {}), ...toNotExtracted(lib.pending(plan)), ...(better ? { better: { corpus: better.corpus, file: better.rel } } : {}) };
     }),
 
     answer: (query, o) => guard(async () => {
       const q = checkQuery(query); const p = parseOptions(o); const cfg = current(); const scoped = target(cfg, p);
-      const lib = openLibrary(scoped, env); const scope = scopeOf(p);
-      const r = await lib.ask(q, engine(p, scope));
+      const lib = openLibrary(scoped, env); const scope = scopeOf(p); const meta = metaOf(scoped, lib.plan(scope).searched.map((e) => e.id), p);
+      const r = await lib.ask(q, engine(p, scope, meta));
       const searched = r.plan.searched.map((e) => e.id); const sources = r.answer.sources.map(toSource);
       return { query, answer: { text: r.answer.text, mode: r.answer.mode, sources: r.answer.sources.map(toSource), ...(r.answer.note ? { note: r.answer.note } : {}) }, sources, hits: r.hits.map(toHit), searched, notSearched: r.plan.notSearched.map((e) => e.id), ...toNotExtracted(lib.pending(r.plan)), ...(r.better ? { better: { corpus: r.better.corpus, file: r.better.rel } } : {}), ...(r.note ? { note: r.note } : {}) };
     }),
@@ -413,7 +447,8 @@ export function createLibrarian(opts: LibrarianOptions = {}): Librarian {
       const r = rs.find((x) => x.id === id) ?? rs[0]; if (!r) throw unknownCorpusError(id, current());
       const ex = r.extraction; const extracted = ex?.processed ?? 0;
       const noText = Object.entries(ex?.byStatus ?? {}).filter(([s]) => s !== 'ok' && s !== 'partial').reduce((n, [, v]) => n + v, 0);
-      return { id: r.id, files: r.files, extracted, unchanged: Math.max(0, r.reused - extracted), chunks: r.chunks, unreadable: noText + (r.skipped?.unreadable ?? 0), ms: r.ms };
+      const m = r.metadata;
+      return { id: r.id, files: r.files, extracted, unchanged: Math.max(0, r.reused - extracted), chunks: r.chunks, unreadable: noText + (r.skipped?.unreadable ?? 0), ms: r.ms, ...(m ? { metadata: { documents: m.documents, read: m.read, withPlaceholders: m.withPlaceholders, withoutBlock: m.withoutBlock, unchanged: m.unchanged, opened: m.opened, ...(m.problems?.length ? { problems: [...m.problems] } : {}) } } : {}) };
     }),
 
     doctor: (id) => guard(async () => {
@@ -421,6 +456,22 @@ export function createLibrarian(opts: LibrarianOptions = {}): Librarian {
       const cfg = current(); if (id !== undefined && !cfg.corpora.some((c) => c.id === id)) throw unknownCorpusError(id, cfg);
       const read = filesRead();
       return doctorReportAsync(cfg, { env, ...(cwd ? { cwd } : {}), ...(id !== undefined ? { corpus: id } : {}), ...(read ? { configRead: read } : {}) });
+    }),
+
+    documents: (corpusId, o) => guard(() => {
+      if (corpusId !== undefined && (typeof corpusId !== 'string' || corpusId === '')) throw invalid('documents() takes a library id (a non-empty string) or nothing.');
+      if (o !== undefined && (typeof o !== 'object' || o === null || Array.isArray(o))) throw invalid('options must be an object.');
+      const opt = (o ?? {}) as Record<string, unknown>; if (opt['all'] !== undefined && typeof opt['all'] !== 'boolean') throw invalid('all must be true or false.');
+      const cfg = current(); if (corpusId !== undefined && !cfg.corpora.some((c) => c.id === corpusId)) throw unknownCorpusError(corpusId, cfg);   // outside the allow-list or never registered: the same error
+      const lib = openLibrary(cfg, env); const plan = lib.plan({ ...(corpusId !== undefined ? { corpus: corpusId } : {}), ...(opt['all'] === true ? { all: true } : {}), ...(cwd ? { cwd } : {}) });
+      const libs = cfg.corpora.filter((c) => plan.searched.some((e) => e.id === c.id)); const f = metaFieldsOf(cfg, libs);
+      let filter: { meta?: MetaFilter } | undefined;
+      if (opt['filter'] !== undefined) {
+        const fr = opt['filter']; if (typeof fr !== 'object' || fr === null || Array.isArray(fr)) throw invalid('filter must be an object.');
+        if ((fr as Record<string, unknown>)['meta'] !== undefined) filter = { meta: validateMetaFilter((fr as Record<string, unknown>)['meta'], f.names, 'filter.meta', f.dates) };
+      }
+      const sort = opt['sort']; if (sort !== undefined && typeof sort !== 'string' && (typeof sort !== 'object' || sort === null || Array.isArray(sort))) throw invalid('sort must be a field name or { by, dir }.');
+      return listDocuments(cfg, libs, env, { ...(filter ? { filter } : {}), ...(sort !== undefined ? { sort: sort as string | { by: string; dir?: 'asc' | 'desc' } } : {}) });
     }),
   };
 }

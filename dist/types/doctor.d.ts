@@ -2,6 +2,7 @@ import { type CorpusConfig, type LibrarianConfig } from './config.js';
 import { type NeuralReport } from './neural.js';
 import { type SemanticState, type SgrepResolution } from './sgrep.js';
 import { type ExtractionCoverage } from './coverage.js';
+import { type MetaReport } from './metaPhase.js';
 /** A fixed, neutral question: the probe measures whether sgrep answers and how fast, not what it finds. */
 export declare const PROBE_QUERY = "overview of the main topics";
 export interface DoctorFolder {
@@ -42,6 +43,8 @@ export interface DoctorCorpus {
     otherTypes?: Record<string, number>;
     /** only when the library holds document files (docx, xlsx, pdf, csv): extracted / failed / protected / skipped / pending per type, and the unindexed pages */
     extraction?: ExtractionCoverage;
+    /** only when a `metadata` block applies: how many documents have a header block, have placeholders (template text) or have no block; `outOfDate` when the settings changed since the last `index` */
+    metadata?: MetaReport;
     /** the level of this library (1 = word matching, plus sgrep when it answers; 2 = the neural embedding leg answers too) and what it is made of: the text of the `level:` line */
     level: 1 | 2;
     levelNote: string;

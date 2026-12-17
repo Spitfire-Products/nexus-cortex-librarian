@@ -12,6 +12,8 @@ import { BUILTIN_CORPUS_ID, configFiles, loadConfig, storeRoot, type CorpusConfi
 import { chunkText } from './chunk.js';
 import { isInside, resolveScope, type Scope } from './library.js';
 import { extractCorpus, formatExtractSummary, type ExtractPhaseSummary, type ExtractProgress } from './extractPhase.js';
+import { formatMetaSummary, metaCorpus } from './metaPhase.js';
+import type { MetaSummary } from './metaTypes.js';
 import { isExtractExt } from './extractFormats.js';
 import { DEFAULT_EXCLUDES, LEGACY_SETUP_EXTENSIONS, MAX_CANDIDATE_BYTES, MAX_CANDIDATE_FILES, MAX_FILE_BYTES, SETUP_DEFAULT_EXTENSIONS, scanDirectory, type ScanResult, type ScanSkipped } from './scan.js';
 import { buildIndexAsync, indexPath, resetCaches } from './store.js';
@@ -182,12 +184,13 @@ export interface SetupSummary {
   /** files left out only because of their type (extension -> count) */ otherTypes: Record<string, number>;
   /** document files (docx, xlsx, pdf, csv) found, by extension: they are read by the extraction phase, not counted in `chunks` of a dry run */ extractable: Record<string, number>;
   /** a real add: how the extraction of those went */ extraction?: ExtractPhaseSummary;
+  /** a real add, only when a top-level `metadata` block applies: the metadata step */ metadata?: MetaSummary;
   /** only when this library is NOT searched from the directory `add` ran in: what a question there still searches */ fromHere?: { cwd: string; searches: string[] };
   extensions: string[]; exclude: string[]; gitWorkTree: boolean;
   /** Dry run only: the directory is over a cap; the numbers are lower bounds and a real add needs `force`. */
   overCap?: string;
 }
-export interface RefreshSummary { extraction?: ExtractPhaseSummary; id: string; root?: string; files: number; chunks: number; reparsed: number; reused: number; removed: number; ms: number; skipped?: ScanSkipped; otherTypes?: Record<string, number>; error?: string; }
+export interface RefreshSummary { extraction?: ExtractPhaseSummary; /** only when a `metadata` block applies to the library */ metadata?: MetaSummary; id: string; root?: string; files: number; chunks: number; reparsed: number; reused: number; removed: number; ms: number; skipped?: ScanSkipped; otherTypes?: Record<string, number>; error?: string; }
 export interface RemoveSummary { id: string; removedFrom: string[]; indexDeleted: boolean; }
 
 interface Common { cwd?: string; env?: NodeJS.ProcessEnv; /** tests/embedders: the built-in snapshot to assume (null = none) */ builtinDir?: string | null; /** use this configuration instead of reading the configuration files (embedders that build theirs in code) */ config?: LibrarianConfig; /** limit the call to the libraries with exactly these ids (allow.ts, the choke point): any other library does not exist for it; add / remove / scope are refused, refresh and scope description see only these */ allowedCorpora?: readonly string[]; }
@@ -267,7 +270,8 @@ export async function addCorpus(o: AddCorpusOptions): Promise<SetupSummary> {
   const store = storeRoot(cfg, env); const indexDir = path.dirname(indexPath(store, id)); const hadIndex = fs.existsSync(indexDir);
   let idx;
   let extraction: ExtractPhaseSummary | undefined;
-  try { if (scan.files.some((f) => isExtractExt(path.extname(f)))) extraction = await extractCorpus(entry, store, o.onProgress ? { onProgress: o.onProgress } : {}); idx = await buildIndexAsync(entry, store); } catch (e) { if (!hadIndex) fs.rmSync(indexDir, { recursive: true, force: true }); throw new SetupError('write-failed', `Could not build the index (${(e as Error).message}); nothing was registered.`); }
+  let metadata: MetaSummary | null = null;
+  try { if (scan.files.some((f) => isExtractExt(path.extname(f)))) extraction = await extractCorpus(entry, store, o.onProgress ? { onProgress: o.onProgress } : {}); idx = await buildIndexAsync(entry, store); metadata = await metaCorpus(entry, cfg, store); } catch (e) { if (!hadIndex) fs.rmSync(indexDir, { recursive: true, force: true }); throw new SetupError('write-failed', `Could not build the index (${(e as Error).message}); nothing was registered.`); }
   try {
     await updateRegistry(registry, (doc) => {
       const list = (doc.corpora ?? []) as unknown[];
@@ -275,7 +279,7 @@ export async function addCorpus(o: AddCorpusOptions): Promise<SetupSummary> {
       return { ...doc, corpora: [...list, entry] };
     });
   } catch (e) { if (!hadIndex) fs.rmSync(indexDir, { recursive: true, force: true }); resetCaches(); throw e; }
-  return { ...base, dryRun: false, files: scan.files.length, chunks: idx.chunks.length, bytes: scan.bytes, ms: Date.now() - t0, ...(extraction && extraction.total ? { extraction } : {}) };
+  return { ...base, dryRun: false, files: scan.files.length, chunks: idx.chunks.length, bytes: scan.bytes, ms: Date.now() - t0, ...(extraction && extraction.total ? { extraction } : {}), ...(metadata ? { metadata } : {}) };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -333,7 +337,8 @@ export async function refreshCorpus(id?: string, o: RefreshCorpusOptions = {}): 
       }
       const ex = await extractCorpus(c, store, o.force ? { force: true } : {});   // the extraction phase (docx, xlsx, pdf, csv); a search never does this
       const idx = await buildIndexAsync(c, store);
-      out.push({ ...(ex.total ? { extraction: ex } : {}), id: c.id, ...(c.root ? { root: c.root } : {}), files: idx.reused + idx.reparsed, chunks: idx.chunks.length, reparsed: idx.reparsed, reused: idx.reused, removed: idx.removed, ms: Date.now() - t0, ...(skipped ? { skipped } : {}), ...(otherTypes ? { otherTypes } : {}) });
+      const mx = await metaCorpus(c, cfg, store, o.force ? { force: true } : {});   // the metadata step (only for a library with a `metadata` block): headers and first pages are read here, never by a search
+      out.push({ ...(ex.total ? { extraction: ex } : {}), ...(mx ? { metadata: mx } : {}), id: c.id, ...(c.root ? { root: c.root } : {}), files: idx.reused + idx.reparsed, chunks: idx.chunks.length, reparsed: idx.reparsed, reused: idx.reused, removed: idx.removed, ms: Date.now() - t0, ...(skipped ? { skipped } : {}), ...(otherTypes ? { otherTypes } : {}) });
     } catch (e) {
       if (want) throw e;   // a single named corpus: the caller gets the real error
       out.push({ id: c.id, files: 0, chunks: 0, reparsed: 0, reused: 0, removed: 0, ms: Date.now() - t0, error: (e as Error).message });
@@ -401,6 +406,7 @@ export function formatSetupSummary(s: SetupSummary): string {
   const ex = Object.entries(s.extractable ?? {}).sort((a, b) => b[1] - a[1]).map(([x, n]) => `${n} ${x}`).join(', ');
   if (ex) lines.push(s.dryRun ? `  document files to extract: ${ex} (read once, on add or by nexus-librarian index; text only, no OCR: a scanned PDF page without a text layer is not indexed)` : `  document files: ${ex}`);
   if (s.extraction) lines.push(`  ${formatExtractSummary(s.extraction)}`);
+  if (s.metadata) lines.push(`  ${formatMetaSummary(s.metadata).split('\n').join('\n  ')}`);
   const ot = formatOtherTypes(s.otherTypes, s.extensions); if (ot) lines.push(`  ${ot}`);
   if (s.files === 0 && !s.overCap) lines.push(`  NOTHING TO INDEX: this folder holds no ${s.extensions.join(' ')} files${Object.keys(s.otherTypes).length ? ' (every file in it is of an unsupported type, listed above)' : ''}. ${s.dryRun ? 'A real add would be refused' : 'The library was registered empty because of --force'}${s.dryRun ? ' (exit code 3); nothing is registered unless you use --force.' : '.'}`);
   lines.push(...scopeNote(s));
@@ -422,7 +428,7 @@ export function scopeNote(s: Pick<SetupSummary, 'id' | 'root' | 'scope' | 'every
   if (s.scope === 'project') return [`  ${tense}: only when you work from ${s.root} itself (it is registered in that folder's own .cortex/corpora.json)${here}`, `  from elsewhere: re-add it with --everywhere (not --project), or name it per question with --corpus ${s.id}`];
   return [`  ${tense}: only from inside ${s.root} (a question asked from another directory skips it)${here}`, `  from elsewhere: --everywhere at add time (or later: nexus-librarian scope ${s.id} --everywhere), --corpus ${s.id} for one question, or --all`];
 }
-export function formatRefresh(r: RefreshSummary): string { const ot = formatOtherTypes(r.otherTypes, SETUP_DEFAULT_EXTENSIONS); return r.error ? `${r.id}: FAILED — ${r.error}` : `${r.id}: ${r.chunks} passages in ${r.files} files (${r.reparsed} re-read, ${r.reused} unchanged, ${r.removed} gone) in ${r.ms} ms${r.extraction ? `\n  ${formatExtractSummary(r.extraction)}` : ''}${ot ? `\n  ${ot}` : ''}`; }
+export function formatRefresh(r: RefreshSummary): string { const ot = formatOtherTypes(r.otherTypes, SETUP_DEFAULT_EXTENSIONS); return r.error ? `${r.id}: FAILED — ${r.error}` : `${r.id}: ${r.chunks} passages in ${r.files} files (${r.reparsed} re-read, ${r.reused} unchanged, ${r.removed} gone) in ${r.ms} ms${r.extraction ? `\n  ${formatExtractSummary(r.extraction)}` : ''}${r.metadata ? `\n  ${formatMetaSummary(r.metadata).split('\n').join('\n  ')}` : ''}${ot ? `\n  ${ot}` : ''}`; }
 export function formatScope(d: ScopeDescription): string {
   return [d.message, ...d.corpora.map((c) => `  ${c.inScope ? '*' : ' '} ${c.id}${c.builtin ? ' (built-in)' : ''}${c.root ? `  ${c.root}` : ''}${c.everywhere ? '  (searched from every directory)' : c.root && !c.builtin ? '  (only from inside that folder)' : !c.root && !c.builtin ? '  (hand-written entry: searched from every directory)' : ''}`)].join('\n');
 }

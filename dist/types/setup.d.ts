@@ -1,6 +1,7 @@
 import { type LibrarianConfig } from './config.js';
 import { type Scope } from './library.js';
 import { type ExtractPhaseSummary, type ExtractProgress } from './extractPhase.js';
+import type { MetaSummary } from './metaTypes.js';
 import { DEFAULT_EXCLUDES, LEGACY_SETUP_EXTENSIONS, MAX_CANDIDATE_BYTES, MAX_CANDIDATE_FILES, MAX_FILE_BYTES, SETUP_DEFAULT_EXTENSIONS, type ScanSkipped } from './scan.js';
 export { DEFAULT_EXCLUDES, LEGACY_SETUP_EXTENSIONS, MAX_CANDIDATE_BYTES, MAX_CANDIDATE_FILES, MAX_FILE_BYTES, SETUP_DEFAULT_EXTENSIONS };
 export type SetupErrorCode = 'bad-path' | 'refused-path' | 'bad-argument' | 'id-in-use' | 'already-added' | 'too-large' | 'corrupt-registry' | 'read-only' | 'not-found' | 'builtin' | 'write-failed';
@@ -46,6 +47,7 @@ export interface SetupSummary {
     /** files left out only because of their type (extension -> count) */ otherTypes: Record<string, number>;
     /** document files (docx, xlsx, pdf, csv) found, by extension: they are read by the extraction phase, not counted in `chunks` of a dry run */ extractable: Record<string, number>;
     /** a real add: how the extraction of those went */ extraction?: ExtractPhaseSummary;
+    /** a real add, only when a top-level `metadata` block applies: the metadata step */ metadata?: MetaSummary;
     /** only when this library is NOT searched from the directory `add` ran in: what a question there still searches */ fromHere?: {
         cwd: string;
         searches: string[];
@@ -57,7 +59,8 @@ export interface SetupSummary {
     overCap?: string;
 }
 export interface RefreshSummary {
-    extraction?: ExtractPhaseSummary;
+    extraction?: ExtractPhaseSummary; /** only when a `metadata` block applies to the library */
+    metadata?: MetaSummary;
     id: string;
     root?: string;
     files: number;

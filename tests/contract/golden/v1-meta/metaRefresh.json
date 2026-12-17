@@ -1,0 +1,17 @@
+{
+  "id": "sops",
+  "files": 7,
+  "extracted": 5,
+  "unchanged": 0,
+  "chunks": 8,
+  "unreadable": 0,
+  "ms": 363,
+  "metadata": {
+    "documents": 7,
+    "read": 6,
+    "withPlaceholders": 1,
+    "withoutBlock": 1,
+    "unchanged": 0,
+    "opened": 7
+  }
+}

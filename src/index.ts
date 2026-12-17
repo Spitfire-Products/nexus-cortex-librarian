@@ -19,6 +19,13 @@ export { readVectors, writeVectors, chunkKey, quantizeInt8, vectorCompat, VECTOR
 export { embedIndex, neuralHealth, resetNeuralHealth, neuralReport, probeNeural, type NeuralReport, type NeuralState, type NeuralOutcome, type EmbedIndexResult, type EmbedIndexOptions } from './neural.js';
 export { levelOf, formatLevel, type Level, type LevelInput } from './level.js';
 // The programmatic API (contract v1) and the allow-list that limits a caller to some libraries (README: "Programmatic API (contract v1)").
-export { createLibrarian, CONTRACT_VERSION, type Librarian, type LibrarianOptions, type LibrarianSearchOptions, type LibrarianHit, type HitLocation, type HitOpen, type SearchResult, type AnswerResult, type AnswerBody, type AnswerSource, type NotExtracted, type LibraryInfo, type OpenTarget, type RefreshResult, type DoctorResult } from './api.js';
+export { createLibrarian, CONTRACT_VERSION, type Librarian, type LibrarianOptions, type LibrarianSearchOptions, type DocumentsOptions, type RefreshMetadata, type LibrarianHit, type HitLocation, type HitOpen, type SearchResult, type AnswerResult, type AnswerBody, type AnswerSource, type NotExtracted, type LibraryInfo, type OpenTarget, type RefreshResult, type DoctorResult } from './api.js';
 export { LibrarianError, type LibrarianErrorCode } from './errors.js';
 export { restrictConfig, normalizeAllowList } from './allow.js';
+// Document metadata (README: "Document metadata"): the reader, the settings, the filter and the register of a library.
+export { readHeaderBlock, readBlocks, readSidecar, interpretSources, normalizeDate, findDate, normalizeRevision, textToBlocks, isPlaceholder, acceptValue, comparable, metaFound, type HeaderRead, type SourceRead } from './metaRead.js';
+export { resolveMetadata, resolveBlocks, defaultMetadata, cleanMetadataBlock, mergeMetadataBlocks, normLabel, metaFieldNames, DEFAULT_FIELDS, DEFAULT_FIELD_NAMES, DEFAULT_SOURCES, DEFAULT_STATUS_MAP, DEFAULT_CLASS_MAP, READER_VERSION, type ResolvedMetadata, type ResolvedField, type FieldDef } from './metaConfig.js';
+export { validateMetaFilter, compileMetaFilter, parseMetaFlags } from './metaFilter.js';
+export { metaCorpus, formatMetaSummary, metaReport, formatMetaReport, type MetaReport } from './metaPhase.js';
+export { listDocuments, sortDocuments, documentsCsv, formatDocuments, compareRevision, type ListDocumentsOptions } from './documents.js';
+export type { MetadataConfig, MetaFieldConfig, MetaFieldType, MetaSourceName, MetaBlock, MetaSourceBlocks, MetaFilter, MetaFilterValue, DateOrder, DocumentMeta, DocumentInfo, MetaSummary } from './metaTypes.js';

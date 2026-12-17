@@ -6,11 +6,15 @@ import path from 'node:path';
 import { answer as makeAnswer, isPrivateEndpoint, type Answer } from './answer.js';
 import { loadConfig, storeRoot, type CorpusConfig, type LibrarianConfig } from './config.js';
 import type { NeuralCtx } from './neural.js';
-import { search as searchCorpus, searchAsync as searchCorpusAsync, type Hit } from './retrieve.js';
+import { search as searchCorpus, searchAsync as searchCorpusAsync, type Hit, type SearchMeta } from './retrieve.js';
 import { buildIndex } from './store.js';
+import { resolveMetadata } from './metaConfig.js';
+import { compileMetaFilter } from './metaFilter.js';
+import { metaView } from './metaStore.js';
+import type { MetaFilter } from './metaTypes.js';
 
 export interface ListedCorpus { id: string; title: string; paths: string[]; builtin?: true; /** only when the configuration has set-up corpora (any `root`): the directory this corpus was made from */ root?: string; /** only when the configuration has set-up corpora: is it searched by default from the current directory? */ inScope?: boolean; /** only when the configuration has set-up corpora: true = searched from every directory (added with --everywhere / `scope <id> --everywhere`) */ everywhere?: boolean; }
-export interface SearchOptions { corpus?: string; k?: number; perFile?: number; /** words only: no semantic leg, no sgrep process (fast, deterministic) */ lexical?: boolean; /** search every corpus the default rule would reach, whatever the directory */ all?: boolean; /** the working directory to scope from (default: process.cwd() at call time) */ cwd?: string; /** (programmatic API) take this many passages per library, at most 60, before `refine` and the cut to `k` (default: k) */ pool?: number; /** (programmatic API) applied to the merged candidates, best first, BEFORE the cut to `k` (the dedupe by document); returns the ones to keep, in the same order, and may set `alsoIn` */ refine?: (hits: Hit[]) => Hit[]; }
+export interface SearchOptions { corpus?: string; k?: number; perFile?: number; /** words only: no semantic leg, no sgrep process (fast, deterministic) */ lexical?: boolean; /** search every corpus the default rule would reach, whatever the directory */ all?: boolean; /** the working directory to scope from (default: process.cwd() at call time) */ cwd?: string; /** (programmatic API) take this many passages per library, at most 60, before `refine` and the cut to `k` (default: k) */ pool?: number; /** (programmatic API) applied to the merged candidates, best first, BEFORE the cut to `k` (the dedupe by document); returns the ones to keep, in the same order, and may set `alsoIn` */ refine?: (hits: Hit[]) => Hit[]; /** only passages of documents whose metadata matches (a library without a `metadata` block has none: it is left out, and `note` says so); the field names are NOT checked here (the faces check them) */ meta?: MetaFilter; }
 export interface Better { corpus: string; title: string; rel: string; /** share of the question's rarity mass its words cover there */ cover: number; /** true = not a BETTER match: the out-of-scope built-in docs match the question about as well as what was searched (named so a user library never hides them) */ also?: true }
 export interface Library { cfg: LibrarianConfig; list(opts?: { cwd?: string }): ListedCorpus[]; search(query: string, opts?: SearchOptions): Hit[]; /** the same search for a caller that can await, with the neural embedding leg when an `embedding` block applies to a library (see retrieve.ts searchAsync); without one the passages are exactly those of `search`. `note` is present only when a block applies and its leg did not fully answer. */ searchAsync(query: string, opts?: SearchOptions): Promise<{ hits: Hit[]; note?: string }>; /** which libraries a search with these options reads, and which registered ones it does not (scope) */ plan(opts?: { corpus?: string; all?: boolean; cwd?: string }): SearchPlan; /** when the passages found are weak and a library that was NOT searched here (the built-in docs included) matches the question clearly better: where to ask instead */ better(query: string, hits: Hit[], plan: SearchPlan): Better | null; /** the searched libraries that hold document files (docx, xlsx, pdf, csv) with no up-to-date extraction yet: a search never extracts them, `nexus-librarian index` does */ pending(plan: SearchPlan): PendingExtraction[]; ask(query: string, opts?: Omit<SearchOptions, 'perFile'>): Promise<{ answer: Answer; hits: Hit[]; plan: SearchPlan; better: Better | null; /** only when an `embedding` block applies and its leg did not fully answer */ note?: string }>; }
 
@@ -106,11 +110,16 @@ export function openLibrary(cfg: LibrarianConfig = loadConfig(), env: NodeJS.Pro
   // Default scope (no --corpus): see resolveScope. The built-in nexus-cortex docs join the default scope ONLY when the user has configured no corpus of
   // their own (a fresh install) — a company SOP library must not be answered from the harness manual. `--corpus cortex-docs` always works.
   const pick = (opts: { corpus?: string; all?: boolean; cwd?: string } = {}) => (opts.corpus ? cfg.corpora.filter((c) => c.id === opts.corpus) : resolveScope(cfg, opts.cwd ?? process.cwd(), opts.all === true).corpora);
+  /** The metadata a search of this library works with: nothing for a library without a `metadata` block (its hits carry no `meta`), the stored readings for one with a block (and the filter's test when `filter` is given); 'left-out' = a filter was given and this library has no block, so it cannot be searched with it. */
+  const metaFor = (c: CorpusConfig, filter: MetaFilter | undefined): SearchMeta | undefined | 'left-out' => {
+    const rm = resolveMetadata(cfg, c); if (!rm) return filter ? 'left-out' : undefined;
+    return { docs: metaView(store, c.id)?.docs ?? new Map(), ...(filter ? { test: compileMetaFilter(filter, rm) } : {}) };
+  };
   const search = (query: string, opts: SearchOptions = {}): Hit[] => {
     const k = Math.max(1, Math.min(opts.k ?? 6, 20)); const merged: Hit[] = [];
     // lexical: skip the semantic leg for this call (no sgrep process: a caller on a latency budget, e.g. a per-prompt pointer, must never wait on a cold semantic index)
     const take = Math.max(opts.perFile ? k * 4 : k, opts.pool ? Math.min(Math.floor(opts.pool), 60) : 0);
-    for (const c of pick(opts)) merged.push(...searchCorpus(opts.lexical ? { ...c, semantic: false } : c, query, take, store, env));
+    for (const c of pick(opts)) { const mo = metaFor(c, opts.meta); if (mo === 'left-out') continue; merged.push(...searchCorpus(opts.lexical ? { ...c, semantic: false } : c, query, take, store, env, mo)); }
     const ranked = merged.sort((a, b) => b.score - a.score); const sorted = opts.refine ? opts.refine(ranked) : ranked;
     const kept = opts.perFile ? sorted.filter((h, i) => sorted.slice(0, i).filter((x) => x.file === h.file).length < opts.perFile!) : sorted;
     return kept.slice(0, k).map((h, i) => ({ ...h, n: i + 1 }));
@@ -119,7 +128,13 @@ export function openLibrary(cfg: LibrarianConfig = loadConfig(), env: NodeJS.Pro
   const searchAsync = async (query: string, opts: SearchOptions = {}): Promise<{ hits: Hit[]; note?: string }> => {
     const k = Math.max(1, Math.min(opts.k ?? 6, 20)); const merged: Hit[] = []; const notes: string[] = []; const ctx: NeuralCtx = { queries: new Map() };
     const take = Math.max(opts.perFile ? k * 4 : k, opts.pool ? Math.min(Math.floor(opts.pool), 60) : 0);
-    for (const c of pick(opts)) { const r = await searchCorpusAsync(opts.lexical ? { ...c, semantic: false } : c, cfg, query, take, store, env, ctx); merged.push(...r.hits); if (r.note) notes.push(r.note); }
+    const none: string[] = []; const unread: string[] = [];
+    for (const c of pick(opts)) {
+      const mo = metaFor(c, opts.meta); if (mo === 'left-out') { none.push(c.id); continue; } if (opts.meta && mo && mo.docs.size === 0) unread.push(c.id);
+      const r = await searchCorpusAsync(opts.lexical ? { ...c, semantic: false } : c, cfg, query, take, store, env, ctx, mo); merged.push(...r.hits); if (r.note) notes.push(r.note);
+    }
+    if (none.length) notes.push(`Not searched because the metadata filter cannot apply (no metadata block): ${none.join(', ')}.`);
+    if (unread.length) notes.push(`No document of ${unread.join(', ')} has its metadata read yet, so the metadata filter matched nothing there: run nexus-librarian index.`);
     const ranked = merged.sort((a, b) => b.score - a.score); const sorted = opts.refine ? opts.refine(ranked) : ranked;
     const kept = opts.perFile ? sorted.filter((h, i) => sorted.slice(0, i).filter((x) => x.file === h.file).length < opts.perFile!) : sorted;
     return { hits: kept.slice(0, k).map((h, i) => ({ ...h, n: i + 1 })), ...(notes.length ? { note: notes.join(' ') } : {}) };
