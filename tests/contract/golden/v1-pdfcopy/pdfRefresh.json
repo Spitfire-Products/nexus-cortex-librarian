@@ -1,0 +1,24 @@
+{
+  "id": "policies",
+  "files": 2,
+  "extracted": 2,
+  "unchanged": 0,
+  "chunks": 6,
+  "unreadable": 0,
+  "ms": 303,
+  "pdfCopy": {
+    "words": 2,
+    "rendered": 2,
+    "converted": 2,
+    "unchanged": 0,
+    "failed": 0,
+    "gaveUp": 0,
+    "absent": 0,
+    "pending": 0,
+    "mapped": 6,
+    "passages": 6,
+    "approx": 0,
+    "converter": "present",
+    "batches": 1
+  }
+}

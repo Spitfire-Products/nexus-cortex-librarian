@@ -5,8 +5,10 @@ import type { DocumentInfo, DocumentMeta, MetaFilter } from './metaTypes.js';
 export declare const CONTRACT_VERSION = 1;
 /** Where a passage of an extracted document (Word, Excel, PDF, CSV) sits in the original file. */
 export interface HitLocation {
-    /** the page (PDF: exact; Word: approximate, from the last saved layout); absent when the file records none */ page?: number;
+    /** the page (PDF: exact; Word: approximate, from the last saved layout, or exact for the PDF copy when `pageSource` is `pdf-copy`); absent when the file records none */ page?: number;
     /** the last page when the passage runs across a page break */ pageEnd?: number;
+    /** only a Word passage of a library with a `pdfCopy` block that `refresh` has rendered: where `page` comes from. `pdf-copy` = the page of the PDF copy LibreOffice made of the file (which can differ from the page Word itself shows); `word` = the page the Word file itself recorded (with `pages: 'fallback'`) */ pageSource?: 'pdf-copy' | 'word';
+    /** only with `pageSource: 'pdf-copy'`: true = the page is a guess (too few of the passage's own words were found in the copy, or none: the page of its neighbour was taken) */ pageApprox?: boolean;
     /** the headings above the passage, outermost first (Word) */ headingPath?: string[];
     /** the sheet name (Excel; CSV: the file name) */ sheet?: string;
     /** the cell range on that sheet, for example `A12:F18` */ range?: string;
@@ -25,6 +27,10 @@ export interface HitOpen {
     range?: string;
     /** one sentence for a person, for example `Open Manual.pdf at page 7.` */
     hint: string;
+    /** only `pdf-copy`: `path` is the PDF copy of the Word file (inside the librarian's own store), and `page` is a page of THAT copy */
+    kind?: 'pdf-copy';
+    /** only with `kind`: absolute path of the Word file the copy was made of (the document of record) */
+    original?: string;
 }
 /** One passage found in a library. */
 export interface LibrarianHit {
@@ -41,7 +47,7 @@ export interface LibrarianHit {
     /** which search legs found it: `bm25` = the question's words, `semantic` = meaning (sgrep or neural embeddings) */ via: Array<'bm25' | 'semantic'>;
     /** share, 0 to 1, of the question's rarity mass the passage's own words cover (0 = found by meaning only) */ cover: number;
     /** only a passage of an extracted document: where it sits in the original */ loc?: HitLocation;
-    /** only with `loc`: the citation to show, for example `Quality Manual.pdf, p.7` or `Parts.xlsx › Parts!A12:F18` */ cite?: string;
+    /** the citation to show, ALWAYS present: for a passage of an extracted document `Quality Manual.pdf, p.7`, `Parts.xlsx › Parts!A12:F18`, or `Control of Documents.docx, p.3 (PDF copy)` (the page is a page of the PDF copy of the Word file); for a text passage `Notes.md › Section heading`, or `Notes.md, lines 12-20` when it has no heading */ cite: string;
     /** only with `loc`: where to open the original (the same as `Librarian.open(hit)` without `headingPath`) */ open?: HitOpen;
     /** only with `dedupe: 'stem'`, and only when siblings were folded into this hit: their paths relative to the library's folder (for example `Manual.pdf` for a hit on `Manual.docx`) */ alsoIn?: string[];
     /** only when a `metadata` block applies to the library and `refresh` has read the document: its document metadata (doc_id, revision, status ... with the source of each field and the fields that held only placeholder text) */ meta?: DocumentMeta;
@@ -82,8 +88,8 @@ export interface AnswerSource {
     end: number;
     /** only for a Word / Excel / PDF / CSV passage: where it sits in the original */
     loc?: HitLocation;
-    /** only with `loc`: the citation to show */
-    cite?: string;
+    /** the citation to show, always present (see `LibrarianHit.cite`) */
+    cite: string;
     /** only with `loc`: where to open the original */
     open?: HitOpen;
 }
@@ -167,6 +173,10 @@ export interface OpenTarget {
     headingPath?: string[];
     /** one sentence for a person */
     hint: string;
+    /** only `pdf-copy`: `path` is the PDF copy of a Word file and `page` a page of THAT copy */
+    kind?: 'pdf-copy';
+    /** only with `kind`: the Word file the copy was made of */
+    original?: string;
 }
 /** What `refresh()` did to one library. */
 export interface RefreshResult {
@@ -179,6 +189,35 @@ export interface RefreshResult {
     /** milliseconds the refresh took */ ms: number;
     /** present only when a `metadata` block applies to the library: what the metadata step did (`refresh` prints it as `<id>: metadata read for N of M documents (P with placeholders, Q without a block)`) */
     metadata?: RefreshMetadata;
+    /** present only when a `pdfCopy` block applies to the library: what the PDF-copy step did (`refresh` prints it as `<id>: pdf copies: N of M Word files rendered (...)`) */
+    pdfCopy?: RefreshPdfCopy;
+}
+/** What the PDF-copy step of a refresh did to one library. */
+export interface RefreshPdfCopy {
+    /** Word files of the library */ words: number;
+    /** of them with a PDF copy in place */ rendered: number;
+    /** rendered in this run (the others needed no converter run) */ converted: number;
+    /** already rendered and current */ unchanged: number;
+    /** whose conversion failed (a failed file is tried again by every refresh, up to 3 attempts) */ failed: number;
+    /** of the failed: the ones that used their 3 attempts, or whose Word file is unreadable: left alone until the file changes or a forced index */ gaveUp: number;
+    /** without a copy because the converter is absent (or this runtime cannot read PDF files) */ absent: number;
+    /** not rendered yet */ pending: number;
+    /** passages located in their copy with confidence / passages of the rendered files / passages with a guessed page */ mapped: number;
+    passages: number;
+    approx: number;
+    /** `present` or `absent` (no LibreOffice found) */ converter: 'present' | 'absent';
+    /** soffice processes started for the conversions (one per chunk of at most 25 files) */ batches: number;
+    /** only when the Word files name fonts and a converter is present: how many distinct fonts, and the ones with no metric-compatible face on this server (with the number of documents that name each), so a person can tell whether the page numbers can differ from Word's */ fonts?: {
+        state: 'ok' | 'unresolved' | 'unavailable';
+        checked: number;
+        unresolved: Array<{
+            name: string;
+            documents: number;
+            resolvedTo?: string;
+        }>;
+        reason?: string;
+    };
+    /** mistakes in the `pdfCopy` block */ problems?: string[];
 }
 /** What the metadata step of a refresh did to one library. */
 export interface RefreshMetadata {

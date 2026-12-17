@@ -1,6 +1,6 @@
 {
   "name": "@nexus-cortex/librarian",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Cited answers over a corpus for AI agents and people: point it at the nexus-cortex docs, a company SOP folder or any document set. MCP server (corpus_list / corpus_search / corpus_answer), CLI (`nexus-librarian ask`), and the `/ask` verb. Local by default; extractive answers need no model.",
   "type": "module",
   "main": "./dist/index.js",
@@ -19,6 +19,7 @@
   "files": [
     "dist",
     "corpus",
+    "scripts/check-soffice.mjs",
     "LICENSE",
     "LICENSE-COMMERCIAL.md",
     "NOTICE",

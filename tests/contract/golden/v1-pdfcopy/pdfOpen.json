@@ -1,0 +1,19 @@
+{
+  "pdfCopy": {
+    "path": "<TMP>/store/policies/pdfcopy/Control of Documents.docx.pdf",
+    "page": 3,
+    "hint": "Open the PDF copy at page 3",
+    "kind": "pdf-copy",
+    "original": "<TMP>/docs/policies/Control of Documents.docx",
+    "headingPath": [
+      "A supervisor stores the cleaning checklist in the controlled binder ref 1042. The quality team records the shift log when a deviation is found ref 1173. Marker zqa6x."
+    ]
+  },
+  "span": {
+    "path": "<TMP>/store/policies/pdfcopy/Span.docx.pdf",
+    "page": 1,
+    "hint": "Open the PDF copy at page 1 (the passage continues to page 3)",
+    "kind": "pdf-copy",
+    "original": "<TMP>/docs/policies/Span.docx"
+  }
+}

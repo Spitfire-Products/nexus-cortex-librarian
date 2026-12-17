@@ -6,7 +6,9 @@ export interface ChunkLoc {
     sheet?: string;
     range?: string;
     ocr?: boolean;
-    src: string;
+    src: string; /** only a Word passage of a library with a `pdfCopy` block, once `index` rendered the file: where `page` / `pageEnd` come from. `pdf-copy` = the pages of the PDF copy of the file; `word` = the page the Word file itself recorded (kept by `pages: "fallback"`) */
+    pageSource?: 'pdf-copy' | 'word'; /** only with `pageSource: 'pdf-copy'`: true = the page is a guess (too few of the passage's own words were found in the copy, or none) */
+    pageApprox?: boolean;
 }
 export interface Chunk {
     id: string;

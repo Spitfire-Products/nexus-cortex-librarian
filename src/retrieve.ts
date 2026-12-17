@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Bm25, stripAnswerInstruction } from './bm25.js';
 import { formatCite, openAt, type OpenAt } from './cite.js';
+import { pdfCopyPathFor } from './pdfCopyStore.js';
 import type { Chunk, ChunkLoc } from './chunk.js';
 import { sgrepHintOf, type CorpusConfig, type LibrarianConfig } from './config.js';
 import { engineOf, resolveEmbedding } from './embed.js';
@@ -73,7 +74,7 @@ export function search(corpus: CorpusConfig, query: string, k: number, storeDir:
   return [...score.values()].filter((e) => e.via.has('bm25') || e.sem >= semOnlyMin).map((e) => ({ ...e, s: e.s * wt(e.chunk) })).sort((a, b) => b.s - a.s).slice(0, k).map((e, i) => ({
     n: i + 1, corpus: corpus.id, file: e.chunk.loc?.src ?? e.chunk.file, rel: relTo(roots, e.chunk.loc?.src ?? e.chunk.file), heading: e.chunk.heading, start: e.chunk.start, end: e.chunk.end,
     text: e.chunk.text, score: Math.round(e.s * 1e5) / 1e5, via: [...e.via], cover: e.cover,
-    ...(e.chunk.loc ? { loc: e.chunk.loc, cite: formatCite(relTo(roots, e.chunk.loc.src), e.chunk.loc), open: openAt(e.chunk.loc) } : {}),
+    ...(e.chunk.loc ? locFields(corpus, storeDir, roots, e.chunk.loc) : {}),
     ...metaOf(mo, e.chunk),
   }));
 }
@@ -86,6 +87,8 @@ export function rankSemantic<T extends { file: string; start: number; end: numbe
 }
 
 export const relTo = (roots: string[], f: string): string => { for (const r of roots) { const x = path.relative(r, f); if (!x.startsWith('..')) return x; } return f; };
+/** `loc`, `cite` and `open` of a passage of an extracted document. A Word passage whose page comes from the PDF copy opens the copy (`<store>/<library>/pdfcopy/...`) at that page; every other passage is exactly what it was before PDF copies existed. */
+const locFields = (corpus: CorpusConfig, storeDir: string, roots: string[], loc: ChunkLoc): { loc: ChunkLoc; cite: string; open: OpenAt } => ({ loc, cite: formatCite(relTo(roots, loc.src), loc), open: openAt(loc, loc.pageSource === 'pdf-copy' ? pdfCopyPathFor(corpus, storeDir, loc.src) : undefined) });
 
 // ---- the neural-aware search (async) -------------------------------------------------------------------------------------------------------------------------------------------------------------
 
@@ -134,7 +137,7 @@ export async function searchAsync(corpus: CorpusConfig, cfg: LibrarianConfig, qu
   const hits = [...score.values()].filter((e) => e.via.has('bm25') || e.sem >= semOnlyMin || e.nsem >= s.semanticMin).map((e) => ({ ...e, s: e.s * wt(e.chunk) })).sort((a, b) => b.s - a.s).slice(0, k).map((e, i): Hit => ({
     n: i + 1, corpus: corpus.id, file: e.chunk.loc?.src ?? e.chunk.file, rel: relTo(roots, e.chunk.loc?.src ?? e.chunk.file), heading: e.chunk.heading, start: e.chunk.start, end: e.chunk.end,
     text: e.chunk.text, score: Math.round(e.s * 1e5) / 1e5, via: [...e.via], cover: e.cover,
-    ...(e.chunk.loc ? { loc: e.chunk.loc, cite: formatCite(relTo(roots, e.chunk.loc.src), e.chunk.loc), open: openAt(e.chunk.loc) } : {}),
+    ...(e.chunk.loc ? locFields(corpus, storeDir, roots, e.chunk.loc) : {}),
     ...metaOf(mo, e.chunk),
   }));
   const note = neural ? neuralNote(corpus.id, neural.outcome, fallbackLabel(engine, env, sgrepHintOf(corpus))) : null;

@@ -48,6 +48,20 @@ Parts List.xlsx › Parts!A12:F18             (sheet and cell range; CSV: the fi
 ```
 `"sensitive": true` keeps passages off any answer model that is not on this machine or a private network (the answer stays extractive and says so). Upgrading from 0.1.x: the stored index is rebuilt once on the next search or `index` (text files are re-read, nothing is lost).
 
+## 0.6.0 (PDF copies of Word files: a page on every Word hit)
+
+- **PDF copies, opt-in.** A `pdfCopy` block renders each Word file to a PDF with LibreOffice headless at `index` / `refresh` time, stores it beside the extracted text and gives EVERY Word passage a page of that PDF: `loc.page` / `loc.pageEnd` / `loc.pageSource: "pdf-copy"` / `loc.pageApprox`, `cite` = `Control of Documents.docx, p.3 (PDF copy)`, `open` = the copy at that page (`kind: "pdf-copy"`, `original` = the Word file). The Word file stays the document of record (`docKey` is unchanged; the copy is never a second document). See "PDF copies of Word files" below.
+- **Every hit of the programmatic API has a `cite`** (a text passage: `Notes.md › Section heading`, or `Notes.md, lines 12-20` when it has no heading); `documents()` rows and `refresh()` / `doctor()` gain `pdfCopy`. The CLI and MCP outputs keep their shape.
+- Several Word files go through one converter process (chunks of 25; a failed chunk is retried file by file); the converter runs in the process environment (proxy and secret-looking variables stripped; `pdfCopy.fontconfig` sets `FONTCONFIG_FILE`); a **font report** (`doctor`, the `index` summary, `--json`) lists the fonts Word files name that have no metric-compatible face on the server (Calibri without Carlito ...), because that decides whether `(PDF copy)` pages equal Word's.
+- New: `scripts/check-soffice.mjs`, a check a server's operator runs to prove LibreOffice renders Word files here (PASS / FAIL, exit code) and whether the fonts are there (`fontCheck: PASS` / `WARN`).
+- With no `pdfCopy` block every CLI, MCP and API output is identical to 0.5.0 (no new key, no new line, no new file in the store); the new contract goldens only add files.
+
+## 0.6.0 (PDF copies of Word files: page citations on every Word hit)
+
+- **Opt-in `pdfCopy` block:** each changed Word file is rendered to a PDF by LibreOffice headless (batches of up to 25, one private profile per process, failed files retried on the next index up to 3 times), every Word passage is mapped to a page of THAT copy, and the hit carries `loc.page` / `pageEnd`, `cite` = `Name.docx, p.3 (PDF copy)` and `open` = the copy at that page (the original Word file stays the document of record; the copy is never indexed as a second document). A per-library font report says which fonts the Word files name that have no metric-compatible face on the server (page numbers follow LibreOffice's pagination: with the right fonts they matched Word's own PDF on 211 of 211 pages in a field test). `scripts/check-soffice.mjs` checks a real LibreOffice and its fonts on the server.
+- **Every facade hit has a `cite`** (a hit without a location gets `file, lines a-b` or `file › heading trail`). CLI and MCP output are unchanged.
+- With no `pdfCopy` block every output is identical to 0.5.0.
+
 ## 0.5.0 (document metadata)
 
 - **Per-document metadata, opt-in.** A `metadata` block reads each document's controlled-document header (process / document number, revision, issued / effective / revised dates, approved by, owner, replaces, department, class, status) from the Word header part, page 1 of a PDF or a sidecar file, writes the values in a normal form (dates as YYYY-MM-DD, a revision as an upper-case token), sets unfilled template text (`000`, `MM/DAY/YEAR`, `TBD`) aside as placeholders, and returns `meta` on every hit. See "Document metadata" below.
@@ -321,6 +335,97 @@ nexus-librarian search "gauge interval" --meta revision=B --meta effective_date=
 ```
 `--meta key=value` (repeat it: all must match; a comma = any of; `from..to` = a range of dates, either end may be empty). The same through the API: `search(q, { filter: { meta: { revision: 'B', status: ['effective', 'in_review'], effective_date: { from: '2025-01-01' } } } })` and `documents('sops', { filter: { meta: {...} }, sort: '-effective_date' })`. A value is compared after the normalisation the stored value went through (`revision: 'b'` finds `B`; `status: 'Active'` finds `effective`; `effective_date: '03/04/2025'` finds 2025-03-04), exactly, nothing partial. **The filter is applied BEFORE the cut to `k`** (the search looks only at passages of documents that match, in both the word and the semantic legs), so a filter never leaves the result short because better-ranked documents did not match. A document with no value for a field never matches a filter on it; a library with no block cannot match any filter and is named in `note` (CLI: the same line). An unknown field name is `invalid_argument` (the message lists the fields of the libraries this caller can see); so is an empty list, a range on a text field and a date not written `YYYY-MM-DD`.
 
+## PDF copies of Word files (page citations)
+
+A Word file has no fixed pages: Word lays it out when someone opens it. The librarian can only say "page 3" for a Word passage when the program that saved the file wrote its page marks, and many programs do not: on a typical library of Word documents only about half of the passages carry a page, on some libraries far fewer. A citation that must say where to look (`Control of Documents.docx, p.3`) needs a page for **every** passage.
+
+**Opt-in: with no `pdfCopy` block nothing changes** (no new key, no new line, no new file in the store, no program started). With a block, `index` / `refresh` render each Word file to a PDF with LibreOffice running headless on the machine that runs the librarian, keep the PDF beside the extracted text, and give **every** passage of the Word file a page **of that PDF**. The Word file stays the document of record: it is what `file`, `rel` and `docKey` name, the copy is never indexed as a document of its own (no twin hits), and the citation says which file its page refers to.
+
+```
+~/.cortex/corpora.json
+{ "pdfCopy": { "soffice": "/usr/bin/soffice", "timeoutSec": 180, "pages": "prefer", "fontconfig": "/srv/fonts/fonts.conf" },        // every library; the whole block is optional ({} or true = the defaults)
+  "corpora": [ { "id": "sops", "paths": ["/srv/sops"], "extensions": [".docx", ".pdf"] },
+               { "id": "forms", "paths": ["/srv/forms"], "pdfCopy": { "timeoutSec": 300 } },     // this library: its own value wins, field by field
+               { "id": "notes", "paths": ["/srv/notes"], "pdfCopy": false } ] }                  // false = none for this library
+```
+| field | meaning | default |
+|---|---|---|
+| `converter` | the only value is `"libreoffice"` | `"libreoffice"` |
+| `soffice` | the converter: a path (relative to the configuration file, `~/` = home) or a command name | `soffice`, then `libreoffice` on `PATH`, then the usual install places (`/usr/bin`, `/opt/libreoffice*`, `/Applications/LibreOffice.app`, `C:\Program Files\LibreOffice`) |
+| `timeoutSec` | per-document time limit; a document that takes longer is stopped (the whole converter process group is killed) and recorded as failed | `180` |
+| `extensions` | Word file types to render | `[".docx", ".docm", ".dotx", ".dotm"]` |
+| `fontconfig` | a `fonts.conf` file (a path, relative to the configuration file; `~/` = home): set as `FONTCONFIG_FILE` for the converter and for the font check, so the fonts below are found where you installed them | the environment's own |
+| `pages` | `"prefer"`: a page of the copy wins over a page the Word file itself recorded; `"fallback"`: the copy is used only for a file that recorded no pages (its passages keep the Word page and say `pageSource: "word"`) | `"prefer"` |
+
+**The converter's environment.** It gets the process environment as it is (PATH, HOME, LANG, LC_*, TMPDIR, XDG_*, FONTCONFIG_FILE, FONTCONFIG_PATH ... all kept), with `FONTCONFIG_FILE` replaced when `fontconfig` is set. Only two kinds of variable are removed: proxy settings (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `FTP_PROXY`, `SOCKS_PROXY`, `NO_PROXY`, either case: nothing the converter does needs a network) and anything whose name contains `KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD`, `CREDENTIAL` or `AUTH` (so a document that makes the converter start another program never hands it your secrets). The font check (`fc-match`) runs in the same environment.
+
+A mistake in the block (an unknown key, `timeoutSec: 0`, `pages: "sometimes"`) never throws: the default is used and `doctor` names the mistake. No LibreOffice found: the feature reports **absent** (`doctor`, `status`) and nothing else changes; install it, or name it with `soffice`, and run `index` again.
+
+**What is stored** (`<store>/<library>/`, mode 0600, the librarian's own folder; never inside your documents):
+- `pdfcopy/<path of the Word file>.pdf`: the copy; the relative path is kept and `.pdf` is added after the original extension (`pdfcopy/Quality/Control of Documents.docx.pdf`).
+- `pdfcopy.json`: one entry per Word file: `sha` (SHA-256 of the file), `key` (the content key: the file, the converter and its version), `status` (`ok` or `failed`, with a one-line `reason`, and for a failed file `attempts`, `lastAttempt` and `permanent`), `pdf`, `pages`, `mapped` (passages located with confidence), `passages`, `approx`.
+
+**When it runs.** `nexus-librarian index`, `add`, `refresh` and the API's `refresh()`, after the extraction, the changed Word files of a library go through **one converter process per chunk of at most 25 files** (LibreOffice takes seconds to start; a batch pays that once: in a field test 37 documents took 10 to 12 s in one process), the time limit of a chunk is `timeoutSec` per file summed, at most 30 minutes, and every input is checked for its PDF afterwards. If the process fails or times out, the files of that chunk are tried **one by one**, so a single bad document cannot take down the rest; a file whose PDF is missing after a batch that ended well is tried alone too (its own reason is the one recorded). Every converter process gets a profile folder of its own, so two `index` runs at once never share one. Progress on stderr. A file is rendered again only when its content, the converter's version or the format of the copy changed: **a second `index` runs the converter zero times**, a changed file once. A removed or changed Word file removes or replaces its copy; removing the block deletes the folder and `pdfcopy.json` and puts the Word pages back. A failure is recorded for THAT file (`index` goes on, the exit code is unchanged) and is **not permanent**: LibreOffice failures are often transient (a profile lock, a killed batch, out of memory), so every following `index` / `refresh` tries the failed files again (only they go back through the converter; files that are rendered cost nothing), counting `attempts` and `lastAttempt` in `pdfcopy.json`. After 3 failed attempts the entry stays `failed` with its reason and is left alone until the file changes or you run `index --force` (which renders every file again and starts the count from none); `doctor` and the `index` summary say `F failed (N gave up after 3 attempts)`. A Word file that is certainly unreadable (not a zip package, no document part: found before the converter is started) is recorded once and never retried. A search never converts anything.
+
+**What a hit looks like.**
+```
+"loc":  { "page": 3, "pageSource": "pdf-copy", "src": "/srv/sops/Control of Documents.docx" }        // pageEnd when the passage runs onto the next page; pageApprox: true when the page is a guess
+"cite": "Control of Documents.docx, p.3 (PDF copy)"
+"open": { "path": "<store>/sops/pdfcopy/Control of Documents.docx.pdf", "page": 3, "kind": "pdf-copy",
+          "hint": "Open the PDF copy at page 3", "original": "/srv/sops/Control of Documents.docx" }
+```
+| cite | meaning |
+|---|---|
+| `Control of Documents.docx, p.3 (PDF copy)` | the passage is on page 3 of the PDF copy |
+| `Control of Documents.docx, p.3-4 (PDF copy)` | it runs across a page break |
+| `Control of Documents.docx, p.3 approx. (PDF copy)` | too few of its words were found in the copy (or none: the page of its nearest neighbour is given); the page is a guess (`loc.pageApprox: true`) |
+| `Work Instruction 14.docx › 4 Calibration (p.5 approx.)` | no copy (no block, no converter, or this file failed): the page the Word file itself recorded, as before |
+
+`Librarian.open(hit)` returns the same `open` plus `headingPath`. The path of the copy is derived from the file and the library, never read from the hit; and the allow-list's containment check accepts the library's **own** `pdfcopy/` folder for hits of that library, and still refuses everything else (another library's copy, the rest of the store): `invalid_argument`. A `Librarian` limited by `allowedCorpora` never sees another library's copies, counts, file names or converter lines, in any call.
+
+**How a passage gets its page.** The copy's text is read page by page with the package's PDF reader. Both texts are normalised (case, whitespace, ligatures, typographic quotes and dashes, bullets; hyphenation at a line end is joined; a header and a footer that repeat on most pages are left out), cut into words and aligned like a patience diff: word groups that occur exactly once on both sides anchor a monotone skeleton, the stretches between anchors are aligned again, and a stretch with no anchor (the same paragraph repeated) is matched in order. Because the alignment is monotone, repeated phrases resolve in reading order and table cells that the converter prints in another order only lower the share of matched words. A passage takes the page of its first and last matched word. On the package's synthetic test documents (a header, a footer, hyphenated line ends, repeated phrases, tables) every passage lands on the right page; `index` prints how many passages were located and how many have an approximate page.
+
+**Fonts: why a page number can differ from Word's.** LibreOffice lays a document out with the fonts the SERVER has. A document set in Calibri that is rendered on a server with only DejaVu breaks its lines and pages elsewhere. In a field test of 37 documents that also existed as PDFs exported by Word, with only DejaVu installed the page count matched Word's own PDF for 19 of the 37 documents and the page text for 11 % of the pages; after the metric-compatible fonts were installed, 37 of 37 page counts and 211 of 211 pages were equal to Word's. So a `(PDF copy)` page equals the page Word shows **only when the server has these fonts** (same letter widths): Liberation Sans for Arial / Helvetica, Liberation Serif for Times New Roman, Liberation Mono for Courier New, Carlito for Calibri, Caladea for Cambria.
+
+The librarian checks it for you. When a Word file is rendered, the font names it asks for are read (`word/fontTable.xml`, the fonts of the styles and runs, the theme fonts) and stored; each name is resolved with `fc-match` run in the converter's environment and compared with the table above (a font whose own family is installed counts as resolved; Symbol and Wingdings are ignored). `index` / `refresh` and `doctor` then say, when some have no metric-compatible face:
+```
+pdf copies: fonts: 2 named fonts have no metric-compatible face here (Calibri x31, Cambria x4): page numbers may differ from Word
+```
+(`--json`: `pdfCopy.fonts` = `{ state, checked, unresolved: [{ name, documents, resolvedTo }] }`); without `fc-match` on the machine: `pdf copies: font check not possible (fc-match not found)`. What a document's fonts resolve to is part of its copy's key: **after you install the fonts, the next `index` renders the affected documents again.**
+
+The recipe (nothing else is needed):
+- Install the fonts. Debian / Ubuntu: `apt install fonts-liberation fonts-crosextra-carlito fonts-crosextra-caladea`. With Nix: the nixpkgs packages `liberation_ttf`, `carlito` and `caladea`.
+- Where the system's fontconfig does not know them (Nix, a container without root), write a `fonts.conf` that includes the system one, adds one `<dir>` per font folder and names a writable `<cachedir>`, and point the converter at it with `pdfCopy.fontconfig` (or `FONTCONFIG_FILE=/path/to/fonts.conf`):
+```
+<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+<fontconfig>
+  <include ignore_missing="yes">/etc/fonts/fonts.conf</include>
+  <dir>/path/to/liberation-fonts/share/fonts/truetype</dir>
+  <dir>/path/to/carlito/share/fonts/truetype</dir>
+  <dir>/path/to/caladea/share/fonts/truetype</dir>
+  <cachedir>/path/to/a/writable/folder/fontconfig-cache</cachedir>
+</fontconfig>
+```
+- Check: `fc-match Calibri` should print Carlito; the check script below prints `fontCheck: PASS` when the PDF embeds the right faces.
+
+**doctor and status** print, per library with a block: `pdf copies: N of M Word files rendered (F failed, X absent converter)`, and `doctor` also runs `soffice --version` (5 s limit) and prints `soffice: <path> (<version>)` or `soffice not found: pdf copies are off for this library`. The `level:` line is not affected. `--json` carries the same as `pdfCopy` on each library; `documents()` rows carry `pdfCopy: { status, path, pages }`.
+
+**Honest limits.**
+- The page numbers are the pages of **LibreOffice's rendering**, which can differ from the pages Word itself shows (fonts, line breaking, compatibility settings). That is why the citation says `(PDF copy)` and `open` points at the copy, not at the Word file. A server missing the fonts a document uses will paginate it differently from the author's machine (see "Fonts" above: the report names them, and the recipe fixes it).
+- Macros are never run (a headless conversion does not run document macros) and a macro project is never parsed. A password-protected or corrupt document fails (recorded, not retried). Fields that Word computes when it opens a file (a table of contents, page numbers, dates) are LibreOffice's.
+- The converter runs on the server's CPU: expect seconds per batch for short documents (the first start after a boot is the slowest; a very long document takes more), so the first `index` of a large library takes a while and later runs cost nothing for unchanged files. Measure with the check script below.
+- Reading the copy needs Node.js 22 or newer (the package's PDF reader needs it; Word, Excel and text files are read on Node.js 20). On an older runtime nothing is converted and `index` says so.
+- The package makes no network call. The converter is started with a fresh profile folder per document, no shell, and its own process group, which is killed as a whole when the time limit passes.
+- A passage whose own words are not in the copy (a header or footer note, a text box LibreOffice moved) gets its neighbour's page and is marked approximate.
+- Disk: one PDF per Word file in the store, in addition to the extracted text.
+
+**Check a server before you rely on it.** On the machine that will run `index`:
+```
+node node_modules/@nexus-cortex/librarian/scripts/check-soffice.mjs [--soffice /path/to/soffice] [--fontconfig /path/to/fonts.conf] [--timeout 120]
+```
+It builds a 3-page test document and a font test document (it names Calibri, Arial and Times New Roman) in a temporary folder, renders both with the real converter in ONE process exactly as `index` does, reads the PDFs, maps the 12 paragraphs and looks at the font names the second PDF embeds. It prints the converter's version, the batch time, the counts and `PASS`, or `FAIL: <reason>` with exit code 1 (2 = wrong arguments); and a `fontCheck:` line: `fontCheck: PASS` (the embedded faces are Carlito and Liberation, or the fonts themselves), or `fontCheck: WARN: asked for Calibri, the PDF embeds DejaVuSans: page numbers will differ from Word: install the fonts (README recipe)` (exit code 0: it works, the page numbers just will not equal Word's). It writes nothing outside its own temporary folder.
+
 ## Programmatic API (contract v1)
 
 For a program that embeds the librarian in its own process (a search server per department, an agent tool, a back-office script) and wants JSON shapes it can rely on, with TypeScript types:
@@ -352,11 +457,11 @@ export async function ask(question: string) {
 | `search(query, opts?)` | `SearchResult`: `query`, `hits`, `searched` (ids), `notSearched` (ids), `note?`, `notExtracted?`, `better?` |
 | `answer(query, opts?)` | `AnswerResult`: `query`, `answer` (`text`, `mode` `extractive`/`model`, `sources`, `note?`), `sources`, `hits`, `searched`, `notSearched`, `notExtracted?`, `better?`, `note?` (the JSON of `ask --json`) |
 | `open(hit)` | `OpenTarget`: `path`, `page?`, `sheet?`, `range?`, `headingPath?`, `hint`. Pure: reads no document |
-| `refresh(id)` | `RefreshResult`: `id`, `files`, `extracted`, `unchanged`, `chunks`, `unreadable`, `ms`, `metadata?` (`documents`, `read`, `withPlaceholders`, `withoutBlock`, `unchanged`, `opened`, `problems?`: only when a metadata block applies). Extracts new and changed Word / Excel / PDF / CSV files and re-indexes; returns when done (no change events) |
+| `refresh(id)` | `RefreshResult`: `id`, `files`, `extracted`, `unchanged`, `chunks`, `unreadable`, `ms`, `metadata?` (`documents`, `read`, `withPlaceholders`, `withoutBlock`, `unchanged`, `opened`, `problems?`: only when a metadata block applies), `pdfCopy?` (`words`, `rendered`, `converted`, `unchanged`, `failed`, `absent`, `pending`, `mapped`, `passages`, `approx`, `converter`: only when a `pdfCopy` block applies). Extracts new and changed Word / Excel / PDF / CSV files and re-indexes; returns when done (no change events) |
 | `doctor(id?)` | the JSON of `nexus-librarian doctor --json` for the libraries this instance can see |
-| `documents(id?, opts?)` | `DocumentInfo[]`: one row per original document of a library (`corpus`, `file`, `rel`, `docKey`, `size`, `mtime`, `extraction?`, `meta?`). `opts`: `filter: { meta }`, `sort` (a field, `'-field'` for descending, or `{ by, dir }`), `all`. Reads the stored index and metadata, opens no document; limited by the allow-list like every other call. See "Document metadata" |
+| `documents(id?, opts?)` | `DocumentInfo[]`: one row per original document of a library (`corpus`, `file`, `rel`, `docKey`, `size`, `mtime`, `extraction?`, `meta?`, `pdfCopy?`: `{ status, path?, pages?, reason? }` of a Word file's PDF copy). `opts`: `filter: { meta }`, `sort` (a field, `'-field'` for descending, or `{ by, dir }`), `all`. Reads the stored index and metadata, opens no document; limited by the allow-list like every other call. See "Document metadata" |
 
-A **hit** (`LibrarianHit`) is what `search --json` prints, plus `docKey`: `n` (rank), `corpus` (library id), `file` (absolute path of the original), `rel` (path relative to the library folder), `heading`, `start`, `end` (lines), `text`, `score`, `docKey` (the original file's path relative to the library folder, never the extracted-text copy: two hits with the same `corpus` and `docKey` are from one document), `via` (`bm25` and / or `semantic`), `cover`, and, for a Word / Excel / PDF / CSV passage, `loc` (`page`, `pageEnd` when it runs across a page break, `headingPath`, `sheet`, `range`, `src`), `cite` and `open`; `alsoIn` only after `dedupe: 'stem'`; `meta` only when a `metadata` block applies to the library (see "Document metadata").
+A **hit** (`LibrarianHit`) is what `search --json` prints, plus `docKey`: `n` (rank), `corpus` (library id), `file` (absolute path of the original), `rel` (path relative to the library folder), `heading`, `start`, `end` (lines), `text`, `score`, `docKey` (the original file's path relative to the library folder, never the extracted-text copy: two hits with the same `corpus` and `docKey` are from one document), `via` (`bm25` and / or `semantic`), `cover`, and, for a Word / Excel / PDF / CSV passage, `loc` (`page`, `pageEnd` when it runs across a page break, `pageSource` / `pageApprox` for a page of a PDF copy, `headingPath`, `sheet`, `range`, `src`) and `open` (`kind` / `original` for a PDF copy); **`cite` is always present** (0.6.0): for a text passage `Notes.md › Section heading`, or `Notes.md, lines 12-20` when it has no heading; for a Word passage with a PDF copy `Control of Documents.docx, p.3 (PDF copy)` (see "PDF copies of Word files"); `alsoIn` only after `dedupe: 'stem'`; `meta` only when a `metadata` block applies to the library (see "Document metadata").
 
 Options of `search` and `answer`: `k` (1 to 20, default 6), `corpus` (one library id), `filter: { corpora: [...] }` (several; `[]` searches nothing) and `filter: { meta: {...} }` (document metadata, see above), `lexical` (words only), `all` (without an allow-list: every registered library whatever the directory), `dedupe`. **`dedupe`** (default `'none'`: the ranked passages as they are): `'document'` keeps the best passage of each original file; `'stem'` keeps the best passage of each file-name stem within a library, so `Manual.docx` and `Manual.pdf` count once and the hit says which siblings were folded (`alsoIn: ['Manual.pdf']`). It is applied after ranking and before the cut to `k`, over a wider candidate list (up to three times `k`, at most 60 per library; the retrieval itself offers about 20 per library, so a very large `k` cannot dig deeper).
 
@@ -381,6 +486,6 @@ Options of `createLibrarian`: `allowedCorpora`, `config` (a configuration object
 How it works: one function, `restrictConfig`, removes the other libraries from the configuration before any other code sees it; every path for a limited caller (the API, the MCP server and its search worker thread, status, doctor, refresh) goes through it, so there is no per-operation check to forget and nothing for a message to leak. **Limits.** This is isolation between the callers of one process through this package's API, not an operating-system sandbox: the process can still read every file its user can read, and the index store of another library stays on disk (it is never opened by a limited caller). The configuration files are trusted: whoever can write `corpora.json` can redefine a library under an id on the list. The lower-level exports (`openLibrary` with an unrestricted configuration, `semanticHealth()`, `neuralHealth()`, `sgrepSearch`) are process-wide and not scoped: do not hand them to code that must stay inside its list. sgrep keeps its own on-disk cache under the store, which a limited caller never queries for a folder outside its libraries.
 
 Retrieval = BM25 (pure TypeScript) fused with the harness's `sgrep` semantic search when installed, with floors so an unrelated question returns nothing instead of a stray hit.
-Answers cite the passages they came from (`[n]` → file › heading : lines). Status: 0.5.0.
+Answers cite the passages they came from (`[n]` → file › heading : lines). Status: 0.6.0.
 
 License: AGPL-3.0-only OR a Spitfire commercial licence (see LICENSE, LICENSE-COMMERCIAL.md) — the same terms as `@nexus-cortex/browser` and `@nexus-cortex/desktop`.

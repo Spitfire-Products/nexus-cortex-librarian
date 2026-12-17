@@ -19,7 +19,7 @@ export { readVectors, writeVectors, chunkKey, quantizeInt8, vectorCompat, VECTOR
 export { embedIndex, neuralHealth, resetNeuralHealth, neuralReport, probeNeural, type NeuralReport, type NeuralState, type NeuralOutcome, type EmbedIndexResult, type EmbedIndexOptions } from './neural.js';
 export { levelOf, formatLevel, type Level, type LevelInput } from './level.js';
 // The programmatic API (contract v1) and the allow-list that limits a caller to some libraries (README: "Programmatic API (contract v1)").
-export { createLibrarian, CONTRACT_VERSION, type Librarian, type LibrarianOptions, type LibrarianSearchOptions, type DocumentsOptions, type RefreshMetadata, type LibrarianHit, type HitLocation, type HitOpen, type SearchResult, type AnswerResult, type AnswerBody, type AnswerSource, type NotExtracted, type LibraryInfo, type OpenTarget, type RefreshResult, type DoctorResult } from './api.js';
+export { createLibrarian, CONTRACT_VERSION, type Librarian, type LibrarianOptions, type LibrarianSearchOptions, type DocumentsOptions, type RefreshMetadata, type LibrarianHit, type HitLocation, type HitOpen, type SearchResult, type AnswerResult, type AnswerBody, type AnswerSource, type NotExtracted, type LibraryInfo, type OpenTarget, type RefreshResult, type DoctorResult, type RefreshPdfCopy } from './api.js';
 export { LibrarianError, type LibrarianErrorCode } from './errors.js';
 export { restrictConfig, normalizeAllowList } from './allow.js';
 // Document metadata (README: "Document metadata"): the reader, the settings, the filter and the register of a library.
@@ -28,4 +28,12 @@ export { resolveMetadata, resolveBlocks, defaultMetadata, cleanMetadataBlock, me
 export { validateMetaFilter, compileMetaFilter, parseMetaFlags } from './metaFilter.js';
 export { metaCorpus, formatMetaSummary, metaReport, formatMetaReport, type MetaReport } from './metaPhase.js';
 export { listDocuments, sortDocuments, documentsCsv, formatDocuments, compareRevision, type ListDocumentsOptions } from './documents.js';
+// PDF copies of Word files (README: "PDF copies of Word files (page citations)"): the settings, the converter, the page mapping and the step `index` / `refresh` run.
+export { resolvePdfCopy, cleanPdfCopyBlock, mergePdfCopyBlocks, PDF_COPY_WORD_EXTENSIONS, PDF_COPY_DEFAULT_TIMEOUT_SEC, type PdfCopyConfig, type ResolvedPdfCopy } from './pdfCopyConfig.js';
+export { findSoffice, sofficeVersion, convertToPdf, convertMany, converterEnv, installPlaces, BATCH_MAX, type SofficeFound, type ConvertResult } from './pdfCopyConvert.js';
+export { fontNamesOfDocx, fontReport, formatFontReport, resolveFont, isResolved, pdfFontNames, embeddedStandsFor, METRIC_COMPATIBLE, type FontReport } from './pdfCopyFonts.js';
+export { mapPassagesToPages, normalizeForMatch, tokenize as pageWords, type PageMapResult, type PassagePage } from './pdfPageMap.js';
+export { readPdfPages, canReadPdf, type CopyPages } from './pdfCopyRead.js';
+export { pdfCopyCorpus, formatPdfCopySummary, pdfCopyReport, formatPdfCopyReport, type PdfCopySummary, type PdfCopyReport, type PdfCopyProgress } from './pdfCopyPhase.js';
+export { pdfCopyPathFor, pdfCopyDir, pdfCopyView, type PdfCopyEntry, type PdfCopyFile } from './pdfCopyStore.js';
 export type { MetadataConfig, MetaFieldConfig, MetaFieldType, MetaSourceName, MetaBlock, MetaSourceBlocks, MetaFilter, MetaFilterValue, DateOrder, DocumentMeta, DocumentInfo, MetaSummary } from './metaTypes.js';

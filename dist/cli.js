@@ -15,7 +15,7 @@ import {
   loadCases,
   metaFieldsOf,
   metadataHelp
-} from "./chunk-UJJLMJHW.js";
+} from "./chunk-FSNL5XDP.js";
 import {
   SetupError,
   VERSION,
@@ -24,16 +24,18 @@ import {
   extractCorpus,
   formatExtractSummary,
   formatMetaSummary,
+  formatPdfCopySummary,
   formatRefresh,
   formatScope,
   formatScopeChange,
   formatSetupSummary,
   metaCorpus,
+  pdfCopyCorpus,
   refreshCorpus,
   removeCorpus,
   scopeNote,
   setCorpusScope
-} from "./chunk-6CXRUQFA.js";
+} from "./chunk-JBMKRRHE.js";
 import {
   buildIndex,
   describePlan,
@@ -45,11 +47,16 @@ import {
   planJson,
   storeRoot,
   validateMetaFilter
-} from "./chunk-MYCOTHX3.js";
+} from "./chunk-PNFRBEQQ.js";
+import "./chunk-UI43J6X4.js";
 import "./chunk-JP2PHET5.js";
+import "./chunk-F662YI2N.js";
 import "./chunk-B3UDNYKL.js";
+import "./chunk-7B5DQEVH.js";
 import "./chunk-5NNZE6JE.js";
+import "./chunk-7KO66BL4.js";
 import "./chunk-5BM2ABLE.js";
+import "./chunk-APDOIVW2.js";
 
 // src/cli.ts
 var args = process.argv.slice(2);
@@ -111,7 +118,9 @@ async function setupCommand() {
         return true;
       }
       case "refresh": {
-        const r = await refreshCorpus(positional[0], has("--force") ? { force: true } : {});
+        const r = await refreshCorpus(positional[0], { ...has("--force") ? { force: true } : {}, onPdfCopyProgress: (p) => {
+          if (!json && p.status !== "unchanged") console.error(`  [pdf ${p.done}/${p.total}] ${p.rel}: ${p.status}${p.reason ? " (" + p.reason + ")" : ""}`);
+        } });
         say(r.map(formatRefresh).join("\n") || "Nothing to refresh.", r);
         if (r.some((x) => x.error)) process.exitCode = 3;
         return true;
@@ -179,6 +188,10 @@ switch (cmd) {
       console.log(`${c.id}: ${r.chunks.length} chunks (${r.reparsed} files parsed, ${r.reused} reused, ${r.removed} removed)`);
       const mx = await metaCorpus(c, lib.cfg, storeRoot(lib.cfg), has("--force") ? { force: true } : {});
       if (mx) console.log(formatMetaSummary(mx));
+      const px = await pdfCopyCorpus(c, lib.cfg, storeRoot(lib.cfg), { ...has("--force") ? { force: true } : {}, onProgress: (p) => {
+        if (p.status !== "unchanged") console.error(`  [pdf ${p.done}/${p.total}] ${p.rel}: ${p.status}${p.reason ? " (" + p.reason + ")" : ""}${p.ms ? ` (${p.ms} ms)` : ""}`);
+      } });
+      if (px) console.log(formatPdfCopySummary(px));
       const e = await embedIndex(c, lib.cfg, storeRoot(lib.cfg), process.env, { ...has("--yes") ? { yes: true } : {}, ...has("--dry-run") ? { dryRun: true } : {}, ...has("--force") ? { force: true } : {}, onProgress: (p) => console.error(`  embedding [${p.done}/${p.total}] passages (${p.ms} ms)`) });
       for (const l of e.lines) console.log(l);
       if (e.exitCode) process.exitCode = Math.max(Number(process.exitCode ?? 0), e.exitCode);

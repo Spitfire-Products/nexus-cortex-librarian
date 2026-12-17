@@ -20,6 +20,7 @@ import { formatStatus, libraryStatus } from './status.js';
 import { documentsCsv, formatDocuments, listDocuments, metaFieldsOf } from './documents.js';
 import { parseMetaFlags, validateMetaFilter } from './metaFilter.js';
 import { formatMetaSummary, metaCorpus } from './metaPhase.js';
+import { formatPdfCopySummary, pdfCopyCorpus } from './pdfCopyPhase.js';
 import type { MetaFilter } from './metaTypes.js';
 
 const args = process.argv.slice(2); const cmd = args[0];
@@ -51,7 +52,7 @@ async function setupCommand(): Promise<boolean> {
         say(formatSetupSummary(s), { ...s, scopeNote: scopeNote(s).map((l) => l.trim()) }); if (s.overCap || (s.dryRun && s.files === 0 && !has('--force'))) process.exitCode = 3; return true;
       }
       case 'remove': { const id = positional[0]; if (!id) usage(); const r = await removeCorpus(id!, has('--delete-index') ? { deleteIndex: true } : {}); say(`Removed corpus "${r.id}" from ${r.removedFrom.join(', ')}${r.indexDeleted ? '; its index was deleted' : ''}. Your documents were not touched.`, r); return true; }
-      case 'refresh': { const r = await refreshCorpus(positional[0], has('--force') ? { force: true } : {}); say(r.map(formatRefresh).join('\n') || 'Nothing to refresh.', r); if (r.some((x) => x.error)) process.exitCode = 3; return true; }
+      case 'refresh': { const r = await refreshCorpus(positional[0], { ...(has('--force') ? { force: true } : {}), onPdfCopyProgress: (p) => { if (!json && p.status !== 'unchanged') console.error(`  [pdf ${p.done}/${p.total}] ${p.rel}: ${p.status}${p.reason ? ' (' + p.reason + ')' : ''}`); } }); say(r.map(formatRefresh).join('\n') || 'Nothing to refresh.', r); if (r.some((x) => x.error)) process.exitCode = 3; return true; }
       case 'scope': {
         const id = positional[0];
         if (id) {   // scope <id> --everywhere | --local: change where an existing library is searched from
@@ -82,6 +83,8 @@ switch (cmd) {
     const r = buildIndex(c, storeRoot(lib.cfg)); console.log(`${c.id}: ${r.chunks.length} chunks (${r.reparsed} files parsed, ${r.reused} reused, ${r.removed} removed)`);
     // the metadata step (only for a library with a `metadata` block): headers, first pages and sidecar files are read HERE, never by a search; one summary line
     const mx = await metaCorpus(c, lib.cfg, storeRoot(lib.cfg), has('--force') ? { force: true } : {}); if (mx) console.log(formatMetaSummary(mx));
+    // the PDF-copy step (only for a library with a `pdfCopy` block): Word files are rendered to PDF HERE (one at a time, with progress on stderr), their passages get the page of the copy; one summary line
+    const px = await pdfCopyCorpus(c, lib.cfg, storeRoot(lib.cfg), { ...(has('--force') ? { force: true } : {}), onProgress: (p) => { if (p.status !== 'unchanged') console.error(`  [pdf ${p.done}/${p.total}] ${p.rel}: ${p.status}${p.reason ? ' (' + p.reason + ')' : ''}${p.ms ? ` (${p.ms} ms)` : ''}`); } }); if (px) console.log(formatPdfCopySummary(px));
     // the neural embeddings (only when an `embedding` block applies to this library; nothing is printed and nothing is sent otherwise)
     const e = await embedIndex(c, lib.cfg, storeRoot(lib.cfg), process.env, { ...(has('--yes') ? { yes: true } : {}), ...(has('--dry-run') ? { dryRun: true } : {}), ...(has('--force') ? { force: true } : {}), onProgress: (p) => console.error(`  embedding [${p.done}/${p.total}] passages (${p.ms} ms)`) });
     for (const l of e.lines) console.log(l);

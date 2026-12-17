@@ -14,6 +14,7 @@ import { indexPath, readIndexFile } from './store.js';
 import { LEGACY_SETUP_EXTENSIONS, scanDirectory } from './scan.js';
 import { extractionCoverage, formatCoverage, type ExtractionCoverage } from './coverage.js';
 import { formatOtherTypes } from './setup.js';
+import { formatPdfCopyReport, pdfCopyReport, type PdfCopyReport } from './pdfCopyPhase.js';
 
 export interface LibraryStatus {
   id: string; title: string; /** the folder it was made from (absent for a hand-written entry) */ root?: string; builtin?: true;
@@ -25,6 +26,7 @@ export interface LibraryStatus {
   /** only when the library holds document files (docx, xlsx, pdf, csv): per type how many were extracted, failed, protected, skipped or are still waiting for `index`, and the pages without a text layer */ extraction?: ExtractionCoverage;
   /** 1 = word matching, plus sgrep when it is installed; 2 = the neural embedding leg is ready too. Nothing is run to find out (`doctor` runs the probes); levelNote is the text of the `level:` line */ level: 1 | 2; levelNote: string;
   /** only when an `embedding` block applies (or is switched off) */ neural?: NeuralReport;
+  /** only when a `pdfCopy` block applies: how many Word files have a PDF copy (nothing is run; `doctor` asks the converter for its version) */ pdfCopy?: PdfCopyReport;
   /** only when the library names an sgrep path (`semantic.sgrepPath`, or the `sgrepPath` option of `createLibrarian`): the binary in use, where it was found, and whether the path named was usable */ sgrep?: SgrepResolution;
 }
 export interface StatusReport { cwd: string; registered: number; searchedHere: number; libraries: LibraryStatus[]; }
@@ -51,7 +53,8 @@ export function libraryStatus(cwd: string = process.cwd(), o: StatusOptions = {}
     const on = !!neural && neural.state !== 'off';
     const hint = sgrepHintOf(x); const sg = sgrepResolve(env, hint);
     const lv = levelOf({ semanticOff: x.semantic === false, engine: engineOf(c, x), sgrep: sg.binary ? 'installed' : 'absent', ...(on ? { neural: { state: neural!.state as NeuralLeg, embedded: neural!.embedded, total: neural!.total } } : {}) });
-    return { id: x.id, title: x.title ?? x.id, ...(x.root ? { root: x.root } : {}), ...(x.builtin ? { builtin: true as const } : {}), inScope: here.has(x.id), everywhere: !x.builtin && (x.everywhere === true || !x.root), files: idx?.files ?? null, passages: idx?.passages ?? null, lastIndexed: idx?.lastIndexed ?? null, ...(otherTypes ? { otherTypes } : {}), ...(extraction ? { extraction } : {}), level: lv.level, levelNote: lv.note, ...(neural ? { neural } : {}), ...(hint ? { sgrep: sg } : {}) };
+    const pdfCopy = o.light ? undefined : pdfCopyReport(c, x, store, env, false);
+    return { id: x.id, title: x.title ?? x.id, ...(x.root ? { root: x.root } : {}), ...(x.builtin ? { builtin: true as const } : {}), inScope: here.has(x.id), everywhere: !x.builtin && (x.everywhere === true || !x.root), files: idx?.files ?? null, passages: idx?.passages ?? null, lastIndexed: idx?.lastIndexed ?? null, ...(otherTypes ? { otherTypes } : {}), ...(extraction ? { extraction } : {}), ...(pdfCopy ? { pdfCopy } : {}), level: lv.level, levelNote: lv.note, ...(neural ? { neural } : {}), ...(hint ? { sgrep: sg } : {}) };
   });
   return { cwd, registered: libraries.length, searchedHere: libraries.filter((l) => l.inScope).length, libraries };
 }
@@ -66,6 +69,7 @@ export function formatStatus(r: StatusReport): string {
     const ot = formatOtherTypes(l.otherTypes);
     lines.push(`  ${l.id.padEnd(idW)}  in scope here: ${l.inScope ? 'yes' : 'no '}  everywhere: ${l.builtin ? 'no ' : l.everywhere ? 'yes' : 'no '}  ${idx}  (${where})`);
     if (l.extraction) lines.push(...formatCoverage(l.extraction, '    '));
+    if (l.pdfCopy) for (const t of formatPdfCopyReport(l.id, l.pdfCopy, { converter: false })) lines.push(`    ${t}`);
     if (ot) lines.push(`    ${ot}`);
     if (l.neural) lines.push(`    neural embeddings ${l.neural.state}${l.neural.state === 'off' || l.neural.state === 'invalid' || l.neural.state === 'absent' || l.neural.state === 'reindex' ? `: ${l.neural.reason ?? ''}` : `: ${l.neural.embedded} of ${l.neural.total} passages (${l.neural.model}${l.neural.dim ? `, ${l.neural.dim}-d ${l.neural.quantize}` : ''}, ${l.neural.host}); the endpoint is not probed here (nexus-librarian doctor)`}`);
     lines.push(`    ${formatLevel({ level: l.level, note: l.levelNote })}`);

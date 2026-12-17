@@ -12,7 +12,7 @@ import { chunkText } from './chunk.js';
 import type { CorpusConfig } from './config.js';
 import { isExtractExt, resolveExtractConfig } from './extractFormats.js';
 import { MAX_CANDIDATE_BYTES, isSecretLike } from './scan.js';
-import { LOC_RULE_VERSION, forgetIndex, indexPath, listFiles, readIndexFile, writeIndexFile, type FileEntry } from './store.js';
+import { LOC_RULE_VERSION, forgetIndex, indexPath, isUnderDir, listFiles, pdfCopyDir, readIndexFile, writeIndexFile, type FileEntry } from './store.js';
 
 export interface ExtractProgress { done: number; total: number; file: string; rel: string; status: string; cached: boolean; ms: number }
 export interface ExtractPhaseOptions { /** re-extract even when the file is unchanged (the cache still answers when the bytes and the extractor are the same) */ force?: boolean; onProgress?: (p: ExtractProgress) => void; /** rewrite the index every N files (default 20) so an interrupted run keeps its progress */ flushEvery?: number; }
@@ -40,7 +40,7 @@ function writePrivate(file: string, data: string): void {
 export async function extractCorpus(corpus: CorpusConfig, storeDir: string, o: ExtractPhaseOptions = {}): Promise<ExtractPhaseSummary> {
   const t0 = Date.now(); const cfg = resolveExtractConfig(corpus); const file = indexPath(storeDir, corpus.id);
   const mirrorDir = path.join(path.dirname(file), 'mirror'); const cacheDir = path.join(path.dirname(file), 'extract');
-  const list = listFiles(corpus); const xs = list.filter((f) => isExtractExt(path.extname(f)));
+  const copies = pdfCopyDir(storeDir, corpus.id); const list = listFiles(corpus).filter((f) => !isUnderDir(copies, f)); const xs = list.filter((f) => isExtractExt(path.extname(f)));
   const empty: ExtractPhaseSummary = { corpus: corpus.id, total: xs.length, processed: 0, unchanged: 0, cacheHits: 0, byStatus: {}, ms: 0, mirrorDir };
   if (!xs.length) return { ...empty, ms: Date.now() - t0 };
   let prev = readIndexFile(file); if (prev && corpus.indexKey && prev.key !== corpus.indexKey) prev = null;

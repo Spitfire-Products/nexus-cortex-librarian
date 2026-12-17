@@ -1,6 +1,7 @@
 import { type LibrarianConfig } from './config.js';
 import { type Scope } from './library.js';
 import { type ExtractPhaseSummary, type ExtractProgress } from './extractPhase.js';
+import { type PdfCopyProgress, type PdfCopySummary } from './pdfCopyPhase.js';
 import type { MetaSummary } from './metaTypes.js';
 import { DEFAULT_EXCLUDES, LEGACY_SETUP_EXTENSIONS, MAX_CANDIDATE_BYTES, MAX_CANDIDATE_FILES, MAX_FILE_BYTES, SETUP_DEFAULT_EXTENSIONS, type ScanSkipped } from './scan.js';
 export { DEFAULT_EXCLUDES, LEGACY_SETUP_EXTENSIONS, MAX_CANDIDATE_BYTES, MAX_CANDIDATE_FILES, MAX_FILE_BYTES, SETUP_DEFAULT_EXTENSIONS };
@@ -48,6 +49,7 @@ export interface SetupSummary {
     /** document files (docx, xlsx, pdf, csv) found, by extension: they are read by the extraction phase, not counted in `chunks` of a dry run */ extractable: Record<string, number>;
     /** a real add: how the extraction of those went */ extraction?: ExtractPhaseSummary;
     /** a real add, only when a top-level `metadata` block applies: the metadata step */ metadata?: MetaSummary;
+    /** a real add, only when a top-level `pdfCopy` block applies: the PDF-copy step (Word files rendered to PDF, their passages given the page of the copy) */ pdfCopy?: PdfCopySummary;
     /** only when this library is NOT searched from the directory `add` ran in: what a question there still searches */ fromHere?: {
         cwd: string;
         searches: string[];
@@ -60,7 +62,8 @@ export interface SetupSummary {
 }
 export interface RefreshSummary {
     extraction?: ExtractPhaseSummary; /** only when a `metadata` block applies to the library */
-    metadata?: MetaSummary;
+    metadata?: MetaSummary; /** only when a `pdfCopy` block applies to the library */
+    pdfCopy?: PdfCopySummary;
     id: string;
     root?: string;
     files: number;
@@ -101,6 +104,8 @@ export interface AddCorpusOptions extends Common {
     force?: boolean;
     /** A real add extracts the document files (docx, xlsx, pdf, csv) first: called after each file. */
     onProgress?: (p: ExtractProgress) => void;
+    /** called after each Word file the PDF-copy step looked at (only with a `pdfCopy` block) */
+    onPdfCopyProgress?: (p: PdfCopyProgress) => void;
 }
 export declare function addCorpus(o: AddCorpusOptions): Promise<SetupSummary>;
 export interface RemoveCorpusOptions extends Common {
@@ -109,7 +114,8 @@ export interface RemoveCorpusOptions extends Common {
 /** Unregister a corpus (from every registry file that lists it). Never touches the documents; with `deleteIndex` also deletes the librarian's own index for it. The built-in docs cannot be removed. */
 export declare function removeCorpus(id: string, o?: RemoveCorpusOptions): Promise<RemoveSummary>;
 export interface RefreshCorpusOptions extends Common {
-    force?: boolean;
+    force?: boolean; /** called after each Word file the PDF-copy step looked at (only with a `pdfCopy` block) */
+    onPdfCopyProgress?: (p: PdfCopyProgress) => void;
 }
 /** Incrementally re-index one corpus (or every corpus when no id is given): only files whose size/mtime changed are re-read. */
 export declare function refreshCorpus(id?: string, o?: RefreshCorpusOptions): Promise<RefreshSummary[]>;

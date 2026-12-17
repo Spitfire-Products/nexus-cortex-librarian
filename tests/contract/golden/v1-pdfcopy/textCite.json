@@ -1,0 +1,104 @@
+{
+  "engineering": {
+    "query": "rollback procedure restores previous container image",
+    "hits": [
+      {
+        "n": 1,
+        "corpus": "engineering",
+        "file": "<TMP>/docs/engineering/deploy.md",
+        "rel": "deploy.md",
+        "heading": "Deployment runbook › Rollback",
+        "start": 3,
+        "end": 4,
+        "text": "## Rollback\nThe rollback procedure for the deployment pipeline restores the previous container image after a failed canary release.",
+        "score": 0.03279,
+        "docKey": "deploy.md",
+        "via": [
+          "bm25"
+        ],
+        "cover": 1,
+        "cite": "deploy.md › Deployment runbook › Rollback"
+      }
+    ],
+    "searched": [
+      "engineering"
+    ],
+    "notSearched": []
+  },
+  "flat": {
+    "query": "kiln temperature log signed shift lead",
+    "hits": [
+      {
+        "n": 1,
+        "corpus": "engineering",
+        "file": "<TMP>/docs/engineering/flat.md",
+        "rel": "flat.md",
+        "heading": "",
+        "start": 1,
+        "end": 2,
+        "text": "The kiln temperature log is signed by the shift lead every morning before the first firing starts.\nA second line about the kiln.",
+        "score": 0.03279,
+        "docKey": "flat.md",
+        "via": [
+          "bm25"
+        ],
+        "cover": 1,
+        "cite": "flat.md, lines 1-2"
+      }
+    ],
+    "searched": [
+      "engineering"
+    ],
+    "notSearched": []
+  },
+  "answer": {
+    "query": "rollback procedure restores previous container image",
+    "answer": {
+      "text": "## Rollback The rollback procedure for the deployment pipeline restores the previous container image after a failed canary release. [1]",
+      "mode": "extractive",
+      "sources": [
+        {
+          "n": 1,
+          "rel": "deploy.md",
+          "heading": "Deployment runbook › Rollback",
+          "start": 3,
+          "end": 4,
+          "cite": "deploy.md › Deployment runbook › Rollback"
+        }
+      ]
+    },
+    "sources": [
+      {
+        "n": 1,
+        "rel": "deploy.md",
+        "heading": "Deployment runbook › Rollback",
+        "start": 3,
+        "end": 4,
+        "cite": "deploy.md › Deployment runbook › Rollback"
+      }
+    ],
+    "hits": [
+      {
+        "n": 1,
+        "corpus": "engineering",
+        "file": "<TMP>/docs/engineering/deploy.md",
+        "rel": "deploy.md",
+        "heading": "Deployment runbook › Rollback",
+        "start": 3,
+        "end": 4,
+        "text": "## Rollback\nThe rollback procedure for the deployment pipeline restores the previous container image after a failed canary release.",
+        "score": 0.03279,
+        "docKey": "deploy.md",
+        "via": [
+          "bm25"
+        ],
+        "cover": 1,
+        "cite": "deploy.md › Deployment runbook › Rollback"
+      }
+    ],
+    "searched": [
+      "engineering"
+    ],
+    "notSearched": []
+  }
+}

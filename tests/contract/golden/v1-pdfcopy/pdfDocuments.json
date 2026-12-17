@@ -1,0 +1,30 @@
+[
+  {
+    "corpus": "policies",
+    "file": "<TMP>/docs/policies/Control of Documents.docx",
+    "rel": "Control of Documents.docx",
+    "docKey": "Control of Documents.docx",
+    "size": 2892,
+    "mtime": "<ISO>",
+    "extraction": "ok",
+    "pdfCopy": {
+      "status": "ok",
+      "path": "<TMP>/store/policies/pdfcopy/Control of Documents.docx.pdf",
+      "pages": 4
+    }
+  },
+  {
+    "corpus": "policies",
+    "file": "<TMP>/docs/policies/Span.docx",
+    "rel": "Span.docx",
+    "docKey": "Span.docx",
+    "size": 2758,
+    "mtime": "<ISO>",
+    "extraction": "ok",
+    "pdfCopy": {
+      "status": "ok",
+      "path": "<TMP>/store/policies/pdfcopy/Span.docx.pdf",
+      "pages": 3
+    }
+  }
+]

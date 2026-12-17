@@ -2,6 +2,7 @@ import { type LibrarianConfig } from './config.js';
 import { type NeuralReport } from './neural.js';
 import { type SgrepResolution } from './sgrep.js';
 import { type ExtractionCoverage } from './coverage.js';
+import { type PdfCopyReport } from './pdfCopyPhase.js';
 export interface LibraryStatus {
     id: string;
     title: string; /** the folder it was made from (absent for a hand-written entry) */
@@ -17,6 +18,7 @@ export interface LibraryStatus {
     /** 1 = word matching, plus sgrep when it is installed; 2 = the neural embedding leg is ready too. Nothing is run to find out (`doctor` runs the probes); levelNote is the text of the `level:` line */ level: 1 | 2;
     levelNote: string;
     /** only when an `embedding` block applies (or is switched off) */ neural?: NeuralReport;
+    /** only when a `pdfCopy` block applies: how many Word files have a PDF copy (nothing is run; `doctor` asks the converter for its version) */ pdfCopy?: PdfCopyReport;
     /** only when the library names an sgrep path (`semantic.sgrepPath`, or the `sgrepPath` option of `createLibrarian`): the binary in use, where it was found, and whether the path named was usable */ sgrep?: SgrepResolution;
 }
 export interface StatusReport {

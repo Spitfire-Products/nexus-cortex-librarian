@@ -77,6 +77,12 @@ export interface DocumentInfo {
     /** ISO time the file was last changed, when the index was built */ mtime: string;
     /** only for a Word / Excel / PDF / CSV file: how its extraction went (`ok`, `partial`, `empty`, `protected`, `failed:corrupt`, ... or `pending` = not extracted yet) */ extraction?: string;
     /** only when a metadata block applies and the document has been read by `refresh` / `index` */ meta?: DocumentMeta;
+    /** only a Word file of a library with a `pdfCopy` block: its PDF copy. `ok`: `path` (absolute path of the copy) and `pages`; `failed`: `reason`; `pending`: not rendered yet (run `refresh`, or no LibreOffice was found) */ pdfCopy?: {
+        status: 'ok' | 'failed' | 'pending';
+        path?: string;
+        pages?: number;
+        reason?: string;
+    };
 }
 /** What the metadata step of `index` / `refresh` did to one library (printed as `<id>: metadata read for N of M documents (P with placeholders, Q without a block)`). */
 export interface MetaSummary {

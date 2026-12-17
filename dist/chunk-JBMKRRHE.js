@@ -1,0 +1,1774 @@
+import {
+  BUILTIN_CORPUS_ID,
+  LOC_RULE_VERSION,
+  META_FILE_VERSION,
+  PDF_COPY_FORMAT_VERSION,
+  PDF_COPY_MAP_VERSION,
+  buildIndexAsync,
+  chunkText,
+  configFiles,
+  copyNameFor,
+  forgetIndex,
+  forgetMetaView,
+  forgetPdfCopyView,
+  indexPath,
+  isInside,
+  isUnderDir,
+  listFiles,
+  loadConfig,
+  metaPath,
+  metaSrcPath,
+  pdfCopyDir,
+  pdfCopyJsonPath,
+  pdfCopyPathFor,
+  readIndexFile,
+  readMetaFile,
+  readPdfCopyFile,
+  readSrcFile,
+  removeCopyFile,
+  resetCaches,
+  resolvePdfCopy,
+  resolveScope,
+  restrictConfig,
+  storeRoot,
+  sweepCopies,
+  writeIndexFile,
+  writePdfCopyFile,
+  writePrivateBytes,
+  writePrivateJson
+} from "./chunk-PNFRBEQQ.js";
+import {
+  DEFAULT_EXTRACT_CONFIG
+} from "./chunk-UI43J6X4.js";
+import {
+  sha256Hex
+} from "./chunk-7B5DQEVH.js";
+import {
+  DEFAULT_EXCLUDES,
+  LEGACY_SETUP_EXTENSIONS,
+  MAX_CANDIDATE_BYTES,
+  MAX_CANDIDATE_FILES,
+  MAX_FILE_BYTES,
+  READER_VERSION,
+  SETUP_DEFAULT_EXTENSIONS,
+  interpretSources,
+  isSecretLike,
+  resolveMetadata,
+  scanDirectory
+} from "./chunk-5NNZE6JE.js";
+import {
+  bytesToText,
+  decodeEntities
+} from "./chunk-7KO66BL4.js";
+import {
+  isExtractExt,
+  resolveExtractConfig
+} from "./chunk-5BM2ABLE.js";
+import {
+  readZipSafe
+} from "./chunk-APDOIVW2.js";
+
+// src/version.ts
+var VERSION = "0.6.0";
+
+// src/extractPhase.ts
+import fs from "node:fs";
+import path from "node:path";
+import { createHash } from "node:crypto";
+var entryBytes = (e) => e.chunks.reduce((n, c) => n + c.text.length, 0);
+var inside = (dir, p) => {
+  const r = path.relative(dir, p);
+  return r !== "" && !r.startsWith("..") && !path.isAbsolute(r);
+};
+function mirrorPathFor(corpus, storeDir, file) {
+  const mirrorDir = path.join(path.dirname(indexPath(storeDir, corpus.id)), "mirror");
+  for (const root of corpus.root ? [corpus.root, ...corpus.paths] : corpus.paths) {
+    const rel = path.relative(root, file);
+    if (rel && !rel.startsWith("..") && !path.isAbsolute(rel)) {
+      const out = path.join(mirrorDir, rel + ".md");
+      if (inside(mirrorDir, out)) return out;
+    }
+  }
+  return path.join(mirrorDir, "_external", createHash("sha256").update(file).digest("hex").slice(0, 12) + "-" + path.basename(file) + ".md");
+}
+function writePrivate(file, data) {
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 448 });
+  const tmp = `${file}.${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(tmp, data, { mode: 384 });
+    fs.chmodSync(tmp, 384);
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    try {
+      fs.unlinkSync(tmp);
+    } catch {
+    }
+    throw e;
+  }
+}
+async function extractCorpus(corpus, storeDir, o = {}) {
+  const t0 = Date.now();
+  const cfg = resolveExtractConfig(corpus);
+  const file = indexPath(storeDir, corpus.id);
+  const mirrorDir = path.join(path.dirname(file), "mirror");
+  const cacheDir = path.join(path.dirname(file), "extract");
+  const copies = pdfCopyDir(storeDir, corpus.id);
+  const list = listFiles(corpus).filter((f) => !isUnderDir(copies, f));
+  const xs = list.filter((f) => isExtractExt(path.extname(f)));
+  const empty = { corpus: corpus.id, total: xs.length, processed: 0, unchanged: 0, cacheHits: 0, byStatus: {}, ms: 0, mirrorDir };
+  if (!xs.length) return { ...empty, ms: Date.now() - t0 };
+  let prev = readIndexFile(file);
+  if (prev && corpus.indexKey && prev.key !== corpus.indexKey) prev = null;
+  const files = {};
+  const listed = new Set(list);
+  for (const f of list) {
+    const e = prev?.files[f];
+    if (e) files[f] = e;
+  }
+  const reg = await import("./registry-IPOGXEQ4.js");
+  const { extractFile } = await import("./extract-3L6RQYBH.js");
+  let textBytes = Object.entries(files).reduce((n, [, e]) => n + entryBytes(e), 0);
+  const summary = { ...empty };
+  const flushEvery = Math.max(1, o.flushEvery ?? 20);
+  let sinceFlush = 0;
+  let done = 0;
+  const flush = () => {
+    writeIndexFile(file, corpus, files);
+    forgetIndex(storeDir, corpus.id);
+    sinceFlush = 0;
+  };
+  const report = (f, status, cached, ms) => {
+    done++;
+    o.onProgress?.({ done, total: xs.length, file: f, rel: relOf(corpus, f), status, cached, ms });
+  };
+  for (const f of xs) {
+    const t1 = Date.now();
+    const ext = path.extname(f).toLowerCase();
+    let st;
+    try {
+      st = fs.lstatSync(f);
+    } catch {
+      delete files[f];
+      report(f, "vanished", false, 0);
+      continue;
+    }
+    if (st.isSymbolicLink() || !st.isFile() || isSecretLike(path.basename(f))) {
+      const reason = st.isSymbolicLink() ? "symbolic link; never followed" : !st.isFile() ? "not a regular file" : "secret-looking file name; never read";
+      files[f] = { mtimeMs: st.mtimeMs, size: st.size, chunks: [], status: "skipped", reason };
+      summary.processed++;
+      report(f, "skipped", false, 0);
+      sinceFlush++;
+      continue;
+    }
+    const old = files[f];
+    const version = reg.extractorForExtension(ext)?.version;
+    if (!o.force && old && old.status && old.status !== "unsupported" && old.mtimeMs === st.mtimeMs && old.size === st.size && (!old.extractor || old.extractor.version === version) && (old.status !== "ok" && old.status !== "partial" || old.locv === LOC_RULE_VERSION)) {
+      summary.unchanged++;
+      report(f, old.status, true, 0);
+      continue;
+    }
+    if (!o.force && textBytes > MAX_CANDIDATE_BYTES && !old?.status) {
+      summary.overCap = `extracted text passed ${Math.round(MAX_CANDIDATE_BYTES / 1024 / 1024)} MB; the remaining files were not extracted (narrow the folder, or confirm with force)`;
+      break;
+    }
+    const r = await extractFile(f, cfg, cacheDir);
+    let mirror;
+    let chunks = [];
+    if (r.markdown && r.markdown.trim()) {
+      mirror = mirrorPathFor(corpus, storeDir, f);
+      try {
+        writePrivate(mirror, r.markdown);
+        chunks = chunkText(mirror, r.markdown, ".md", void 0, { src: f });
+      } catch (e) {
+        r.warnings.push("mirror write failed: " + e.message.slice(0, 80));
+        mirror = void 0;
+      }
+    }
+    textBytes += chunks.reduce((n, c) => n + c.text.length, 0) - (old ? entryBytes(old) : 0);
+    const ps = r.pageStatus;
+    const pages = ps ? { total: r.meta?.pages ?? ps.length, noText: ps.filter((p) => p.status === "empty").length, ...ps.some((p) => p.status === "sparse") ? { sparse: ps.filter((p) => p.status === "sparse").length } : {}, ...(r.meta?.pages ?? ps.length) > ps.length ? { cut: (r.meta?.pages ?? ps.length) - ps.length } : {} } : void 0;
+    files[f] = { mtimeMs: st.mtimeMs, size: st.size, chunks, locv: LOC_RULE_VERSION, ...r.extractor ? { extractor: r.extractor } : {}, ...r.sha256 ? { hash: r.sha256 } : {}, status: r.status, ...r.reason ? { reason: r.reason } : {}, ...mirror ? { mirror } : {}, ...pages ? { pages } : {}, ...r.textTruncated ? { textTruncated: true } : {} };
+    summary.processed++;
+    if (r.cached) summary.cacheHits++;
+    report(f, r.status, r.cached, Date.now() - t1);
+    if (++sinceFlush >= flushEvery) flush();
+  }
+  for (const [f, e] of Object.entries(prev?.files ?? {})) if (!listed.has(f) && e.mirror && inside(mirrorDir, e.mirror)) {
+    try {
+      fs.unlinkSync(e.mirror);
+    } catch {
+    }
+  }
+  flush();
+  for (const f of xs) {
+    const s = files[f]?.status;
+    if (s) summary.byStatus[s] = (summary.byStatus[s] ?? 0) + 1;
+  }
+  return { ...summary, ms: Date.now() - t0 };
+}
+function relOf(corpus, f) {
+  for (const r of corpus.root ? [corpus.root, ...corpus.paths] : corpus.paths) {
+    const x = path.relative(r, f);
+    if (x && !x.startsWith("..") && !path.isAbsolute(x)) return x;
+  }
+  return path.basename(f);
+}
+function formatExtractSummary(s) {
+  const parts = Object.entries(s.byStatus).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${n} ${k}`);
+  return `${s.corpus}: extracted ${s.processed} of ${s.total} document files (${s.unchanged} unchanged, ${s.cacheHits} from the cache) in ${s.ms} ms${parts.length ? ` \u2014 ${parts.join(", ")}` : ""}${s.overCap ? `. ${s.overCap}` : ""}`;
+}
+
+// src/metaPhase.ts
+import { createHash as createHash2 } from "node:crypto";
+import fs2 from "node:fs";
+import path2 from "node:path";
+var metaPerf = { sourceReads: 0, interpretations: 0 };
+var sha = (s) => createHash2("sha256").update(s).digest("hex").slice(0, 24);
+var unlinkQuiet = (f) => {
+  try {
+    fs2.unlinkSync(f);
+  } catch {
+  }
+};
+async function metaCorpus(corpus, cfg, store, o = {}) {
+  const t0 = Date.now();
+  const rm = resolveMetadata(cfg, corpus);
+  const mfile = metaPath(store, corpus.id);
+  const sfile = metaSrcPath(store, corpus.id);
+  if (!rm) {
+    if (fs2.existsSync(mfile) || fs2.existsSync(sfile)) {
+      unlinkQuiet(mfile);
+      unlinkQuiet(sfile);
+      forgetMetaView(store, corpus.id);
+    }
+    return null;
+  }
+  const { SidecarReader, readSource } = await import("./metaSource-2UNGKAIJ.js");
+  const idx = readIndexFile(indexPath(store, corpus.id));
+  const files = listFiles(corpus);
+  const prev = readMetaFile(mfile, corpus.id);
+  const prevSrc = readSrcFile(sfile, corpus.id);
+  const roots = [.../* @__PURE__ */ new Set([...corpus.root ? [corpus.root] : [], ...corpus.paths])];
+  const sc = new SidecarReader(roots);
+  const maxBytes = resolveExtractConfig(corpus).maxFileMB * 1024 * 1024;
+  const needSource = rm.sources.some((s) => s !== "sidecar");
+  const docs = {};
+  const srcs = {};
+  let unchanged = 0;
+  let opened = 0;
+  let made = 0;
+  let sinceYield = 0;
+  for (const f of files) {
+    let st;
+    try {
+      st = fs2.lstatSync(f);
+    } catch {
+      continue;
+    }
+    if (st.isSymbolicLink() || !st.isFile() || isSecretLike(path2.basename(f))) continue;
+    const entry = idx?.files[f];
+    const old = prev?.docs[f];
+    const oldSrc = o.force ? void 0 : prevSrc?.docs[f];
+    if (!entry || entry.mtimeMs !== st.mtimeMs || entry.size !== st.size || entry.status === "skipped") {
+      if (old) docs[f] = old;
+      if (oldSrc) srcs[f] = oldSrc;
+      continue;
+    }
+    const key = isExtractExt(path2.extname(f)) && entry.hash ? entry.hash : `${st.mtimeMs}:${st.size}`;
+    const side = sc.for(f);
+    const sig = sha([rm.sig, key, side.sig].join("|"));
+    if (!o.force && old && old.sig === sig) {
+      docs[f] = old;
+      if (oldSrc) srcs[f] = oldSrc;
+      unchanged++;
+      continue;
+    }
+    let src = needSource && oldSrc && oldSrc.key === key ? oldSrc.src : void 0;
+    if (needSource && !src) {
+      src = await readSource(f, rm, maxBytes);
+      metaPerf.sourceReads++;
+      opened++;
+      if (++sinceYield % 10 === 0) await new Promise((r) => setImmediate(r));
+    }
+    if (needSource && src) srcs[f] = { key, src };
+    const { meta, found } = interpretSources(rm, { sidecar: side.obj, ...src?.header ? { header: src.header } : {}, ...src?.page1 ? { page1: src.page1 } : {} });
+    metaPerf.interpretations++;
+    made++;
+    docs[f] = { key, sig, found, meta };
+  }
+  const same2 = !!prev && prev.cfg === rm.sig && Object.keys(prev.docs).length === Object.keys(docs).length && Object.keys(docs).every((f) => prev.docs[f] !== void 0);
+  if (made > 0 || !same2) {
+    const file = { version: META_FILE_VERSION, corpus: corpus.id, builtAt: Date.now(), cfg: rm.sig, docs };
+    writePrivateJson(mfile, file);
+    if (needSource) {
+      const sf = { version: META_FILE_VERSION, reader: READER_VERSION, corpus: corpus.id, docs: srcs };
+      writePrivateJson(sfile, sf);
+    } else unlinkQuiet(sfile);
+    forgetMetaView(store, corpus.id);
+  }
+  const have = files.filter((f) => docs[f]);
+  const read = have.filter((f) => docs[f].found).length;
+  const withPlaceholders = have.filter((f) => docs[f].meta.placeholders.length > 0).length;
+  const problems = [.../* @__PURE__ */ new Set([...rm.problems, ...sc.problems])].slice(0, 10);
+  return { corpus: corpus.id, documents: files.length, read, withPlaceholders, withoutBlock: files.length - read, unchanged, opened, ...problems.length ? { problems } : {}, ms: Date.now() - t0 };
+}
+function formatMetaSummary(s) {
+  const line = `${s.corpus}: metadata read for ${s.read} of ${s.documents} documents (${s.withPlaceholders} with placeholders, ${s.withoutBlock} without a block)`;
+  return s.problems?.length ? `${line}
+${s.problems.map((p) => `  metadata: ${p}`).join("\n")}` : line;
+}
+function metaReport(cfg, corpus, store, documents) {
+  const rm = resolveMetadata(cfg, corpus);
+  if (!rm) return void 0;
+  const mf = readMetaFile(metaPath(store, corpus.id), corpus.id);
+  const e = Object.values(mf?.docs ?? {});
+  const read = Math.min(documents, e.filter((x) => x.found).length);
+  const withPlaceholders = Math.min(read, e.filter((x) => x.meta.placeholders.length > 0).length);
+  return { documents, read, withPlaceholders, withoutBlock: Math.max(0, documents - read), ...!mf || mf.cfg !== rm.sig ? { outOfDate: true } : {}, ...rm.problems.length ? { problems: rm.problems.slice(0, 10) } : {} };
+}
+function formatMetaReport(id, r) {
+  return `metadata: ${r.read} of ${r.documents} documents have a header block (${r.withPlaceholders} with placeholders, ${r.withoutBlock} without a block)${r.outOfDate ? `; not read with the current settings: run nexus-librarian index ${id}` : ""}${r.problems?.length ? `
+${r.problems.map((p) => `  metadata: ${p}`).join("\n")}` : ""}`;
+}
+
+// src/pdfCopyConvert.ts
+import { spawn, spawnSync } from "node:child_process";
+import fs3 from "node:fs";
+import os from "node:os";
+import path3 from "node:path";
+import { pathToFileURL } from "node:url";
+var isRunnable = (p) => {
+  try {
+    if (!fs3.statSync(p).isFile()) return false;
+    fs3.accessSync(p, fs3.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+};
+function onPath(name, env) {
+  const dirs = String(env.PATH ?? env.Path ?? "").split(path3.delimiter).filter(Boolean);
+  const names = process.platform === "win32" ? [name + ".exe", name + ".com", name + ".cmd", name] : [name];
+  for (const d of dirs) for (const n of names) {
+    const p = path3.join(d, n);
+    if (isRunnable(p)) return p;
+  }
+  return void 0;
+}
+function installPlaces() {
+  const out = [];
+  if (process.platform === "darwin") out.push("/Applications/LibreOffice.app/Contents/MacOS/soffice");
+  else if (process.platform === "win32") for (const base of [process.env["ProgramFiles"], process.env["ProgramFiles(x86)"], "C:\\Program Files", "C:\\Program Files (x86)"]) if (base) out.push(path3.join(base, "LibreOffice", "program", "soffice.exe"));
+  else {
+    out.push("/usr/bin/soffice", "/usr/local/bin/soffice", "/usr/lib/libreoffice/program/soffice", "/usr/lib64/libreoffice/program/soffice", "/snap/bin/libreoffice", "/var/lib/flatpak/exports/bin/org.libreoffice.LibreOffice");
+    try {
+      for (const e of fs3.readdirSync("/opt").sort().reverse()) if (/^libreoffice/i.test(e)) out.push(path3.join("/opt", e, "program", "soffice"));
+    } catch {
+    }
+  }
+  return out;
+}
+function findSoffice(settings, env = process.env) {
+  if (settings.soffice) {
+    const s = settings.soffice;
+    if (/[\\/]/.test(s)) return isRunnable(s) ? { ok: true, path: s, via: "configured" } : { ok: false, reason: "the soffice path in the configuration does not exist or is not runnable" };
+    const p = onPath(s, env);
+    return p ? { ok: true, path: p, via: "configured" } : { ok: false, reason: `"${s.slice(0, 40)}" (the soffice setting) is not on PATH` };
+  }
+  for (const n of ["soffice", "libreoffice"]) {
+    const p = onPath(n, env);
+    if (p) return { ok: true, path: p, via: "PATH" };
+  }
+  for (const p of installPlaces()) if (isRunnable(p)) return { ok: true, path: p, via: "install place" };
+  return { ok: false, reason: "soffice (LibreOffice) was not found on PATH or in the usual install places" };
+}
+var oneLine = (s, n = 160) => {
+  const t = s.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").replace(/\s+/g, " ").trim();
+  return t.length > n ? t.slice(0, n - 1) + "\u2026" : t;
+};
+var versions = /* @__PURE__ */ new Map();
+function sofficeVersion(bin, env = process.env, timeoutMs = 5e3) {
+  let mt = 0;
+  try {
+    mt = fs3.statSync(bin).mtimeMs;
+  } catch {
+    return void 0;
+  }
+  const k = `${bin}|${mt}`;
+  if (versions.has(k)) return versions.get(k);
+  let profile;
+  try {
+    profile = fs3.mkdtempSync(path3.join(os.tmpdir(), "librarian-ver-"));
+    const r = spawnSync(bin, ["--headless", "--norestore", "--nologo", "--nodefault", `-env:UserInstallation=${pathToFileURL(path3.join(profile, "profile")).href}`, "--version"], { encoding: "utf8", timeout: timeoutMs, env, windowsHide: true, killSignal: "SIGKILL" });
+    const line = r.status === 0 ? oneLine(String(r.stdout ?? "").split(/\r?\n/).find((l) => l.trim()) ?? "", 100) : "";
+    const v = line || void 0;
+    versions.set(k, v);
+    return v;
+  } catch {
+    return void 0;
+  } finally {
+    if (profile) try {
+      fs3.rmSync(profile, { recursive: true, force: true });
+    } catch {
+    }
+  }
+}
+var PROXY_VAR = /^(?:https?_proxy|all_proxy|ftp_proxy|socks_proxy|no_proxy)$/i;
+var SECRET_VAR = /(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH)/i;
+function converterEnv(env, fontconfig) {
+  const out = {};
+  for (const [k, v] of Object.entries(env)) {
+    if (v === void 0 || PROXY_VAR.test(k) || SECRET_VAR.test(k)) continue;
+    out[k] = v;
+  }
+  if (fontconfig) out["FONTCONFIG_FILE"] = fontconfig;
+  return out;
+}
+var MAX_COPY_BYTES = 300 * 1024 * 1024;
+var BATCH_MAX = 25;
+var BATCH_CAP_SEC = 30 * 60;
+function runProc(bin, args, seconds, env) {
+  return new Promise((resolve) => {
+    let out = "";
+    let timedOut = false;
+    let done = false;
+    const add = (b) => {
+      if (out.length < 4e3) out += b.toString("utf8");
+    };
+    let child;
+    try {
+      child = spawn(bin, args, { detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"], env, windowsHide: true, shell: false });
+    } catch (e) {
+      resolve({ code: null, signal: null, timedOut: false, out, error: e.message });
+      return;
+    }
+    const kill = () => {
+      const pid = child.pid;
+      if (!pid) return;
+      try {
+        if (process.platform === "win32") spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], { windowsHide: true });
+        else process.kill(-pid, "SIGKILL");
+      } catch {
+        try {
+          child.kill("SIGKILL");
+        } catch {
+        }
+      }
+    };
+    const finish = (code, signal, error) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve({ code, signal, timedOut, out, ...error ? { error } : {} });
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      kill();
+      setTimeout(() => finish(null, "SIGKILL"), 3e3).unref?.();
+    }, Math.max(1, seconds) * 1e3);
+    child.stdout?.on("data", add);
+    child.stderr?.on("data", add);
+    child.on("error", (e) => finish(null, null, e.message));
+    child.on("close", (code, signal) => finish(code, signal));
+  });
+}
+async function runOnce(bin, files, o) {
+  const t0 = Date.now();
+  const env = o.env ?? process.env;
+  let work;
+  const n = files.length;
+  const mk = (reason, extra = {}) => ({ ok: false, reason: oneLine(work ? reason.split(work).join("<tmp>") : reason, 220), ms: Date.now() - t0, ...extra });
+  const dead = (proc, reason, extra = {}) => ({ proc, results: files.map(() => mk(reason, extra)) });
+  const empty = { code: null, signal: null, timedOut: false, out: "" };
+  try {
+    work = fs3.mkdtempSync(path3.join(os.tmpdir(), "librarian-pdf-"));
+    const inDir = path3.join(work, "in");
+    const outDir = path3.join(work, "out");
+    const profile = path3.join(work, "profile");
+    fs3.mkdirSync(inDir);
+    fs3.mkdirSync(outDir);
+    const inputs = [];
+    for (let i = 0; i < n; i++) {
+      const ext = path3.extname(files[i]).toLowerCase() || ".docx";
+      const input = path3.join(inDir, `document-${i + 1}${ext}`);
+      try {
+        fs3.copyFileSync(files[i], input);
+      } catch (e) {
+        return dead(empty, "the Word file could not be copied for the converter: " + (e.code ?? "error"));
+      }
+      inputs.push(input);
+    }
+    const args = ["--headless", "--norestore", "--nologo", "--nodefault", "--nofirststartwizard", `-env:UserInstallation=${pathToFileURL(profile).href}`, "--convert-to", "pdf", "--outdir", outDir, ...inputs];
+    const seconds = Math.min(BATCH_CAP_SEC, Math.max(1, o.timeoutSec) * n);
+    const proc = await runProc(bin, args, seconds, env);
+    const why = proc.error ? `the converter could not be started: ${proc.error}` : proc.timedOut ? `the converter did not finish in ${seconds} s and was stopped` : proc.code !== 0 ? `the converter exited with ${proc.signal ? "signal " + proc.signal : "code " + proc.code}${proc.out.trim() ? ": " + oneLine(proc.out.split(/\r?\n/).filter((l) => l.trim()).slice(-2).join(" / "), 120) : ""}` : "";
+    const results = inputs.map((input) => {
+      const produced = path3.join(outDir, path3.basename(input).replace(/\.[^.]+$/, "") + ".pdf");
+      if (!fs3.existsSync(produced)) return mk(why || "the converter finished but wrote no PDF", proc.timedOut ? { timedOut: true } : {});
+      const size = fs3.statSync(produced).size;
+      if (size < 8) return mk("the converter wrote an empty file");
+      if (size > MAX_COPY_BYTES) return mk(`the PDF is larger than ${Math.round(MAX_COPY_BYTES / 1024 / 1024)} MB`);
+      const pdf = new Uint8Array(fs3.readFileSync(produced));
+      if (!(pdf[0] === 37 && pdf[1] === 80 && pdf[2] === 68 && pdf[3] === 70)) return mk("the converter wrote a file that is not a PDF");
+      return { ok: true, pdf, ms: Math.round((Date.now() - t0) / n), via: n > 1 ? "batch" : "single" };
+    });
+    return { proc, results };
+  } catch (e) {
+    return dead(empty, "the conversion failed: " + (e.message ?? String(e)));
+  } finally {
+    if (work) try {
+      fs3.rmSync(work, { recursive: true, force: true });
+    } catch {
+    }
+  }
+}
+async function convertToPdf(bin, file, o) {
+  const r = await runOnce(bin, [file], o);
+  return { ...r.results[0], via: "single" };
+}
+async function convertMany(bin, files, o) {
+  if (files.length === 0) return [];
+  if (files.length === 1) return [await convertToPdf(bin, files[0], o)];
+  const first = await runOnce(bin, files, o);
+  const ended = !first.proc.error && !first.proc.timedOut && first.proc.code === 0;
+  const out = [];
+  for (let i = 0; i < files.length; i++) {
+    const r = first.results[i];
+    out.push(ended && r.ok ? r : await convertToPdf(bin, files[i], o));
+  }
+  return out;
+}
+
+// src/pdfCopyFonts.ts
+import { execFileSync } from "node:child_process";
+import { createHash as createHash3 } from "node:crypto";
+var METRIC_COMPATIBLE = {
+  "arial": ["Liberation Sans", "Arimo"],
+  "helvetica": ["Liberation Sans", "Arimo", "Nimbus Sans"],
+  "arial narrow": ["Liberation Sans Narrow"],
+  "times new roman": ["Liberation Serif", "Tinos"],
+  "times": ["Liberation Serif", "Tinos", "Nimbus Roman"],
+  "courier new": ["Liberation Mono", "Cousine"],
+  "courier": ["Liberation Mono", "Cousine", "Nimbus Mono PS", "Nimbus Mono"],
+  "calibri": ["Carlito"],
+  "cambria": ["Caladea"]
+};
+var IGNORED = /^(?:symbol|wingdings(?: \d)?|webdings|marlett|mt extra|zapfdingbats|opensymbol|\+m[nj]-[a-z]+)$/i;
+var normFont = (s) => s.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
+var MAX_NAMES = 64;
+var MAX_SCAN = 16 * 1024 * 1024;
+function fontNamesOfDocx(bytes) {
+  const names = /* @__PURE__ */ new Set();
+  try {
+    const e = readZipSafe(bytes);
+    const text = (n) => {
+      const b = e.get(n);
+      return b && b.length <= MAX_SCAN ? bytesToText(b) : "";
+    };
+    for (const m of text("word/fontTable.xml").matchAll(/<w:font\b[^>]*?\bw:name="([^"]+)"/g)) names.add(decodeEntities(m[1]).trim());
+    for (const part of ["word/styles.xml", "word/document.xml"]) for (const m of text(part).matchAll(/<w:rFonts\b[^>]*>/g)) for (const a of m[0].matchAll(/\bw:(?:ascii|hAnsi)="([^"]+)"/g)) names.add(decodeEntities(a[1]).trim());
+    const theme = text("word/theme/theme1.xml");
+    for (const f of ["majorFont", "minorFont"]) {
+      const m = new RegExp(`<a:${f}>\\s*<a:latin\\s+typeface="([^"]*)"`).exec(theme);
+      if (m && m[1]) names.add(decodeEntities(m[1]).trim());
+    }
+  } catch {
+    return [];
+  }
+  return [...names].filter((n) => n && !IGNORED.test(n) && n.length <= 80).sort().slice(0, MAX_NAMES);
+}
+var cache = /* @__PURE__ */ new Map();
+var fcMatchPath = (env) => onPath("fc-match", env);
+function resolveFont(name, env) {
+  const bin = fcMatchPath(env);
+  if (!bin) return { available: false, families: [] };
+  const k = `${bin}|${env["FONTCONFIG_FILE"] ?? ""}|${env["FONTCONFIG_PATH"] ?? ""}|${name}`;
+  const got = cache.get(k);
+  if (got) return got;
+  let r;
+  try {
+    const out = execFileSync(bin, ["-f", "%{family}\\n", name], { env, encoding: "utf8", timeout: 5e3, stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
+    r = { available: true, families: out.split(/\r?\n/)[0].split(",").map((x) => x.trim()).filter(Boolean) };
+  } catch {
+    r = { available: false, families: [] };
+  }
+  cache.set(k, r);
+  return r;
+}
+function isResolved(name, families) {
+  const have = new Set(families.map(normFont));
+  if (have.has(normFont(name))) return true;
+  return (METRIC_COMPATIBLE[normFont(name)] ?? []).some((f) => have.has(normFont(f)));
+}
+function fontReport(perDocument, env) {
+  const counts = /* @__PURE__ */ new Map();
+  for (const l of perDocument) for (const n of new Set(l)) counts.set(n, (counts.get(n) ?? 0) + 1);
+  if (!counts.size) return void 0;
+  if (!fcMatchPath(env)) return { state: "unavailable", checked: counts.size, unresolved: [], reason: "fc-match not found" };
+  const unresolved = [];
+  for (const [name, documents] of counts) {
+    const r = resolveFont(name, env);
+    if (!r.available) return { state: "unavailable", checked: counts.size, unresolved: [], reason: "fc-match could not be run" };
+    if (!isResolved(name, r.families)) unresolved.push({ name, documents, ...r.families[0] ? { resolvedTo: r.families[0] } : {} });
+  }
+  unresolved.sort((a, b) => b.documents - a.documents || (a.name < b.name ? -1 : 1));
+  return { state: unresolved.length ? "unresolved" : "ok", checked: counts.size, unresolved };
+}
+function formatFontReport(r, o = {}) {
+  if (!r) return void 0;
+  if (r.state === "unavailable") return `pdf copies: font check not possible (${r.reason ?? "fc-match not found"})`;
+  if (r.state === "ok") return o.quiet ? void 0 : `pdf copies: fonts: all ${r.checked} named font${r.checked === 1 ? "" : "s"} have a metric-compatible face here`;
+  const n = r.unresolved.length;
+  const list = r.unresolved.slice(0, 8).map((u) => `${u.name} x${u.documents}`).join(", ") + (n > 8 ? `, and ${n - 8} more` : "");
+  return `pdf copies: fonts: ${n} named font${n === 1 ? "" : "s"} ${n === 1 ? "has" : "have"} no metric-compatible face here (${list}): page numbers may differ from Word`;
+}
+function fontSignature(names, env) {
+  if (!names.length || !fcMatchPath(env)) return "";
+  const h = createHash3("sha256");
+  for (const n of names) {
+    const r = resolveFont(n, env);
+    h.update(`${n}=${r.families.join(",")};`);
+  }
+  return h.digest("hex").slice(0, 16);
+}
+function pdfFontNames(bytes) {
+  const s = Buffer.from(bytes).toString("latin1");
+  const out = /* @__PURE__ */ new Set();
+  for (const m of s.matchAll(/\/BaseFont\s*\/([^\s/[\]<>()]+)/g)) out.add(m[1].replace(/^[A-Z]{6}\+/, ""));
+  return [...out];
+}
+var squash = (s) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+function embeddedStandsFor(asked, embedded) {
+  const want = [asked, ...METRIC_COMPATIBLE[normFont(asked)] ?? []].map(squash).filter(Boolean);
+  const alias = { arial: ["arialmt"], timesnewroman: ["timesnewromanpsmt", "timesnewromanps"], couriernew: ["couriernewpsmt", "couriernewps"] };
+  const all = want.flatMap((w) => [w, ...alias[w] ?? []]);
+  return embedded.some((e) => {
+    const x = squash(e);
+    return all.some((w) => x.startsWith(w));
+  });
+}
+
+// src/pdfCopyRead.ts
+var COPY_MAX_PAGES = 5e3;
+async function readPdfPages(bytes, o = {}) {
+  const { pdfExtractor } = await import("./pdf-OEDMR4R7.js");
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), Math.max(1, o.timeoutSec ?? 300) * 1e3);
+  timer.unref?.();
+  try {
+    const doc = await pdfExtractor.extract({ file: "copy.pdf", size: bytes.length, sha256: await sha256Hex(bytes), bytes, config: { ...DEFAULT_EXTRACT_CONFIG, maxPages: o.maxPages ?? COPY_MAX_PAGES, timeoutSec: o.timeoutSec ?? 300 }, signal: ac.signal, tools: {}, log: () => void 0 });
+    const total = doc.meta.pages ?? doc.pageStatus?.length ?? 0;
+    const parts = Array.from({ length: Math.max(total, doc.pageStatus?.length ?? 0) }, () => []);
+    for (const b of doc.blocks) {
+      if (b.kind !== "para" && b.kind !== "heading" || b.anchor.page === void 0) continue;
+      const p = b.anchor.page - 1;
+      if (p >= 0) (parts[p] ??= []).push(b.text);
+    }
+    return { pages: parts.map((x) => x.join("\n")), total, truncated: doc.truncated !== void 0 };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+function tinyPdf() {
+  const stream = "BT /F1 12 Tf 72 700 Td (probe page with a few words on it) Tj ET";
+  const objs = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [4 0 R] /Count 1 >>", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>", `<< /Length ${stream.length} >>
+stream
+${stream}
+endstream`];
+  let out = "%PDF-1.4\n";
+  const offs = [];
+  objs.forEach((o, i) => {
+    offs.push(out.length);
+    out += `${i + 1} 0 obj
+${o}
+endobj
+`;
+  });
+  const xref = out.length;
+  out += `xref
+0 ${objs.length + 1}
+0000000000 65535 f 
+` + offs.map((x) => String(x).padStart(10, "0") + " 00000 n \n").join("") + `trailer
+<< /Size ${objs.length + 1} /Root 1 0 R >>
+startxref
+${xref}
+%%EOF
+`;
+  return new Uint8Array(Buffer.from(out, "latin1"));
+}
+var probe;
+function canReadPdf() {
+  probe ??= readPdfPages(tinyPdf(), { timeoutSec: 20 }).then((r) => r.pages.some((p) => /probe page/.test(p)) ? { ok: true } : { ok: false, reason: "the PDF reader returned no text for a test page" }, (e) => ({ ok: false, reason: String(e?.message ?? e).slice(0, 160) }));
+  return probe;
+}
+
+// src/pdfPageMap.ts
+function normalizeForMatch(s) {
+  return s.normalize("NFKC").replace(/[\u00AD\u200B-\u200D\u2060\uFEFF]/g, "").replace(/[\u2018\u2019\u201A\u201B\u2032\u00B4`]/g, "'").replace(/[\u201C\u201D\u201E\u201F\u2033]/g, '"').replace(/[\u2010-\u2015\u2212]/g, "-").replace(/[\u2022\u2023\u25E6\u2043\u2219\u25AA\u25AB\u25CF\u25CB\u25A0\u25A1\u25B6\u25BA\u27A2\u2192\uF0B7\uF0A7\uF076\uF0D8\uF0FC]/g, " ").toLowerCase();
+}
+var joinHyphenation = (s) => s.replace(new RegExp("(\\p{L})-\\s+(\\p{Ll})", "gu"), "$1$2");
+var WORD = /[\p{L}\p{N}]+(?:'[\p{L}\p{N}]+)*/gu;
+var tokenize = (s) => normalizeForMatch(s).match(WORD) ?? [];
+var MAX_EDGE = 14;
+function stripRepeatedEdges(pages) {
+  const n = pages.length;
+  if (n < 3) return pages.map((p) => [...p]);
+  const out = pages.map((p) => [...p]);
+  const keyOf2 = (t) => t.map((x) => /\d/.test(x) ? x.replace(/\d+/g, "#") : x).join(" ");
+  for (const side of ["head", "tail"]) {
+    for (let k = MAX_EDGE; k >= 1; k--) {
+      const counts = /* @__PURE__ */ new Map();
+      for (const p of out) {
+        if (p.length < k + 5) continue;
+        const key = keyOf2(side === "head" ? p.slice(0, k) : p.slice(p.length - k));
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+      }
+      let best;
+      for (const [key, c] of counts) if (c > n / 2 && (k >= 2 || key.includes("#")) && key.split(" ").filter((w) => w.includes("#")).length <= 2 && (best === void 0 || c > counts.get(best))) best = key;
+      if (best === void 0) continue;
+      for (const p of out) {
+        if (p.length < k + 5) continue;
+        const key = keyOf2(side === "head" ? p.slice(0, k) : p.slice(p.length - k));
+        if (key === best) {
+          if (side === "head") p.splice(0, k);
+          else p.splice(p.length - k, k);
+        }
+      }
+      break;
+    }
+  }
+  return out;
+}
+function uniqueAnchors(W, T, i0, i1, j0, j1, s) {
+  if (i1 - i0 < s || j1 - j0 < s) return [];
+  const seen = /* @__PURE__ */ new Map();
+  const key = (A, p) => {
+    let k = A[p];
+    for (let t = 1; t < s; t++) k += "" + A[p + t];
+    return k;
+  };
+  for (let i = i0; i + s <= i1; i++) {
+    const k = key(W, i);
+    const e = seen.get(k);
+    if (e) e.ic++;
+    else seen.set(k, { ic: 1, i, jc: 0, j: -1 });
+  }
+  for (let j = j0; j + s <= j1; j++) {
+    const e = seen.get(key(T, j));
+    if (e) {
+      e.jc++;
+      e.j = j;
+    }
+  }
+  const out = [];
+  for (const e of seen.values()) if (e.ic === 1 && e.jc === 1) out.push({ i: e.i, j: e.j, len: s });
+  return out.sort((a, b) => a.i - b.i);
+}
+function chainOf(anchors) {
+  const tails = [];
+  const parent = new Array(anchors.length).fill(-1);
+  for (let x = 0; x < anchors.length; x++) {
+    let lo = 0, hi = tails.length;
+    const j = anchors[x].j;
+    while (lo < hi) {
+      const mid = lo + hi >> 1;
+      if (anchors[tails[mid]].j < j) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo > 0) parent[x] = tails[lo - 1];
+    tails[lo] = x;
+  }
+  const out = [];
+  for (let x = tails.length ? tails[tails.length - 1] : -1; x >= 0; x = parent[x]) out.push(anchors[x]);
+  return out.reverse();
+}
+function greedy(W, T, i0, i1, j0, j1, mw) {
+  const LOOK = 40;
+  let j = j0;
+  for (let i = i0; i < i1; i++) {
+    const end = Math.min(j1, j + LOOK);
+    for (let q = j; q < end; q++) {
+      if (T[q] !== W[i]) continue;
+      if (i + 1 < i1 && q + 1 < j1 && T[q + 1] !== W[i + 1]) continue;
+      mw[i] = q;
+      j = q + 1;
+      break;
+    }
+  }
+}
+function alignWords(W, T) {
+  const mw = new Int32Array(W.length).fill(-1);
+  const stack = [[0, W.length, 0, T.length]];
+  let guard = 0;
+  while (stack.length && guard++ < 2e6) {
+    let [i0, i1, j0, j1] = stack.pop();
+    while (i0 < i1 && j0 < j1 && W[i0] === T[j0]) {
+      mw[i0] = j0;
+      i0++;
+      j0++;
+    }
+    while (i0 < i1 && j0 < j1 && W[i1 - 1] === T[j1 - 1]) {
+      mw[i1 - 1] = j1 - 1;
+      i1--;
+      j1--;
+    }
+    if (i0 >= i1 || j0 >= j1) continue;
+    const n = Math.min(i1 - i0, j1 - j0);
+    const sizes = n >= 400 ? [4, 3, 2] : n >= 60 ? [3, 2] : n >= 12 ? [2, 1] : [1];
+    let chain = [];
+    for (const s of sizes) {
+      chain = chainOf(uniqueAnchors(W, T, i0, i1, j0, j1, s));
+      if (chain.length) break;
+    }
+    if (!chain.length) {
+      greedy(W, T, i0, i1, j0, j1, mw);
+      continue;
+    }
+    let pi = i0, pj = j0;
+    for (const a of chain) {
+      if (a.i < pi || a.j < pj) {
+        if (!(a.i - a.j === pi - pj && a.i + a.len > pi)) continue;
+      }
+      if (a.i > pi && a.j > pj) stack.push([pi, a.i, pj, a.j]);
+      for (let t = 0; t < a.len; t++) mw[a.i + t] = a.j + t;
+      pi = Math.max(pi, a.i + a.len);
+      pj = Math.max(pj, a.j + a.len);
+    }
+    if (pi < i1 && pj < j1) stack.push([pi, i1, pj, j1]);
+  }
+  return mw;
+}
+function mapPassagesToPages(pages, passages, opts = {}) {
+  const minCoverage = opts.minCoverage ?? 0.5;
+  const pageTokens = stripRepeatedEdges(pages.map((p) => tokenize(joinHyphenation(p))));
+  const T = [];
+  const pageOfT = [];
+  pageTokens.forEach((p, i) => {
+    for (const t of p) {
+      T.push(t);
+      pageOfT.push(i + 1);
+    }
+  });
+  const W = [];
+  const spans = [];
+  for (const p of passages) {
+    const a = W.length;
+    for (const t of tokenize(p)) W.push(t);
+    spans.push([a, W.length]);
+  }
+  const mw = W.length && T.length ? alignWords(W, T) : new Int32Array(W.length).fill(-1);
+  const res = spans.map(([a, b]) => {
+    const total = b - a;
+    const hit = [];
+    for (let i = a; i < b; i++) if (mw[i] >= 0) hit.push(i);
+    if (!hit.length) return { approx: true, located: false, coverage: 0 };
+    const far = (x, y) => mw[y] - mw[x] > Math.max(40, 4 * (y - x));
+    let lo = 0, hi = hit.length - 1;
+    while (hi - lo >= 1 && far(hit[lo], hit[lo + 1])) lo++;
+    while (hi - lo >= 1 && far(hit[hi - 1], hit[hi])) hi--;
+    const first = hit[lo], last = hit[hi];
+    const page = pageOfT[mw[first]];
+    const end = pageOfT[mw[last]];
+    const coverage = (hi - lo + 1) / Math.max(1, total);
+    const slack = Math.max(6, Math.ceil(0.25 * total));
+    const weak = coverage < minCoverage || first - a > slack || b - 1 - last > slack;
+    return { page, ...end > page ? { pageEnd: end } : {}, approx: weak, located: true, coverage: Math.round(coverage * 1e3) / 1e3 };
+  });
+  const have = res.map((r) => r.located);
+  res.forEach((r, k) => {
+    if (r.located) return;
+    let p = -1;
+    for (let x = k - 1; x >= 0; x--) if (have[x]) {
+      p = x;
+      break;
+    }
+    let q = -1;
+    for (let x = k + 1; x < res.length; x++) if (have[x]) {
+      q = x;
+      break;
+    }
+    const nb = p >= 0 ? res[p].pageEnd ?? res[p].page : q >= 0 ? res[q].page : void 0;
+    if (nb !== void 0) res[k] = { page: nb, approx: true, located: false, coverage: 0 };
+  });
+  const mapped = res.filter((r) => r.located && !r.approx).length;
+  const approx = res.filter((r) => r.page !== void 0 && r.approx).length;
+  const none = res.filter((r) => r.page === void 0).length;
+  return { passages: res, mapped, approx, none, pages: pages.length };
+}
+
+// src/pdfCopyPhase.ts
+import { createHash as createHash4 } from "node:crypto";
+import fs4 from "node:fs";
+import path4 from "node:path";
+var sha2 = (s) => createHash4("sha256").update(s).digest("hex").slice(0, 32);
+var unlinkQuiet2 = (f) => {
+  try {
+    fs4.unlinkSync(f);
+  } catch {
+  }
+};
+var MAX_ATTEMPTS = 3;
+var settled = (e) => e.status === "failed" && (e.permanent === true || (e.attempts ?? 1) >= MAX_ATTEMPTS);
+function wordFileProblem(bytes) {
+  if (bytes.length < 4 || bytes[0] !== 80 || bytes[1] !== 75) return "not a Word document: the file is not a zip package (a password-protected or legacy file saved under a .docx name?)";
+  try {
+    const e = readZipSafe(bytes);
+    if (!e.has("word/document.xml")) return "not a Word document: the package has no word/document.xml";
+  } catch (e) {
+    return `corrupt Word file: the zip package cannot be read (${String(e?.message ?? e).replace(/\s+/g, " ").slice(0, 80)})`;
+  }
+  return void 0;
+}
+var stampOf = (e, pages) => sha2(`${e.key}|${pages}|${PDF_COPY_MAP_VERSION}`);
+var keyOf = (fileSha, version, fonts) => sha2(`${fileSha}\0libreoffice\0${version ?? ""}\0${PDF_COPY_FORMAT_VERSION}\0${fonts}`);
+function plainChunks(f, fe) {
+  if (!fe.pdfStamp) return fe.chunks;
+  if (fe.mirror) {
+    try {
+      return chunkText(fe.mirror, fs4.readFileSync(fe.mirror, "utf8"), ".md", void 0, { src: f });
+    } catch {
+    }
+  }
+  return fe.chunks.map((c) => {
+    if (!c.loc) return c;
+    const { pageSource: _s, pageApprox: _a, ...loc } = c.loc;
+    void _s;
+    void _a;
+    return { ...c, loc };
+  });
+}
+function stampChunks(base, r, mode) {
+  return base.map((c, i) => {
+    const p = r.passages[i];
+    if (!c.loc || !p || p.page === void 0) return c;
+    if (mode === "fallback" && c.loc.page !== void 0) return { ...c, loc: { ...c.loc, pageSource: "word" } };
+    const { page: _p, pageEnd: _e, pageSource: _s, pageApprox: _a, ...rest } = c.loc;
+    void _p;
+    void _e;
+    void _s;
+    void _a;
+    return { ...c, loc: { ...rest, page: p.page, ...p.pageEnd !== void 0 ? { pageEnd: p.pageEnd } : {}, pageSource: "pdf-copy", ...p.approx ? { pageApprox: true } : {} } };
+  });
+}
+function dropPdfCopies(corpus, store) {
+  const dir = pdfCopyDir(store, corpus.id);
+  const jfile = pdfCopyJsonPath(store, corpus.id);
+  if (!fs4.existsSync(jfile) && !fs4.existsSync(dir)) return;
+  const ifile = indexPath(store, corpus.id);
+  const idx = readIndexFile(ifile);
+  if (idx) {
+    let dirty = false;
+    for (const [f, fe] of Object.entries(idx.files)) if (fe.pdfStamp) {
+      const { pdfStamp: _s, ...rest } = fe;
+      void _s;
+      idx.files[f] = { ...rest, chunks: plainChunks(f, fe) };
+      dirty = true;
+    }
+    if (dirty) {
+      writeIndexFile(ifile, corpus, idx.files);
+      forgetIndex(store, corpus.id);
+    }
+  }
+  unlinkQuiet2(jfile);
+  if (path4.dirname(path4.resolve(dir)) === path4.resolve(path4.dirname(indexPath(store, corpus.id)))) {
+    try {
+      fs4.rmSync(dir, { recursive: true, force: true });
+    } catch {
+    }
+  }
+  forgetPdfCopyView(store, corpus.id);
+}
+var wordFiles = (corpus, store, rc) => {
+  const dir = pdfCopyDir(store, corpus.id);
+  return listFiles(corpus).filter((f) => rc.extensions.includes(path4.extname(f).toLowerCase()) && !isUnderDir(dir, f));
+};
+async function pdfCopyCorpus(corpus, cfg, store, o = {}) {
+  const t0 = Date.now();
+  const env = o.env ?? process.env;
+  const rc = resolvePdfCopy(cfg, corpus);
+  if (!rc) {
+    dropPdfCopies(corpus, store);
+    return null;
+  }
+  const dir = pdfCopyDir(store, corpus.id);
+  const jfile = pdfCopyJsonPath(store, corpus.id);
+  const ifile = indexPath(store, corpus.id);
+  const idx = readIndexFile(ifile);
+  const files = wordFiles(corpus, store, rc);
+  const prev = readPdfCopyFile(jfile, corpus.id);
+  const cenv = converterEnv(env, rc.fontconfig);
+  const problems = [...rc.problems, ...rc.fontconfig && !fs4.existsSync(rc.fontconfig) ? [`"fontconfig": ${path4.basename(rc.fontconfig)} was not found (the converter gets FONTCONFIG_FILE all the same)`] : []];
+  const found = findSoffice(rc, cenv);
+  const version = found.ok ? sofficeVersion(found.path, cenv) : void 0;
+  const read = found.ok ? await canReadPdf() : { ok: true };
+  const can = found.ok && read.ok;
+  const converter = found.ok ? { state: "present", path: found.path, ...version ? { version } : {}, reading: read.ok ? "ok" : "unsupported", ...read.ok ? {} : { readingReason: read.reason ?? "the PDF reader is not available" } } : { state: "absent", reason: found.reason };
+  const sum = { corpus: corpus.id, words: files.length, rendered: 0, converted: 0, unchanged: 0, failed: 0, gaveUp: 0, absent: 0, pending: 0, mapped: 0, passages: 0, approx: 0, batches: 0, converter, ...problems.length ? { problems: problems.slice(0, 10) } : {}, ms: 0 };
+  if (!idx) {
+    sum.ms = Date.now() - t0;
+    return { ...sum, pending: files.length };
+  }
+  const entries = {};
+  let indexDirty = false;
+  let done = 0;
+  const listed = /* @__PURE__ */ new Set();
+  const drop = (rel) => {
+    const old = prev?.entries[rel];
+    if (old?.pdf) removeCopyFile(dir, path4.join(dir, old.pdf));
+  };
+  const readFonts = (f) => {
+    try {
+      return fontNamesOfDocx(new Uint8Array(fs4.readFileSync(f)));
+    } catch {
+      return [];
+    }
+  };
+  const plans = /* @__PURE__ */ new Map();
+  const todo = [];
+  for (const f of files) {
+    const { rel, pdf } = copyNameFor(corpus, f);
+    listed.add(rel);
+    const fe = idx.files[f];
+    const old = prev?.entries[rel];
+    let st;
+    try {
+      st = fs4.lstatSync(f);
+    } catch {
+      continue;
+    }
+    const current = !!fe && (fe.status === "ok" || fe.status === "partial") && !!fe.hash && fe.mtimeMs === st.mtimeMs && fe.size === st.size;
+    if (!current) {
+      if (old) entries[rel] = old;
+      continue;
+    }
+    const fileSha = fe.hash;
+    const known = old && old.sha === fileSha ? old : void 0;
+    let bytes;
+    const read1 = () => bytes ??= new Uint8Array(fs4.readFileSync(f));
+    const names = known?.fonts ?? (can ? readFonts(f) : []);
+    const key = keyOf(fileSha, version, can ? fontSignature(names, cenv) : "");
+    const reuse = known && !o.force && (known.status === "ok" ? !!known.pdf && fs4.existsSync(path4.join(dir, known.pdf)) : settled(known) || !can) && (!can || known.key === key) ? known : void 0;
+    const tried = known && known.status === "failed" && known.key === key && !o.force ? known.attempts ?? 1 : 0;
+    let permanent;
+    if (!reuse && can) {
+      try {
+        permanent = wordFileProblem(read1());
+      } catch {
+        permanent = void 0;
+      }
+    }
+    plans.set(f, { rel, pdf, fe, fileSha, names, key, tried, ...permanent ? { permanent } : {}, ...reuse ? { reuse } : {} });
+    if (!reuse && can && !permanent) todo.push(f);
+  }
+  const results = /* @__PURE__ */ new Map();
+  const ensure = async (f) => {
+    if (!results.has(f)) {
+      const chunk = todo.slice(todo.indexOf(f), todo.indexOf(f) + BATCH_MAX);
+      sum.batches++;
+      const rs = await convertMany(found.ok ? found.path : "", chunk, { timeoutSec: rc.timeoutSec, env: cenv });
+      chunk.forEach((x, j) => results.set(x, rs[j]));
+    }
+    return results.get(f);
+  };
+  for (const f of files) {
+    const pl = plans.get(f);
+    if (!pl) {
+      done++;
+      continue;
+    }
+    const { rel, pdf, fe, fileSha, names, key, tried: tries } = pl;
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    const copyAbs = pdfCopyPathFor(corpus, store, f);
+    let entry;
+    let pagesText;
+    const t1 = Date.now();
+    if (pl.reuse) {
+      entry = pl.reuse;
+      sum.unchanged++;
+      o.onProgress?.({ done: ++done, total: files.length, rel, status: entry.status === "ok" ? "unchanged" : "failed", ms: 0, ...entry.reason ? { reason: entry.reason } : {} });
+    } else if (pl.permanent) {
+      drop(rel);
+      entry = { sha: fileSha, key, status: "failed", reason: pl.permanent, permanent: true, attempts: tries + 1, lastAttempt: now, mapped: 0, passages: fe.chunks.length, fonts: names };
+      o.onProgress?.({ done: ++done, total: files.length, rel, status: "failed", ms: 0, reason: pl.permanent });
+    } else if (!can) {
+      drop(rel);
+      done++;
+    } else {
+      const r = await ensure(f);
+      let reason = r.reason;
+      let read2;
+      if (r.ok && r.pdf) {
+        try {
+          read2 = await readPdfPages(r.pdf, { timeoutSec: Math.max(60, rc.timeoutSec) });
+        } catch (e) {
+          reason = `the converter wrote a PDF that could not be read (${String(e?.message ?? e).replace(/\s+/g, " ").slice(0, 100)})`;
+        }
+      }
+      if (r.ok && r.pdf && read2) {
+        writePrivateBytes(copyAbs, r.pdf);
+        entry = { sha: fileSha, key, status: "ok", pdf, pages: read2.total, mapped: 0, passages: 0, fonts: names, ...read2.truncated ? { reason: `only the first ${read2.pages.length} of ${read2.total} pages were read for the page map` } : {} };
+        pagesText = read2.pages;
+        sum.converted++;
+      } else {
+        drop(rel);
+        entry = { sha: fileSha, key, status: "failed", reason: reason ?? "the conversion failed", attempts: tries + 1, lastAttempt: now, mapped: 0, passages: fe.chunks.length, fonts: names };
+      }
+      o.onProgress?.({ done: ++done, total: files.length, rel, status: entry.status === "ok" ? "ok" : "failed", ms: r.ms || Date.now() - t1, ...entry.status === "failed" && entry.reason ? { reason: entry.reason } : {} });
+    }
+    if (entry && entry.status === "ok") {
+      const want = stampOf(entry, rc.pages);
+      if (pagesText || fe.pdfStamp !== want) {
+        if (!pagesText) {
+          try {
+            pagesText = (await readPdfPages(new Uint8Array(fs4.readFileSync(path4.join(dir, entry.pdf))), { timeoutSec: Math.max(60, rc.timeoutSec) })).pages;
+          } catch (e) {
+            entry = { sha: fileSha, key: entry.key, status: "failed", reason: `the stored copy could not be read (${String(e?.message ?? e).replace(/\s+/g, " ").slice(0, 100)}); it is made again by the next run`, attempts: tries + 1, lastAttempt: now, mapped: 0, passages: fe.chunks.length, fonts: names };
+            drop(rel);
+          }
+        }
+        if (entry.status === "ok" && pagesText) {
+          const base = plainChunks(f, fe);
+          const r = mapPassagesToPages(pagesText, base.map((c) => c.text));
+          idx.files[f] = { ...fe, chunks: stampChunks(base, r, rc.pages), pdfStamp: want };
+          indexDirty = true;
+          const { approx: _o, ...kept } = entry;
+          void _o;
+          entry = { ...kept, mapped: r.mapped, passages: base.length, ...r.approx ? { approx: r.approx } : {} };
+        }
+      }
+    }
+    if (entry && entry.status !== "ok" && fe.pdfStamp) {
+      const { pdfStamp: _s, ...rest } = fe;
+      void _s;
+      idx.files[f] = { ...rest, chunks: plainChunks(f, fe) };
+      indexDirty = true;
+    }
+    if (entry) {
+      entries[rel] = entry;
+      if (entry.status === "ok") {
+        sum.rendered++;
+        sum.mapped += entry.mapped;
+        sum.passages += entry.passages;
+        sum.approx += entry.approx ?? 0;
+      } else {
+        sum.failed++;
+        if (settled(entry)) sum.gaveUp++;
+      }
+    } else if (fe.pdfStamp) {
+      const { pdfStamp: _s, ...rest } = fe;
+      void _s;
+      idx.files[f] = { ...rest, chunks: plainChunks(f, fe) };
+      indexDirty = true;
+    }
+  }
+  for (const [f, fe] of Object.entries(idx.files)) if (fe.pdfStamp && !files.includes(f)) {
+    const { pdfStamp: _s, ...rest } = fe;
+    void _s;
+    idx.files[f] = { ...rest, chunks: plainChunks(f, fe) };
+    indexDirty = true;
+  }
+  for (const [rel, e] of Object.entries(prev?.entries ?? {})) if (!listed.has(rel) && e.pdf) removeCopyFile(dir, path4.join(dir, e.pdf));
+  {
+    const left = Math.max(0, files.length - sum.rendered - sum.failed);
+    if (can) sum.pending = left;
+    else sum.absent = left;
+  }
+  if (found.ok) {
+    const fr = fontReport(Object.values(entries).flatMap((e) => e.fonts ? [e.fonts] : []), cenv);
+    if (fr) sum.fonts = fr;
+  }
+  if (indexDirty) {
+    writeIndexFile(ifile, corpus, idx.files);
+    forgetIndex(store, corpus.id);
+  }
+  if (Object.keys(entries).length || prev) {
+    const sv = found.ok ? version : prev?.sofficeVersion;
+    const file = { version: 1, corpus: corpus.id, builtAt: Date.now(), converter: "libreoffice", ...sv ? { sofficeVersion: sv } : {}, pages: rc.pages, entries };
+    writePdfCopyFile(jfile, file);
+    forgetPdfCopyView(store, corpus.id);
+    sweepCopies(dir, new Set(Object.values(entries).flatMap((e) => e.pdf ? [e.pdf] : [])));
+  }
+  sum.ms = Date.now() - t0;
+  return sum;
+}
+function formatPdfCopySummary(s) {
+  const head = `${s.corpus}: pdf copies: ${s.rendered} of ${s.words} Word files rendered (${s.converted} made now, ${s.unchanged} unchanged, ${s.failed} failed${s.gaveUp ? ` (${s.gaveUp} gave up after ${MAX_ATTEMPTS} attempts or cannot be read)` : ""}, ${s.absent} absent converter)`;
+  const tail = s.rendered ? `; ${s.mapped} of ${s.passages} passages located${s.approx ? `, ${s.approx} with an approximate page` : ""}` : "";
+  const fontLine = formatFontReport(s.fonts, { quiet: true });
+  const why = s.converter.state === "absent" ? `
+  ${s.converter.reason ?? "soffice not found"}: pdf copies are off for this library` : s.converter.reading === "unsupported" ? `
+  this runtime cannot read PDF files (${s.converter.readingReason ?? "Node.js 22 or newer is needed"}): nothing was converted` : "";
+  return head + tail + (s.pending ? `; ${s.pending} not rendered yet (run nexus-librarian index ${s.corpus} again)` : "") + why + (fontLine ? `
+  ${fontLine}` : "") + (s.problems?.length ? `
+${s.problems.map((p) => `  pdfCopy: ${p}`).join("\n")}` : "");
+}
+function pdfCopyReport(cfg, corpus, store, env = process.env, probe2 = false) {
+  const rc = resolvePdfCopy(cfg, corpus);
+  if (!rc) return void 0;
+  const idx = readIndexFile(indexPath(store, corpus.id));
+  const dir = pdfCopyDir(store, corpus.id);
+  const words = Object.keys(idx?.files ?? {}).filter((f) => rc.extensions.includes(path4.extname(f).toLowerCase()) && !isUnderDir(dir, f));
+  const have = readPdfCopyFile(pdfCopyJsonPath(store, corpus.id), corpus.id);
+  let rendered = 0, failed = 0, gaveUp = 0, unreadable = 0;
+  for (const f of words) {
+    const e = have?.entries[copyNameFor(corpus, f).rel];
+    if (!e) continue;
+    if (e.status === "failed") {
+      failed++;
+      if (e.permanent) unreadable++;
+      else if ((e.attempts ?? 1) >= MAX_ATTEMPTS) gaveUp++;
+    } else if (e.pdf && fs4.existsSync(path4.join(dir, e.pdf))) rendered++;
+  }
+  const cenv = converterEnv(env, rc.fontconfig);
+  const found = findSoffice(rc, cenv);
+  const version = found.ok && probe2 ? sofficeVersion(found.path, cenv) : void 0;
+  const fonts = probe2 && found.ok ? fontReport(Object.values(have?.entries ?? {}).flatMap((e) => e.fonts ? [e.fonts] : []), cenv) : void 0;
+  const converter = found.ok ? { state: "present", path: found.path, ...version ? { version } : {} } : { state: "absent", reason: found.reason };
+  const left = Math.max(0, words.length - rendered - failed);
+  return { converter, words: words.length, rendered, failed, gaveUp, unreadable, absent: found.ok ? 0 : left, pending: found.ok ? left : 0, pages: rc.pages, ...rc.fontconfig ? { fontconfig: rc.fontconfig } : {}, ...fonts ? { fonts } : {}, ...rc.problems.length ? { problems: rc.problems.slice(0, 10) } : {} };
+}
+function formatPdfCopyReport(id, r, o = {}) {
+  const why = [...r.gaveUp ? [`${r.gaveUp} gave up after ${MAX_ATTEMPTS} attempts`] : [], ...r.unreadable ? [`${r.unreadable} not retried: the Word file cannot be read`] : []];
+  const lines = [`pdf copies: ${r.rendered} of ${r.words} Word files rendered (${r.failed} failed${why.length ? ` (${why.join(", ")})` : ""}, ${r.absent} absent converter)${r.pending ? `; ${r.pending} not rendered yet: run nexus-librarian index ${id}` : ""}`];
+  if (o.converter !== false) lines.push(r.converter.state === "present" ? `soffice: ${r.converter.path}${r.converter.version ? ` (${r.converter.version})` : ""}` : `soffice not found: pdf copies are off for this library (${r.converter.reason ?? "not installed"})`);
+  {
+    const f = formatFontReport(r.fonts);
+    if (f) lines.push(f);
+  }
+  for (const p of r.problems ?? []) lines.push(`pdfCopy: ${p}`);
+  return lines;
+}
+
+// src/setup.ts
+import fs5 from "node:fs";
+import os2 from "node:os";
+import path5 from "node:path";
+var SetupError = class extends Error {
+  constructor(code, message) {
+    super(message);
+    this.code = code;
+    this.name = "SetupError";
+  }
+};
+function isReadOnly(env = process.env) {
+  const v = String(env.LIBRARIAN_READONLY ?? "").trim().toLowerCase();
+  return v === "1" || v === "true";
+}
+var needWritable = (env, what, limited = false) => {
+  if (limited) throw new SetupError("read-only", `The librarian is limited to a fixed set of libraries here, so it will not ${what}.`);
+  if (isReadOnly(env)) throw new SetupError("read-only", `The librarian is read-only here (LIBRARIAN_READONLY is set), so it will not ${what}. Run it from your own terminal or session to change the library.`);
+};
+var homeDir = (env) => env.CORTEX_HOME || env.HOME || os2.homedir();
+var canon = (p) => {
+  try {
+    return fs5.realpathSync(p);
+  } catch {
+    return path5.resolve(p);
+  }
+};
+var foldCase = process.platform === "win32" || process.platform === "darwin";
+var same = (a, b) => foldCase ? a.toLowerCase() === b.toLowerCase() : a === b;
+var inside2 = (outer, inner) => foldCase ? isInside(outer.toLowerCase(), inner.toLowerCase()) : isInside(outer, inner);
+var REFUSED_PATHS = [
+  { what: "a path that does not exist, is not a directory, or cannot be read", why: "there is nothing to index" },
+  { what: "the filesystem root (/ or a drive root)", why: "far too broad: it would index the whole machine" },
+  { what: "your home directory itself, or any directory that contains it (/home, /Users, \u2026)", why: "too broad and full of private files; add a folder INSIDE it" },
+  { what: "~/.ssh, ~/.gnupg, ~/.aws, ~/.kube, ~/.docker, ~/.azure, ~/.password-store, ~/.config/gcloud and ~/.cortex (and anything inside them)", why: "credentials, keys and the harness's own data (secrets vault, sessions, indexes)" },
+  { what: "system directories: /etc /proc /sys /dev /boot /bin /sbin /lib* /run /root /usr/bin /usr/sbin /usr/lib* /var/lib /System /Library/Keychains /private/etc (and inside them), and the bare containers /usr /var /opt /tmp /mnt /media /srv /Applications /Volumes; on Windows the Windows, Program Files and ProgramData directories", why: "not documents, and some hold credentials" }
+];
+var POSIX_INSIDE = ["/etc", "/proc", "/sys", "/dev", "/boot", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/run", "/root", "/usr/bin", "/usr/sbin", "/usr/lib", "/usr/lib32", "/usr/lib64", "/usr/libexec", "/usr/local/bin", "/usr/local/sbin", "/var/run", "/var/lib", "/System", "/Library/Keychains", "/private/etc"];
+var POSIX_EXACT = ["/usr", "/var", "/opt", "/tmp", "/mnt", "/media", "/srv", "/home", "/Users", "/Volumes", "/Applications", "/Library", "/private", "/private/var", "/private/tmp", "/usr/local", "/usr/share", "/var/log"];
+var HOME_SENSITIVE = [".ssh", ".gnupg", ".aws", ".kube", ".docker", ".azure", ".password-store", path5.join(".config", "gcloud"), ".cortex"];
+function refusalFor(real, homes) {
+  if (path5.parse(real).root === real) return "that is the filesystem root: far too broad (it would index the whole machine). Pick the folder that holds the documents.";
+  for (const h of homes) {
+    if (same(h, real)) return "that is your home directory itself: too broad and full of private files. Pick a folder inside it, for example the one that holds the documents.";
+    if (inside2(real, h)) return "that directory contains your home directory: too broad. Pick the folder that holds the documents.";
+  }
+  const underHome = homes.some((h) => inside2(h, real));
+  for (const h of homes) for (const s of HOME_SENSITIVE) {
+    if (inside2(path5.join(h, s), real)) return `${path5.join("~", s)} holds credentials or the harness's own data; it is never indexed.`;
+  }
+  if (process.platform === "win32") {
+    const win = [process.env.SystemRoot, process.env.ProgramFiles, process.env["ProgramFiles(x86)"], process.env.ProgramData].filter((x) => !!x);
+    for (const w of win) if (inside2(w, real)) return `${w} is a system directory, not documents.`;
+    return null;
+  }
+  if (!underHome) {
+    for (const d of POSIX_EXACT) if (same(d, real)) return `${d} is a system directory that holds everything under it: pick the specific folder of documents instead.`;
+    for (const d of POSIX_INSIDE) if (inside2(d, real)) return `${d} is a system directory, not documents.`;
+  }
+  return null;
+}
+function validateRoot(input, opts = {}) {
+  const env = opts.env ?? process.env;
+  const cwd = opts.cwd ?? process.cwd();
+  if (typeof input !== "string" || !input.trim()) throw new SetupError("bad-path", "A directory path is required.");
+  let p = input.trim();
+  if (p.includes("\0") || p.length > 4096) throw new SetupError("bad-path", "That is not a usable path.");
+  if (p === "~" || p.startsWith("~/") || p.startsWith("~" + path5.sep)) p = path5.join(homeDir(env), p.slice(1));
+  const abs = path5.resolve(cwd, p);
+  let real;
+  try {
+    real = fs5.realpathSync(abs);
+  } catch (e) {
+    throw new SetupError("bad-path", e.code === "ENOENT" ? `${abs} does not exist.` : `${abs} cannot be read (${e.code ?? "error"}).`);
+  }
+  let st;
+  try {
+    st = fs5.statSync(real);
+  } catch {
+    throw new SetupError("bad-path", `${real} cannot be read.`);
+  }
+  if (!st.isDirectory()) throw new SetupError("bad-path", `${real} is not a directory. Give the folder that holds the documents.`);
+  try {
+    fs5.accessSync(real, fs5.constants.R_OK | fs5.constants.X_OK);
+    fs5.readdirSync(real);
+  } catch {
+    throw new SetupError("bad-path", `${real} is not readable by this user.`);
+  }
+  const homes = [.../* @__PURE__ */ new Set([canon(homeDir(env)), canon(os2.homedir())])];
+  const why = refusalFor(real, homes);
+  if (why) throw new SetupError("refused-path", `Refusing ${real}: ${why}`);
+  return real;
+}
+function kebab(name) {
+  const k = name.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40).replace(/-+$/g, "");
+  return k || "docs";
+}
+function deriveId(root, taken) {
+  const used = new Set([...taken].map((x) => x.toLowerCase()));
+  used.add(BUILTIN_CORPUS_ID);
+  const base = kebab(path5.basename(root));
+  if (!used.has(base)) return base;
+  for (let n = 2; ; n++) {
+    const c = `${base}-${n}`;
+    if (!used.has(c)) return c;
+  }
+}
+var ID_RE = /^[a-z0-9][a-z0-9._-]{0,62}$/;
+var cleanText = (s, max) => s.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+function normalizeExtensions(input) {
+  if (input === void 0 || input === null) return [...SETUP_DEFAULT_EXTENSIONS];
+  const list = (Array.isArray(input) ? input : String(input).split(",")).map((e) => String(e).trim().toLowerCase()).filter(Boolean);
+  if (!list.length) return [...SETUP_DEFAULT_EXTENSIONS];
+  const out = [];
+  for (const e of list) {
+    const x = e.startsWith(".") ? e : "." + e;
+    if (!/^\.[a-z0-9]{1,10}$/.test(x)) throw new SetupError("bad-argument", `"${e}" is not a file extension (use something like .md,.txt).`);
+    if (!out.includes(x)) out.push(x);
+  }
+  return out;
+}
+function normalizeExcludes(input) {
+  if (input === void 0 || input === null) return [];
+  const list = (Array.isArray(input) ? input : String(input).split(",")).map((e) => String(e).trim()).filter(Boolean);
+  for (const e of list) if (e.includes("\0") || e.length > 200) throw new SetupError("bad-argument", "An exclude entry is not usable.");
+  return [...new Set(list)];
+}
+function registryPath(scope, root, env = process.env) {
+  return scope === "project" ? path5.join(root, ".cortex", "corpora.json") : path5.join(homeDir(env), ".cortex", "corpora.json");
+}
+function readRegistry(file) {
+  let text;
+  try {
+    text = fs5.readFileSync(file, "utf8");
+  } catch (e) {
+    if (e.code === "ENOENT") return {};
+    throw new SetupError("corrupt-registry", `Cannot read ${file} (${e.code ?? "error"}); nothing was changed.`);
+  }
+  let doc;
+  try {
+    doc = JSON.parse(text);
+  } catch (e) {
+    throw new SetupError("corrupt-registry", `${file} is not valid JSON (${e.message}); it was left untouched. Fix or move it, then try again.`);
+  }
+  if (!doc || typeof doc !== "object" || Array.isArray(doc)) throw new SetupError("corrupt-registry", `${file} is not a JSON object; it was left untouched.`);
+  const d = doc;
+  if (d.corpora !== void 0 && !Array.isArray(d.corpora)) throw new SetupError("corrupt-registry", `${file} has a "corpora" value that is not a list; it was left untouched.`);
+  return d;
+}
+var sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function withLock(file, fn) {
+  const lock = file + ".lock";
+  fs5.mkdirSync(path5.dirname(file), { recursive: true });
+  let fd = -1;
+  const until = Date.now() + 5e3;
+  for (; ; ) {
+    try {
+      fd = fs5.openSync(lock, "wx");
+      break;
+    } catch (e) {
+      if (e.code !== "EEXIST") throw new SetupError("write-failed", `Cannot lock ${file} (${e.code ?? "error"}).`);
+      try {
+        if (Date.now() - fs5.statSync(lock).mtimeMs > 3e4) {
+          fs5.unlinkSync(lock);
+          continue;
+        }
+      } catch {
+        continue;
+      }
+      if (Date.now() > until) throw new SetupError("write-failed", `${file} is being changed by another process (lock ${lock}); try again in a moment.`);
+      await sleep(25);
+    }
+  }
+  try {
+    return await fn();
+  } finally {
+    try {
+      fs5.closeSync(fd);
+    } catch {
+    }
+    try {
+      fs5.unlinkSync(lock);
+    } catch {
+    }
+  }
+}
+function writeAtomic(file, doc) {
+  let target = file;
+  try {
+    if (fs5.lstatSync(file).isSymbolicLink()) target = fs5.realpathSync(file);
+  } catch {
+  }
+  const tmp = `${target}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
+  try {
+    const fd = fs5.openSync(tmp, "w", 420);
+    try {
+      fs5.writeFileSync(fd, JSON.stringify(doc, null, 2) + "\n");
+      fs5.fsyncSync(fd);
+    } finally {
+      fs5.closeSync(fd);
+    }
+    fs5.renameSync(tmp, target);
+  } catch (e) {
+    try {
+      fs5.unlinkSync(tmp);
+    } catch {
+    }
+    throw new SetupError("write-failed", `Could not write ${file} (${e.code ?? e.message}); nothing was changed.`);
+  }
+}
+async function updateRegistry(file, mutate) {
+  return withLock(file, () => {
+    const next = mutate(readRegistry(file));
+    if (!next) return false;
+    writeAtomic(file, next);
+    return true;
+  });
+}
+var cfgOf = (o) => restrictConfig(o.config ?? loadConfig(o.env ?? process.env, o.cwd ?? process.cwd(), o.builtinDir), o.allowedCorpora);
+var capText = () => `${MAX_CANDIDATE_FILES.toLocaleString("en-US")} files or ${Math.round(MAX_CANDIDATE_BYTES / 1024 / 1024)} MB of text`;
+async function countChunks(files) {
+  let n = 0;
+  let t = Date.now();
+  for (const f of files) {
+    if (isExtractExt(path5.extname(f))) continue;
+    let raw = "";
+    try {
+      raw = fs5.readFileSync(f, "utf8");
+    } catch {
+      continue;
+    }
+    n += chunkText(f, raw, path5.extname(f).toLowerCase()).length;
+    if (Date.now() - t >= 20) {
+      await new Promise((r) => setImmediate(r));
+      t = Date.now();
+    }
+  }
+  return n;
+}
+async function addCorpus(o) {
+  const env = o.env ?? process.env;
+  const t0 = Date.now();
+  needWritable(env, "add a corpus", o.allowedCorpora !== void 0);
+  const scope = o.scope === "project" ? "project" : "global";
+  const root = validateRoot(o.path, { ...o.cwd ? { cwd: o.cwd } : {}, env });
+  const cfg = cfgOf(o);
+  const taken = cfg.corpora.map((c) => c.id);
+  const existing = cfg.corpora.find((c) => !c.builtin && c.root && same(canon(c.root), root));
+  if (existing) throw new SetupError("already-added", `${root} is already set up as "${existing.id}". Use refresh to re-index it, or remove it first. To change which file types it reads (for example to add .docx, .xlsx or .pdf): nexus-librarian remove ${existing.id}, then add the folder again with --id ${existing.id} --ext <list>; only the index is rebuilt, the documents are never touched.`);
+  let id;
+  if (o.id !== void 0 && String(o.id).trim()) {
+    id = String(o.id).trim().toLowerCase();
+    if (!ID_RE.test(id)) throw new SetupError("bad-argument", `"${o.id}" is not a usable id (letters, digits, . _ - ; at most 63 characters).`);
+    if (id === BUILTIN_CORPUS_ID) throw new SetupError("id-in-use", `"${BUILTIN_CORPUS_ID}" is the built-in nexus-cortex documentation; choose another id.`);
+    if (taken.some((x) => x.toLowerCase() === id)) throw new SetupError("id-in-use", `The id "${id}" is already used by another corpus; choose another id.`);
+  } else id = deriveId(root, taken);
+  const title = cleanText(o.title ?? "", 120) || path5.basename(root) || id;
+  const extensions = normalizeExtensions(o.extensions);
+  const userExclude = normalizeExcludes(o.exclude);
+  const exclude = [.../* @__PURE__ */ new Set([...DEFAULT_EXCLUDES, ...userExclude])];
+  const registry = registryPath(scope, root, env);
+  const scan = scanDirectory(root, { extensions, exclude: userExclude, enforceCaps: o.force !== true });
+  const extractable = scan.extractable;
+  const cwdHere = canon(o.cwd ?? process.cwd());
+  const coversHere = o.everywhere === true || scope === "global" && inside2(root, cwdHere);
+  const fromHere = coversHere ? void 0 : { cwd: cwdHere, searches: resolveScope(cfg, cwdHere).corpora.map((c) => c.id) };
+  const base = { id, title, root, scope, registry, extensions, exclude, gitWorkTree: scan.gitWorkTree, skipped: scan.skipped, otherTypes: scan.otherTypes, extractable, everywhere: o.everywhere === true, ...fromHere ? { fromHere } : {} };
+  if (o.dryRun) {
+    if (scan.overCap) return { ...base, dryRun: true, files: scan.files.length, chunks: 0, bytes: scan.bytes, ms: Date.now() - t0, overCap: `${scan.overCap} (limit ${capText()}); a real add needs force` };
+    const chunks = await countChunks(scan.files);
+    return { ...base, dryRun: true, files: scan.files.length, chunks, bytes: scan.bytes, ms: Date.now() - t0 };
+  }
+  if (scan.overCap) throw new SetupError("too-large", `${root} holds ${scan.overCap} \u2014 over the limit of ${capText()}. Nothing was added. Narrow it (a sub-folder, or --exclude), or confirm with force.`);
+  if (!scan.files.length && o.force !== true) throw new SetupError("bad-argument", `NOTHING TO INDEX: ${root} holds no ${extensions.join(" ")} files that can be indexed (${scan.skipped.ignored} ignored, ${scan.skipped.secretLike} secret-looking, ${scan.skipped.tooLarge} too large). ${formatOtherTypes(scan.otherTypes, extensions) ? formatOtherTypes(scan.otherTypes, extensions) + ". " : ""}Nothing was added; no empty library was registered (use --force to register it anyway).`);
+  readRegistry(registry);
+  const entry = { id, title, paths: [root], root, ...o.everywhere ? { everywhere: true } : {}, extensions, exclude, addedAt: (/* @__PURE__ */ new Date()).toISOString() };
+  const store = storeRoot(cfg, env);
+  const indexDir = path5.dirname(indexPath(store, id));
+  const hadIndex = fs5.existsSync(indexDir);
+  let idx;
+  let extraction;
+  let metadata = null;
+  let pdfCopy = null;
+  try {
+    if (scan.files.some((f) => isExtractExt(path5.extname(f)))) extraction = await extractCorpus(entry, store, o.onProgress ? { onProgress: o.onProgress } : {});
+    idx = await buildIndexAsync(entry, store);
+    metadata = await metaCorpus(entry, cfg, store);
+    pdfCopy = await pdfCopyCorpus(entry, cfg, store, { env, ...o.onPdfCopyProgress ? { onProgress: o.onPdfCopyProgress } : {} });
+  } catch (e) {
+    if (!hadIndex) fs5.rmSync(indexDir, { recursive: true, force: true });
+    throw new SetupError("write-failed", `Could not build the index (${e.message}); nothing was registered.`);
+  }
+  try {
+    await updateRegistry(registry, (doc) => {
+      const list = doc.corpora ?? [];
+      if (list.some((x) => x && typeof x === "object" && String(x.id ?? "").toLowerCase() === id.toLowerCase())) throw new SetupError("id-in-use", `The id "${id}" was just taken in ${registry}; try again.`);
+      return { ...doc, corpora: [...list, entry] };
+    });
+  } catch (e) {
+    if (!hadIndex) fs5.rmSync(indexDir, { recursive: true, force: true });
+    resetCaches();
+    throw e;
+  }
+  return { ...base, dryRun: false, files: scan.files.length, chunks: idx.chunks.length, bytes: scan.bytes, ms: Date.now() - t0, ...extraction && extraction.total ? { extraction } : {}, ...metadata ? { metadata } : {}, ...pdfCopy ? { pdfCopy } : {} };
+}
+async function removeCorpus(id, o = {}) {
+  const env = o.env ?? process.env;
+  const cwd = o.cwd ?? process.cwd();
+  needWritable(env, "remove a corpus", o.allowedCorpora !== void 0);
+  const want = String(id ?? "").trim().toLowerCase();
+  if (!want) throw new SetupError("bad-argument", "A corpus id is required.");
+  const removedFrom = [];
+  for (const file of configFiles(env, cwd)) {
+    let doc;
+    try {
+      doc = readRegistry(file);
+    } catch {
+      continue;
+    }
+    const has = (doc.corpora ?? []).some((x) => x && typeof x === "object" && String(x.id ?? "").toLowerCase() === want);
+    if (!has) continue;
+    await updateRegistry(file, (d) => ({ ...d, corpora: (d.corpora ?? []).filter((x) => !(x && typeof x === "object" && String(x.id ?? "").toLowerCase() === want)) }));
+    removedFrom.push(file);
+  }
+  if (!removedFrom.length) {
+    if (want === BUILTIN_CORPUS_ID) throw new SetupError("builtin", `"${BUILTIN_CORPUS_ID}" is the built-in nexus-cortex documentation and cannot be removed. To switch it off, put "builtin": false at the top level of ${registryPath("global", "", env)}.`);
+    const known = cfgOf(o).corpora.map((c) => c.id).join(", ") || "(none)";
+    throw new SetupError("not-found", `No corpus "${id}" is registered. Known: ${known}.`);
+  }
+  let indexDeleted = false;
+  if (o.deleteIndex) {
+    const store = storeRoot(cfgOf(o), env);
+    const dir = path5.dirname(indexPath(store, want));
+    if (path5.dirname(path5.resolve(dir)) === path5.resolve(store) && fs5.existsSync(dir)) {
+      fs5.rmSync(dir, { recursive: true, force: true });
+      indexDeleted = true;
+    }
+  }
+  resetCaches();
+  return { id: want, removedFrom, indexDeleted };
+}
+async function refreshCorpus(id, o = {}) {
+  const env = o.env ?? process.env;
+  needWritable(env, "refresh an index");
+  const cfg = cfgOf(o);
+  const want = id ? String(id).trim().toLowerCase() : "";
+  const targets = want ? cfg.corpora.filter((c) => c.id.toLowerCase() === want) : cfg.corpora;
+  if (want && !targets.length) throw new SetupError("not-found", `No corpus "${id}" is registered. Known: ${cfg.corpora.map((c) => c.id).join(", ") || "(none)"}.`);
+  const store = storeRoot(cfg, env);
+  const out = [];
+  for (const c of targets) {
+    const t0 = Date.now();
+    try {
+      let skipped;
+      let otherTypes;
+      if (c.root) {
+        let isDir = false;
+        try {
+          isDir = fs5.statSync(c.root).isDirectory();
+        } catch {
+        }
+        if (!isDir) throw new SetupError("bad-path", `${c.root} no longer exists or is not a directory.`);
+        const scan = scanDirectory(c.root, { extensions: c.extensions ?? LEGACY_SETUP_EXTENSIONS, exclude: c.exclude ?? [], enforceCaps: o.force !== true, ...c.extract ? { extract: c.extract } : {} });
+        if (scan.overCap) throw new SetupError("too-large", `${c.root} now holds ${scan.overCap} \u2014 over the limit of ${capText()}; confirm with force.`);
+        skipped = scan.skipped;
+        otherTypes = scan.otherTypes;
+      }
+      const ex = await extractCorpus(c, store, o.force ? { force: true } : {});
+      const idx = await buildIndexAsync(c, store);
+      const mx = await metaCorpus(c, cfg, store, o.force ? { force: true } : {});
+      const pc = await pdfCopyCorpus(c, cfg, store, { env, ...o.force ? { force: true } : {}, ...o.onPdfCopyProgress ? { onProgress: o.onPdfCopyProgress } : {} });
+      out.push({ ...ex.total ? { extraction: ex } : {}, ...mx ? { metadata: mx } : {}, ...pc ? { pdfCopy: pc } : {}, id: c.id, ...c.root ? { root: c.root } : {}, files: idx.reused + idx.reparsed, chunks: idx.chunks.length, reparsed: idx.reparsed, reused: idx.reused, removed: idx.removed, ms: Date.now() - t0, ...skipped ? { skipped } : {}, ...otherTypes ? { otherTypes } : {} });
+    } catch (e) {
+      if (want) throw e;
+      out.push({ id: c.id, files: 0, chunks: 0, reparsed: 0, reused: 0, removed: 0, ms: Date.now() - t0, error: e.message });
+    }
+  }
+  return out;
+}
+function describeScope(cwd = process.cwd(), o = {}) {
+  const cfg = cfgOf({ ...o, cwd });
+  const scope = resolveScope(cfg, cwd);
+  const ids = new Set(scope.corpora.map((c) => c.id));
+  const corpora = cfg.corpora.map((c) => ({ id: c.id, title: c.title ?? c.id, ...c.root ? { root: c.root } : {}, ...c.builtin ? { builtin: true } : {}, ...c.everywhere ? { everywhere: true } : {}, inScope: ids.has(c.id) }));
+  const out = corpora.filter((c) => !c.inScope).map((c) => c.id + (c.builtin ? " (built-in)" : ""));
+  const lead = scope.reason === "directory" ? `From ${cwd}, a question searches: ${scope.corpora.map((c) => c.id).join(", ")}.` : scope.reason === "all" ? "All of your corpora." : scope.corpora.length ? `None of your corpora covers ${cwd}, so a question searches only the built-in docs.` : `None of your corpora covers ${cwd}, and there are no built-in docs: a question has nothing to search.`;
+  const reach = out.length ? ` Not searched from here: ${out.join(", ")} (out of scope: --all, --corpus <id>${out.some((x) => !x.endsWith("(built-in)")) ? ", or nexus-librarian scope <id> --everywhere" : ""}).` : "";
+  return { cwd, reason: scope.reason, corpora, message: lead + reach };
+}
+async function setCorpusScope(id, everywhere, o = {}) {
+  const env = o.env ?? process.env;
+  const cwd = o.cwd ?? process.cwd();
+  needWritable(env, "change where a corpus is searched from", o.allowedCorpora !== void 0);
+  const want = String(id ?? "").trim().toLowerCase();
+  if (!want) throw new SetupError("bad-argument", "A corpus id is required.");
+  const cfg = cfgOf(o);
+  const known = cfg.corpora.find((c) => c.id.toLowerCase() === want);
+  if (known?.builtin && !cfg.corpora.some((c) => c.id === known.id && !c.builtin)) throw new SetupError("builtin", `"${BUILTIN_CORPUS_ID}" is the built-in nexus-cortex documentation: it is searched only when none of your own libraries covers the directory, or when you name it with --corpus.`);
+  if (!known) throw new SetupError("not-found", `No corpus "${id}" is registered. Known: ${cfg.corpora.map((c) => c.id).join(", ") || "(none)"}.`);
+  if (!known.root) {
+    if (everywhere) return { id: known.id, everywhere: true, changed: false, registry: [], message: `"${known.id}" is already searched from every directory (it was written by hand and has no folder to be limited to).` };
+    throw new SetupError("bad-argument", `"${known.id}" has no folder of its own (it was written by hand), so it is always searched from every directory. To limit it, add the folder again with: nexus-librarian add <dir> (and remove this entry).`);
+  }
+  const edited = [];
+  let changed = false;
+  for (const file of configFiles(env, cwd)) {
+    let doc;
+    try {
+      doc = readRegistry(file);
+    } catch {
+      continue;
+    }
+    const idx = (doc.corpora ?? []).findIndex((x) => x && typeof x === "object" && String(x.id ?? "").toLowerCase() === want);
+    if (idx < 0) continue;
+    const did = await updateRegistry(file, (d) => {
+      const list = [...d.corpora ?? []];
+      const cur = { ...list[idx] };
+      if (cur.everywhere === true === everywhere) return null;
+      if (everywhere) cur.everywhere = true;
+      else delete cur.everywhere;
+      list[idx] = cur;
+      return { ...d, corpora: list };
+    });
+    edited.push(file);
+    if (did) changed = true;
+  }
+  if (!edited.length) throw new SetupError("not-found", `No registry file lists "${id}".`);
+  resetCaches();
+  const where = everywhere ? `"${known.id}" is now searched from every directory.` : `"${known.id}" is now searched only from inside ${known.root}.`;
+  return { id: known.id, everywhere, changed, ...known.root ? { root: known.root } : {}, registry: edited, message: changed ? where : `${where.replace("is now", "is already")} (nothing to change)` };
+}
+var mb = (n) => n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`;
+function formatSetupSummary(s) {
+  const k = s.skipped;
+  const skippedText = `${k.ignored} ignored, ${k.secretLike} secret-looking, ${k.tooLarge} over ${Math.round(MAX_FILE_BYTES / 1e6)} MB${k.sourceTooLarge ? `, ${k.sourceTooLarge} documents over the source size limit` : ""}${k.symlinks ? `, ${k.symlinks} symlinks` : ""}${k.unreadable ? `, ${k.unreadable} unreadable` : ""}`;
+  const head = s.dryRun ? `Preview (nothing written): ${s.root} would become corpus "${s.id}"` : `Added corpus "${s.id}" from ${s.root}`;
+  const lines = [head, `  ${s.files}${s.overCap ? "+" : ""} files, ${s.overCap ? "?" : s.chunks} passages, ${mb(s.bytes)}   (types ${s.extensions.join(" ")}${s.gitWorkTree ? "; git ignore rules applied" : ""})`, `  skipped: ${skippedText}`];
+  if (s.overCap) lines.push(`  OVER THE LIMIT: ${s.overCap}`);
+  lines.push(s.dryRun ? `  would register in ${s.registry} (${s.scope})` : `  registered in ${s.registry} (${s.scope}) in ${s.ms} ms`);
+  const ex = Object.entries(s.extractable ?? {}).sort((a, b) => b[1] - a[1]).map(([x, n]) => `${n} ${x}`).join(", ");
+  if (ex) lines.push(s.dryRun ? `  document files to extract: ${ex} (read once, on add or by nexus-librarian index; text only, no OCR: a scanned PDF page without a text layer is not indexed)` : `  document files: ${ex}`);
+  if (s.extraction) lines.push(`  ${formatExtractSummary(s.extraction)}`);
+  if (s.metadata) lines.push(`  ${formatMetaSummary(s.metadata).split("\n").join("\n  ")}`);
+  if (s.pdfCopy) lines.push(`  ${formatPdfCopySummary(s.pdfCopy).split("\n").join("\n  ")}`);
+  const ot = formatOtherTypes(s.otherTypes, s.extensions);
+  if (ot) lines.push(`  ${ot}`);
+  if (s.files === 0 && !s.overCap) lines.push(`  NOTHING TO INDEX: this folder holds no ${s.extensions.join(" ")} files${Object.keys(s.otherTypes).length ? " (every file in it is of an unsupported type, listed above)" : ""}. ${s.dryRun ? "A real add would be refused" : "The library was registered empty because of --force"}${s.dryRun ? " (exit code 3); nothing is registered unless you use --force." : "."}`);
+  lines.push(...scopeNote(s));
+  return lines.join("\n");
+}
+function formatOtherTypes(t, readTypes = SETUP_DEFAULT_EXTENSIONS) {
+  const e = Object.entries(t ?? {}).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
+  if (!e.length) return "";
+  const shown = e.slice(0, 6).map(([x, n]) => `${n} ${x}`).join(", ") + (e.length > 6 ? `, \u2026 +${e.length - 6} more types` : "");
+  const readable = e.some(([x]) => isExtractExt(x) && ![".doc", ".xls", ".ppt", ".pptx"].includes(x));
+  const legacy = e.some(([x]) => [".doc", ".xls", ".ppt", ".pptx", ".odt"].includes(x));
+  const hint = [readable ? "Word, Excel, PDF and CSV files are read when their type is listed: add it with --ext, for example --ext .md,.txt,.docx,.pdf" : "", legacy ? "legacy Office, PowerPoint and OpenDocument files are not read: save them as .docx, .xlsx or .pdf" : ""].filter(Boolean).join("; ");
+  return `not indexed \u2014 unsupported type: ${shown}; this version reads ${readTypes.join(" ")}${hint ? ` (${hint})` : ""}`;
+}
+function scopeNote(s) {
+  const tense = s.dryRun ? "would be searched from" : "searched from";
+  const here = s.fromHere ? ` \u2014 from ${s.fromHere.cwd} a question ${s.fromHere.searches.length ? `still searches: ${s.fromHere.searches.join(", ")}` : "searches nothing yet"}` : "";
+  if (s.everywhere) return [`  ${tense}: every directory (added with --everywhere)`, `  to limit it to this folder: nexus-librarian scope ${s.id} --local`];
+  if (s.scope === "project") return [`  ${tense}: only when you work from ${s.root} itself (it is registered in that folder's own .cortex/corpora.json)${here}`, `  from elsewhere: re-add it with --everywhere (not --project), or name it per question with --corpus ${s.id}`];
+  return [`  ${tense}: only from inside ${s.root} (a question asked from another directory skips it)${here}`, `  from elsewhere: --everywhere at add time (or later: nexus-librarian scope ${s.id} --everywhere), --corpus ${s.id} for one question, or --all`];
+}
+function formatRefresh(r) {
+  const ot = formatOtherTypes(r.otherTypes, SETUP_DEFAULT_EXTENSIONS);
+  return r.error ? `${r.id}: FAILED \u2014 ${r.error}` : `${r.id}: ${r.chunks} passages in ${r.files} files (${r.reparsed} re-read, ${r.reused} unchanged, ${r.removed} gone) in ${r.ms} ms${r.extraction ? `
+  ${formatExtractSummary(r.extraction)}` : ""}${r.metadata ? `
+  ${formatMetaSummary(r.metadata).split("\n").join("\n  ")}` : ""}${r.pdfCopy ? `
+  ${formatPdfCopySummary(r.pdfCopy).split("\n").join("\n  ")}` : ""}${ot ? `
+  ${ot}` : ""}`;
+}
+function formatScope(d) {
+  return [d.message, ...d.corpora.map((c) => `  ${c.inScope ? "*" : " "} ${c.id}${c.builtin ? " (built-in)" : ""}${c.root ? `  ${c.root}` : ""}${c.everywhere ? "  (searched from every directory)" : c.root && !c.builtin ? "  (only from inside that folder)" : !c.root && !c.builtin ? "  (hand-written entry: searched from every directory)" : ""}`)].join("\n");
+}
+function formatScopeChange(r) {
+  return r.message + (r.registry.length ? `
+  registry: ${r.registry.join(", ")}` : "");
+}
+
+export {
+  VERSION,
+  extractCorpus,
+  formatExtractSummary,
+  metaCorpus,
+  formatMetaSummary,
+  metaReport,
+  formatMetaReport,
+  installPlaces,
+  findSoffice,
+  sofficeVersion,
+  converterEnv,
+  BATCH_MAX,
+  convertToPdf,
+  convertMany,
+  METRIC_COMPATIBLE,
+  fontNamesOfDocx,
+  resolveFont,
+  isResolved,
+  fontReport,
+  formatFontReport,
+  pdfFontNames,
+  embeddedStandsFor,
+  readPdfPages,
+  canReadPdf,
+  normalizeForMatch,
+  tokenize,
+  mapPassagesToPages,
+  pdfCopyCorpus,
+  formatPdfCopySummary,
+  pdfCopyReport,
+  formatPdfCopyReport,
+  SetupError,
+  isReadOnly,
+  REFUSED_PATHS,
+  validateRoot,
+  deriveId,
+  registryPath,
+  addCorpus,
+  removeCorpus,
+  refreshCorpus,
+  describeScope,
+  setCorpusScope,
+  formatSetupSummary,
+  formatOtherTypes,
+  scopeNote,
+  formatRefresh,
+  formatScope,
+  formatScopeChange
+};
+//# sourceMappingURL=chunk-JBMKRRHE.js.map

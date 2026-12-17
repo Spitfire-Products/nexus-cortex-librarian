@@ -20,7 +20,8 @@ export interface FileEntry {
         sparse?: number;
         cut?: number;
     };
-    textTruncated?: true; /** rule version of the page / range stamping of the chunks (chunk.ts); an entry with an older one is re-chunked from the extraction cache by the next `index` run */
+    textTruncated?: true; /** only with a `pdfCopy` block: the key of the PDF copy and mapping this entry's chunks were last given their pages from (pdfCopyPhase.ts); an entry without it (or with another one) is mapped again by the next `index` */
+    pdfStamp?: string; /** rule version of the page / range stamping of the chunks (chunk.ts); an entry with an older one is re-chunked from the extraction cache by the next `index` run */
     locv?: number;
 }
 /** Bump when the way a chunk's location (page range, sheet range) is computed changes: 2 = pages without text no longer appear in a passage's page range (0.2.1). */
@@ -45,6 +46,9 @@ export interface CorpusIndex {
 }
 export declare function listFiles(corpus: CorpusConfig): string[];
 export declare function indexPath(storeDir: string, corpusId: string): string;
+/** `<store>/<corpus-id>/pdfcopy`: the PDF copies of the library's Word files (pdfCopyPhase.ts). It is the librarian's own folder and never part of a library: a file in it is not listed, extracted or indexed (no twin hit for a Word file). */
+export declare const pdfCopyDir: (storeDir: string, corpusId: string) => string;
+export declare const isUnderDir: (dir: string, f: string) => boolean;
 /** Counters the tests (and `eval`) read to prove the caches work; resetCaches() clears them with the caches. */
 export declare const perf: {
     indexReads: number;

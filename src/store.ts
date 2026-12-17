@@ -10,7 +10,7 @@ import { LEGACY_SETUP_EXTENSIONS, MAX_FILE_BYTES, scanDirectory } from './scan.j
 
 /** One file of the index. A TEXT file has only (mtimeMs, size, chunks). A file of an extracted type (docx, xlsx, pdf, csv) is written by the extraction phase (extractPhase.ts, `nexus-librarian index`), never by a search, and also records how
  *  the extraction went: `hash` = SHA-256 of the source bytes, `extractor` = who read it, `status` / `reason` = the outcome (ok, partial, empty, protected, failed:corrupt, ...), `mirror` = the text file sgrep sees, `pages` = PDF pages seen / without a text layer. */
-export interface FileEntry { mtimeMs: number; size: number; chunks: Chunk[]; extractor?: { id: string; version: string }; hash?: string; status?: string; reason?: string; mirror?: string; pages?: { total: number; noText: number; sparse?: number; cut?: number }; textTruncated?: true; /** rule version of the page / range stamping of the chunks (chunk.ts); an entry with an older one is re-chunked from the extraction cache by the next `index` run */ locv?: number; }
+export interface FileEntry { mtimeMs: number; size: number; chunks: Chunk[]; extractor?: { id: string; version: string }; hash?: string; status?: string; reason?: string; mirror?: string; pages?: { total: number; noText: number; sparse?: number; cut?: number }; textTruncated?: true; /** only with a `pdfCopy` block: the key of the PDF copy and mapping this entry's chunks were last given their pages from (pdfCopyPhase.ts); an entry without it (or with another one) is mapped again by the next `index` */ pdfStamp?: string; /** rule version of the page / range stamping of the chunks (chunk.ts); an entry with an older one is re-chunked from the extraction cache by the next `index` run */ locv?: number; }
 /** Bump when the way a chunk's location (page range, sheet range) is computed changes: 2 = pages without text no longer appear in a passage's page range (0.2.1). */
 export const LOC_RULE_VERSION = 2;
 /** Version 2 (0.2.0) added `extractor` and `hash` to FileEntry. A version 1 index is ignored and rebuilt; it is never an error. */
@@ -42,6 +42,9 @@ export function listFiles(corpus: CorpusConfig): string[] {
 }
 
 export function indexPath(storeDir: string, corpusId: string): string { return path.join(storeDir, corpusId.replace(/[^A-Za-z0-9_.-]/g, '_'), 'index.json'); }
+/** `<store>/<corpus-id>/pdfcopy`: the PDF copies of the library's Word files (pdfCopyPhase.ts). It is the librarian's own folder and never part of a library: a file in it is not listed, extracted or indexed (no twin hit for a Word file). */
+export const pdfCopyDir = (storeDir: string, corpusId: string): string => path.join(path.dirname(indexPath(storeDir, corpusId)), 'pdfcopy');
+export const isUnderDir = (dir: string, f: string): boolean => f === dir || f.startsWith(dir + path.sep);
 
 /** Counters the tests (and `eval`) read to prove the caches work; resetCaches() clears them with the caches. */
 export const perf = { indexReads: 0, indexWrites: 0, bm25Builds: 0 };
@@ -64,7 +67,7 @@ export function writeIndexFile(file: string, corpus: CorpusConfig, files: Record
 function* buildSteps(corpus: CorpusConfig, storeDir: string): Generator<void, CorpusIndex, void> {
   const file = indexPath(storeDir, corpus.id); const key = file;
   // cheap signature of the corpus: (path, mtime, size) of every file — the only per-call disk work when nothing changed
-  const list = listFiles(corpus); const stats = new Map<string, fs.Stats>();
+  const copies = pdfCopyDir(storeDir, corpus.id); const list = listFiles(corpus).filter((f) => !isUnderDir(copies, f)); const stats = new Map<string, fs.Stats>();
   for (const f of list) { try { const st = corpus.root ? fs.lstatSync(f) : fs.statSync(f); if (corpus.root && !st.isFile()) continue; stats.set(f, st); } catch { /* vanished */ } }   // (a set-up corpus: a file swapped for a link after the scan is not read)
   const isX = (f: string): boolean => isExtractExt(path.extname(f)); const extractTotal = [...stats.keys()].filter(isX).length;
   const sigBase = [...stats].map(([f, st]) => `${f}|${st.mtimeMs}|${st.size}`).join('\n') + '\n#' + JSON.stringify([corpus.paths, corpus.extensions, corpus.exclude, corpus.indexKey ?? null]);

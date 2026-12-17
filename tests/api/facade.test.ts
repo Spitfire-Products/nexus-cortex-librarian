@@ -32,7 +32,8 @@ const lib = (o: Parameters<typeof createLibrarian>[0] = {}) => createLibrarian({
 const cli = (args: string[]) => { const r = spawnSync(process.execPath, [cliFile, ...args], { cwd: wd.tmp, env: wd.env, encoding: 'utf8', timeout: 30000 }); if (r.status !== 0) throw new Error(`cli ${args.join(' ')} exited ${r.status}: ${r.stderr}`); return JSON.parse(r.stdout) as Record<string, any>; };
 const json = <T,>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
 /** the hits as `search --json` prints them: the API's own additions (docKey, alsoIn) taken off, after checking docKey is the library-relative path of the original file */
-const asCli = (hits: LibrarianHit[]) => hits.map(({ docKey, alsoIn: _a, ...h }) => { void _a; expect(docKey).toBe(h.rel); return h; });
+// The facade differs from the CLI's `search --json` in two ways: `docKey` (added in 0.4.0) and, since 0.6.0, a `cite` on EVERY hit (the CLI and MCP outputs give a text passage no `cite`). Both are taken off here so the rest is still compared field for field; the new `cite` has its own golden (tests/contract/golden/v1-pdfcopy/textCite.json) and test (tests/pdfcopy/facade.test.ts).
+const asCli = (hits: LibrarianHit[]) => hits.map(({ docKey, alsoIn: _a, ...h }) => { void _a; expect(docKey).toBe(h.rel); if (!h.loc) { expect(typeof h.cite === 'string' && h.cite.length > 0).toBe(true); const { cite: _c, ...rest } = h; void _c; return rest; } return h; });
 const caught = async (p: Promise<unknown> | (() => unknown)): Promise<LibrarianError> => { try { await (typeof p === 'function' ? p() : p); } catch (e) { if (e instanceof LibrarianError) return e; throw e; } throw new Error('did not throw'); };
 
 describe('contract version and the typed error', () => {

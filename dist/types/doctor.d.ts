@@ -3,6 +3,7 @@ import { type NeuralReport } from './neural.js';
 import { type SemanticState, type SgrepResolution } from './sgrep.js';
 import { type ExtractionCoverage } from './coverage.js';
 import { type MetaReport } from './metaPhase.js';
+import { type PdfCopyReport } from './pdfCopyPhase.js';
 /** A fixed, neutral question: the probe measures whether sgrep answers and how fast, not what it finds. */
 export declare const PROBE_QUERY = "overview of the main topics";
 export interface DoctorFolder {
@@ -45,6 +46,8 @@ export interface DoctorCorpus {
     extraction?: ExtractionCoverage;
     /** only when a `metadata` block applies: how many documents have a header block, have placeholders (template text) or have no block; `outOfDate` when the settings changed since the last `index` */
     metadata?: MetaReport;
+    /** only when a `pdfCopy` block applies: the converter (path, version asked with `--version`, or why it is absent) and how many Word files have a PDF copy, failed or wait; the `level` is not affected */
+    pdfCopy?: PdfCopyReport;
     /** the level of this library (1 = word matching, plus sgrep when it answers; 2 = the neural embedding leg answers too) and what it is made of: the text of the `level:` line */
     level: 1 | 2;
     levelNote: string;

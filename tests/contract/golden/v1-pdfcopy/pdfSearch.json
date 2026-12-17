@@ -1,0 +1,41 @@
+{
+  "query": "zqa6x",
+  "hits": [
+    {
+      "n": 1,
+      "corpus": "policies",
+      "file": "<TMP>/docs/policies/Control of Documents.docx",
+      "rel": "Control of Documents.docx",
+      "heading": "A supervisor stores the cleaning checklist in the controlled binder ref 1042. The quality team records the shift log when a deviation is found ref 1173. Marker zqa6x.",
+      "start": 13,
+      "end": 17,
+      "text": "# A supervisor stores the cleaning checklist in the controlled binder ref 1042. The quality team records the shift log when a deviation is found ref 1173. Marker zqa6x.\n\nA trained employee updates the supplier certificate after each tool change ref 1049. The operator verifies the calibration tag in the electronic register ref 1180. Marker zqa7x.\n\nThe auditor approves the torque value under the control plan ref 1056. Maintenance staff signs the batch record within two working days ref 1187. Marker zqa8x.",
+      "score": 0.03279,
+      "docKey": "Control of Documents.docx",
+      "via": [
+        "bm25"
+      ],
+      "cover": 1,
+      "loc": {
+        "page": 3,
+        "headingPath": [
+          "A supervisor stores the cleaning checklist in the controlled binder ref 1042. The quality team records the shift log when a deviation is found ref 1173. Marker zqa6x."
+        ],
+        "pageSource": "pdf-copy",
+        "src": "<TMP>/docs/policies/Control of Documents.docx"
+      },
+      "cite": "Control of Documents.docx, p.3 (PDF copy)",
+      "open": {
+        "path": "<TMP>/store/policies/pdfcopy/Control of Documents.docx.pdf",
+        "page": 3,
+        "hint": "Open the PDF copy at page 3",
+        "kind": "pdf-copy",
+        "original": "<TMP>/docs/policies/Control of Documents.docx"
+      }
+    }
+  ],
+  "searched": [
+    "policies"
+  ],
+  "notSearched": []
+}

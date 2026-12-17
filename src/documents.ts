@@ -11,6 +11,8 @@ import { resolveMetadata, DEFAULT_FIELD_NAMES } from './metaConfig.js';
 import { compileMetaFilter } from './metaFilter.js';
 import { metaView } from './metaStore.js';
 import { relTo } from './retrieve.js';
+import { resolvePdfCopy } from './pdfCopyConfig.js';
+import { copyNameFor, pdfCopyDir, pdfCopyView } from './pdfCopyStore.js';
 import { buildIndex, indexPath, listFiles, readIndexFile } from './store.js';
 import type { DocumentInfo, DocumentMeta, MetaFilter } from './metaTypes.js';
 
@@ -36,19 +38,25 @@ export function metaFieldsOf(cfg: LibrarianConfig, corpora: readonly CorpusConfi
 }
 
 const iso = (ms: number): string => new Date(ms).toISOString();
+/** The `pdfCopy` of a row from the stored entry of that Word file. */
+function pdfCopyOf(e: { status: 'ok' | 'failed'; pdf?: string; pages?: number; reason?: string } | undefined, dir: string): NonNullable<DocumentInfo['pdfCopy']> {
+  if (!e) return { status: 'pending' };
+  if (e.status === 'failed') return { status: 'failed', ...(e.reason ? { reason: e.reason } : {}) };
+  return { status: 'ok', ...(e.pdf ? { path: path.join(dir, e.pdf) } : {}), ...(e.pages !== undefined ? { pages: e.pages } : {}) };
+}
 
 /** The documents of these libraries, filtered and sorted. `corpora` must already be the libraries this caller may read (the allow-list is applied before this, by `restrictConfig`). */
 export function listDocuments(cfg: LibrarianConfig, corpora: readonly CorpusConfig[], env: NodeJS.ProcessEnv, o: ListDocumentsOptions = {}): DocumentInfo[] {
   const store = storeRoot(cfg, env); const rows: DocumentInfo[] = []; const filter = o.filter?.meta;
   for (const c of corpora) {
-    const rm = resolveMetadata(cfg, c); buildIndex(c, store);   // (the same as a search does first: text files are indexed, a changed document file is noted as pending)
+    const rm = resolveMetadata(cfg, c); const pc = resolvePdfCopy(cfg, c); const pcView = pc ? pdfCopyView(store, c.id) : null; buildIndex(c, store);   // (the same as a search does first: text files are indexed, a changed document file is noted as pending)
     const idx = readIndexFile(indexPath(store, c.id)); const view = rm ? metaView(store, c.id) : null; const test = filter ? (rm ? compileMetaFilter(filter, rm) : () => false) : null;
     for (const f of listFiles(c)) {
       let st: fs.Stats; try { st = fs.lstatSync(f); } catch { continue; }
       const e = idx?.files[f]; const current = !!e && e.mtimeMs === st.mtimeMs && e.size === st.size; const meta = rm ? view?.docs.get(f) : undefined;
       if (test && !test(meta)) continue;
       const rel = relTo(c.paths, f);
-      rows.push({ corpus: c.id, file: f, rel, docKey: rel, size: st.size, mtime: iso(st.mtimeMs), ...(isExtractExt(path.extname(f)) ? { extraction: current ? (e!.status ?? 'ok') : 'pending' } : {}), ...(meta ? { meta: copyMeta(meta) } : {}) });
+      rows.push({ corpus: c.id, file: f, rel, docKey: rel, size: st.size, mtime: iso(st.mtimeMs), ...(isExtractExt(path.extname(f)) ? { extraction: current ? (e!.status ?? 'ok') : 'pending' } : {}), ...(meta ? { meta: copyMeta(meta) } : {}), ...(pc && pc.extensions.includes(path.extname(f).toLowerCase()) ? { pdfCopy: pdfCopyOf(pcView?.entries[copyNameFor(c, f).rel], pdfCopyDir(store, c.id)) } : {}) });
     }
   }
   return o.sort !== undefined ? sortDocuments(rows, o.sort, metaFieldsOf(cfg, corpora).names) : rows;

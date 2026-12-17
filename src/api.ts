@@ -12,8 +12,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { normalizeAllowList, restrictConfig, unknownCorpusError } from './allow.js';
 import { openAt } from './cite.js';
+import { pdfCopyDir, pdfCopyPathFor } from './pdfCopyStore.js';
 import type { ChunkLoc } from './chunk.js';
-import { applySgrepPath, configFiles, loadConfig, loadConfigFile, mergeConfigs, type LibrarianConfig } from './config.js';
+import { applySgrepPath, configFiles, loadConfig, loadConfigFile, mergeConfigs, storeRoot, type LibrarianConfig } from './config.js';
 import os from 'node:os';
 import { doctorReportAsync, type DoctorReport } from './doctor.js';
 import { LibrarianError } from './errors.js';
@@ -34,8 +35,10 @@ export const CONTRACT_VERSION = 1;
 
 /** Where a passage of an extracted document (Word, Excel, PDF, CSV) sits in the original file. */
 export interface HitLocation {
-  /** the page (PDF: exact; Word: approximate, from the last saved layout); absent when the file records none */ page?: number;
+  /** the page (PDF: exact; Word: approximate, from the last saved layout, or exact for the PDF copy when `pageSource` is `pdf-copy`); absent when the file records none */ page?: number;
   /** the last page when the passage runs across a page break */ pageEnd?: number;
+  /** only a Word passage of a library with a `pdfCopy` block that `refresh` has rendered: where `page` comes from. `pdf-copy` = the page of the PDF copy LibreOffice made of the file (which can differ from the page Word itself shows); `word` = the page the Word file itself recorded (with `pages: 'fallback'`) */ pageSource?: 'pdf-copy' | 'word';
+  /** only with `pageSource: 'pdf-copy'`: true = the page is a guess (too few of the passage's own words were found in the copy, or none: the page of its neighbour was taken) */ pageApprox?: boolean;
   /** the headings above the passage, outermost first (Word) */ headingPath?: string[];
   /** the sheet name (Excel; CSV: the file name) */ sheet?: string;
   /** the cell range on that sheet, for example `A12:F18` */ range?: string;
@@ -54,6 +57,10 @@ export interface HitOpen {
   range?: string;
   /** one sentence for a person, for example `Open Manual.pdf at page 7.` */
   hint: string;
+  /** only `pdf-copy`: `path` is the PDF copy of the Word file (inside the librarian's own store), and `page` is a page of THAT copy */
+  kind?: 'pdf-copy';
+  /** only with `kind`: absolute path of the Word file the copy was made of (the document of record) */
+  original?: string;
 }
 
 /** One passage found in a library. */
@@ -71,7 +78,7 @@ export interface LibrarianHit {
   /** which search legs found it: `bm25` = the question's words, `semantic` = meaning (sgrep or neural embeddings) */ via: Array<'bm25' | 'semantic'>;
   /** share, 0 to 1, of the question's rarity mass the passage's own words cover (0 = found by meaning only) */ cover: number;
   /** only a passage of an extracted document: where it sits in the original */ loc?: HitLocation;
-  /** only with `loc`: the citation to show, for example `Quality Manual.pdf, p.7` or `Parts.xlsx › Parts!A12:F18` */ cite?: string;
+  /** the citation to show, ALWAYS present: for a passage of an extracted document `Quality Manual.pdf, p.7`, `Parts.xlsx › Parts!A12:F18`, or `Control of Documents.docx, p.3 (PDF copy)` (the page is a page of the PDF copy of the Word file); for a text passage `Notes.md › Section heading`, or `Notes.md, lines 12-20` when it has no heading */ cite: string;
   /** only with `loc`: where to open the original (the same as `Librarian.open(hit)` without `headingPath`) */ open?: HitOpen;
   /** only with `dedupe: 'stem'`, and only when siblings were folded into this hit: their paths relative to the library's folder (for example `Manual.pdf` for a hit on `Manual.docx`) */ alsoIn?: string[];
   /** only when a `metadata` block applies to the library and `refresh` has read the document: its document metadata (doc_id, revision, status ... with the source of each field and the fields that held only placeholder text) */ meta?: DocumentMeta;
@@ -112,8 +119,8 @@ export interface AnswerSource {
   end: number;
   /** only for a Word / Excel / PDF / CSV passage: where it sits in the original */
   loc?: HitLocation;
-  /** only with `loc`: the citation to show */
-  cite?: string;
+  /** the citation to show, always present (see `LibrarianHit.cite`) */
+  cite: string;
   /** only with `loc`: where to open the original */
   open?: HitOpen;
 }
@@ -192,6 +199,10 @@ export interface OpenTarget {
   headingPath?: string[];
   /** one sentence for a person */
   hint: string;
+  /** only `pdf-copy`: `path` is the PDF copy of a Word file and `page` a page of THAT copy */
+  kind?: 'pdf-copy';
+  /** only with `kind`: the Word file the copy was made of */
+  original?: string;
 }
 
 /** What `refresh()` did to one library. */
@@ -205,6 +216,24 @@ export interface RefreshResult {
   /** milliseconds the refresh took */ ms: number;
   /** present only when a `metadata` block applies to the library: what the metadata step did (`refresh` prints it as `<id>: metadata read for N of M documents (P with placeholders, Q without a block)`) */
   metadata?: RefreshMetadata;
+  /** present only when a `pdfCopy` block applies to the library: what the PDF-copy step did (`refresh` prints it as `<id>: pdf copies: N of M Word files rendered (...)`) */
+  pdfCopy?: RefreshPdfCopy;
+}
+/** What the PDF-copy step of a refresh did to one library. */
+export interface RefreshPdfCopy {
+  /** Word files of the library */ words: number;
+  /** of them with a PDF copy in place */ rendered: number;
+  /** rendered in this run (the others needed no converter run) */ converted: number;
+  /** already rendered and current */ unchanged: number;
+  /** whose conversion failed (a failed file is tried again by every refresh, up to 3 attempts) */ failed: number;
+  /** of the failed: the ones that used their 3 attempts, or whose Word file is unreadable: left alone until the file changes or a forced index */ gaveUp: number;
+  /** without a copy because the converter is absent (or this runtime cannot read PDF files) */ absent: number;
+  /** not rendered yet */ pending: number;
+  /** passages located in their copy with confidence / passages of the rendered files / passages with a guessed page */ mapped: number; passages: number; approx: number;
+  /** `present` or `absent` (no LibreOffice found) */ converter: 'present' | 'absent';
+  /** soffice processes started for the conversions (one per chunk of at most 25 files) */ batches: number;
+  /** only when the Word files name fonts and a converter is present: how many distinct fonts, and the ones with no metric-compatible face on this server (with the number of documents that name each), so a person can tell whether the page numbers can differ from Word's */ fonts?: { state: 'ok' | 'unresolved' | 'unavailable'; checked: number; unresolved: Array<{ name: string; documents: number; resolvedTo?: string }>; reason?: string };
+  /** mistakes in the `pdfCopy` block */ problems?: string[];
 }
 /** What the metadata step of a refresh did to one library. */
 export interface RefreshMetadata {
@@ -317,9 +346,11 @@ function parseOptions(o: unknown): Parsed {
 }
 
 // copies with only the contract's keys: nothing the core adds later leaks into the JSON by accident, and the caller can never reach the core's cached objects through a result
-const copyLoc = (l: ChunkLoc): HitLocation => ({ ...(l.page !== undefined ? { page: l.page } : {}), ...(l.pageEnd !== undefined ? { pageEnd: l.pageEnd } : {}), ...(l.headingPath ? { headingPath: [...l.headingPath] } : {}), ...(l.sheet !== undefined ? { sheet: l.sheet } : {}), ...(l.range !== undefined ? { range: l.range } : {}), ...(l.ocr ? { ocr: true } : {}), src: l.src });
-const copyOpen = (o: NonNullable<Hit['open']>): HitOpen => ({ path: o.path, ...(o.page !== undefined ? { page: o.page } : {}), ...(o.sheet !== undefined ? { sheet: o.sheet } : {}), ...(o.range !== undefined ? { range: o.range } : {}), hint: o.hint });
-const toHit = (h: Hit): LibrarianHit => ({ n: h.n, corpus: h.corpus, file: h.file, rel: h.rel, heading: h.heading, start: h.start, end: h.end, text: h.text, score: h.score, docKey: h.rel, via: [...h.via], cover: h.cover, ...(h.loc ? { loc: copyLoc(h.loc) } : {}), ...(h.cite !== undefined ? { cite: h.cite } : {}), ...(h.open ? { open: copyOpen(h.open) } : {}), ...(h.alsoIn?.length ? { alsoIn: [...h.alsoIn] } : {}), ...(h.meta ? { meta: copyMeta(h.meta) } : {}) });
+const copyLoc = (l: ChunkLoc): HitLocation => ({ ...(l.page !== undefined ? { page: l.page } : {}), ...(l.pageEnd !== undefined ? { pageEnd: l.pageEnd } : {}), ...(l.headingPath ? { headingPath: [...l.headingPath] } : {}), ...(l.sheet !== undefined ? { sheet: l.sheet } : {}), ...(l.range !== undefined ? { range: l.range } : {}), ...(l.ocr ? { ocr: true } : {}), ...(l.pageSource ? { pageSource: l.pageSource } : {}), ...(l.pageApprox ? { pageApprox: true } : {}), src: l.src });
+const copyOpen = (o: NonNullable<Hit['open']>): HitOpen => ({ path: o.path, ...(o.page !== undefined ? { page: o.page } : {}), ...(o.sheet !== undefined ? { sheet: o.sheet } : {}), ...(o.range !== undefined ? { range: o.range } : {}), hint: o.hint, ...(o.kind ? { kind: o.kind } : {}), ...(o.original !== undefined ? { original: o.original } : {}) });
+/** The citation of a passage that has no location in an extracted document (a text file): its heading trail when it has one, else its lines. Never empty. */
+const textCite = (rel: string, heading: string, start: number, end: number): string => (heading ? `${rel} › ${heading}` : `${rel}, lines ${start}-${end}`);
+const toHit = (h: Hit): LibrarianHit => ({ n: h.n, corpus: h.corpus, file: h.file, rel: h.rel, heading: h.heading, start: h.start, end: h.end, text: h.text, score: h.score, docKey: h.rel, via: [...h.via], cover: h.cover, ...(h.loc ? { loc: copyLoc(h.loc) } : {}), cite: h.cite ?? textCite(h.rel, h.heading, h.start, h.end), ...(h.open ? { open: copyOpen(h.open) } : {}), ...(h.alsoIn?.length ? { alsoIn: [...h.alsoIn] } : {}), ...(h.meta ? { meta: copyMeta(h.meta) } : {}) });
 
 /** The dedupe step handed to the search: the candidates arrive best first and the first hit of each group is the one kept (see `LibrarianSearchOptions.dedupe`). Not for `none`. */
 const stemOf = (rel: string): string => { const x = path.extname(rel); return x ? rel.slice(0, -x.length) : rel; };
@@ -334,8 +365,15 @@ function dedupeBy(mode: 'document' | 'stem'): (hits: Hit[]) => Hit[] {
     return order.map((key) => { const h = first.get(key)!; const also = siblings.get(key); return also?.length ? { ...h, alsoIn: also } : h; });
   };
 }
-const toSource = (s: Answer['sources'][number]): AnswerSource => ({ n: s.n, rel: s.rel, heading: s.heading, start: s.start, end: s.end, ...(s.loc ? { loc: copyLoc(s.loc) } : {}), ...(s.cite !== undefined ? { cite: s.cite } : {}), ...(s.open ? { open: copyOpen(s.open) } : {}) });
+const toSource = (s: Answer['sources'][number]): AnswerSource => ({ n: s.n, rel: s.rel, heading: s.heading, start: s.start, end: s.end, ...(s.loc ? { loc: copyLoc(s.loc) } : {}), cite: s.cite ?? textCite(s.rel, s.heading, s.start, s.end), ...(s.open ? { open: copyOpen(s.open) } : {}) });
 const toNotExtracted = (p: Array<{ corpus: string; pending: number; total: number }>): { notExtracted?: NotExtracted[] } => (p.length ? { notExtracted: p.map((x) => ({ corpus: x.corpus, pending: x.pending, total: x.total })) } : {});
+
+/** The Word file a copy inside the library's folder of copies was made of: the copy's path without that folder and without `.pdf`, under one of the library's folders; undefined when no such file exists. */
+function originalOfCopy(lib: { root?: string; paths: readonly string[] }, copies: string, real: string): string | undefined {
+  const rel = path.relative(copies, real).replace(/\.pdf$/i, ''); if (!rel || rel.split(path.sep)[0] === '_external') return undefined;
+  for (const r of [...(lib.root ? [lib.root] : []), ...lib.paths]) { const c = path.join(r, rel); try { if (fs.statSync(c).isFile()) return c; } catch { /* not there */ } }
+  return undefined;
+}
 
 /** The real path when it can be resolved, else the lexical one. */
 const canon = (p: string): string => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
@@ -425,11 +463,20 @@ export function createLibrarian(opts: LibrarianOptions = {}): Librarian {
       if (!lib) throw unknownCorpusError(h['corpus'], cfg);   // outside the allow-list or never registered: the same error
       // the hit is caller-supplied data: it must point INSIDE the library it names (a forged hit must not make a path of another library "openable")
       const src = rawLoc ? String((rawLoc as Record<string, unknown>)['src']) : h['file'];
+      // the library's folders, and the library's OWN folder of PDF copies in the librarian's store (a hit that names a copy is that library's; another library's copy is not inside either)
+      const store = storeRoot(cfg, env); const copies = canon(pdfCopyDir(store, lib.id));
       const roots = [...(lib.root ? [lib.root] : []), ...lib.paths].map(canon); const real = canon(src);
-      if (!roots.some((r) => isInside(r, real))) throw invalid(`That hit does not belong to library "${lib.id}".`);
+      const inCopies = real !== copies && isInside(copies, real);
+      if (!inCopies && !roots.some((r) => isInside(r, real))) throw invalid(`That hit does not belong to library "${lib.id}".`);
       if (rawLoc) {
         const l = rawLoc as Record<string, unknown>; const num = (x: unknown): number | undefined => (typeof x === 'number' && Number.isFinite(x) ? x : undefined); const str = (x: unknown): string | undefined => (typeof x === 'string' ? x : undefined);
-        const loc: ChunkLoc = { src, ...(num(l['page']) !== undefined ? { page: num(l['page'])! } : {}), ...(num(l['pageEnd']) !== undefined ? { pageEnd: num(l['pageEnd'])! } : {}), ...(Array.isArray(l['headingPath']) ? { headingPath: (l['headingPath'] as unknown[]).filter((x): x is string => typeof x === 'string') } : {}), ...(str(l['sheet']) !== undefined ? { sheet: str(l['sheet'])! } : {}), ...(str(l['range']) !== undefined ? { range: str(l['range'])! } : {}) };
+        const loc: ChunkLoc = { src, ...(num(l['page']) !== undefined ? { page: num(l['page'])! } : {}), ...(num(l['pageEnd']) !== undefined ? { pageEnd: num(l['pageEnd'])! } : {}), ...(Array.isArray(l['headingPath']) ? { headingPath: (l['headingPath'] as unknown[]).filter((x): x is string => typeof x === 'string') } : {}), ...(str(l['sheet']) !== undefined ? { sheet: str(l['sheet'])! } : {}), ...(str(l['range']) !== undefined ? { range: str(l['range'])! } : {}), ...(l['pageSource'] === 'pdf-copy' || l['pageSource'] === 'word' ? { pageSource: l['pageSource'] } : {}), ...(l['pageApprox'] === true ? { pageApprox: true } : {}) };
+        if (loc.pageSource === 'pdf-copy' && loc.page !== undefined) {
+          // the copy of a Word file is a function of the file and the library: the path is derived here, never taken from the hit (a forged `open.path` is not read at all)
+          const copy = inCopies ? src : pdfCopyPathFor(lib, store, src); const { original: _o, ...bare } = openAt(loc, copy); void _o;
+          const original = inCopies ? originalOfCopy(lib, copies, real) : src;
+          return { ...copyOpen({ ...bare, ...(original !== undefined ? { original } : {}) }), ...(loc.headingPath?.length ? { headingPath: [...loc.headingPath] } : {}) };
+        }
         const o = openAt(loc);
         return { ...copyOpen(o), ...(loc.headingPath?.length ? { headingPath: [...loc.headingPath] } : {}) };
       }
@@ -447,8 +494,8 @@ export function createLibrarian(opts: LibrarianOptions = {}): Librarian {
       const r = rs.find((x) => x.id === id) ?? rs[0]; if (!r) throw unknownCorpusError(id, current());
       const ex = r.extraction; const extracted = ex?.processed ?? 0;
       const noText = Object.entries(ex?.byStatus ?? {}).filter(([s]) => s !== 'ok' && s !== 'partial').reduce((n, [, v]) => n + v, 0);
-      const m = r.metadata;
-      return { id: r.id, files: r.files, extracted, unchanged: Math.max(0, r.reused - extracted), chunks: r.chunks, unreadable: noText + (r.skipped?.unreadable ?? 0), ms: r.ms, ...(m ? { metadata: { documents: m.documents, read: m.read, withPlaceholders: m.withPlaceholders, withoutBlock: m.withoutBlock, unchanged: m.unchanged, opened: m.opened, ...(m.problems?.length ? { problems: [...m.problems] } : {}) } } : {}) };
+      const m = r.metadata; const pc = r.pdfCopy;
+      return { id: r.id, files: r.files, extracted, unchanged: Math.max(0, r.reused - extracted), chunks: r.chunks, unreadable: noText + (r.skipped?.unreadable ?? 0), ms: r.ms, ...(m ? { metadata: { documents: m.documents, read: m.read, withPlaceholders: m.withPlaceholders, withoutBlock: m.withoutBlock, unchanged: m.unchanged, opened: m.opened, ...(m.problems?.length ? { problems: [...m.problems] } : {}) } } : {}), ...(pc ? { pdfCopy: { words: pc.words, rendered: pc.rendered, converted: pc.converted, unchanged: pc.unchanged, failed: pc.failed, gaveUp: pc.gaveUp, absent: pc.absent, pending: pc.pending, mapped: pc.mapped, passages: pc.passages, approx: pc.approx, converter: pc.converter.state, batches: pc.batches, ...(pc.fonts ? { fonts: { state: pc.fonts.state, checked: pc.fonts.checked, unresolved: pc.fonts.unresolved.map((u) => ({ ...u })), ...(pc.fonts.reason ? { reason: pc.fonts.reason } : {}) } } : {}), ...(pc.problems?.length ? { problems: [...pc.problems] } : {}) } } : {}) };
     }),
 
     doctor: (id) => guard(async () => {
