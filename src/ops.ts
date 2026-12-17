@@ -27,6 +27,6 @@ export async function runReadOp(lib: Library, op: ReadOp, a: ReadArgs): Promise<
 }
 
 /** Re-reads the configuration for this call (a corpus added a moment ago is searchable at once) and runs the operation. */
-export function runConfigured(op: ReadOp, a: ReadArgs, env: NodeJS.ProcessEnv, cwd: string): Promise<unknown> {
-  return runReadOp(openLibrary(loadConfig(env, cwd), env), op, a);
+export function runConfigured(op: ReadOp, a: ReadArgs, env: NodeJS.ProcessEnv, cwd: string, allowedCorpora?: readonly string[]): Promise<unknown> {
+  return runReadOp(openLibrary(loadConfig(env, cwd, undefined, allowedCorpora), env), op, a);   // allowedCorpora: the caller is limited to these libraries (allow.ts); undefined = as before
 }

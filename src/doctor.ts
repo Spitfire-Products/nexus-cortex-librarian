@@ -5,12 +5,13 @@
  *  the library's folders that hold text files, plus the extracted-text copy (`<store>/<library>/mirror/`) of its Word / Excel / PDF / CSV files when it exists. A folder that holds only such
  *  documents is not probed (sgrep cannot read a .docx: that answer would be an error about the file type, not about semantic search); its documents are searched through the copy. */
 import path from 'node:path';
-import type { CorpusConfig, LibrarianConfig, SemanticEngine } from './config.js';
+import { restrictConfig } from './allow.js';
+import { sgrepHintOf, type CorpusConfig, type LibrarianConfig, type SemanticEngine } from './config.js';
 import { engineOf } from './embed.js';
 import { isInside, resolveScope } from './library.js';
 import { formatLevel, levelOf, type NeuralLeg, type SgrepLeg } from './level.js';
 import { neuralReport, probeNeural, type NeuralReport } from './neural.js';
-import { sgrepBinary, sgrepSearch, sgrepTimeoutMs, semanticHealth, type SemanticState } from './sgrep.js';
+import { formatSgrep, sgrepResolve, sgrepSearch, sgrepTimeoutMs, semanticHealth, type SemanticState, type SgrepHint, type SgrepResolution } from './sgrep.js';
 import { NO_LIBRARY } from './help.js';
 import { LEGACY_SETUP_EXTENSIONS, scanDirectory } from './scan.js';
 import { extractionCoverage, formatCoverage, type ExtractionCoverage } from './coverage.js';
@@ -47,13 +48,15 @@ export interface DoctorCorpus {
   level: 1 | 2; levelNote: string;
   /** only when an `embedding` block applies (or is switched off): the neural leg (state, model, host, passages embedded, the probe that `doctor` ran) */
   neural?: NeuralReport;
+  /** only when this library names its OWN sgrep path (a `semantic.sgrepPath` that differs from the top-level one): the binary in use for it and where it was found */
+  sgrep?: SgrepResolution;
 }
 /** One line per REGISTERED library, checked or not. state: ok | absent | timeout | error (the semantic leg's outcome) | off (switched off for the library, by choice) | not-checked (out of scope here, or not the one --corpus named). */
 export type DoctorState = SemanticState | 'off' | 'not-checked';
 export interface DoctorLibrary { id: string; title: string; inScope: boolean; checked: boolean; state: DoctorState; /** only when not checked */ reason?: string }
-export interface DoctorReport { sgrep: { binary: string | null; timeoutMs: number }; probe: string; /** the libraries that were checked (detail) */ corpora: DoctorCorpus[]; /** every registered library, checked or not */ libraries: DoctorLibrary[]; /** true when no checked corpus is degraded */ ok: boolean; /** how this call chose what to check */ selected: 'corpus' | 'all' | 'scope'; /** the configuration files that exist and were read (corpora.json) */ configRead: string[]; }
+export interface DoctorReport { /** `binary`: the sgrep in use (null = none). `source` and `configured` appear only when an sgrep path was named (the `sgrepPath` option or `semantic.sgrepPath`): where the binary was found, and the path named with whether it was usable */ sgrep: { binary: string | null; timeoutMs: number; source?: SgrepResolution['source']; configured?: SgrepResolution['configured'] }; probe: string; /** the libraries that were checked (detail) */ corpora: DoctorCorpus[]; /** every registered library, checked or not */ libraries: DoctorLibrary[]; /** true when no checked corpus is degraded */ ok: boolean; /** how this call chose what to check */ selected: 'corpus' | 'all' | 'scope'; /** the configuration files that exist and were read (corpora.json) */ configRead: string[]; }
 
-export interface DoctorOptions { /** only this corpus (any corpus id, in scope or not) */ corpus?: string; /** every corpus, the built-in docs included */ all?: boolean; cwd?: string; env?: NodeJS.ProcessEnv; }
+export interface DoctorOptions { /** only this corpus (any corpus id, in scope or not) */ corpus?: string; /** every corpus, the built-in docs included */ all?: boolean; cwd?: string; env?: NodeJS.ProcessEnv; /** look at, and report, only the libraries with exactly these ids (allow.ts, the choke point); the configuration files that were read are then not listed (a project file can sit inside a library that is not visible) */ allowedCorpora?: readonly string[]; /** the configuration files this call actually read, when the caller knows better than the default (the usual three): the programmatic API passes `[]` for a configuration object and the one file for `configFile` */ configRead?: string[]; }
 
 /** The corpora doctor looks at: --corpus ID, else --all (every corpus), else the same scope a search from `cwd` would use. */
 export function doctorScope(cfg: LibrarianConfig, o: DoctorOptions = {}): CorpusConfig[] {
@@ -107,12 +110,12 @@ function checkCorpus(cfg: LibrarianConfig, c: CorpusConfig, store: string, env: 
       } catch { roots = c.paths; /* the folder cannot be listed: probe it as before */ }
     }
     for (const root of roots) {
-      sgrepSearch(PROBE_QUERY, root, 5, path.join(store, '.sgrep-cache'), env);
+      sgrepSearch(PROBE_QUERY, root, 5, path.join(store, '.sgrep-cache'), env, sgrepHintOf(c));
       const h = semanticHealth()[root];
       folders.push({ path: root, state: h?.state ?? 'error', ms: h?.ms ?? 0, hits: h?.hits ?? 0 });
     }
     if (hasMirror) {
-      sgrepSearch(PROBE_QUERY, mirror, 5, path.join(store, '.sgrep-cache'), env);
+      sgrepSearch(PROBE_QUERY, mirror, 5, path.join(store, '.sgrep-cache'), env, sgrepHintOf(c));
       const h = semanticHealth()[mirror];
       folders.push({ path: mirror, state: h?.state ?? 'error', ms: h?.ms ?? 0, hits: h?.hits ?? 0, kind: 'extracted-text' });
     } else if (idx.extractTotal > 0) extractedText = idx.pending > 0 ? 'unextracted' : 'empty';
@@ -120,10 +123,12 @@ function checkCorpus(cfg: LibrarianConfig, c: CorpusConfig, store: string, env: 
   let otherTypes: Record<string, number> | undefined; if (c.root && !c.builtin) { try { const t = scanDirectory(c.root, { extensions: c.extensions ?? LEGACY_SETUP_EXTENSIONS, exclude: c.exclude ?? [], enforceCaps: true, ...(c.extract ? { extract: c.extract } : {}) }).otherTypes; if (Object.keys(t).length) otherTypes = t; } catch { /* folder gone */ } }
   let extraction: ExtractionCoverage | undefined; try { extraction = extractionCoverage(c, store); } catch { /* none */ }
   const d = derive(c, engine, folders, neural, extractedText);
+  const own = ((): SgrepHint | undefined => { const h = sgrepHintOf(c); return h && h.path !== cfg.semantic?.sgrepPath ? h : undefined; })();   // an sgrep path of its own, not the top-level one
   return {
     id: c.id, title: c.title ?? c.id, inScope: inScope.has(c.id),
     files: idx.reused + idx.reparsed, chunks: idx.chunks.length, index: { rebuilt: idx.reparsed > 0 || idx.removed > 0, reused: idx.reused, reparsed: idx.reparsed, removed: idx.removed },
     semantic: c.semantic !== false, status: d.status, ...(d.degraded ? { degraded: d.degraded } : {}), folders, ...(notProbed ? { notProbed } : {}), ...(extractedText ? { extractedText } : {}), ...(otherTypes ? { otherTypes } : {}), ...(extraction ? { extraction } : {}), level: d.level, levelNote: d.levelNote, ...(neural.state !== 'none' ? { neural } : {}),
+    ...(own ? { sgrep: sgrepResolve(env, own) } : {}),
   };
 }
 
@@ -137,19 +142,20 @@ function assemble(cfg: LibrarianConfig, corpora: DoctorCorpus[], o: DoctorOption
     if (done) return { id: c.id, title: c.title ?? c.id, inScope: done.inScope, checked: true, state: done.status === 'ok' ? 'ok' : done.status === 'off' ? 'off' : (done.degraded ?? 'error') };
     return { id: c.id, title: c.title ?? c.id, inScope: inScope.has(c.id), checked: false, state: 'not-checked', reason: selected === 'corpus' ? `only ${o.corpus} was asked for` : 'out of scope; use --all' };
   });
-  return { sgrep: { binary: sgrepBinary(env), timeoutMs: sgrepTimeoutMs(env) }, probe: PROBE_QUERY, corpora, libraries, ok: corpora.every((c) => c.status !== 'degraded'), selected, configRead: configFiles(env, o.cwd ?? process.cwd()).filter((f) => { try { return fs.statSync(f).isFile(); } catch { return false; } }) };
+  const top: SgrepHint | undefined = cfg.semantic?.sgrepPath ? { path: cfg.semantic.sgrepPath, from: cfg.semantic.sgrepFrom === 'option' ? 'option' : 'config' } : undefined; const sg = sgrepResolve(env, top);
+  return { sgrep: { binary: sg.binary, timeoutMs: sgrepTimeoutMs(env), ...(top ? { ...(sg.source ? { source: sg.source } : {}), ...(sg.configured ? { configured: sg.configured } : {}) } : {}) }, probe: PROBE_QUERY, corpora, libraries, ok: corpora.every((c) => c.status !== 'degraded'), selected, configRead: cfg.allowedCorpora ? [] : o.configRead ? o.configRead : configFiles(env, o.cwd ?? process.cwd()).filter((f) => { try { return fs.statSync(f).isFile(); } catch { return false; } }) };
 }
 
 /** The report, synchronously: it never calls an embedding endpoint (an `embedding` block is read from its stored vectors only: state `ready`, not `ok`). `doctorReportAsync` also probes the endpoint. */
-export function doctorReport(cfg: LibrarianConfig, o: DoctorOptions = {}): DoctorReport {
-  const env = o.env ?? process.env; const store = storeRoot(cfg, env);
+export function doctorReport(cfg0: LibrarianConfig, o: DoctorOptions = {}): DoctorReport {
+  const cfg = restrictConfig(cfg0, o.allowedCorpora); const env = o.env ?? process.env; const store = storeRoot(cfg, env);
   const inScope = new Set(resolveScope(cfg, o.cwd ?? process.cwd()).corpora.map((c) => c.id));
   return assemble(cfg, doctorScope(cfg, o).map((c) => checkCorpus(cfg, c, store, env, inScope)), o);
 }
 
 /** `doctorReport` plus one real embedding call (the fixed probe question) per library whose neural leg is ready: the state becomes ok, timeout or error, and the level, status and exit code follow. Without an `embedding` block this is `doctorReport`. */
-export async function doctorReportAsync(cfg: LibrarianConfig, o: DoctorOptions & { fetchFn?: typeof fetch; sleep?: (ms: number) => Promise<void> } = {}): Promise<DoctorReport> {
-  const r = doctorReport(cfg, o);
+export async function doctorReportAsync(cfg0: LibrarianConfig, o: DoctorOptions & { fetchFn?: typeof fetch; sleep?: (ms: number) => Promise<void> } = {}): Promise<DoctorReport> {
+  const cfg = restrictConfig(cfg0, o.allowedCorpora); const r = doctorReport(cfg, o);
   if (!r.corpora.some((c) => c.neural && (c.neural.state === 'ready' || c.neural.state === 'stale'))) return r;
   const env = o.env ?? process.env; const corpora: DoctorCorpus[] = [];
   for (const dc of r.corpora) {
@@ -194,6 +200,7 @@ function formatNeural(id: string, n: NeuralReport, sgrep: string | null): string
 
 export function formatDoctor(r: DoctorReport): string {
   const lines = [`sgrep: ${r.sgrep.binary ?? 'not installed'}   (probe limit ${secs(r.sgrep.timeoutMs)}, probe question "${r.probe}")`];
+  if (r.sgrep.configured) lines.push(formatSgrep({ binary: r.sgrep.binary, ...(r.sgrep.source ? { source: r.sgrep.source } : {}), configured: r.sgrep.configured }));
   lines.push(`config read: ${r.configRead.length ? r.configRead.join(', ') : 'none found (~/.cortex/corpora.json does not exist yet)'}`);
   if (!r.libraries.length) { lines.push(`No library is registered. ${NO_LIBRARY}`); return lines.join('\n'); }
   if (r.corpora.length) {
@@ -201,6 +208,7 @@ export function formatDoctor(r: DoctorReport): string {
     for (const c of r.corpora) {
       const idx = c.index.rebuilt ? `rebuilt now (${c.index.reparsed} re-read, ${c.index.reused} reused, ${c.index.removed} gone)` : `reused (${c.index.reused} files unchanged)`;
       lines.push('', `${c.id.padEnd(idW)}  ${String(c.files).padStart(filesW)} files  index ${idx}`);
+      if (c.sgrep) lines.push(`  ${formatSgrep(c.sgrep)}`);
       { const ot = formatOtherTypes(c.otherTypes); if (ot) lines.push(`  ${ot}`); }
       if (c.extraction) lines.push(...formatCoverage(c.extraction, '  '));
       if (!c.semantic) { lines.push(`  semantic search off for this library`); lines.push(`  ${formatLevel({ level: c.level, note: c.levelNote })}`); continue; }

@@ -10,6 +10,47 @@ import {
   resolveExtractConfig
 } from "./chunk-XLPLZCPL.js";
 
+// src/errors.ts
+var LibrarianError = class extends Error {
+  code;
+  constructor(code, message) {
+    super(message);
+    this.name = "LibrarianError";
+    this.code = code;
+  }
+  /** `JSON.stringify(error)` gives `{ code, message }`. */
+  toJSON() {
+    return { code: this.code, message: this.message };
+  }
+};
+
+// src/allow.ts
+function normalizeAllowList(input) {
+  if (input === void 0) return void 0;
+  if (!Array.isArray(input)) throw new LibrarianError("invalid_argument", "allowedCorpora must be an array of library ids (an empty array allows no library).");
+  const out = [];
+  for (const x of input) {
+    if (typeof x !== "string") throw new LibrarianError("invalid_argument", "allowedCorpora must contain only library ids (strings).");
+    if (!out.includes(x)) out.push(x);
+  }
+  return Object.freeze(out);
+}
+function restrictConfig(cfg, allowed) {
+  const list = normalizeAllowList(allowed);
+  if (list === void 0) return cfg;
+  const effective = cfg.allowedCorpora ? list.filter((id) => cfg.allowedCorpora.includes(id)) : list;
+  const keep = new Set(effective);
+  return { ...cfg, corpora: cfg.corpora.filter((c) => keep.has(c.id)), allowedCorpora: Object.freeze([...effective]) };
+}
+var shown = (id) => {
+  const t = id.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").replace(/\s+/g, " ").trim();
+  return t.length > 80 ? t.slice(0, 80) + "\u2026" : t;
+};
+function unknownCorpusError(id, cfg) {
+  const known = cfg.corpora.map((c) => c.id);
+  return new LibrarianError("unknown_corpus", `No library "${shown(id)}". Known: ${known.length ? known.map(shown).join(", ") : "(none)"}.`);
+}
+
 // src/config.ts
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -79,14 +120,46 @@ function builtinCorpus(dir) {
   }
   return { id: BUILTIN_CORPUS_ID, title: "nexus-cortex documentation", paths: [dir], extensions: [".md"], builtin: true, ...key ? { indexKey: key } : {} };
 }
-function loadConfig(env = process.env, cwd = process.cwd(), builtinDir = void 0) {
+function pathFromFile(p, file, env) {
+  if (p === "~" || p.startsWith("~/")) return path.join(env.CORTEX_HOME || env.HOME || os.homedir(), p.slice(1));
+  return path.resolve(path.dirname(file), p);
+}
+function cleanSemantic(sc, file, env) {
+  if (!sc || typeof sc !== "object" || Array.isArray(sc)) return sc;
+  const o = sc;
+  if (!("sgrepPath" in o) && !("sgrepFrom" in o)) return sc;
+  const { sgrepPath, sgrepFrom: _f, ...rest } = o;
+  void _f;
+  return typeof sgrepPath === "string" && sgrepPath.trim() ? { ...rest, sgrepPath: pathFromFile(sgrepPath.trim(), file, env), sgrepFrom: "config" } : rest;
+}
+function sgrepHintOf(c) {
+  const sc = c.semantic;
+  if (typeof sc !== "object" || sc === null || typeof sc.sgrepPath !== "string" || !sc.sgrepPath) return void 0;
+  return { path: sc.sgrepPath, from: sc.sgrepFrom === "option" ? "option" : "config" };
+}
+function applySgrepPath(cfg, explicit) {
+  const top = explicit ?? cfg.semantic?.sgrepPath;
+  const topFrom = explicit ? "option" : cfg.semantic?.sgrepFrom === "option" ? "option" : "config";
+  if (!top && !cfg.corpora.some((c) => sgrepHintOf(c))) return cfg;
+  const corpora = cfg.corpora.map((c) => {
+    if (c.semantic === false) return c;
+    const own = typeof c.semantic === "object" && c.semantic ? c.semantic : {};
+    const ownHint = sgrepHintOf(c);
+    const path9 = explicit ?? ownHint?.path ?? top;
+    if (!path9) return c;
+    const from = explicit ? "option" : ownHint ? ownHint.from : topFrom;
+    return { ...c, semantic: { ...own, sgrepPath: path9, sgrepFrom: from } };
+  });
+  return { ...cfg, corpora, ...top ? { semantic: { ...cfg.semantic, sgrepPath: top, sgrepFrom: topFrom } } : {} };
+}
+function mergeFiles(files, env) {
   const byId = /* @__PURE__ */ new Map();
   let answer2;
   let embedding;
   let semantic;
   let storeDir;
   let builtin;
-  for (const f of configFiles(env, cwd)) {
+  for (const f of files) {
     const c = readJson(f);
     if (!c) continue;
     for (const corpus of c.corpora ?? []) {
@@ -98,7 +171,8 @@ function loadConfig(env = process.env, cwd = process.cwd(), builtinDir = void 0)
       void _s;
       void _e;
       const corpusEmbedding = corpus.embedding === false ? false : cleanEmbeddingBlock(corpus.embedding);
-      byId.set(corpus.id, { ...prose, ...rest, ...extract ? { extract } : {}, ...corpusEmbedding !== void 0 ? { embedding: corpusEmbedding } : {}, ...corpus.sensitive === true ? { sensitive: true } : {}, paths: corpus.paths.map((p) => path.resolve(path.dirname(f), p)), ...typeof corpus.root === "string" && corpus.root ? { root: path.resolve(path.dirname(f), corpus.root) } : {} });
+      const sem = cleanSemantic(corpus.semantic, f, env);
+      byId.set(corpus.id, { ...prose, ...rest, ...sem !== corpus.semantic ? { semantic: sem } : {}, ...extract ? { extract } : {}, ...corpusEmbedding !== void 0 ? { embedding: corpusEmbedding } : {}, ...corpus.sensitive === true ? { sensitive: true } : {}, paths: corpus.paths.map((p) => path.resolve(path.dirname(f), p)), ...typeof corpus.root === "string" && corpus.root ? { root: path.resolve(path.dirname(f), corpus.root) } : {} });
     }
     if (c.answer) answer2 = { ...answer2, ...c.answer };
     {
@@ -106,16 +180,42 @@ function loadConfig(env = process.env, cwd = process.cwd(), builtinDir = void 0)
       if (e) embedding = { ...embedding, ...e };
     }
     {
-      const sc = c.semantic;
+      const sc = cleanSemantic(c.semantic, f, env);
       if (sc && typeof sc === "object" && !Array.isArray(sc)) semantic = { ...semantic, ...sc };
     }
     if (c.storeDir) storeDir = c.storeDir;
     if (typeof c.builtin === "boolean") builtin = c.builtin;
   }
-  const dir = builtin === false ? null : builtinDir === void 0 ? builtinCorpusDir() : builtinDir;
-  const corpora = [...byId.values()];
-  if (dir && !byId.has(BUILTIN_CORPUS_ID)) corpora.push(builtinCorpus(dir));
-  return { corpora, ...answer2 ? { answer: answer2 } : {}, ...embedding ? { embedding } : {}, ...semantic ? { semantic } : {}, ...storeDir ? { storeDir } : {}, ...builtin !== void 0 ? { builtin } : {} };
+  return { corpora: byId, ...answer2 ? { answer: answer2 } : {}, ...embedding ? { embedding } : {}, ...semantic ? { semantic } : {}, ...storeDir ? { storeDir } : {}, ...builtin !== void 0 ? { builtin } : {} };
+}
+var assemble = (m, corpora) => ({ corpora, ...m.answer ? { answer: m.answer } : {}, ...m.embedding ? { embedding: m.embedding } : {}, ...m.semantic ? { semantic: m.semantic } : {}, ...m.storeDir ? { storeDir: m.storeDir } : {}, ...m.builtin !== void 0 ? { builtin: m.builtin } : {} });
+function loadConfig(env = process.env, cwd = process.cwd(), builtinDir = void 0, allowedCorpora = void 0) {
+  const m = mergeFiles(configFiles(env, cwd), env);
+  const dir = m.builtin === false ? null : builtinDir === void 0 ? builtinCorpusDir() : builtinDir;
+  const corpora = [...m.corpora.values()];
+  if (dir && !m.corpora.has(BUILTIN_CORPUS_ID)) corpora.push(builtinCorpus(dir));
+  return restrictConfig(applySgrepPath(assemble(m, corpora)), allowedCorpora);
+}
+function loadConfigFile(file, env = process.env, allowedCorpora = void 0) {
+  let doc;
+  try {
+    doc = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch (e) {
+    throw new LibrarianError("failed", `Cannot read the configuration file ${file} (${e.code === "ENOENT" ? "not found" : e instanceof SyntaxError ? "not valid JSON" : e.code ?? "unreadable"}).`);
+  }
+  if (!doc || typeof doc !== "object" || Array.isArray(doc)) throw new LibrarianError("failed", `Cannot read the configuration file ${file} (not a JSON object).`);
+  const m = mergeFiles([file], env);
+  return restrictConfig(applySgrepPath(assemble(m, [...m.corpora.values()])), allowedCorpora);
+}
+function mergeConfigs(base, over) {
+  const byId = new Map(base.corpora.map((c) => [c.id, c]));
+  for (const c of over.corpora) byId.set(c.id, c);
+  const answer2 = base.answer || over.answer ? { ...base.answer, ...over.answer } : void 0;
+  const embedding = base.embedding || over.embedding ? { ...base.embedding, ...over.embedding } : void 0;
+  const semantic = base.semantic || over.semantic ? { ...base.semantic, ...over.semantic } : void 0;
+  const storeDir = over.storeDir ?? base.storeDir;
+  const builtin = over.builtin ?? base.builtin;
+  return { corpora: [...byId.values()], ...answer2 ? { answer: answer2 } : {}, ...embedding ? { embedding } : {}, ...semantic ? { semantic } : {}, ...storeDir ? { storeDir } : {}, ...builtin !== void 0 ? { builtin } : {} };
 }
 function storeRoot(cfg, env = process.env) {
   return cfg.storeDir ?? path.join(env.CORTEX_HOME || env.HOME || os.homedir(), ".cortex", "librarian");
@@ -967,18 +1067,32 @@ import { execFileSync } from "node:child_process";
 import fs4 from "node:fs";
 import os2 from "node:os";
 import path4 from "node:path";
-function sgrepBinary(env = process.env) {
-  const home = env.CORTEX_HOME || env.HOME || os2.homedir();
-  for (const c of [env.SGREP, path4.join(home, ".cortex", "bin", "sgrep"), path4.join(home, ".local", "bin", "sgrep"), "/usr/local/bin/sgrep"]) {
-    try {
-      if (c && fs4.statSync(c).isFile()) {
-        fs4.accessSync(c, fs4.constants.X_OK);
-        return c;
-      }
-    } catch {
+var isExecutableFile = (c) => {
+  try {
+    if (c && fs4.statSync(c).isFile()) {
+      fs4.accessSync(c, fs4.constants.X_OK);
+      return true;
     }
+  } catch {
   }
-  return null;
+  return false;
+};
+function sgrepResolve(env = process.env, hint) {
+  const home = env.CORTEX_HOME || env.HOME || os2.homedir();
+  const list = [[hint?.path, hint?.from ?? "config"], [env.SGREP, "SGREP"], [path4.join(home, ".cortex", "bin", "sgrep"), "~/.cortex/bin"], [path4.join(home, ".local", "bin", "sgrep"), "~/.local/bin"], ["/usr/local/bin/sgrep", "/usr/local/bin"]];
+  const configured = hint ? { path: hint.path, from: hint.from, usable: isExecutableFile(hint.path) } : void 0;
+  for (const [c, source] of list) if (isExecutableFile(c)) return { binary: c, source, ...configured ? { configured } : {} };
+  return { binary: null, ...configured ? { configured } : {} };
+}
+function sgrepBinary(env = process.env, hint) {
+  return sgrepResolve(env, hint).binary;
+}
+function formatSgrep(r) {
+  const who = (f) => f === "option" ? "the sgrepPath option" : "the configuration (semantic.sgrepPath)";
+  const c = r.configured;
+  const named = c ? `sgrep path ${c.path} (from ${who(c.from)})` : "sgrep";
+  if (c?.usable) return `${named}: in use`;
+  return `${named}: ${c ? "not found or not executable" : "not set"}${r.binary ? `; ${r.binary} is used instead (${r.source})` : "; no sgrep is installed, so word matching only"}`;
 }
 function parseRows(stdout) {
   let rows;
@@ -1019,8 +1133,8 @@ function sgrepTimeoutMs(env = process.env) {
   const n = Number(env["LIBRARIAN_SGREP_TIMEOUT_MS"]);
   return Number.isFinite(n) && n > 0 ? Math.round(n) : DEFAULT_SGREP_TIMEOUT_MS;
 }
-function sgrepSearch(query, root, k, cacheDir, env = process.env) {
-  const bin = sgrepBinary(env);
+function sgrepSearch(query, root, k, cacheDir, env = process.env, hint) {
+  const bin = sgrepBinary(env, hint);
   if (!bin) {
     record(root, { state: "absent", ms: 0, hits: 0, binary: null });
     return [];
@@ -1299,7 +1413,7 @@ function neuralNote(id, o, fallback) {
   const why = o.state === "timeout" ? o.message : o.state === "absent" ? `${o.message ?? "no vectors"} (run nexus-librarian index ${id})` : o.state === "reindex" ? `the stored vectors cannot be used (${o.message}); run nexus-librarian index ${id}` : `the endpoint failed: ${o.message}`;
   return `Neural embeddings were not used for ${id}: ${why}; ${fallback}.`;
 }
-var fallbackLabel = (engine, env) => engine !== "embedding" && sgrepBinary(env) ? "semantic matching used sgrep" : "results use word matching only";
+var fallbackLabel = (engine, env, hint) => engine !== "embedding" && sgrepBinary(env, hint) ? "semantic matching used sgrep" : "results use word matching only";
 function neuralReport(cfg, corpus, store, env, chunks) {
   const engine = engineOf(cfg, corpus);
   const r = resolveEmbedding(cfg, corpus, env);
@@ -1314,11 +1428,11 @@ function neuralReport(cfg, corpus, store, env, chunks) {
   if (rd.state === "corrupt") return { ...base, ...id, state: "reindex", reason: rd.reason };
   const meta = rd.set.meta;
   const why = vectorCompat(meta, s);
-  const shown = { ...base, ...id, dim: meta.dim, quantize: meta.quantize };
-  if (why) return { ...shown, state: "reindex", reason: why };
+  const shown2 = { ...base, ...id, dim: meta.dim, quantize: meta.quantize };
+  if (why) return { ...shown2, state: "reindex", reason: why };
   const al = alignChunks(rd.set, corpus, store, chunks);
-  if (chunks.length && al.embedded === 0) return { ...shown, state: "absent", reason: "no stored vector matches a current passage" };
-  return { ...shown, embedded: al.embedded, state: al.embedded < al.total ? "stale" : "ready" };
+  if (chunks.length && al.embedded === 0) return { ...shown2, state: "absent", reason: "no stored vector matches a current passage" };
+  return { ...shown2, embedded: al.embedded, state: al.embedded < al.total ? "stale" : "ready" };
 }
 async function probeNeural(cfg, corpus, env, report, probeQuery, o = {}) {
   if (report.state !== "ready" && report.state !== "stale") return report;
@@ -1491,7 +1605,7 @@ function search(corpus, query, k, storeDir, env = process.env) {
     const ASK = Math.max(SEM * 5, 40);
     const mirror = path7.join(path7.dirname(indexPath(storeDir, corpus.id)), "mirror");
     const semRoots = fs6.existsSync(mirror) ? [...corpus.paths, mirror] : corpus.paths;
-    const semHits = semRoots.flatMap((root) => sgrepSearch(query, root, ASK, path7.join(storeDir, ".sgrep-cache"), env));
+    const semHits = semRoots.flatMap((root) => sgrepSearch(query, root, ASK, path7.join(storeDir, ".sgrep-cache"), env, sgrepHintOf(corpus)));
     rankSemantic(semHits, floor, SEM).forEach((h, i) => {
       const cs = byFile.get(h.file);
       if (!cs) return;
@@ -1557,8 +1671,8 @@ async function searchAsync(corpus, cfg, query, k, storeDir, env = process.env, c
   const r = resolveEmbedding(cfg, corpus, env);
   const engine = engineOf(cfg, corpus);
   if (r.kind === "none") return { hits: search(corpus, query, k, storeDir, env) };
-  if (r.kind === "off") return { hits: search(corpus, query, k, storeDir, env), ...r.killed ? { note: `Neural embeddings are switched off (LIBRARIAN_EMBEDDING=off) for ${corpus.id}; ${fallbackLabel(engine === "embedding" ? "auto" : engine, env)}.` } : {} };
-  if (r.kind === "invalid") return { hits: search(engine === "embedding" ? { ...corpus, semantic: false } : corpus, query, k, storeDir, env), note: `Neural embeddings were not used for ${corpus.id}: ${r.reason}; ${fallbackLabel(engine, env)}.` };
+  if (r.kind === "off") return { hits: search(corpus, query, k, storeDir, env), ...r.killed ? { note: `Neural embeddings are switched off (LIBRARIAN_EMBEDDING=off) for ${corpus.id}; ${fallbackLabel(engine === "embedding" ? "auto" : engine, env, sgrepHintOf(corpus))}.` } : {} };
+  if (r.kind === "invalid") return { hits: search(engine === "embedding" ? { ...corpus, semantic: false } : corpus, query, k, storeDir, env), note: `Neural embeddings were not used for ${corpus.id}: ${r.reason}; ${fallbackLabel(engine, env, sgrepHintOf(corpus))}.` };
   const s = r.s;
   const idx = buildIndex(corpus, storeDir);
   if (!idx.chunks.length) return { hits: [] };
@@ -1586,7 +1700,7 @@ async function searchAsync(corpus, cfg, query, k, storeDir, env = process.env, c
     const ASK = Math.max(SEM * 5, 40);
     const mirror = path7.join(path7.dirname(indexPath(storeDir, corpus.id)), "mirror");
     const semRoots = fs6.existsSync(mirror) ? [...corpus.paths, mirror] : corpus.paths;
-    const semHits = semRoots.flatMap((root) => sgrepSearch(query, root, ASK, path7.join(storeDir, ".sgrep-cache"), env));
+    const semHits = semRoots.flatMap((root) => sgrepSearch(query, root, ASK, path7.join(storeDir, ".sgrep-cache"), env, sgrepHintOf(corpus)));
     rankSemantic(semHits, floor, SEM).forEach((h, i) => {
       const cs = byFile.get(h.file);
       if (!cs) return;
@@ -1631,7 +1745,7 @@ async function searchAsync(corpus, cfg, query, k, storeDir, env = process.env, c
     cover: e.cover,
     ...e.chunk.loc ? { loc: e.chunk.loc, cite: formatCite(relTo(roots, e.chunk.loc.src), e.chunk.loc), open: openAt(e.chunk.loc) } : {}
   }));
-  const note = neural ? neuralNote(corpus.id, neural.outcome, fallbackLabel(engine, env)) : null;
+  const note = neural ? neuralNote(corpus.id, neural.outcome, fallbackLabel(engine, env, sgrepHintOf(corpus))) : null;
   return { hits, ...note ? { note } : {} };
 }
 
@@ -1650,6 +1764,7 @@ function isInside(outer, inner) {
   return rel === "" || !rel.startsWith("..") && !path8.isAbsolute(rel);
 }
 function resolveScope(cfg, cwd = process.cwd(), all = false) {
+  if (cfg.allowedCorpora) return { corpora: cfg.corpora, reason: "all" };
   const own = cfg.corpora.filter((c) => !c.builtin);
   if (all) return { corpora: cfg.corpora, reason: "all" };
   const here = canon(cwd);
@@ -1712,8 +1827,10 @@ function openLibrary(cfg = loadConfig(), env = process.env) {
   const search2 = (query, opts = {}) => {
     const k = Math.max(1, Math.min(opts.k ?? 6, 20));
     const merged = [];
-    for (const c of pick(opts)) merged.push(...search(opts.lexical ? { ...c, semantic: false } : c, query, opts.perFile ? k * 4 : k, store, env));
-    const sorted = merged.sort((a, b) => b.score - a.score);
+    const take = Math.max(opts.perFile ? k * 4 : k, opts.pool ? Math.min(Math.floor(opts.pool), 60) : 0);
+    for (const c of pick(opts)) merged.push(...search(opts.lexical ? { ...c, semantic: false } : c, query, take, store, env));
+    const ranked = merged.sort((a, b) => b.score - a.score);
+    const sorted = opts.refine ? opts.refine(ranked) : ranked;
     const kept = opts.perFile ? sorted.filter((h, i) => sorted.slice(0, i).filter((x) => x.file === h.file).length < opts.perFile) : sorted;
     return kept.slice(0, k).map((h, i) => ({ ...h, n: i + 1 }));
   };
@@ -1722,12 +1839,14 @@ function openLibrary(cfg = loadConfig(), env = process.env) {
     const merged = [];
     const notes = [];
     const ctx = { queries: /* @__PURE__ */ new Map() };
+    const take = Math.max(opts.perFile ? k * 4 : k, opts.pool ? Math.min(Math.floor(opts.pool), 60) : 0);
     for (const c of pick(opts)) {
-      const r = await searchAsync(opts.lexical ? { ...c, semantic: false } : c, cfg, query, opts.perFile ? k * 4 : k, store, env, ctx);
+      const r = await searchAsync(opts.lexical ? { ...c, semantic: false } : c, cfg, query, take, store, env, ctx);
       merged.push(...r.hits);
       if (r.note) notes.push(r.note);
     }
-    const sorted = merged.sort((a, b) => b.score - a.score);
+    const ranked = merged.sort((a, b) => b.score - a.score);
+    const sorted = opts.refine ? opts.refine(ranked) : ranked;
     const kept = opts.perFile ? sorted.filter((h, i) => sorted.slice(0, i).filter((x) => x.file === h.file).length < opts.perFile) : sorted;
     return { hits: kept.slice(0, k).map((h, i) => ({ ...h, n: i + 1 })), ...notes.length ? { note: notes.join(" ") } : {} };
   };
@@ -1771,12 +1890,20 @@ ${src}` : ""}`;
 }
 
 export {
+  LibrarianError,
+  normalizeAllowList,
+  restrictConfig,
+  unknownCorpusError,
   configFiles,
   BUILTIN_CORPUS_ID,
   packageDir,
   builtinCorpusDir,
   builtinCorpus,
+  sgrepHintOf,
+  applySgrepPath,
   loadConfig,
+  loadConfigFile,
+  mergeConfigs,
   storeRoot,
   chunkText,
   tokenize,
@@ -1813,7 +1940,9 @@ export {
   l2normalize,
   embedTexts,
   embedQuery,
+  sgrepResolve,
   sgrepBinary,
+  formatSgrep,
   semanticHealth,
   resetSemanticHealth,
   DEFAULT_SGREP_TIMEOUT_MS,
@@ -1841,4 +1970,4 @@ export {
   openLibrary,
   formatAnswer
 };
-//# sourceMappingURL=chunk-ZYAVV2BV.js.map
+//# sourceMappingURL=chunk-SVHAZDSX.js.map

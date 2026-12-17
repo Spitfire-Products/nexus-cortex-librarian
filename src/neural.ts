@@ -6,7 +6,7 @@
 import type { Chunk } from './chunk.js';
 import type { CorpusConfig, LibrarianConfig, SemanticEngine } from './config.js';
 import { embedQuery, embedTexts, EmbedError, engineOf, resolveEmbedding, type EmbeddingSettings } from './embed.js';
-import { sgrepBinary } from './sgrep.js';
+import { sgrepBinary, type SgrepHint } from './sgrep.js';
 import { buildIndex } from './store.js';
 import { alignChunks, chunkKeys, embedInput, encodeRow, readVectors, topK, vectorCompat, vectorReusable, writeVectors, type VectorMeta, type VectorRow } from './vectors.js';
 
@@ -50,7 +50,7 @@ export function neuralNote(id: string, o: NeuralOutcome, fallback: string): stri
   return `Neural embeddings were not used for ${id}: ${why}; ${fallback}.`;
 }
 /** The sentence part for what answers instead of the neural leg. */
-export const fallbackLabel = (engine: SemanticEngine, env: NodeJS.ProcessEnv): string => (engine !== 'embedding' && sgrepBinary(env) ? 'semantic matching used sgrep' : 'results use word matching only');
+export const fallbackLabel = (engine: SemanticEngine, env: NodeJS.ProcessEnv, hint?: SgrepHint): string => (engine !== 'embedding' && sgrepBinary(env, hint) ? 'semantic matching used sgrep' : 'results use word matching only');
 
 // ---- the report side (status, doctor) -------------------------------------------------------------------------------------------------------------------------------------------------------------
 

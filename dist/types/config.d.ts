@@ -1,0 +1,98 @@
+import type { SgrepHint } from './sgrep.js';
+import { type ExtractSettings } from './extractFormats.js';
+export interface CorpusConfig {
+    id: string; /** true = in scope from EVERY directory (a company-wide library such as SOPs); default = only from inside `root` */
+    everywhere?: boolean;
+    title?: string;
+    paths: string[];
+    extensions?: string[];
+    exclude?: string[];
+    semantic?: boolean | SemanticConfig; /** per-library override of the neural embeddings (merged over the top-level `embedding` block); `false` = not for this library */
+    embedding?: EmbeddingConfig | false; /** semantic-only hits (no lexical match) must score at least this (default 0.50) */
+    semanticOnlyMin?: number; /** light stemming (plural / -ing / -ed) on plain words; default off */
+    stem?: boolean; /** weight of the lexical leg in the fusion for THIS corpus (default 2; situational prose corpora do better at 1) */
+    lexWeight?: number; /** score multipliers: first matching regex on the file's basename wins (e.g. demote session-resume-*, favour feedback-*) */
+    weights?: Array<{
+        match: string;
+        w: number;
+    }>; /** a file whose first 1500 chars match is multiplied by w (retired / superseded checkpoints) */
+    demoteHeader?: {
+        pattern: string;
+        w: number;
+    }; /** floor for the semantic leg (sgrep's absolute semantic score; default 0.30 — calibrate per corpus with `nexus-librarian eval`) */
+    semanticMin?: number; /** keyword coverage floor: matched terms must carry this share of the question's rarity mass (default 0.5; a short-document SOP corpus wants 0.35) */
+    minMass?: number; /** SET UP by `addCorpus` (setup.ts): the absolute directory this corpus was made from. A corpus with a root is searched by default only from inside that directory (and is walked by the safe scanner in scan.ts); a corpus without one (a hand-written entry) behaves exactly as before. */
+    root?: string; /** ISO timestamp of when `addCorpus` registered it */
+    addedAt?: string; /** set only on the built-in corpus: `list` marks it, and indexing keys on indexKey (not file mtimes) */
+    builtin?: boolean; /** content key of the corpus: when it changes the stored index is discarded and rebuilt (the built-in corpus uses its MANIFEST hash — mtimes inside node_modules are not reliable) */
+    indexKey?: string; /** document extraction (docx, xlsx, pdf, csv): which formats are on and the per-file limits; see extractFormats.ts. Absent = every listed format on, default limits. */
+    extract?: ExtractSettings; /** true = no document bytes, page images or extracted text may leave the machine (a flag read in 0.2.0; the OCR / vision tiers that would honour it arrive later) */
+    sensitive?: boolean; /** accepted and ignored in this version (OCR arrives in a later release) */
+    ocr?: unknown; /** accepted and ignored in this version */
+    vision?: unknown;
+}
+export interface AnswerConfig {
+    provider?: 'extractive' | 'openai-compatible';
+    baseUrl?: string;
+    model?: string;
+    apiKeyEnv?: string;
+    maxContextChars?: number;
+}
+/** Which semantic leg a search uses when an `embedding` block applies: auto = neural when its vectors match and the endpoint answers in time, else sgrep when the binary exists, else words only; sgrep | embedding = that leg alone; both = the two legs fused. */
+export type SemanticEngine = 'auto' | 'sgrep' | 'embedding' | 'both';
+/** `sgrepPath`: the sgrep binary to use for this library (in a library's own `semantic` block) or for all of them (top level); tried before `$SGREP` and the usual places, a relative path is taken from the folder of the configuration file, `~/` is the home directory.
+ *  `sgrepFrom` is set by the package, never read from a file: whether the path came from the configuration or from `createLibrarian({ sgrepPath })`. */
+export interface SemanticConfig {
+    engine?: SemanticEngine;
+    sgrepPath?: string;
+    sgrepFrom?: 'option' | 'config';
+}
+/** Optional neural embeddings from any OpenAI-compatible `/v1/embeddings` endpoint (a local server or a hosted one). `apiKeyEnv` is the NAME of an environment variable: the key itself is never in a configuration file. Defaults: batch 32, timeoutMs 4000 for a query / 30000 for an indexing batch, quantize 'int8', semanticMin 0.30 (calibrate per model with `nexus-librarian eval`). */
+export interface EmbeddingConfig {
+    provider?: 'openai-compatible';
+    baseUrl?: string;
+    model?: string;
+    apiKeyEnv?: string;
+    dimensions?: number;
+    queryPrefix?: string;
+    documentPrefix?: string;
+    batch?: number;
+    timeoutMs?: number;
+    quantize?: 'int8' | 'float32';
+    semanticMin?: number;
+}
+export interface LibrarianConfig {
+    corpora: CorpusConfig[];
+    answer?: AnswerConfig; /** only when an `embedding` block is configured */
+    embedding?: EmbeddingConfig; /** only when a `semantic` block is configured */
+    semantic?: SemanticConfig;
+    storeDir?: string; /** false = do not add the built-in cortex-docs corpus */
+    builtin?: boolean; /** Set ONLY by `restrictConfig` (allow.ts), never read from a file: the caller of this configuration is limited to the libraries listed, `corpora` already holds nothing else, and the default search covers all of them whatever the directory. */
+    allowedCorpora?: readonly string[];
+}
+export declare const DEFAULT_EXTENSIONS: string[];
+/** The known keys of an `embedding` block, primitive values only (a nested object or array is dropped); validation (types, ranges, the URL) happens where the block is used, so a mistake is REPORTED (doctor, search note) rather than silently replaced by a default. */
+export declare function cleanEmbeddingBlock(raw: unknown): EmbeddingConfig | undefined;
+/** The configuration files in precedence order (later wins by corpus id). Two locations that resolve to ONE real file (a project folder that is the home folder, a symlink,
+ *  $LIBRARIAN_CONFIG pointing at the user file) are listed once, at the LAST position (where the file would have won anyway); a path that does not exist compares by its absolute path. */
+export declare function configFiles(env?: NodeJS.ProcessEnv, cwd?: string): string[];
+export declare const BUILTIN_CORPUS_ID = "cortex-docs";
+/** The installed package's directory, found from THIS module's own location (dist/*.js when installed or built, src/*.ts in a checkout) — never from the cwd. */
+export declare function packageDir(fromUrl?: string): string | null;
+/** <package>/corpus/cortex-docs when the snapshot is present (it has a MANIFEST.json), else null. */
+export declare function builtinCorpusDir(pkgDir?: string | null): string | null;
+/** The built-in corpus definition. indexKey = hash of MANIFEST.json (it lists every file's sha256 and the nexus-cortex version), so a new package version re-indexes. */
+export declare function builtinCorpus(dir: string): CorpusConfig;
+/** The sgrep path a library will use, with who set it (its own block, else the top-level one, else the option: see `applySgrepPath`); undefined when none was named. */
+export declare function sgrepHintOf(c: CorpusConfig): SgrepHint | undefined;
+/** Put the sgrep path each library will use INTO the library's own `semantic` block, so every function that is handed a library (search, status, doctor) finds it there. Precedence: `explicit` (the `sgrepPath` option) > the library's own
+ *  `semantic.sgrepPath` > the top-level `semantic.sgrepPath`. A library with `"semantic": false` is left alone. With no path named anywhere the configuration is returned as it is (the same object). Idempotent. */
+export declare function applySgrepPath(cfg: LibrarianConfig, explicit?: string): LibrarianConfig;
+/** builtinDir: undefined = the installed package's snapshot (default); null = none (tests, embedders that want only their own corpora). allowedCorpora: when given, the configuration returned holds ONLY the libraries with exactly these ids (see allow.ts: the choke point); `[]` holds none; undefined = no restriction (the result is exactly what it was before this parameter existed). */
+export declare function loadConfig(env?: NodeJS.ProcessEnv, cwd?: string, builtinDir?: string | null | undefined, allowedCorpora?: readonly string[] | undefined): LibrarianConfig;
+/** ONE configuration file and nothing else: the global registry (`~/.cortex/corpora.json`), a project file and `$LIBRARIAN_CONFIG` are NOT read and the built-in `cortex-docs` is not added (list it in the file to have it). The same file format and
+ *  rules as `loadConfig`. A file that is missing, is not valid JSON or is not an object is an error (`failed`): a caller that names a file means it. */
+export declare function loadConfigFile(file: string, env?: NodeJS.ProcessEnv, allowedCorpora?: readonly string[] | undefined): LibrarianConfig;
+/** `over` laid on top of `base`, the way a later configuration file is laid on an earlier one: libraries by id (`over` wins), the top-level blocks key by key, `storeDir` and `builtin` from `over` when it has them. */
+export declare function mergeConfigs(base: LibrarianConfig, over: LibrarianConfig): LibrarianConfig;
+export declare function storeRoot(cfg: LibrarianConfig, env?: NodeJS.ProcessEnv): string;

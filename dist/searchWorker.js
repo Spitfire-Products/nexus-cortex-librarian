@@ -1,9 +1,10 @@
 import {
   runConfigured
-} from "./chunk-WM5LOA2I.js";
+} from "./chunk-V4TDLEMA.js";
 import {
+  normalizeAllowList,
   resetCaches
-} from "./chunk-ZYAVV2BV.js";
+} from "./chunk-SVHAZDSX.js";
 import "./chunk-XVHLTCIY.js";
 import "./chunk-XLPLZCPL.js";
 
@@ -19,7 +20,7 @@ if (!isMainThread && parentPort) {
           port.postMessage({ id: m.id, ok: true, result: null });
           return;
         }
-        const result = await runConfigured(m.op, m.args, m.env ?? {}, m.cwd ?? process.cwd());
+        const result = await runConfigured(m.op, m.args, m.env ?? {}, m.cwd ?? process.cwd(), normalizeAllowList(m.allowedCorpora));
         port.postMessage({ id: m.id, ok: true, result });
       } catch (e) {
         port.postMessage({ id: m.id, ok: false, error: { name: e?.name ?? "Error", message: e?.message ?? String(e) } });

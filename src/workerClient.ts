@@ -62,7 +62,7 @@ export class WorkerClient {
   private failAll(e: Error): void { const all = [...this.pending.values()]; this.pending.clear(); for (const p of all) { clearTimeout(p.timer); p.reject(e); } }
   private kill(e: Error): void { const w = this.worker; this.worker = null; this.failAll(e); if (w) void w.terminate().catch(() => { /* already gone */ }); }
 
-  private once(op: ReadOp, args: ReadArgs, env: NodeJS.ProcessEnv, cwd: string, timeoutMs: number): Promise<unknown> {
+  private once(op: ReadOp, args: ReadArgs, env: NodeJS.ProcessEnv, cwd: string, timeoutMs: number, allowedCorpora?: readonly string[]): Promise<unknown> {
     let w: Worker; try { w = this.worker ?? (this.worker = this.start()); } catch { this.disabled = true; this.worker = null; throw new WorkerUnavailableError('the search worker could not be created'); }
     const id = ++this.seq;
     return new Promise<unknown>((resolve, reject) => {
@@ -73,16 +73,16 @@ export class WorkerClient {
       }, timeoutMs);
       this.pending.set(id, { resolve, reject, timer });
       const strEnv: Record<string, string> = {}; for (const [k, v] of Object.entries(env)) if (typeof v === 'string') strEnv[k] = v;
-      try { w.postMessage({ id, op, env: strEnv, cwd, args }); } catch (e) { this.pending.delete(id); clearTimeout(timer); reject(e as Error); }
+      try { w.postMessage({ id, op, env: strEnv, cwd, args, ...(allowedCorpora ? { allowedCorpora: [...allowedCorpora] } : {}) }); } catch (e) { this.pending.delete(id); clearTimeout(timer); reject(e as Error); }
     });
   }
 
   /** Run a read operation on the worker. A worker that dies mid-request is replaced once and the request retried; failing again, or a worker that cannot start, throws WorkerUnavailableError. */
-  async call(op: ReadOp, args: ReadArgs, o: { env: NodeJS.ProcessEnv; cwd: string; timeoutMs?: number }): Promise<unknown> {
+  async call(op: ReadOp, args: ReadArgs, o: { env: NodeJS.ProcessEnv; cwd: string; timeoutMs?: number; /** limit this call to these libraries (allow.ts); sent with the request, never kept by the worker */ allowedCorpora?: readonly string[] }): Promise<unknown> {
     const timeoutMs = o.timeoutMs ?? workerTimeoutMs(o.env);
     for (let attempt = 0; ; attempt++) {
       if (this.disabled || this.closed) throw new WorkerUnavailableError(this.closed ? 'the search worker was closed' : 'no search worker is available');
-      try { return await this.once(op, args, o.env, o.cwd, timeoutMs); }
+      try { return await this.once(op, args, o.env, o.cwd, timeoutMs, o.allowedCorpora); }
       catch (e) {
         if (e instanceof WorkerExitError) { if (attempt === 0) { this.restarts++; continue; } throw new WorkerUnavailableError('the search worker keeps exiting'); }
         throw e;

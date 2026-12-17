@@ -1,0 +1,86 @@
+{
+  "query": "pin gauges calibration interval twelve months",
+  "answer": {
+    "text": "## Gauges Pin gauges follow the twelve month calibration interval and are tagged after every check. [1]",
+    "mode": "extractive",
+    "sources": [
+      {
+        "n": 1,
+        "rel": "Quality Policy.docx",
+        "heading": "Calibration › Gauges",
+        "start": 5,
+        "end": 7,
+        "loc": {
+          "headingPath": [
+            "Calibration",
+            "Gauges"
+          ],
+          "src": "<TMP>/docs/policies/Quality Policy.docx"
+        },
+        "cite": "Quality Policy.docx › Calibration › Gauges",
+        "open": {
+          "path": "<TMP>/docs/policies/Quality Policy.docx",
+          "hint": "Open Quality Policy.docx and find the heading \"Gauges\"."
+        }
+      }
+    ]
+  },
+  "sources": [
+    {
+      "n": 1,
+      "rel": "Quality Policy.docx",
+      "heading": "Calibration › Gauges",
+      "start": 5,
+      "end": 7,
+      "loc": {
+        "headingPath": [
+          "Calibration",
+          "Gauges"
+        ],
+        "src": "<TMP>/docs/policies/Quality Policy.docx"
+      },
+      "cite": "Quality Policy.docx › Calibration › Gauges",
+      "open": {
+        "path": "<TMP>/docs/policies/Quality Policy.docx",
+        "hint": "Open Quality Policy.docx and find the heading \"Gauges\"."
+      }
+    }
+  ],
+  "hits": [
+    {
+      "n": 1,
+      "corpus": "policies",
+      "file": "<TMP>/docs/policies/Quality Policy.docx",
+      "rel": "Quality Policy.docx",
+      "heading": "Calibration › Gauges",
+      "start": 5,
+      "end": 7,
+      "text": "## Gauges\n\nPin gauges follow the twelve month calibration interval and are tagged after every check.",
+      "score": 0.03279,
+      "docKey": "Quality Policy.docx",
+      "via": [
+        "bm25"
+      ],
+      "cover": 1,
+      "loc": {
+        "headingPath": [
+          "Calibration",
+          "Gauges"
+        ],
+        "src": "<TMP>/docs/policies/Quality Policy.docx"
+      },
+      "cite": "Quality Policy.docx › Calibration › Gauges",
+      "open": {
+        "path": "<TMP>/docs/policies/Quality Policy.docx",
+        "hint": "Open Quality Policy.docx and find the heading \"Gauges\"."
+      }
+    }
+  ],
+  "searched": [
+    "engineering",
+    "sales",
+    "support",
+    "policies"
+  ],
+  "notSearched": []
+}

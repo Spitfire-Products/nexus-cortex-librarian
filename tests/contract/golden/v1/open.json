@@ -1,0 +1,18 @@
+{
+  "word": {
+    "path": "<TMP>/docs/policies/Quality Policy.docx",
+    "hint": "Open Quality Policy.docx and find the heading \"Gauges\".",
+    "headingPath": [
+      "Calibration",
+      "Gauges"
+    ]
+  },
+  "text": {
+    "path": "<TMP>/docs/sales/pricing.md",
+    "headingPath": [
+      "Pricing rules",
+      "Discount approval"
+    ],
+    "hint": "Open pricing.md and find the heading \"Discount approval\" (lines 3-4)."
+  }
+}

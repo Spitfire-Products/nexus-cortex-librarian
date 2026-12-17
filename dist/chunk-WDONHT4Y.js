@@ -9,15 +9,17 @@ import {
   removeCorpus,
   scopeNote,
   setCorpusScope
-} from "./chunk-RIQO5G3B.js";
+} from "./chunk-JL2I2HGO.js";
 import {
   runConfigured,
   runReadOp
-} from "./chunk-WM5LOA2I.js";
+} from "./chunk-V4TDLEMA.js";
 import {
   loadConfig,
-  openLibrary
-} from "./chunk-ZYAVV2BV.js";
+  normalizeAllowList,
+  openLibrary,
+  restrictConfig
+} from "./chunk-SVHAZDSX.js";
 
 // src/mcp.ts
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -129,7 +131,7 @@ var WorkerClient = class {
     if (w) void w.terminate().catch(() => {
     });
   }
-  once(op, args, env, cwd, timeoutMs) {
+  once(op, args, env, cwd, timeoutMs, allowedCorpora) {
     let w;
     try {
       w = this.worker ?? (this.worker = this.start());
@@ -149,7 +151,7 @@ var WorkerClient = class {
       const strEnv = {};
       for (const [k, v] of Object.entries(env)) if (typeof v === "string") strEnv[k] = v;
       try {
-        w.postMessage({ id, op, env: strEnv, cwd, args });
+        w.postMessage({ id, op, env: strEnv, cwd, args, ...allowedCorpora ? { allowedCorpora: [...allowedCorpora] } : {} });
       } catch (e) {
         this.pending.delete(id);
         clearTimeout(timer);
@@ -163,7 +165,7 @@ var WorkerClient = class {
     for (let attempt = 0; ; attempt++) {
       if (this.disabled || this.closed) throw new WorkerUnavailableError(this.closed ? "the search worker was closed" : "no search worker is available");
       try {
-        return await this.once(op, args, o.env, o.cwd, timeoutMs);
+        return await this.once(op, args, o.env, o.cwd, timeoutMs, o.allowedCorpora);
       } catch (e) {
         if (e instanceof WorkerExitError) {
           if (attempt === 0) {
@@ -219,18 +221,20 @@ var fail = (e) => ({ isError: true, content: [{ type: "text", text: e instanceof
 function createLibrarianMCP(lib, opts = {}) {
   const env = opts.env ?? process.env;
   const readOnly = opts.readOnly ?? isReadOnly(env);
-  const library = (cwd) => lib ?? openLibrary(loadConfig(env, cwd ?? process.cwd()), env);
+  const allowed = normalizeAllowList(opts.allowedCorpora);
+  const scoped = lib && allowed ? openLibrary(restrictConfig(lib.cfg, allowed), env) : lib;
+  const library = (cwd) => scoped ?? openLibrary(loadConfig(env, cwd ?? process.cwd(), void 0, allowed), env);
   const server = new McpServer({ name: "nexus-librarian", version: VERSION });
   let handle = null;
   const readOp = async (op, a) => {
-    if (lib) return runReadOp(lib, op, a);
+    if (scoped) return runReadOp(scoped, op, a);
     const cwd = a.cwd ?? process.cwd();
-    if (workerDisabled(env)) return runConfigured(op, a, env, cwd);
+    if (workerDisabled(env)) return runConfigured(op, a, env, cwd, allowed);
     handle ??= acquireWorkerClient(opts.workerFile);
     try {
-      return await handle.client.call(op, a, { env, cwd, timeoutMs: workerTimeoutMs(env) });
+      return await handle.client.call(op, a, { env, cwd, timeoutMs: workerTimeoutMs(env), ...allowed ? { allowedCorpora: allowed } : {} });
     } catch (e) {
-      if (e instanceof WorkerUnavailableError) return runConfigured(op, a, env, cwd);
+      if (e instanceof WorkerUnavailableError) return runConfigured(op, a, env, cwd, allowed);
       throw e;
     }
   };
@@ -259,7 +263,7 @@ function createLibrarianMCP(lib, opts = {}) {
     inputSchema: { query: z.string().min(2), corpus: z.string().optional(), k: z.number().int().min(1).max(20).optional(), all: allField, cwd: cwdField }
   }, async ({ query, corpus, k, all, cwd }) => json(await readOp("answer", { query, ...corpus ? { corpus } : {}, ...k ? { k } : {}, ...all ? { all } : {}, ...cwd ? { cwd } : {} })));
   if (readOnly) return server;
-  server.registerTool("corpus_add", {
+  if (!allowed) server.registerTool("corpus_add", {
     description: "Add a document library: set up a library on a folder (directory) the user names, so corpus_search and corpus_answer can use its Markdown, text and HTML files and, once extracted, its Word (.docx), Excel (.xlsx), PDF and CSV files (a PDF scan without a text layer is not read: OCR is not available in this version). ALWAYS call it first with dry_run: true and show the user the counts (files, passages, what was skipped), and only add it for real after they agree. It only reads documents and writes the librarian's own config and index (secret-looking files, symlinks and ignored folders are skipped). The result's scopeNote says where the library will be searched from (by default only when the user works inside that directory): relay it to the user.",
     inputSchema: {
       path: z.string().min(1).describe("The directory that holds the documents (absolute, or relative to the working directory)"),
@@ -280,7 +284,7 @@ function createLibrarianMCP(lib, opts = {}) {
       if (!dry_run) invalidate();
     }
   });
-  server.registerTool("corpus_remove", {
+  if (!allowed) server.registerTool("corpus_remove", {
     description: "Remove a corpus from the library. It never deletes the user's documents; delete_index also deletes the librarian's own index for it. Ask the user before removing. The built-in docs cannot be removed.",
     inputSchema: { id: z.string().min(1), delete_index: z.boolean().optional() }
   }, async ({ id, delete_index }) => {
@@ -297,7 +301,7 @@ function createLibrarianMCP(lib, opts = {}) {
     inputSchema: { id: z.string().optional() }
   }, async ({ id }) => {
     try {
-      const r = await refreshCorpus(id, { env });
+      const r = await refreshCorpus(id, { env, ...allowed ? { allowedCorpora: allowed } : {} });
       return json({ refreshed: r, summary: r.map(formatRefresh).join("\n") });
     } catch (e) {
       return fail(e);
@@ -305,7 +309,7 @@ function createLibrarianMCP(lib, opts = {}) {
       invalidate();
     }
   });
-  server.registerTool("corpus_scope", {
+  if (!allowed) server.registerTool("corpus_scope", {
     description: "Change where an EXISTING library is searched from (its scope), without removing and re-adding it: everywhere: true = from every directory (a company-wide library); everywhere: false = only from inside its own folder. Ask the user first. Only the librarian's own config changes.",
     inputSchema: { id: z.string().min(1), everywhere: z.boolean() }
   }, async ({ id, everywhere }) => {
@@ -323,4 +327,4 @@ function createLibrarianMCP(lib, opts = {}) {
 export {
   createLibrarianMCP
 };
-//# sourceMappingURL=chunk-WRR6KLZG.js.map
+//# sourceMappingURL=chunk-WDONHT4Y.js.map

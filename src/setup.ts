@@ -7,6 +7,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { restrictConfig } from './allow.js';
 import { BUILTIN_CORPUS_ID, configFiles, loadConfig, storeRoot, type CorpusConfig, type LibrarianConfig } from './config.js';
 import { chunkText } from './chunk.js';
 import { isInside, resolveScope, type Scope } from './library.js';
@@ -25,7 +26,11 @@ export class SetupError extends Error {
 
 /** `LIBRARIAN_READONLY=1` (or `true`): the package refuses to change anything — used for sub-agents and headless runs. */
 export function isReadOnly(env: NodeJS.ProcessEnv = process.env): boolean { const v = String(env.LIBRARIAN_READONLY ?? '').trim().toLowerCase(); return v === '1' || v === 'true'; }
-const needWritable = (env: NodeJS.ProcessEnv, what: string): void => { if (isReadOnly(env)) throw new SetupError('read-only', `The librarian is read-only here (LIBRARIAN_READONLY is set), so it will not ${what}. Run it from your own terminal or session to change the library.`); };
+/** `limited` = the caller is restricted to an allow-list (`allowedCorpora`): it may not create, remove or re-scope libraries (a registry entry or an id check would reveal, or change, a library the caller cannot see). Refreshing an allowed library is fine. */
+const needWritable = (env: NodeJS.ProcessEnv, what: string, limited = false): void => {
+  if (limited) throw new SetupError('read-only', `The librarian is limited to a fixed set of libraries here, so it will not ${what}.`);
+  if (isReadOnly(env)) throw new SetupError('read-only', `The librarian is read-only here (LIBRARIAN_READONLY is set), so it will not ${what}. Run it from your own terminal or session to change the library.`);
+};
 
 const homeDir = (env: NodeJS.ProcessEnv): string => env.CORTEX_HOME || env.HOME || os.homedir();
 const canon = (p: string): string => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
@@ -185,8 +190,8 @@ export interface SetupSummary {
 export interface RefreshSummary { extraction?: ExtractPhaseSummary; id: string; root?: string; files: number; chunks: number; reparsed: number; reused: number; removed: number; ms: number; skipped?: ScanSkipped; otherTypes?: Record<string, number>; error?: string; }
 export interface RemoveSummary { id: string; removedFrom: string[]; indexDeleted: boolean; }
 
-interface Common { cwd?: string; env?: NodeJS.ProcessEnv; /** tests/embedders: the built-in snapshot to assume (null = none) */ builtinDir?: string | null; }
-const cfgOf = (o: Common): LibrarianConfig => loadConfig(o.env ?? process.env, o.cwd ?? process.cwd(), o.builtinDir);
+interface Common { cwd?: string; env?: NodeJS.ProcessEnv; /** tests/embedders: the built-in snapshot to assume (null = none) */ builtinDir?: string | null; /** use this configuration instead of reading the configuration files (embedders that build theirs in code) */ config?: LibrarianConfig; /** limit the call to the libraries with exactly these ids (allow.ts, the choke point): any other library does not exist for it; add / remove / scope are refused, refresh and scope description see only these */ allowedCorpora?: readonly string[]; }
+const cfgOf = (o: Common): LibrarianConfig => restrictConfig(o.config ?? loadConfig(o.env ?? process.env, o.cwd ?? process.cwd(), o.builtinDir), o.allowedCorpora);
 
 const capText = (): string => `${MAX_CANDIDATE_FILES.toLocaleString('en-US')} files or ${Math.round(MAX_CANDIDATE_BYTES / 1024 / 1024)} MB of text`;
 
@@ -221,7 +226,7 @@ export interface AddCorpusOptions extends Common {
 
 export async function addCorpus(o: AddCorpusOptions): Promise<SetupSummary> {
   const env = o.env ?? process.env; const t0 = Date.now();
-  needWritable(env, 'add a corpus');
+  needWritable(env, 'add a corpus', o.allowedCorpora !== undefined);
   const scope: RegistryScope = o.scope === 'project' ? 'project' : 'global';
   const root = validateRoot(o.path, { ...(o.cwd ? { cwd: o.cwd } : {}), env });
   const cfg = cfgOf(o);
@@ -281,7 +286,7 @@ export interface RemoveCorpusOptions extends Common { deleteIndex?: boolean }
 /** Unregister a corpus (from every registry file that lists it). Never touches the documents; with `deleteIndex` also deletes the librarian's own index for it. The built-in docs cannot be removed. */
 export async function removeCorpus(id: string, o: RemoveCorpusOptions = {}): Promise<RemoveSummary> {
   const env = o.env ?? process.env; const cwd = o.cwd ?? process.cwd();
-  needWritable(env, 'remove a corpus');
+  needWritable(env, 'remove a corpus', o.allowedCorpora !== undefined);
   const want = String(id ?? '').trim().toLowerCase(); if (!want) throw new SetupError('bad-argument', 'A corpus id is required.');
   const removedFrom: string[] = [];
   for (const file of configFiles(env, cwd)) {
@@ -355,7 +360,7 @@ export interface ScopeChange { id: string; everywhere: boolean; changed: boolean
 /** Make an EXISTING library searched from every directory (`everywhere` true) or only from inside its own folder (false) — without removing and re-adding it. The rest of the entry is kept as it was. */
 export async function setCorpusScope(id: string, everywhere: boolean, o: Common = {}): Promise<ScopeChange> {
   const env = o.env ?? process.env; const cwd = o.cwd ?? process.cwd();
-  needWritable(env, 'change where a corpus is searched from');
+  needWritable(env, 'change where a corpus is searched from', o.allowedCorpora !== undefined);
   const want = String(id ?? '').trim().toLowerCase(); if (!want) throw new SetupError('bad-argument', 'A corpus id is required.');
   const cfg = cfgOf(o); const known = cfg.corpora.find((c) => c.id.toLowerCase() === want);
   if (known?.builtin && !cfg.corpora.some((c) => c.id === known.id && !c.builtin)) throw new SetupError('builtin', `"${BUILTIN_CORPUS_ID}" is the built-in nexus-cortex documentation: it is searched only when none of your own libraries covers the directory, or when you name it with --corpus.`);

@@ -1,0 +1,97 @@
+/** The neural leg, three faces: the QUERY side (embed the question, scan the stored vectors; the outcome of every call is recorded per library, like sgrep's), the REPORT side (what `status` and `doctor`
+ *  say about it, with and without probing the endpoint) and the INDEX side (`nexus-librarian index` embeds incrementally, shows an estimate and refuses to send passages off this machine without --yes).
+ *  Everything here is reached only when an `embedding` block applies to the library; without one no function of this file runs. */
+import type { Chunk } from './chunk.js';
+import type { CorpusConfig, LibrarianConfig, SemanticEngine } from './config.js';
+import { type EmbeddingSettings } from './embed.js';
+import { type SgrepHint } from './sgrep.js';
+export interface NeuralCtx {
+    queries: Map<string, Promise<Float32Array>>;
+    fetchFn?: typeof fetch;
+    sleep?: (ms: number) => Promise<void>;
+}
+/** How the last neural call for a library went. `absent` = no vector for any current passage (run `index`); `reindex` = vectors exist but cannot answer (model, dimension, prefix or endpoint changed, or the file is damaged). */
+export type NeuralOutcomeState = 'ok' | 'absent' | 'reindex' | 'timeout' | 'error';
+export interface NeuralOutcome {
+    state: NeuralOutcomeState;
+    ms: number;
+    hits: number;
+    at: string; /** why, for a state that is not ok */
+    message?: string; /** ok only: passages without a vector yet, and the number of passages */
+    missing?: number;
+    total?: number;
+}
+/** The recorded outcome of the last neural call per library (a copy). Per process and per worker thread. */
+export declare function neuralHealth(): Record<string, NeuralOutcome>;
+export declare function resetNeuralHealth(): void;
+/** The passages the neural leg proposes for a question (best first, at least `semanticMin`) and how the call went. Never throws: every failure is an outcome. */
+export declare function neuralHits(corpus: CorpusConfig, s: EmbeddingSettings, query: string, chunks: Chunk[], store: string, env: NodeJS.ProcessEnv, ctx: NeuralCtx, depth: number): Promise<{
+    hits: Array<{
+        chunk: Chunk;
+        score: number;
+    }>;
+    outcome: NeuralOutcome;
+}>;
+/** What a search says when the neural leg did not (fully) answer; null when it did. `fallback` names what answered instead. */
+export declare function neuralNote(id: string, o: NeuralOutcome, fallback: string): string | null;
+/** The sentence part for what answers instead of the neural leg. */
+export declare const fallbackLabel: (engine: SemanticEngine, env: NodeJS.ProcessEnv, hint?: SgrepHint) => string;
+/** none = no embedding block applies; off = a block exists but is not used (reason); invalid = it cannot be used (reason); absent = no vectors yet; reindex = vectors that cannot answer (reason); ready = vectors match
+ *  (endpoint not probed); stale = some passages have no vector yet; ok = the endpoint answered a probe and every passage has a vector; timeout | error = the probe failed. */
+export type NeuralState = 'none' | 'off' | 'invalid' | 'absent' | 'reindex' | 'ready' | 'stale' | 'ok' | 'timeout' | 'error';
+export interface NeuralReport {
+    state: NeuralState;
+    engine: SemanticEngine;
+    reason?: string;
+    model?: string;
+    host?: string;
+    dim?: number;
+    quantize?: 'int8' | 'float32'; /** passages with a vector / passages */
+    embedded: number;
+    total: number;
+    /** a key variable is named and is (not) set in the environment: its value is never shown */ keySet?: boolean;
+    probe?: {
+        state: 'ok' | 'timeout' | 'error';
+        ms: number;
+        message?: string;
+    };
+}
+/** The state of the neural leg from the configuration and the stored vectors alone: no network, no embedding call. */
+export declare function neuralReport(cfg: LibrarianConfig, corpus: CorpusConfig, store: string, env: NodeJS.ProcessEnv, chunks: Chunk[]): NeuralReport;
+/** Run one real embedding call (the fixed probe question) against a report that is `ready` or `stale`; any other report is returned as it is. */
+export declare function probeNeural(cfg: LibrarianConfig, corpus: CorpusConfig, env: NodeJS.ProcessEnv, report: NeuralReport, probeQuery: string, o?: {
+    fetchFn?: typeof fetch;
+    sleep?: (ms: number) => Promise<void>;
+}): Promise<NeuralReport>;
+export interface EmbedIndexOptions {
+    /** the person agreed that passages leave this machine for an endpoint that is not on a private network */ yes?: boolean; /** print the estimate, send nothing, write nothing */
+    dryRun?: boolean; /** ignore the stored vectors and embed everything again */
+    force?: boolean;
+    onProgress?: (p: {
+        done: number;
+        total: number;
+        ms: number;
+    }) => void;
+    fetchFn?: typeof fetch;
+    sleep?: (ms: number) => Promise<void>; /** write what is embedded so far every N batches (default 10) so an interrupted run keeps its progress */
+    flushEvery?: number;
+}
+export interface EmbedEstimate {
+    passages: number;
+    chars: number;
+    tokens: number;
+}
+export interface EmbedIndexResult {
+    corpus: string;
+    state: 'none' | 'off' | 'invalid' | 'up-to-date' | 'dry-run' | 'refused' | 'embedded' | 'failed'; /** unique passages (by content key) */
+    total: number;
+    reused: number;
+    embedded: number;
+    estimate?: EmbedEstimate;
+    /** the lines `index` prints (nothing at all when no embedding block applies) */ lines: string[]; /** 0 ok; 1 the endpoint failed; 3 refused, or the settings are unusable */
+    exitCode: number;
+    ms: number;
+}
+/** Embed the passages of one library that have no stored vector, in batches, reusing every vector whose content key is unchanged. A first run against an endpoint outside this machine and private networks prints
+ *  the estimate and stops unless `yes`; a `sensitive` library never sends anything to such an endpoint. */
+export declare function embedIndex(corpus: CorpusConfig, cfg: LibrarianConfig, store: string, env: NodeJS.ProcessEnv, o?: EmbedIndexOptions): Promise<EmbedIndexResult>;

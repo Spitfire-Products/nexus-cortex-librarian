@@ -1,0 +1,52 @@
+{
+  "sgrep": {
+    "binary": "<TMP>/tools/sgrep",
+    "timeoutMs": 8000,
+    "source": "option",
+    "configured": {
+      "path": "<TMP>/tools/sgrep",
+      "from": "option",
+      "usable": true
+    }
+  },
+  "probe": "overview of the main topics",
+  "corpora": [
+    {
+      "id": "sales",
+      "title": "Sales handbook",
+      "inScope": true,
+      "files": 1,
+      "chunks": 2,
+      "index": {
+        "rebuilt": false,
+        "reused": 1,
+        "reparsed": 0,
+        "removed": 0
+      },
+      "semantic": true,
+      "status": "ok",
+      "folders": [
+        {
+          "path": "<TMP>/docs/sales",
+          "state": "ok",
+          "ms": 4,
+          "hits": 0
+        }
+      ],
+      "level": 1,
+      "levelNote": "word matching + sgrep ok"
+    }
+  ],
+  "libraries": [
+    {
+      "id": "sales",
+      "title": "Sales handbook",
+      "inScope": true,
+      "checked": true,
+      "state": "ok"
+    }
+  ],
+  "ok": true,
+  "selected": "scope",
+  "configRead": []
+}

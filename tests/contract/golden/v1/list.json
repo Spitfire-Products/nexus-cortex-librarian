@@ -1,0 +1,59 @@
+[
+  {
+    "id": "engineering",
+    "title": "Engineering handbook",
+    "paths": [
+      "<TMP>/docs/engineering"
+    ],
+    "inScope": true,
+    "everywhere": true,
+    "files": 1,
+    "chunks": 3,
+    "lastIndexed": "2026-12-17T21:39:53.585Z",
+    "level": 1,
+    "levelNote": "word matching only: semantic search off for this library"
+  },
+  {
+    "id": "sales",
+    "title": "Sales handbook",
+    "paths": [
+      "<TMP>/docs/sales"
+    ],
+    "inScope": true,
+    "everywhere": true,
+    "files": 1,
+    "chunks": 2,
+    "lastIndexed": "2026-12-17T21:39:53.586Z",
+    "level": 1,
+    "levelNote": "word matching only: semantic search off for this library"
+  },
+  {
+    "id": "support",
+    "title": "Support handbook",
+    "paths": [
+      "<TMP>/docs/support"
+    ],
+    "inScope": true,
+    "everywhere": true,
+    "files": 1,
+    "chunks": 1,
+    "lastIndexed": "2026-12-17T21:39:53.586Z",
+    "level": 1,
+    "levelNote": "word matching only: semantic search off for this library"
+  },
+  {
+    "id": "policies",
+    "title": "Policies",
+    "paths": [
+      "<TMP>/docs/policies"
+    ],
+    "root": "<TMP>/docs/policies",
+    "inScope": true,
+    "everywhere": true,
+    "files": 2,
+    "chunks": 4,
+    "lastIndexed": "2026-12-17T21:39:53.584Z",
+    "level": 1,
+    "levelNote": "word matching only: semantic search off for this library"
+  }
+]

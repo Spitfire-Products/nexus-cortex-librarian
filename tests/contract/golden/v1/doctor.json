@@ -1,0 +1,137 @@
+{
+  "sgrep": {
+    "binary": null,
+    "timeoutMs": 8000
+  },
+  "probe": "overview of the main topics",
+  "corpora": [
+    {
+      "id": "engineering",
+      "title": "Engineering handbook",
+      "inScope": true,
+      "files": 1,
+      "chunks": 3,
+      "index": {
+        "rebuilt": false,
+        "reused": 1,
+        "reparsed": 0,
+        "removed": 0
+      },
+      "semantic": false,
+      "status": "off",
+      "folders": [],
+      "level": 1,
+      "levelNote": "word matching only: semantic search off for this library"
+    },
+    {
+      "id": "sales",
+      "title": "Sales handbook",
+      "inScope": true,
+      "files": 1,
+      "chunks": 2,
+      "index": {
+        "rebuilt": false,
+        "reused": 1,
+        "reparsed": 0,
+        "removed": 0
+      },
+      "semantic": false,
+      "status": "off",
+      "folders": [],
+      "level": 1,
+      "levelNote": "word matching only: semantic search off for this library"
+    },
+    {
+      "id": "support",
+      "title": "Support handbook",
+      "inScope": true,
+      "files": 1,
+      "chunks": 1,
+      "index": {
+        "rebuilt": false,
+        "reused": 1,
+        "reparsed": 0,
+        "removed": 0
+      },
+      "semantic": false,
+      "status": "off",
+      "folders": [],
+      "level": 1,
+      "levelNote": "word matching only: semantic search off for this library"
+    },
+    {
+      "id": "policies",
+      "title": "Policies",
+      "inScope": true,
+      "files": 2,
+      "chunks": 4,
+      "index": {
+        "rebuilt": false,
+        "reused": 2,
+        "reparsed": 0,
+        "removed": 0
+      },
+      "semantic": false,
+      "status": "off",
+      "folders": [],
+      "extraction": {
+        "formats": [
+          {
+            "ext": ".docx",
+            "files": 1,
+            "extracted": 1,
+            "partial": 0,
+            "empty": 0,
+            "protected": 0,
+            "failed": {},
+            "skipped": {},
+            "timedOut": 0,
+            "pending": 0,
+            "pagesNoText": 0,
+            "pagesCut": 0,
+            "pagesSparse": 0
+          }
+        ],
+        "unindexedPages": 0,
+        "sourceTooLarge": 0,
+        "switchedOff": 0,
+        "complete": true
+      },
+      "level": 1,
+      "levelNote": "word matching only: semantic search off for this library"
+    }
+  ],
+  "libraries": [
+    {
+      "id": "engineering",
+      "title": "Engineering handbook",
+      "inScope": true,
+      "checked": true,
+      "state": "off"
+    },
+    {
+      "id": "sales",
+      "title": "Sales handbook",
+      "inScope": true,
+      "checked": true,
+      "state": "off"
+    },
+    {
+      "id": "support",
+      "title": "Support handbook",
+      "inScope": true,
+      "checked": true,
+      "state": "off"
+    },
+    {
+      "id": "policies",
+      "title": "Policies",
+      "inScope": true,
+      "checked": true,
+      "state": "off"
+    }
+  ],
+  "ok": true,
+  "selected": "scope",
+  "configRead": []
+}

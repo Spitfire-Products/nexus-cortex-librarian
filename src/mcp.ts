@@ -2,6 +2,7 @@
 // Copyright (c) 2025-2026 Spitfire Products. See LICENSE and LICENSE-COMMERCIAL.md.
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
+import { normalizeAllowList, restrictConfig } from './allow.js';
 import { loadConfig } from './config.js';
 import { VERSION } from './version.js';
 import { openLibrary, type Library } from './library.js';
@@ -18,24 +19,29 @@ export interface LibrarianMcpOptions {
   env?: NodeJS.ProcessEnv;
   /** The worker-thread script that runs corpus_search / corpus_answer off the host's event loop. Default: dist/searchWorker.js next to this module (none in a TypeScript checkout: the tools then run inline). */
   workerFile?: string | null;
+  /** Limit this server to the libraries with exactly these ids (allow.ts, the choke point). Every other library DOES NOT EXIST for it: corpus_list does not show it, corpus_search / corpus_answer cannot reach it (naming it, `all: true` and the working directory change nothing, and the result is the one for an id that was never registered), corpus_refresh refreshes only these,
+   *  and corpus_add, corpus_remove and corpus_scope are not offered at all (they create or change registry entries, and an id or path check would reveal a library outside the list). With a list the default search covers every library on it, whatever the directory. `[]` allows nothing. Absent = no restriction: the tool list and every output are exactly what they were. */
+  allowedCorpora?: readonly string[];
 }
 
 /** `lib` is optional: without it every call re-reads the configuration (so a corpus added a moment ago is searchable at once, and the working directory is the one at call time). */
 export function createLibrarianMCP(lib?: Library, opts: LibrarianMcpOptions = {}): McpServer {
   const env = opts.env ?? process.env;
   const readOnly = opts.readOnly ?? isReadOnly(env);
-  const library = (cwd?: string): Library => lib ?? openLibrary(loadConfig(env, cwd ?? process.cwd()), env);
+  const allowed = normalizeAllowList(opts.allowedCorpora);   // a copy: the caller's array can change afterwards without changing what this server may reach
+  const scoped: Library | undefined = lib && allowed ? openLibrary(restrictConfig(lib.cfg, allowed), env) : lib;   // (`env` should be the one `lib` was opened with)
+  const library = (cwd?: string): Library => scoped ?? openLibrary(loadConfig(env, cwd ?? process.cwd(), undefined, allowed), env);
   const server = new McpServer({ name: 'nexus-librarian', version: VERSION });
   // corpus_search / corpus_answer run in a worker thread (index load, BM25 and the sgrep child process are synchronous: on the host's event loop a first search froze a terminal UI
   // for seconds). Not with an explicit `lib` (an instance cannot cross threads) nor with LIBRARIAN_NO_WORKER=1, and any call a worker cannot serve runs inline as before.
   let handle: ReturnType<typeof acquireWorkerClient> | null = null;
   const readOp = async (op: ReadOp, a: ReadArgs): Promise<unknown> => {
-    if (lib) return runReadOp(lib, op, a);
+    if (scoped) return runReadOp(scoped, op, a);
     const cwd = a.cwd ?? process.cwd();
-    if (workerDisabled(env)) return runConfigured(op, a, env, cwd);
+    if (workerDisabled(env)) return runConfigured(op, a, env, cwd, allowed);
     handle ??= acquireWorkerClient(opts.workerFile);
-    try { return await handle.client.call(op, a, { env, cwd, timeoutMs: workerTimeoutMs(env) }); }
-    catch (e) { if (e instanceof WorkerUnavailableError) return runConfigured(op, a, env, cwd); throw e; }
+    try { return await handle.client.call(op, a, { env, cwd, timeoutMs: workerTimeoutMs(env), ...(allowed ? { allowedCorpora: allowed } : {}) }); }
+    catch (e) { if (e instanceof WorkerUnavailableError) return runConfigured(op, a, env, cwd, allowed); throw e; }
   };
   const invalidate = (): void => { handle?.client.invalidate(); };
   const prevClose = server.server.onclose;
@@ -55,7 +61,7 @@ export function createLibrarianMCP(lib?: Library, opts: LibrarianMcpOptions = {}
 
   if (readOnly) return server;   // sub-agents and headless runs: the configuration tools do not exist at all
 
-  server.registerTool('corpus_add', {
+  if (!allowed) server.registerTool('corpus_add', {
     description: 'Add a document library: set up a library on a folder (directory) the user names, so corpus_search and corpus_answer can use its Markdown, text and HTML files and, once extracted, its Word (.docx), Excel (.xlsx), PDF and CSV files (a PDF scan without a text layer is not read: OCR is not available in this version). ALWAYS call it first with dry_run: true and show the user the counts (files, passages, what was skipped), and only add it for real after they agree. It only reads documents and writes the librarian\'s own config and index (secret-looking files, symlinks and ignored folders are skipped). The result\'s scopeNote says where the library will be searched from (by default only when the user works inside that directory): relay it to the user.',
     inputSchema: {
       path: z.string().min(1).describe('The directory that holds the documents (absolute, or relative to the working directory)'),
@@ -71,15 +77,15 @@ export function createLibrarianMCP(lib?: Library, opts: LibrarianMcpOptions = {}
       return json({ ...s, summary: formatSetupSummary(s), scopeNote: scopeNote(s).map((l) => l.trim()), next: s.dryRun ? (s.overCap ? 'Over the size limit: ask the user whether to narrow the directory or confirm with force: true.' : 'Show these counts to the user and ask before adding it for real (call corpus_add again without dry_run).') : (s.everywhere ? 'The corpus is ready and is searched from every directory.' : 'The corpus is ready, but it is searched by default only from inside that directory: tell the user, and offer corpus_scope with everywhere: true if they want it searched from anywhere (all: true / corpus: "<id>" also reach it).') });
     } catch (e) { return fail(e); } finally { if (!dry_run) invalidate(); }
   });
-  server.registerTool('corpus_remove', {
+  if (!allowed) server.registerTool('corpus_remove', {
     description: 'Remove a corpus from the library. It never deletes the user\'s documents; delete_index also deletes the librarian\'s own index for it. Ask the user before removing. The built-in docs cannot be removed.',
     inputSchema: { id: z.string().min(1), delete_index: z.boolean().optional() },
   }, async ({ id, delete_index }) => { try { return json(await removeCorpus(id, { env, ...(delete_index ? { deleteIndex: true } : {}) })); } catch (e) { return fail(e); } finally { invalidate(); } });
   server.registerTool('corpus_refresh', {
     description: 'Re-index one corpus (or every corpus when id is omitted) after its documents changed; only changed files are re-read, and new or changed Word, Excel, PDF and CSV files are extracted (a search never extracts them; this can take minutes on a large folder). It only reads documents and writes the librarian\'s own index.',
     inputSchema: { id: z.string().optional() },
-  }, async ({ id }) => { try { const r = await refreshCorpus(id, { env }); return json({ refreshed: r, summary: r.map(formatRefresh).join('\n') }); } catch (e) { return fail(e); } finally { invalidate(); } });
-  server.registerTool('corpus_scope', {
+  }, async ({ id }) => { try { const r = await refreshCorpus(id, { env, ...(allowed ? { allowedCorpora: allowed } : {}) }); return json({ refreshed: r, summary: r.map(formatRefresh).join('\n') }); } catch (e) { return fail(e); } finally { invalidate(); } });
+  if (!allowed) server.registerTool('corpus_scope', {
     description: 'Change where an EXISTING library is searched from (its scope), without removing and re-adding it: everywhere: true = from every directory (a company-wide library); everywhere: false = only from inside its own folder. Ask the user first. Only the librarian\'s own config changes.',
     inputSchema: { id: z.string().min(1), everywhere: z.boolean() },
   }, async ({ id, everywhere }) => { try { return json(await setCorpusScope(id, everywhere, { env })); } catch (e) { return fail(e); } finally { invalidate(); } });

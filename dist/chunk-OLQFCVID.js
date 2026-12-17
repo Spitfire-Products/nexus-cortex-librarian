@@ -1,12 +1,13 @@
 import {
   VERSION,
   formatOtherTypes
-} from "./chunk-RIQO5G3B.js";
+} from "./chunk-JL2I2HGO.js";
 import {
   LEGACY_SETUP_EXTENSIONS,
   buildIndex,
   configFiles,
   engineOf,
+  formatSgrep,
   indexPath,
   isInside,
   listFiles,
@@ -15,13 +16,15 @@ import {
   probeNeural,
   readIndexFile,
   resolveScope,
+  restrictConfig,
   scanDirectory,
   semanticHealth,
-  sgrepBinary,
+  sgrepHintOf,
+  sgrepResolve,
   sgrepSearch,
   sgrepTimeoutMs,
   storeRoot
-} from "./chunk-ZYAVV2BV.js";
+} from "./chunk-SVHAZDSX.js";
 import {
   isExtractExt
 } from "./chunk-XLPLZCPL.js";
@@ -178,13 +181,13 @@ function indexInfo(file) {
 }
 function libraryStatus(cwd = process.cwd(), o = {}, cfg) {
   const env = o.env ?? process.env;
-  const c = cfg ?? loadConfig(env, cwd, o.builtinDir);
+  const c = restrictConfig(cfg ?? loadConfig(env, cwd, o.builtinDir), o.allowedCorpora);
   const store = storeRoot(c, env);
   const here = new Set(resolveScope(c, cwd).corpora.map((x) => x.id));
   const libraries = c.corpora.map((x) => {
     const idx = indexInfo(indexPath(store, x.id));
     let otherTypes;
-    if (x.root && !x.builtin) {
+    if (x.root && !x.builtin && !o.light) {
       try {
         const t = scanDirectory(x.root, { extensions: x.extensions ?? LEGACY_SETUP_EXTENSIONS, exclude: x.exclude ?? [], enforceCaps: true, ...x.extract ? { extract: x.extract } : {} }).otherTypes;
         if (Object.keys(t).length) otherTypes = t;
@@ -192,9 +195,11 @@ function libraryStatus(cwd = process.cwd(), o = {}, cfg) {
       }
     }
     let extraction;
-    try {
-      extraction = extractionCoverage(x, store);
-    } catch {
+    if (!o.light) {
+      try {
+        extraction = extractionCoverage(x, store);
+      } catch {
+      }
     }
     const hasBlock = !!c.embedding || typeof x.embedding === "object" && x.embedding !== null;
     const neural = hasBlock ? (() => {
@@ -202,8 +207,10 @@ function libraryStatus(cwd = process.cwd(), o = {}, cfg) {
       return n.state === "none" ? void 0 : n;
     })() : void 0;
     const on = !!neural && neural.state !== "off";
-    const lv = levelOf({ semanticOff: x.semantic === false, engine: engineOf(c, x), sgrep: sgrepBinary(env) ? "installed" : "absent", ...on ? { neural: { state: neural.state, embedded: neural.embedded, total: neural.total } } : {} });
-    return { id: x.id, title: x.title ?? x.id, ...x.root ? { root: x.root } : {}, ...x.builtin ? { builtin: true } : {}, inScope: here.has(x.id), everywhere: !x.builtin && (x.everywhere === true || !x.root), files: idx?.files ?? null, passages: idx?.passages ?? null, lastIndexed: idx?.lastIndexed ?? null, ...otherTypes ? { otherTypes } : {}, ...extraction ? { extraction } : {}, level: lv.level, levelNote: lv.note, ...neural ? { neural } : {} };
+    const hint = sgrepHintOf(x);
+    const sg = sgrepResolve(env, hint);
+    const lv = levelOf({ semanticOff: x.semantic === false, engine: engineOf(c, x), sgrep: sg.binary ? "installed" : "absent", ...on ? { neural: { state: neural.state, embedded: neural.embedded, total: neural.total } } : {} });
+    return { id: x.id, title: x.title ?? x.id, ...x.root ? { root: x.root } : {}, ...x.builtin ? { builtin: true } : {}, inScope: here.has(x.id), everywhere: !x.builtin && (x.everywhere === true || !x.root), files: idx?.files ?? null, passages: idx?.passages ?? null, lastIndexed: idx?.lastIndexed ?? null, ...otherTypes ? { otherTypes } : {}, ...extraction ? { extraction } : {}, level: lv.level, levelNote: lv.note, ...neural ? { neural } : {}, ...hint ? { sgrep: sg } : {} };
   });
   return { cwd, registered: libraries.length, searchedHere: libraries.filter((l) => l.inScope).length, libraries };
 }
@@ -221,6 +228,7 @@ function formatStatus(r) {
     if (ot) lines.push(`    ${ot}`);
     if (l.neural) lines.push(`    neural embeddings ${l.neural.state}${l.neural.state === "off" || l.neural.state === "invalid" || l.neural.state === "absent" || l.neural.state === "reindex" ? `: ${l.neural.reason ?? ""}` : `: ${l.neural.embedded} of ${l.neural.total} passages (${l.neural.model}${l.neural.dim ? `, ${l.neural.dim}-d ${l.neural.quantize}` : ""}, ${l.neural.host}); the endpoint is not probed here (nexus-librarian doctor)`}`);
     lines.push(`    ${formatLevel({ level: l.level, note: l.levelNote })}`);
+    if (l.sgrep) lines.push(`    ${formatSgrep(l.sgrep)}`);
   }
   const out = r.libraries.filter((l) => !l.inScope && !l.builtin).map((l) => l.id);
   if (out.length) lines.push(`Not searched from here: ${out.join(", ")}. Include them with --all, name one with --corpus <id>, or make one searched from every directory: nexus-librarian scope <id> --everywhere.`);
@@ -325,12 +333,12 @@ function checkCorpus(cfg, c, store, env, inScope) {
       }
     }
     for (const root of roots) {
-      sgrepSearch(PROBE_QUERY, root, 5, path3.join(store, ".sgrep-cache"), env);
+      sgrepSearch(PROBE_QUERY, root, 5, path3.join(store, ".sgrep-cache"), env, sgrepHintOf(c));
       const h = semanticHealth()[root];
       folders.push({ path: root, state: h?.state ?? "error", ms: h?.ms ?? 0, hits: h?.hits ?? 0 });
     }
     if (hasMirror) {
-      sgrepSearch(PROBE_QUERY, mirror, 5, path3.join(store, ".sgrep-cache"), env);
+      sgrepSearch(PROBE_QUERY, mirror, 5, path3.join(store, ".sgrep-cache"), env, sgrepHintOf(c));
       const h = semanticHealth()[mirror];
       folders.push({ path: mirror, state: h?.state ?? "error", ms: h?.ms ?? 0, hits: h?.hits ?? 0, kind: "extracted-text" });
     } else if (idx.extractTotal > 0) extractedText = idx.pending > 0 ? "unextracted" : "empty";
@@ -349,6 +357,10 @@ function checkCorpus(cfg, c, store, env, inScope) {
   } catch {
   }
   const d = derive(c, engine, folders, neural, extractedText);
+  const own = (() => {
+    const h = sgrepHintOf(c);
+    return h && h.path !== cfg.semantic?.sgrepPath ? h : void 0;
+  })();
   return {
     id: c.id,
     title: c.title ?? c.id,
@@ -366,7 +378,8 @@ function checkCorpus(cfg, c, store, env, inScope) {
     ...extraction ? { extraction } : {},
     level: d.level,
     levelNote: d.levelNote,
-    ...neural.state !== "none" ? { neural } : {}
+    ...neural.state !== "none" ? { neural } : {},
+    ...own ? { sgrep: sgrepResolve(env, own) } : {}
   };
 }
 function assemble(cfg, corpora, o) {
@@ -379,7 +392,9 @@ function assemble(cfg, corpora, o) {
     if (done) return { id: c.id, title: c.title ?? c.id, inScope: done.inScope, checked: true, state: done.status === "ok" ? "ok" : done.status === "off" ? "off" : done.degraded ?? "error" };
     return { id: c.id, title: c.title ?? c.id, inScope: inScope.has(c.id), checked: false, state: "not-checked", reason: selected === "corpus" ? `only ${o.corpus} was asked for` : "out of scope; use --all" };
   });
-  return { sgrep: { binary: sgrepBinary(env), timeoutMs: sgrepTimeoutMs(env) }, probe: PROBE_QUERY, corpora, libraries, ok: corpora.every((c) => c.status !== "degraded"), selected, configRead: configFiles(env, o.cwd ?? process.cwd()).filter((f) => {
+  const top = cfg.semantic?.sgrepPath ? { path: cfg.semantic.sgrepPath, from: cfg.semantic.sgrepFrom === "option" ? "option" : "config" } : void 0;
+  const sg = sgrepResolve(env, top);
+  return { sgrep: { binary: sg.binary, timeoutMs: sgrepTimeoutMs(env), ...top ? { ...sg.source ? { source: sg.source } : {}, ...sg.configured ? { configured: sg.configured } : {} } : {} }, probe: PROBE_QUERY, corpora, libraries, ok: corpora.every((c) => c.status !== "degraded"), selected, configRead: cfg.allowedCorpora ? [] : o.configRead ? o.configRead : configFiles(env, o.cwd ?? process.cwd()).filter((f) => {
     try {
       return fs4.statSync(f).isFile();
     } catch {
@@ -387,13 +402,15 @@ function assemble(cfg, corpora, o) {
     }
   }) };
 }
-function doctorReport(cfg, o = {}) {
+function doctorReport(cfg0, o = {}) {
+  const cfg = restrictConfig(cfg0, o.allowedCorpora);
   const env = o.env ?? process.env;
   const store = storeRoot(cfg, env);
   const inScope = new Set(resolveScope(cfg, o.cwd ?? process.cwd()).corpora.map((c) => c.id));
   return assemble(cfg, doctorScope(cfg, o).map((c) => checkCorpus(cfg, c, store, env, inScope)), o);
 }
-async function doctorReportAsync(cfg, o = {}) {
+async function doctorReportAsync(cfg0, o = {}) {
+  const cfg = restrictConfig(cfg0, o.allowedCorpora);
   const r = doctorReport(cfg, o);
   if (!r.corpora.some((c) => c.neural && (c.neural.state === "ready" || c.neural.state === "stale"))) return r;
   const env = o.env ?? process.env;
@@ -445,6 +462,7 @@ function formatNeural(id, n, sgrep) {
 }
 function formatDoctor(r) {
   const lines = [`sgrep: ${r.sgrep.binary ?? "not installed"}   (probe limit ${secs(r.sgrep.timeoutMs)}, probe question "${r.probe}")`];
+  if (r.sgrep.configured) lines.push(formatSgrep({ binary: r.sgrep.binary, ...r.sgrep.source ? { source: r.sgrep.source } : {}, configured: r.sgrep.configured }));
   lines.push(`config read: ${r.configRead.length ? r.configRead.join(", ") : "none found (~/.cortex/corpora.json does not exist yet)"}`);
   if (!r.libraries.length) {
     lines.push(`No library is registered. ${NO_LIBRARY}`);
@@ -456,6 +474,7 @@ function formatDoctor(r) {
     for (const c of r.corpora) {
       const idx = c.index.rebuilt ? `rebuilt now (${c.index.reparsed} re-read, ${c.index.reused} reused, ${c.index.removed} gone)` : `reused (${c.index.reused} files unchanged)`;
       lines.push("", `${c.id.padEnd(idW2)}  ${String(c.files).padStart(filesW)} files  index ${idx}`);
+      if (c.sgrep) lines.push(`  ${formatSgrep(c.sgrep)}`);
       {
         const ot = formatOtherTypes(c.otherTypes);
         if (ot) lines.push(`  ${ot}`);
@@ -517,4 +536,4 @@ export {
   degradedSentence,
   formatDoctor
 };
-//# sourceMappingURL=chunk-LV5OF44S.js.map
+//# sourceMappingURL=chunk-OLQFCVID.js.map

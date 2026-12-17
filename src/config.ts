@@ -8,16 +8,21 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { restrictConfig } from './allow.js';
+import { LibrarianError } from './errors.js';
+import type { SgrepHint } from './sgrep.js';
 import { cleanExtractSettings, type ExtractSettings } from './extractFormats.js';
 
 export interface CorpusConfig { id: string; /** true = in scope from EVERY directory (a company-wide library such as SOPs); default = only from inside `root` */ everywhere?: boolean; title?: string; paths: string[]; extensions?: string[]; exclude?: string[]; semantic?: boolean | SemanticConfig; /** per-library override of the neural embeddings (merged over the top-level `embedding` block); `false` = not for this library */ embedding?: EmbeddingConfig | false; /** semantic-only hits (no lexical match) must score at least this (default 0.50) */ semanticOnlyMin?: number; /** light stemming (plural / -ing / -ed) on plain words; default off */ stem?: boolean; /** weight of the lexical leg in the fusion for THIS corpus (default 2; situational prose corpora do better at 1) */ lexWeight?: number; /** score multipliers: first matching regex on the file's basename wins (e.g. demote session-resume-*, favour feedback-*) */ weights?: Array<{ match: string; w: number }>; /** a file whose first 1500 chars match is multiplied by w (retired / superseded checkpoints) */ demoteHeader?: { pattern: string; w: number }; /** floor for the semantic leg (sgrep's absolute semantic score; default 0.30 — calibrate per corpus with `nexus-librarian eval`) */ semanticMin?: number; /** keyword coverage floor: matched terms must carry this share of the question's rarity mass (default 0.5; a short-document SOP corpus wants 0.35) */ minMass?: number; /** SET UP by `addCorpus` (setup.ts): the absolute directory this corpus was made from. A corpus with a root is searched by default only from inside that directory (and is walked by the safe scanner in scan.ts); a corpus without one (a hand-written entry) behaves exactly as before. */ root?: string; /** ISO timestamp of when `addCorpus` registered it */ addedAt?: string; /** set only on the built-in corpus: `list` marks it, and indexing keys on indexKey (not file mtimes) */ builtin?: boolean; /** content key of the corpus: when it changes the stored index is discarded and rebuilt (the built-in corpus uses its MANIFEST hash — mtimes inside node_modules are not reliable) */ indexKey?: string; /** document extraction (docx, xlsx, pdf, csv): which formats are on and the per-file limits; see extractFormats.ts. Absent = every listed format on, default limits. */ extract?: ExtractSettings; /** true = no document bytes, page images or extracted text may leave the machine (a flag read in 0.2.0; the OCR / vision tiers that would honour it arrive later) */ sensitive?: boolean; /** accepted and ignored in this version (OCR arrives in a later release) */ ocr?: unknown; /** accepted and ignored in this version */ vision?: unknown; }
 export interface AnswerConfig { provider?: 'extractive' | 'openai-compatible'; baseUrl?: string; model?: string; apiKeyEnv?: string; maxContextChars?: number; }
 /** Which semantic leg a search uses when an `embedding` block applies: auto = neural when its vectors match and the endpoint answers in time, else sgrep when the binary exists, else words only; sgrep | embedding = that leg alone; both = the two legs fused. */
 export type SemanticEngine = 'auto' | 'sgrep' | 'embedding' | 'both';
-export interface SemanticConfig { engine?: SemanticEngine; }
+/** `sgrepPath`: the sgrep binary to use for this library (in a library's own `semantic` block) or for all of them (top level); tried before `$SGREP` and the usual places, a relative path is taken from the folder of the configuration file, `~/` is the home directory.
+ *  `sgrepFrom` is set by the package, never read from a file: whether the path came from the configuration or from `createLibrarian({ sgrepPath })`. */
+export interface SemanticConfig { engine?: SemanticEngine; sgrepPath?: string; sgrepFrom?: 'option' | 'config'; }
 /** Optional neural embeddings from any OpenAI-compatible `/v1/embeddings` endpoint (a local server or a hosted one). `apiKeyEnv` is the NAME of an environment variable: the key itself is never in a configuration file. Defaults: batch 32, timeoutMs 4000 for a query / 30000 for an indexing batch, quantize 'int8', semanticMin 0.30 (calibrate per model with `nexus-librarian eval`). */
 export interface EmbeddingConfig { provider?: 'openai-compatible'; baseUrl?: string; model?: string; apiKeyEnv?: string; dimensions?: number; queryPrefix?: string; documentPrefix?: string; batch?: number; timeoutMs?: number; quantize?: 'int8' | 'float32'; semanticMin?: number; }
-export interface LibrarianConfig { corpora: CorpusConfig[]; answer?: AnswerConfig; /** only when an `embedding` block is configured */ embedding?: EmbeddingConfig; /** only when a `semantic` block is configured */ semantic?: SemanticConfig; storeDir?: string; /** false = do not add the built-in cortex-docs corpus */ builtin?: boolean; }
+export interface LibrarianConfig { corpora: CorpusConfig[]; answer?: AnswerConfig; /** only when an `embedding` block is configured */ embedding?: EmbeddingConfig; /** only when a `semantic` block is configured */ semantic?: SemanticConfig; storeDir?: string; /** false = do not add the built-in cortex-docs corpus */ builtin?: boolean; /** Set ONLY by `restrictConfig` (allow.ts), never read from a file: the caller of this configuration is limited to the libraries listed, `corpora` already holds nothing else, and the default search covers all of them whatever the directory. */ allowedCorpora?: readonly string[]; }
 
 export const DEFAULT_EXTENSIONS = ['.md', '.mdx', '.txt', '.rst', '.html', '.htm'];
 
@@ -70,10 +75,44 @@ export function builtinCorpus(dir: string): CorpusConfig {
   return { id: BUILTIN_CORPUS_ID, title: 'nexus-cortex documentation', paths: [dir], extensions: ['.md'], builtin: true, ...(key ? { indexKey: key } : {}) };
 }
 
-/** builtinDir: undefined = the installed package's snapshot (default); null = none (tests, embedders that want only their own corpora). */
-export function loadConfig(env: NodeJS.ProcessEnv = process.env, cwd = process.cwd(), builtinDir: string | null | undefined = undefined): LibrarianConfig {
+/** `~/x` is the home directory; any other relative path is taken from the folder of the file that names it. */
+function pathFromFile(p: string, file: string, env: NodeJS.ProcessEnv): string {
+  if (p === '~' || p.startsWith('~/')) return path.join(env.CORTEX_HOME || env.HOME || os.homedir(), p.slice(1));
+  return path.resolve(path.dirname(file), p);
+}
+/** A `semantic` block as read from a file: `sgrepPath` made absolute (and dropped when it is not a non-empty string), `sgrepFrom` never trusted. A block without either key is returned as it is. */
+function cleanSemantic(sc: unknown, file: string, env: NodeJS.ProcessEnv): unknown {
+  if (!sc || typeof sc !== 'object' || Array.isArray(sc)) return sc;
+  const o = sc as Record<string, unknown>; if (!('sgrepPath' in o) && !('sgrepFrom' in o)) return sc;
+  const { sgrepPath, sgrepFrom: _f, ...rest } = o; void _f;
+  return typeof sgrepPath === 'string' && sgrepPath.trim() ? { ...rest, sgrepPath: pathFromFile(sgrepPath.trim(), file, env), sgrepFrom: 'config' } : rest;
+}
+
+/** The sgrep path a library will use, with who set it (its own block, else the top-level one, else the option: see `applySgrepPath`); undefined when none was named. */
+export function sgrepHintOf(c: CorpusConfig): SgrepHint | undefined {
+  const sc = c.semantic; if (typeof sc !== 'object' || sc === null || typeof sc.sgrepPath !== 'string' || !sc.sgrepPath) return undefined;
+  return { path: sc.sgrepPath, from: sc.sgrepFrom === 'option' ? 'option' : 'config' };
+}
+/** Put the sgrep path each library will use INTO the library's own `semantic` block, so every function that is handed a library (search, status, doctor) finds it there. Precedence: `explicit` (the `sgrepPath` option) > the library's own
+ *  `semantic.sgrepPath` > the top-level `semantic.sgrepPath`. A library with `"semantic": false` is left alone. With no path named anywhere the configuration is returned as it is (the same object). Idempotent. */
+export function applySgrepPath(cfg: LibrarianConfig, explicit?: string): LibrarianConfig {
+  const top = explicit ?? cfg.semantic?.sgrepPath; const topFrom: 'option' | 'config' = explicit ? 'option' : cfg.semantic?.sgrepFrom === 'option' ? 'option' : 'config';
+  if (!top && !cfg.corpora.some((c) => sgrepHintOf(c))) return cfg;
+  const corpora = cfg.corpora.map((c): CorpusConfig => {
+    if (c.semantic === false) return c;
+    const own = typeof c.semantic === 'object' && c.semantic ? c.semantic : {}; const ownHint = sgrepHintOf(c);
+    const path = explicit ?? ownHint?.path ?? top; if (!path) return c;
+    const from: 'option' | 'config' = explicit ? 'option' : ownHint ? ownHint.from : topFrom;
+    return { ...c, semantic: { ...own, sgrepPath: path, sgrepFrom: from } };
+  });
+  return { ...cfg, corpora, ...(top ? { semantic: { ...cfg.semantic, sgrepPath: top, sgrepFrom: topFrom } } : {}) };
+}
+
+interface Merged { corpora: Map<string, CorpusConfig>; answer?: AnswerConfig; embedding?: EmbeddingConfig; semantic?: SemanticConfig; storeDir?: string; builtin?: boolean }
+/** The configuration files, in order, merged: later files win by corpus id, the top-level blocks merge key by key. */
+function mergeFiles(files: string[], env: NodeJS.ProcessEnv): Merged {
   const byId = new Map<string, CorpusConfig>(); let answer: AnswerConfig | undefined; let embedding: EmbeddingConfig | undefined; let semantic: SemanticConfig | undefined; let storeDir: string | undefined; let builtin: boolean | undefined;
-  for (const f of configFiles(env, cwd)) {
+  for (const f of files) {
     const c = readJson(f); if (!c) continue;
     for (const corpus of c.corpora ?? []) {
       if (!corpus || typeof corpus.id !== 'string' || !Array.isArray(corpus.paths)) continue;
@@ -82,18 +121,45 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, cwd = process.c
       const prose = typeof corpus.root === 'string' && corpus.root ? { ...(corpus.stem === undefined ? { stem: true } : {}), ...(corpus.minMass === undefined ? { minMass: 0.35 } : {}) } : {};
       const extract = cleanExtractSettings((corpus as { extract?: unknown }).extract); const { extract: _x, sensitive: _s, embedding: _e, ...rest } = corpus; void _x; void _s; void _e;
       const corpusEmbedding = (corpus as { embedding?: unknown }).embedding === false ? false as const : cleanEmbeddingBlock((corpus as { embedding?: unknown }).embedding);
-      byId.set(corpus.id, { ...prose, ...rest, ...(extract ? { extract } : {}), ...(corpusEmbedding !== undefined ? { embedding: corpusEmbedding } : {}), ...(corpus.sensitive === true ? { sensitive: true } : {}), paths: corpus.paths.map((p) => path.resolve(path.dirname(f), p)), ...(typeof corpus.root === 'string' && corpus.root ? { root: path.resolve(path.dirname(f), corpus.root) } : {}) });
+      const sem = cleanSemantic(corpus.semantic, f, env);
+      byId.set(corpus.id, { ...prose, ...rest, ...(sem !== corpus.semantic ? { semantic: sem as CorpusConfig['semantic'] } : {}), ...(extract ? { extract } : {}), ...(corpusEmbedding !== undefined ? { embedding: corpusEmbedding } : {}), ...(corpus.sensitive === true ? { sensitive: true } : {}), paths: corpus.paths.map((p) => path.resolve(path.dirname(f), p)), ...(typeof corpus.root === 'string' && corpus.root ? { root: path.resolve(path.dirname(f), corpus.root) } : {}) });
     }
     if (c.answer) answer = { ...answer, ...c.answer };
     { const e = cleanEmbeddingBlock((c as { embedding?: unknown }).embedding); if (e) embedding = { ...embedding, ...e }; }
-    { const sc = (c as { semantic?: unknown }).semantic; if (sc && typeof sc === 'object' && !Array.isArray(sc)) semantic = { ...semantic, ...(sc as SemanticConfig) }; }
+    { const sc = cleanSemantic((c as { semantic?: unknown }).semantic, f, env); if (sc && typeof sc === 'object' && !Array.isArray(sc)) semantic = { ...semantic, ...(sc as SemanticConfig) }; }
     if (c.storeDir) storeDir = c.storeDir;
     if (typeof c.builtin === 'boolean') builtin = c.builtin;
   }
-  const dir = builtin === false ? null : builtinDir === undefined ? builtinCorpusDir() : builtinDir;
-  const corpora = [...byId.values()];
-  if (dir && !byId.has(BUILTIN_CORPUS_ID)) corpora.push(builtinCorpus(dir));
-  return { corpora, ...(answer ? { answer } : {}), ...(embedding ? { embedding } : {}), ...(semantic ? { semantic } : {}), ...(storeDir ? { storeDir } : {}), ...(builtin !== undefined ? { builtin } : {}) };
+  return { corpora: byId, ...(answer ? { answer } : {}), ...(embedding ? { embedding } : {}), ...(semantic ? { semantic } : {}), ...(storeDir ? { storeDir } : {}), ...(builtin !== undefined ? { builtin } : {}) };
+}
+const assemble = (m: Merged, corpora: CorpusConfig[]): LibrarianConfig => ({ corpora, ...(m.answer ? { answer: m.answer } : {}), ...(m.embedding ? { embedding: m.embedding } : {}), ...(m.semantic ? { semantic: m.semantic } : {}), ...(m.storeDir ? { storeDir: m.storeDir } : {}), ...(m.builtin !== undefined ? { builtin: m.builtin } : {}) });
+
+/** builtinDir: undefined = the installed package's snapshot (default); null = none (tests, embedders that want only their own corpora). allowedCorpora: when given, the configuration returned holds ONLY the libraries with exactly these ids (see allow.ts: the choke point); `[]` holds none; undefined = no restriction (the result is exactly what it was before this parameter existed). */
+export function loadConfig(env: NodeJS.ProcessEnv = process.env, cwd = process.cwd(), builtinDir: string | null | undefined = undefined, allowedCorpora: readonly string[] | undefined = undefined): LibrarianConfig {
+  const m = mergeFiles(configFiles(env, cwd), env);
+  const dir = m.builtin === false ? null : builtinDir === undefined ? builtinCorpusDir() : builtinDir;
+  const corpora = [...m.corpora.values()];
+  if (dir && !m.corpora.has(BUILTIN_CORPUS_ID)) corpora.push(builtinCorpus(dir));
+  return restrictConfig(applySgrepPath(assemble(m, corpora)), allowedCorpora);
+}
+
+/** ONE configuration file and nothing else: the global registry (`~/.cortex/corpora.json`), a project file and `$LIBRARIAN_CONFIG` are NOT read and the built-in `cortex-docs` is not added (list it in the file to have it). The same file format and
+ *  rules as `loadConfig`. A file that is missing, is not valid JSON or is not an object is an error (`failed`): a caller that names a file means it. */
+export function loadConfigFile(file: string, env: NodeJS.ProcessEnv = process.env, allowedCorpora: readonly string[] | undefined = undefined): LibrarianConfig {
+  let doc: unknown;
+  try { doc = JSON.parse(fs.readFileSync(file, 'utf8')); }
+  catch (e) { throw new LibrarianError('failed', `Cannot read the configuration file ${file} (${(e as NodeJS.ErrnoException).code === 'ENOENT' ? 'not found' : e instanceof SyntaxError ? 'not valid JSON' : (e as NodeJS.ErrnoException).code ?? 'unreadable'}).`); }
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) throw new LibrarianError('failed', `Cannot read the configuration file ${file} (not a JSON object).`);
+  const m = mergeFiles([file], env);
+  return restrictConfig(applySgrepPath(assemble(m, [...m.corpora.values()])), allowedCorpora);
+}
+
+/** `over` laid on top of `base`, the way a later configuration file is laid on an earlier one: libraries by id (`over` wins), the top-level blocks key by key, `storeDir` and `builtin` from `over` when it has them. */
+export function mergeConfigs(base: LibrarianConfig, over: LibrarianConfig): LibrarianConfig {
+  const byId = new Map(base.corpora.map((c) => [c.id, c] as const)); for (const c of over.corpora) byId.set(c.id, c);
+  const answer = base.answer || over.answer ? { ...base.answer, ...over.answer } : undefined; const embedding = base.embedding || over.embedding ? { ...base.embedding, ...over.embedding } : undefined; const semantic = base.semantic || over.semantic ? { ...base.semantic, ...over.semantic } : undefined;
+  const storeDir = over.storeDir ?? base.storeDir; const builtin = over.builtin ?? base.builtin;
+  return { corpora: [...byId.values()], ...(answer ? { answer } : {}), ...(embedding ? { embedding } : {}), ...(semantic ? { semantic } : {}), ...(storeDir ? { storeDir } : {}), ...(builtin !== undefined ? { builtin } : {}) };
 }
 
 export function storeRoot(cfg: LibrarianConfig, env: NodeJS.ProcessEnv = process.env): string {

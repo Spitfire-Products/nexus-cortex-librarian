@@ -48,6 +48,13 @@ Parts List.xlsx › Parts!A12:F18             (sheet and cell range; CSV: the fi
 ```
 `"sensitive": true` keeps passages off any answer model that is not on this machine or a private network (the answer stays extractive and says so). Upgrading from 0.1.x: the stored index is rebuilt once on the next search or `index` (text files are re-read, nothing is lost).
 
+## 0.4.0 (programmatic API contract v1, caller-scoped allow-list, shipped types)
+
+- **`createLibrarian({ allowedCorpora, config | configFile, isolated, sgrepPath })`**: a stable programmatic API (`list`, `search`, `answer`, `open`, `refresh`, `doctor`) with a frozen JSON contract (`CONTRACT_VERSION = 1`) and shipped TypeScript declarations. See "Programmatic API (contract v1)" below.
+- **Allow-list enforced inside the package**: a library outside `allowedCorpora` behaves exactly like one that does not exist (list, search, answer, open, refresh, doctor, status and the MCP tools); `[]` allows nothing.
+- An explicit `config` / `configFile` is **isolated** (no global or project registry, no built-in docs unless listed). New: `search({ dedupe: 'document' | 'stem' })`, `docKey` and `alsoIn` on hits, `semantic.sgrepPath` / `sgrepPath` for a self-contained home.
+- With none of the new options, every CLI and MCP output is identical to 0.3.0.
+
 ## 0.3.0 (levels, optional neural embeddings, doctor probes the extracted-text copy)
 
 - `status` and `doctor` show each library's **level** (1 = word matching + sgrep, 2 = with neural embeddings), see "Levels, and optional neural embeddings" below.
@@ -236,7 +243,65 @@ The block can also sit inside one library (`"embedding": { "model": "…" }` ove
 - **Switch:** `LIBRARIAN_EMBEDDING=off` (also `0`, `false`, `no`) makes the package ignore every `embedding` block: no embedding call, no stored vector read, today's Level 1 behaviour (a note says so). Its other variables are the ones above (`LIBRARIAN_SGREP_TIMEOUT_MS`, `LIBRARIAN_NO_WORKER`, `LIBRARIAN_WORKER_TIMEOUT_MS`, `LIBRARIAN_READONLY`, `LIBRARIAN_CONFIG`); the key variable is the one YOU name in `apiKeyEnv`.
 - **Not checked against a real service in this release's tests:** the endpoint is a fake server on 127.0.0.1 with deterministic vectors. Calibrate `semanticMin` on questions of your own (`nexus-librarian eval cases.tsv`) before relying on a model; sgrep's floors (0.30 / 0.50) do not transfer to another model.
 
+## Programmatic API (contract v1)
+
+For a program that embeds the librarian in its own process (a search server per department, an agent tool, a back-office script) and wants JSON shapes it can rely on, with TypeScript types:
+
+```
+npm install @nexus-cortex/librarian zod @modelcontextprotocol/sdk      # the two peers are only needed for the MCP server, npm installs them anyway; add @types/node for the types
+```
+```ts
+import { createLibrarian, LibrarianError } from '@nexus-cortex/librarian';
+
+// one process per department: this one can see the "sales" library, and nothing else exists for it
+const librarian = createLibrarian({ allowedCorpora: ['sales'], configFile: '/srv/search/libraries.json' });
+
+export async function ask(question: string) {
+  try {
+    const { hits } = await librarian.search(question, { k: 6, dedupe: 'stem' });
+    return hits.map((h) => ({ cite: h.cite ?? `${h.rel}:${h.start}-${h.end}`, heading: h.heading, text: h.text, open: librarian.open(h).hint }));
+  } catch (e) {
+    if (e instanceof LibrarianError && e.code === 'invalid_argument') return [];   // an empty or over-long question
+    throw e;
+  }
+}
+```
+`createLibrarian(opts?)` returns a `Librarian` with six methods, all returning plain data (or throwing a `LibrarianError`). It uses the same search as the CLI and the MCP tools (including the neural embedding leg when an `embedding` block is configured), so it finds what they find.
+
+| call | returns |
+|---|---|
+| `list()` | `LibraryInfo[]`: `id`, `title`, `paths`, `root?`, `builtin?`, `inScope`, `everywhere`, `files`, `chunks` (null until indexed), `lastIndexed`, `level` (1 or 2), `levelNote`, `sensitive?` |
+| `search(query, opts?)` | `SearchResult`: `query`, `hits`, `searched` (ids), `notSearched` (ids), `note?`, `notExtracted?`, `better?` |
+| `answer(query, opts?)` | `AnswerResult`: `query`, `answer` (`text`, `mode` `extractive`/`model`, `sources`, `note?`), `sources`, `hits`, `searched`, `notSearched`, `notExtracted?`, `better?`, `note?` (the JSON of `ask --json`) |
+| `open(hit)` | `OpenTarget`: `path`, `page?`, `sheet?`, `range?`, `headingPath?`, `hint`. Pure: reads no document |
+| `refresh(id)` | `RefreshResult`: `id`, `files`, `extracted`, `unchanged`, `chunks`, `unreadable`, `ms`. Extracts new and changed Word / Excel / PDF / CSV files and re-indexes; returns when done (no change events) |
+| `doctor(id?)` | the JSON of `nexus-librarian doctor --json` for the libraries this instance can see |
+
+A **hit** (`LibrarianHit`) is what `search --json` prints, plus `docKey`: `n` (rank), `corpus` (library id), `file` (absolute path of the original), `rel` (path relative to the library folder), `heading`, `start`, `end` (lines), `text`, `score`, `docKey` (the original file's path relative to the library folder, never the extracted-text copy: two hits with the same `corpus` and `docKey` are from one document), `via` (`bm25` and / or `semantic`), `cover`, and, for a Word / Excel / PDF / CSV passage, `loc` (`page`, `pageEnd` when it runs across a page break, `headingPath`, `sheet`, `range`, `src`), `cite` and `open`; `alsoIn` only after `dedupe: 'stem'`.
+
+Options of `search` and `answer`: `k` (1 to 20, default 6), `corpus` (one library id), `filter: { corpora: [...] }` (several; `[]` searches nothing), `lexical` (words only), `all` (without an allow-list: every registered library whatever the directory), `dedupe`. **`dedupe`** (default `'none'`: the ranked passages as they are): `'document'` keeps the best passage of each original file; `'stem'` keeps the best passage of each file-name stem within a library, so `Manual.docx` and `Manual.pdf` count once and the hit says which siblings were folded (`alsoIn: ['Manual.pdf']`). It is applied after ranking and before the cut to `k`, over a wider candidate list (up to three times `k`, at most 60 per library; the retrieval itself offers about 20 per library, so a very large `k` cannot dig deeper).
+
+Options of `createLibrarian`: `allowedCorpora`, `config` (a configuration object), `configFile` (a path), `isolated`, `sgrepPath`, `env`, `cwd`.
+
+- **Which configuration.** With neither `config` nor `configFile` it reads the usual files (`~/.cortex/corpora.json`, `<cwd>/.cortex/corpora.json`, `$LIBRARIAN_CONFIG`) merged, plus the built-in `cortex-docs`, exactly as the CLI does, again on every call. With `config` or `configFile` the given configuration is **isolated** (`isolated` defaults to true): the global registry, a project file, `$LIBRARIAN_CONFIG` and the built-in docs are NOT merged in (the built-in docs are there only if your configuration lists them), `doctor().configRead` lists only your file (none for an object, and none with an allow-list), and a library registered elsewhere cannot appear. `isolated: false` gives the merged view with yours laid on top (yours wins by id). `configFile` is read again on every call (a library added to it later is picked up) and a file that cannot be read is a `failed` error. Index files go to the configuration's `storeDir` (default `~/.cortex/librarian` under `env`'s home): set `storeDir` for a self-contained serving directory.
+- **The sgrep binary** (`sgrepPath` option, or `"semantic": { "sgrepPath": "..." }` at the top level or inside a library; a relative path in a file is taken from that file's folder, `~/` is the home directory). Order, the first that exists and is executable wins: the option, the library's own key, the top-level key, `$SGREP`, `~/.cortex/bin/sgrep`, `~/.local/bin/sgrep`, `/usr/local/bin/sgrep`. When a path was named, `doctor` and `status` say which binary answered and whether the path named was usable (`sgrep.source`, `sgrep.configured`; a library with its own path has `sgrep` in its block), and the `level:` line follows the binary that is really there: a named path that does not exist falls through to the next one and says so, and `word matching only: sgrep absent` when nothing is found. With no path named nothing changes in any output.
+
+**Semver promise.** Within the 0.x minor releases the v1 shapes only gain optional fields: no key is removed, renamed or given another type, no error code changes meaning. A breaking change raises `CONTRACT_VERSION` (exported, currently `1`) and is announced in this README and the release notes. `tests/contract/contract.v1.test.ts` holds golden JSON of every shape and fails when a key disappears or changes type. The TypeScript types ship with the package (`dist/types`, wired through `types` and the `exports` map for `.` and `./extract`); `npm run verify:types` packs the package and compiles a scratch consumer against the tarball under `strict`.
+
+**Errors.** Every failure is a `LibrarianError` with a `code` and a stable message; `JSON.stringify(error)` gives `{ code, message }`.
+
+| code | meaning |
+|---|---|
+| `unknown_corpus` | the library named does not exist FOR THIS CALLER (`No library "x". Known: a, b.`, listing only the libraries the caller can see). A library outside the allow-list gets exactly this error, the same one as an id that was never registered |
+| `invalid_argument` | a missing, mistyped or out-of-range argument (an empty question, `k: 0`, a bad `dedupe`, an allow-list that is not an array of strings, a hit that does not belong to the library it names); never depends on which libraries exist |
+| `read_only` | the call would change the index and `LIBRARIAN_READONLY=1` is set |
+| `failed` | the operation failed (a library folder that is gone, an unreadable configuration file, an index that cannot be written); the message says why |
+
+**The allow-list.** `allowedCorpora: ['sales']` limits an instance to the libraries with exactly those ids (no patterns, no prefixes, no case folding). Every other library DOES NOT EXIST for it: it cannot be named, listed, searched, answered from, refreshed, opened or detected. Naming one (`corpus: 'engineering'`, `filter`, `refresh`, `doctor`, a hit passed to `open`) returns the same `unknown_corpus` error as an id that was never registered; `list`, `search` (`searched`, `notSearched`, `note`), `answer`, `doctor` and `status` never contain its id, title, folder, file names, passage text or counts. With a list, the default search covers every library on it whatever the working directory (`all`, `everywhere` and `cwd` cannot widen it). An empty array allows NOTHING (never "everything"); an entry that names no registered library is accepted and matches nothing else (the process may start before its library exists, and the library is picked up once it appears); a list that is not an array of strings is refused. The instance keeps its own frozen copy of the list, so two instances with different lists in one process cannot see each other's libraries. `open(hit)` refuses a hit of a library outside the list and a hit whose file does not lie inside the library it names (so a made-up hit cannot make another library's path "openable"). The same list on the MCP server, `createLibrarianMCP(undefined, { allowedCorpora: ['sales'] })`, limits `corpus_list`, `corpus_search` and `corpus_answer` (their schemas are unchanged) and `corpus_refresh` (only these libraries); `corpus_add`, `corpus_remove` and `corpus_scope` are not offered, because they create or change registry entries, and an id or path check would reveal a library outside the list. The lower-level functions take the same list as an option (`loadConfig(env, cwd, builtinDir, allowedCorpora)`, `libraryStatus`, `doctorReport`, `refreshCorpus`, `restrictConfig`).
+
+How it works: one function, `restrictConfig`, removes the other libraries from the configuration before any other code sees it; every path for a limited caller (the API, the MCP server and its search worker thread, status, doctor, refresh) goes through it, so there is no per-operation check to forget and nothing for a message to leak. **Limits.** This is isolation between the callers of one process through this package's API, not an operating-system sandbox: the process can still read every file its user can read, and the index store of another library stays on disk (it is never opened by a limited caller). The configuration files are trusted: whoever can write `corpora.json` can redefine a library under an id on the list. The lower-level exports (`openLibrary` with an unrestricted configuration, `semanticHealth()`, `neuralHealth()`, `sgrepSearch`) are process-wide and not scoped: do not hand them to code that must stay inside its list. sgrep keeps its own on-disk cache under the store, which a limited caller never queries for a folder outside its libraries.
+
 Retrieval = BM25 (pure TypeScript) fused with the harness's `sgrep` semantic search when installed, with floors so an unrelated question returns nothing instead of a stray hit.
-Answers cite the passages they came from (`[n]` → file › heading : lines). Status: 0.3.0.
+Answers cite the passages they came from (`[n]` → file › heading : lines). Status: 0.4.0.
 
 License: AGPL-3.0-only OR a Spitfire commercial licence (see LICENSE, LICENSE-COMMERCIAL.md) — the same terms as `@nexus-cortex/browser` and `@nexus-cortex/desktop`.

@@ -1,0 +1,35 @@
+import { type LibrarianConfig } from './config.js';
+import { type NeuralReport } from './neural.js';
+import { type SgrepResolution } from './sgrep.js';
+import { type ExtractionCoverage } from './coverage.js';
+export interface LibraryStatus {
+    id: string;
+    title: string; /** the folder it was made from (absent for a hand-written entry) */
+    root?: string;
+    builtin?: true;
+    /** searched by a question asked from the working directory (no --corpus, no --all) */ inScope: boolean;
+    /** searched from every directory: added with --everywhere, or a hand-written entry with no folder */ everywhere: boolean;
+    /** files and passages in the stored index; null = not indexed yet (it is built on the first search) */ files: number | null;
+    passages: number | null;
+    /** ISO time the stored index was last rewritten; null = not indexed yet */ lastIndexed: string | null;
+    /** files in its folder left out only because of their type (extension -> count); absent for the built-in docs and hand-written entries */ otherTypes?: Record<string, number>;
+    /** only when the library holds document files (docx, xlsx, pdf, csv): per type how many were extracted, failed, protected, skipped or are still waiting for `index`, and the pages without a text layer */ extraction?: ExtractionCoverage;
+    /** 1 = word matching, plus sgrep when it is installed; 2 = the neural embedding leg is ready too. Nothing is run to find out (`doctor` runs the probes); levelNote is the text of the `level:` line */ level: 1 | 2;
+    levelNote: string;
+    /** only when an `embedding` block applies (or is switched off) */ neural?: NeuralReport;
+    /** only when the library names an sgrep path (`semantic.sgrepPath`, or the `sgrepPath` option of `createLibrarian`): the binary in use, where it was found, and whether the path named was usable */ sgrep?: SgrepResolution;
+}
+export interface StatusReport {
+    cwd: string;
+    registered: number;
+    searchedHere: number;
+    libraries: LibraryStatus[];
+}
+export interface StatusOptions {
+    env?: NodeJS.ProcessEnv;
+    builtinDir?: string | null; /** report only the libraries with exactly these ids (allow.ts, the choke point); the others are not in the report, not counted and not named */
+    allowedCorpora?: readonly string[]; /** skip the two folder walks (file types left out, extraction coverage): `otherTypes` and `extraction` are then absent. Used by the programmatic `list()`; the default is the full report of `nexus-librarian status`. */
+    light?: boolean;
+}
+export declare function libraryStatus(cwd?: string, o?: StatusOptions, cfg?: LibrarianConfig): StatusReport;
+export declare function formatStatus(r: StatusReport): string;

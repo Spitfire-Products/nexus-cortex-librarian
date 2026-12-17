@@ -1,0 +1,39 @@
+{
+  "query": "ZQPAGESPAN verification record",
+  "hits": [
+    {
+      "n": 1,
+      "corpus": "policies",
+      "file": "<TMP>/docs/policies/Record.docx",
+      "rel": "Record.docx",
+      "heading": "",
+      "start": 1,
+      "end": 5,
+      "text": "First paragraph about ZQPAGESPAN verification of every gauge on the shop floor.\n\nSecond paragraph continues the ZQPAGESPAN verification record on the next page.",
+      "score": 0.03279,
+      "docKey": "Record.docx",
+      "via": [
+        "bm25"
+      ],
+      "cover": 1,
+      "loc": {
+        "page": 1,
+        "pageEnd": 2,
+        "src": "<TMP>/docs/policies/Record.docx"
+      },
+      "cite": "Record.docx (p.1 approx.)",
+      "open": {
+        "path": "<TMP>/docs/policies/Record.docx",
+        "page": 1,
+        "hint": "Open Record.docx (around page 1; page numbers in Word documents are approximate)."
+      }
+    }
+  ],
+  "searched": [
+    "engineering",
+    "sales",
+    "support",
+    "policies"
+  ],
+  "notSearched": []
+}

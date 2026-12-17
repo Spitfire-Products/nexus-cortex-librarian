@@ -1,0 +1,38 @@
+import { type OpenAt } from './cite.js';
+import type { ChunkLoc } from './chunk.js';
+import { type CorpusConfig, type LibrarianConfig } from './config.js';
+import { type NeuralCtx } from './neural.js';
+export interface Hit {
+    n: number;
+    corpus: string;
+    file: string;
+    rel: string;
+    heading: string;
+    start: number;
+    end: number;
+    text: string;
+    score: number;
+    via: Array<'bm25' | 'semantic'>; /** share (0..1) of the question's rarity mass the passage's own words cover (0 = found by meaning only) */
+    cover: number; /** only a passage of an extracted document (docx, xlsx, pdf, csv): page / sheet range / heading path in the original; `file` is then the original and start/end are lines of its extracted text */
+    loc?: ChunkLoc; /** only with `loc`: the citation to show, e.g. `Quality Manual.pdf, p.7` */
+    cite?: string; /** only with `loc`: where to open the original (file, page or sheet and range, one sentence for a person) */
+    open?: OpenAt; /** only set by the programmatic API's dedupe by file-name stem: the relative paths of the sibling files (X.docx / X.pdf) that were folded into this hit */
+    alsoIn?: string[];
+}
+export declare function search(corpus: CorpusConfig, query: string, k: number, storeDir: string, env?: NodeJS.ProcessEnv): Hit[];
+/** Semantic hits above the floor, best first, one per (file, line range), cut to `keep`. Exported for tests. */
+export declare function rankSemantic<T extends {
+    file: string;
+    start: number;
+    end: number;
+    score: number;
+}>(hits: T[], floor: number, keep: number): T[];
+export interface AsyncSearch {
+    hits: Hit[]; /** only when an `embedding` block applies and the neural leg did not (fully) answer, or was switched off: what happened and what answered instead */
+    note?: string;
+}
+/** The search for a caller that can await. When no embedding block applies to the library it IS the synchronous `search` above, untouched (same function, same result, same order). With a block, the neural leg is
+ *  added: the question is embedded (one call), the stored vectors are scanned flat, and the hits are fused with BM25 by the same reciprocal-rank fusion. `semantic.engine` decides what the neural leg does to sgrep:
+ *  auto (default) = it REPLACES sgrep while it answers, and sgrep (if installed) or words alone take over when it does not; embedding = neural only (words alone when it fails); both = the two semantic legs together;
+ *  sgrep = the embedding block is ignored. Every fallback is recorded (neuralHealth) and returned as `note`. This function mirrors `search`: keep the two in step (the test "an empty neural leg gives search's result" guards it). */
+export declare function searchAsync(corpus: CorpusConfig, cfg: LibrarianConfig, query: string, k: number, storeDir: string, env?: NodeJS.ProcessEnv, ctx?: NeuralCtx): Promise<AsyncSearch>;

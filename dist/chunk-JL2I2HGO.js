@@ -19,17 +19,18 @@ import {
   readIndexFile,
   resetCaches,
   resolveScope,
+  restrictConfig,
   scanDirectory,
   storeRoot,
   writeIndexFile
-} from "./chunk-ZYAVV2BV.js";
+} from "./chunk-SVHAZDSX.js";
 import {
   isExtractExt,
   resolveExtractConfig
 } from "./chunk-XLPLZCPL.js";
 
 // src/version.ts
-var VERSION = "0.3.0";
+var VERSION = "0.4.0";
 
 // src/extractPhase.ts
 import fs from "node:fs";
@@ -192,7 +193,8 @@ function isReadOnly(env = process.env) {
   const v = String(env.LIBRARIAN_READONLY ?? "").trim().toLowerCase();
   return v === "1" || v === "true";
 }
-var needWritable = (env, what) => {
+var needWritable = (env, what, limited = false) => {
+  if (limited) throw new SetupError("read-only", `The librarian is limited to a fixed set of libraries here, so it will not ${what}.`);
   if (isReadOnly(env)) throw new SetupError("read-only", `The librarian is read-only here (LIBRARIAN_READONLY is set), so it will not ${what}. Run it from your own terminal or session to change the library.`);
 };
 var homeDir = (env) => env.CORTEX_HOME || env.HOME || os.homedir();
@@ -394,7 +396,7 @@ async function updateRegistry(file, mutate) {
     return true;
   });
 }
-var cfgOf = (o) => loadConfig(o.env ?? process.env, o.cwd ?? process.cwd(), o.builtinDir);
+var cfgOf = (o) => restrictConfig(o.config ?? loadConfig(o.env ?? process.env, o.cwd ?? process.cwd(), o.builtinDir), o.allowedCorpora);
 var capText = () => `${MAX_CANDIDATE_FILES.toLocaleString("en-US")} files or ${Math.round(MAX_CANDIDATE_BYTES / 1024 / 1024)} MB of text`;
 async function countChunks(files) {
   let n = 0;
@@ -418,7 +420,7 @@ async function countChunks(files) {
 async function addCorpus(o) {
   const env = o.env ?? process.env;
   const t0 = Date.now();
-  needWritable(env, "add a corpus");
+  needWritable(env, "add a corpus", o.allowedCorpora !== void 0);
   const scope = o.scope === "project" ? "project" : "global";
   const root = validateRoot(o.path, { ...o.cwd ? { cwd: o.cwd } : {}, env });
   const cfg = cfgOf(o);
@@ -480,7 +482,7 @@ async function addCorpus(o) {
 async function removeCorpus(id, o = {}) {
   const env = o.env ?? process.env;
   const cwd = o.cwd ?? process.cwd();
-  needWritable(env, "remove a corpus");
+  needWritable(env, "remove a corpus", o.allowedCorpora !== void 0);
   const want = String(id ?? "").trim().toLowerCase();
   if (!want) throw new SetupError("bad-argument", "A corpus id is required.");
   const removedFrom = [];
@@ -562,7 +564,7 @@ function describeScope(cwd = process.cwd(), o = {}) {
 async function setCorpusScope(id, everywhere, o = {}) {
   const env = o.env ?? process.env;
   const cwd = o.cwd ?? process.cwd();
-  needWritable(env, "change where a corpus is searched from");
+  needWritable(env, "change where a corpus is searched from", o.allowedCorpora !== void 0);
   const want = String(id ?? "").trim().toLowerCase();
   if (!want) throw new SetupError("bad-argument", "A corpus id is required.");
   const cfg = cfgOf(o);
@@ -670,4 +672,4 @@ export {
   formatScope,
   formatScopeChange
 };
-//# sourceMappingURL=chunk-RIQO5G3B.js.map
+//# sourceMappingURL=chunk-JL2I2HGO.js.map

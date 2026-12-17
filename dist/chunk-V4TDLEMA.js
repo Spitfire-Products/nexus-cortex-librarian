@@ -5,7 +5,7 @@ import {
   openAt,
   openLibrary,
   planJson
-} from "./chunk-ZYAVV2BV.js";
+} from "./chunk-SVHAZDSX.js";
 
 // src/ops.ts
 async function runReadOp(lib, op, a) {
@@ -27,12 +27,12 @@ async function runReadOp(lib, op, a) {
 ${describePlan(r.plan, "tool", r.better, lib.pending(r.plan)).join("\n")}${r.note ? `
 ${r.note}` : ""}`;
 }
-function runConfigured(op, a, env, cwd) {
-  return runReadOp(openLibrary(loadConfig(env, cwd), env), op, a);
+function runConfigured(op, a, env, cwd, allowedCorpora) {
+  return runReadOp(openLibrary(loadConfig(env, cwd, void 0, allowedCorpora), env), op, a);
 }
 
 export {
   runReadOp,
   runConfigured
 };
-//# sourceMappingURL=chunk-WM5LOA2I.js.map
+//# sourceMappingURL=chunk-V4TDLEMA.js.map

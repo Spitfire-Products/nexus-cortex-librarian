@@ -1,12 +1,19 @@
 {
   "name": "@nexus-cortex/librarian",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Cited answers over a corpus for AI agents and people: point it at the nexus-cortex docs, a company SOP folder or any document set. MCP server (corpus_list / corpus_search / corpus_answer), CLI (`nexus-librarian ask`), and the `/ask` verb. Local by default; extractive answers need no model.",
   "type": "module",
   "main": "./dist/index.js",
+  "types": "./dist/types/index.d.ts",
   "exports": {
-    ".": "./dist/index.js",
-    "./extract": "./dist/browser/index.js",
+    ".": {
+      "types": "./dist/types/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./extract": {
+      "types": "./dist/types/extract/browser.d.ts",
+      "default": "./dist/browser/index.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
@@ -18,12 +25,14 @@
     "README.md"
   ],
   "scripts": {
-    "build": "rm -rf dist && node scripts/build-cortex-docs.mjs && node build.mjs",
+    "build": "rm -rf dist && node scripts/build-cortex-docs.mjs && node build.mjs && node scripts/emit-types.mjs",
     "build:docs": "node scripts/build-cortex-docs.mjs --verbose",
+    "build:types": "node scripts/emit-types.mjs",
     "prepack": "npm run build",
     "clean": "rm -rf dist",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit -p ."
+    "typecheck": "tsc --noEmit -p .",
+    "verify:types": "node scripts/verify-types.mjs"
   },
   "license": "(AGPL-3.0-only OR LicenseRef-Spitfire-Commercial)",
   "engines": {

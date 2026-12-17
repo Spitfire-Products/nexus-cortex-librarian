@@ -6,7 +6,7 @@ import path from 'node:path';
 import { Bm25, stripAnswerInstruction } from './bm25.js';
 import { formatCite, openAt, type OpenAt } from './cite.js';
 import type { Chunk, ChunkLoc } from './chunk.js';
-import type { CorpusConfig, LibrarianConfig } from './config.js';
+import { sgrepHintOf, type CorpusConfig, type LibrarianConfig } from './config.js';
 import { engineOf, resolveEmbedding } from './embed.js';
 import { fallbackLabel, neuralHits, neuralNote, type NeuralCtx } from './neural.js';
 import { sgrepSearch } from './sgrep.js';
@@ -25,7 +25,7 @@ function bm25For(chunks: Chunk[], corpus: CorpusConfig): Bm25 {
   const b = new Bm25(chunks, 1.2, 0.75, corpus.minMass, corpus.stem === true); m.set(k, b); perf.bm25Builds++; return b;
 }
 
-export interface Hit { n: number; corpus: string; file: string; rel: string; heading: string; start: number; end: number; text: string; score: number; via: Array<'bm25' | 'semantic'>; /** share (0..1) of the question's rarity mass the passage's own words cover (0 = found by meaning only) */ cover: number; /** only a passage of an extracted document (docx, xlsx, pdf, csv): page / sheet range / heading path in the original; `file` is then the original and start/end are lines of its extracted text */ loc?: ChunkLoc; /** only with `loc`: the citation to show, e.g. `Quality Manual.pdf, p.7` */ cite?: string; /** only with `loc`: where to open the original (file, page or sheet and range, one sentence for a person) */ open?: OpenAt; }
+export interface Hit { n: number; corpus: string; file: string; rel: string; heading: string; start: number; end: number; text: string; score: number; via: Array<'bm25' | 'semantic'>; /** share (0..1) of the question's rarity mass the passage's own words cover (0 = found by meaning only) */ cover: number; /** only a passage of an extracted document (docx, xlsx, pdf, csv): page / sheet range / heading path in the original; `file` is then the original and start/end are lines of its extracted text */ loc?: ChunkLoc; /** only with `loc`: the citation to show, e.g. `Quality Manual.pdf, p.7` */ cite?: string; /** only with `loc`: where to open the original (file, page or sheet and range, one sentence for a person) */ open?: OpenAt; /** only set by the programmatic API's dedupe by file-name stem: the relative paths of the sibling files (X.docx / X.pdf) that were folded into this hit */ alsoIn?: string[]; }
 const RRF_K = 60;
 
 export function search(corpus: CorpusConfig, query: string, k: number, storeDir: string, env: NodeJS.ProcessEnv = process.env): Hit[] {
@@ -48,7 +48,7 @@ export function search(corpus: CorpusConfig, query: string, k: number, storeDir:
     const ASK = Math.max(SEM * 5, 40);
     // extracted documents are searched through their text copies: the mirror folder is one more root (it exists only after `index` extracted something)
     const mirror = path.join(path.dirname(indexPath(storeDir, corpus.id)), 'mirror'); const semRoots = fs.existsSync(mirror) ? [...corpus.paths, mirror] : corpus.paths;
-    const semHits = semRoots.flatMap((root) => sgrepSearch(query, root, ASK, path.join(storeDir, '.sgrep-cache'), env));
+    const semHits = semRoots.flatMap((root) => sgrepSearch(query, root, ASK, path.join(storeDir, '.sgrep-cache'), env, sgrepHintOf(corpus)));
     rankSemantic(semHits, floor, SEM).forEach((h, i) => {
       const cs = byFile.get(h.file); if (!cs) return;
       const best = cs.find((c) => h.start <= c.end && h.end >= c.start) ?? cs[0]!; add(best, i + 1, 'semantic', h.score);
@@ -89,8 +89,8 @@ export interface AsyncSearch { hits: Hit[]; /** only when an `embedding` block a
 export async function searchAsync(corpus: CorpusConfig, cfg: LibrarianConfig, query: string, k: number, storeDir: string, env: NodeJS.ProcessEnv = process.env, ctx: NeuralCtx = { queries: new Map() }): Promise<AsyncSearch> {
   const r = resolveEmbedding(cfg, corpus, env); const engine = engineOf(cfg, corpus);
   if (r.kind === 'none') return { hits: search(corpus, query, k, storeDir, env) };
-  if (r.kind === 'off') return { hits: search(corpus, query, k, storeDir, env), ...(r.killed ? { note: `Neural embeddings are switched off (LIBRARIAN_EMBEDDING=off) for ${corpus.id}; ${fallbackLabel(engine === 'embedding' ? 'auto' : engine, env)}.` } : {}) };
-  if (r.kind === 'invalid') return { hits: search(engine === 'embedding' ? { ...corpus, semantic: false } : corpus, query, k, storeDir, env), note: `Neural embeddings were not used for ${corpus.id}: ${r.reason}; ${fallbackLabel(engine, env)}.` };
+  if (r.kind === 'off') return { hits: search(corpus, query, k, storeDir, env), ...(r.killed ? { note: `Neural embeddings are switched off (LIBRARIAN_EMBEDDING=off) for ${corpus.id}; ${fallbackLabel(engine === 'embedding' ? 'auto' : engine, env, sgrepHintOf(corpus))}.` } : {}) };
+  if (r.kind === 'invalid') return { hits: search(engine === 'embedding' ? { ...corpus, semantic: false } : corpus, query, k, storeDir, env), note: `Neural embeddings were not used for ${corpus.id}: ${r.reason}; ${fallbackLabel(engine, env, sgrepHintOf(corpus))}.` };
   const s = r.s; const idx = buildIndex(corpus, storeDir); if (!idx.chunks.length) return { hits: [] };
   const LEX = Number(env['LIBRARIAN_LEX_DEPTH'] ?? 12), SEM = Number(env['LIBRARIAN_SEM_DEPTH'] ?? 8);
   const lex = bm25For(idx.chunks, corpus).search(stripAnswerInstruction(query), LEX);
@@ -107,7 +107,7 @@ export async function searchAsync(corpus: CorpusConfig, cfg: LibrarianConfig, qu
     const byFile = new Map<string, Chunk[]>(); for (const c of idx.chunks) (byFile.get(c.file) ?? byFile.set(c.file, []).get(c.file)!).push(c);
     const floor = corpus.semanticMin ?? 0.30; const ASK = Math.max(SEM * 5, 40);
     const mirror = path.join(path.dirname(indexPath(storeDir, corpus.id)), 'mirror'); const semRoots = fs.existsSync(mirror) ? [...corpus.paths, mirror] : corpus.paths;
-    const semHits = semRoots.flatMap((root) => sgrepSearch(query, root, ASK, path.join(storeDir, '.sgrep-cache'), env));
+    const semHits = semRoots.flatMap((root) => sgrepSearch(query, root, ASK, path.join(storeDir, '.sgrep-cache'), env, sgrepHintOf(corpus)));
     rankSemantic(semHits, floor, SEM).forEach((h, i) => {
       const cs = byFile.get(h.file); if (!cs) return;
       const best = cs.find((c) => h.start <= c.end && h.end >= c.start) ?? cs[0]!; add(best, i + 1, 'semantic', { sem: h.score });
@@ -126,6 +126,6 @@ export async function searchAsync(corpus: CorpusConfig, cfg: LibrarianConfig, qu
     text: e.chunk.text, score: Math.round(e.s * 1e5) / 1e5, via: [...e.via], cover: e.cover,
     ...(e.chunk.loc ? { loc: e.chunk.loc, cite: formatCite(relTo(roots, e.chunk.loc.src), e.chunk.loc), open: openAt(e.chunk.loc) } : {}),
   }));
-  const note = neural ? neuralNote(corpus.id, neural.outcome, fallbackLabel(engine, env)) : null;
+  const note = neural ? neuralNote(corpus.id, neural.outcome, fallbackLabel(engine, env, sgrepHintOf(corpus))) : null;
   return { hits, ...(note ? { note } : {}) };
 }

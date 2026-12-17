@@ -1,0 +1,63 @@
+import { type Chunk } from './chunk.js';
+import { type CorpusConfig } from './config.js';
+/** One file of the index. A TEXT file has only (mtimeMs, size, chunks). A file of an extracted type (docx, xlsx, pdf, csv) is written by the extraction phase (extractPhase.ts, `nexus-librarian index`), never by a search, and also records how
+ *  the extraction went: `hash` = SHA-256 of the source bytes, `extractor` = who read it, `status` / `reason` = the outcome (ok, partial, empty, protected, failed:corrupt, ...), `mirror` = the text file sgrep sees, `pages` = PDF pages seen / without a text layer. */
+export interface FileEntry {
+    mtimeMs: number;
+    size: number;
+    chunks: Chunk[];
+    extractor?: {
+        id: string;
+        version: string;
+    };
+    hash?: string;
+    status?: string;
+    reason?: string;
+    mirror?: string;
+    pages?: {
+        total: number;
+        noText: number;
+        sparse?: number;
+        cut?: number;
+    };
+    textTruncated?: true; /** rule version of the page / range stamping of the chunks (chunk.ts); an entry with an older one is re-chunked from the extraction cache by the next `index` run */
+    locv?: number;
+}
+/** Bump when the way a chunk's location (page range, sheet range) is computed changes: 2 = pages without text no longer appear in a passage's page range (0.2.1). */
+export declare const LOC_RULE_VERSION = 2;
+/** Version 2 (0.2.0) added `extractor` and `hash` to FileEntry. A version 1 index is ignored and rebuilt; it is never an error. */
+export declare const INDEX_VERSION = 2;
+export interface IndexFile {
+    version: 2;
+    corpus: string;
+    builtAt: number;
+    files: Record<string, FileEntry>;
+    key?: string;
+}
+export interface CorpusIndex {
+    corpus: CorpusConfig;
+    chunks: Chunk[];
+    reused: number;
+    reparsed: number;
+    removed: number;
+    /** files of an extracted type in the corpus, and how many of them have no up-to-date extraction yet (a search never extracts: `nexus-librarian index` does) */ extractTotal: number;
+    pending: number;
+}
+export declare function listFiles(corpus: CorpusConfig): string[];
+export declare function indexPath(storeDir: string, corpusId: string): string;
+/** Counters the tests (and `eval`) read to prove the caches work; resetCaches() clears them with the caches. */
+export declare const perf: {
+    indexReads: number;
+    indexWrites: number;
+    bm25Builds: number;
+};
+/** Forget the in-memory index of one corpus (the extraction phase rewrote its index file). */
+export declare function forgetIndex(storeDir: string, corpusId: string): void;
+export declare function resetCaches(): void;
+/** The index build as a generator: it yields after every file it had to re-chunk, so an async driver can give the event loop back (an in-process MCP server must not freeze the TUI). The sync buildIndex drives it to the end. */
+/** Read the stored index; null when there is none, it is unreadable, or it is not version 2 (a version 1 index from 0.1.x is rebuilt). */
+export declare function readIndexFile(file: string): IndexFile | null;
+export declare function writeIndexFile(file: string, corpus: CorpusConfig, files: Record<string, FileEntry>): void;
+export declare function buildIndex(corpus: CorpusConfig, storeDir: string): CorpusIndex;
+/** The same build, giving the event loop back every ~`sliceMs` of work. */
+export declare function buildIndexAsync(corpus: CorpusConfig, storeDir: string, sliceMs?: number): Promise<CorpusIndex>;

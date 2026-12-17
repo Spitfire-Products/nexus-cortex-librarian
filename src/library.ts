@@ -10,7 +10,7 @@ import { search as searchCorpus, searchAsync as searchCorpusAsync, type Hit } fr
 import { buildIndex } from './store.js';
 
 export interface ListedCorpus { id: string; title: string; paths: string[]; builtin?: true; /** only when the configuration has set-up corpora (any `root`): the directory this corpus was made from */ root?: string; /** only when the configuration has set-up corpora: is it searched by default from the current directory? */ inScope?: boolean; /** only when the configuration has set-up corpora: true = searched from every directory (added with --everywhere / `scope <id> --everywhere`) */ everywhere?: boolean; }
-export interface SearchOptions { corpus?: string; k?: number; perFile?: number; /** words only: no semantic leg, no sgrep process (fast, deterministic) */ lexical?: boolean; /** search every corpus the default rule would reach, whatever the directory */ all?: boolean; /** the working directory to scope from (default: process.cwd() at call time) */ cwd?: string; }
+export interface SearchOptions { corpus?: string; k?: number; perFile?: number; /** words only: no semantic leg, no sgrep process (fast, deterministic) */ lexical?: boolean; /** search every corpus the default rule would reach, whatever the directory */ all?: boolean; /** the working directory to scope from (default: process.cwd() at call time) */ cwd?: string; /** (programmatic API) take this many passages per library, at most 60, before `refine` and the cut to `k` (default: k) */ pool?: number; /** (programmatic API) applied to the merged candidates, best first, BEFORE the cut to `k` (the dedupe by document); returns the ones to keep, in the same order, and may set `alsoIn` */ refine?: (hits: Hit[]) => Hit[]; }
 export interface Better { corpus: string; title: string; rel: string; /** share of the question's rarity mass its words cover there */ cover: number; /** true = not a BETTER match: the out-of-scope built-in docs match the question about as well as what was searched (named so a user library never hides them) */ also?: true }
 export interface Library { cfg: LibrarianConfig; list(opts?: { cwd?: string }): ListedCorpus[]; search(query: string, opts?: SearchOptions): Hit[]; /** the same search for a caller that can await, with the neural embedding leg when an `embedding` block applies to a library (see retrieve.ts searchAsync); without one the passages are exactly those of `search`. `note` is present only when a block applies and its leg did not fully answer. */ searchAsync(query: string, opts?: SearchOptions): Promise<{ hits: Hit[]; note?: string }>; /** which libraries a search with these options reads, and which registered ones it does not (scope) */ plan(opts?: { corpus?: string; all?: boolean; cwd?: string }): SearchPlan; /** when the passages found are weak and a library that was NOT searched here (the built-in docs included) matches the question clearly better: where to ask instead */ better(query: string, hits: Hit[], plan: SearchPlan): Better | null; /** the searched libraries that hold document files (docx, xlsx, pdf, csv) with no up-to-date extraction yet: a search never extracts them, `nexus-librarian index` does */ pending(plan: SearchPlan): PendingExtraction[]; ask(query: string, opts?: Omit<SearchOptions, 'perFile'>): Promise<{ answer: Answer; hits: Hit[]; plan: SearchPlan; better: Better | null; /** only when an `embedding` block applies and its leg did not fully answer */ note?: string }>; }
 
@@ -27,6 +27,7 @@ export interface Scope { /** the corpora a question without --corpus searches: s
  *   3. if that is empty → only the built-in docs (when present). A project's documents do not answer questions asked from an unrelated directory; `--all` reaches them.
  *  For a configuration with no `root` anywhere, rule 2 is exactly "every user corpus" and rule 3 "the built-in docs when there is no user corpus": identical to the earlier behaviour. */
 export function resolveScope(cfg: LibrarianConfig, cwd: string = process.cwd(), all = false): Scope {
+  if (cfg.allowedCorpora) return { corpora: cfg.corpora, reason: 'all' };   // a caller limited to an allow-list (allow.ts): the list IS its scope, whatever the directory
   const own = cfg.corpora.filter((c) => !c.builtin);
   if (all) return { corpora: cfg.corpora, reason: 'all' };
   const here = canon(cwd);
@@ -108,16 +109,18 @@ export function openLibrary(cfg: LibrarianConfig = loadConfig(), env: NodeJS.Pro
   const search = (query: string, opts: SearchOptions = {}): Hit[] => {
     const k = Math.max(1, Math.min(opts.k ?? 6, 20)); const merged: Hit[] = [];
     // lexical: skip the semantic leg for this call (no sgrep process: a caller on a latency budget, e.g. a per-prompt pointer, must never wait on a cold semantic index)
-    for (const c of pick(opts)) merged.push(...searchCorpus(opts.lexical ? { ...c, semantic: false } : c, query, opts.perFile ? k * 4 : k, store, env));
-    const sorted = merged.sort((a, b) => b.score - a.score);
+    const take = Math.max(opts.perFile ? k * 4 : k, opts.pool ? Math.min(Math.floor(opts.pool), 60) : 0);
+    for (const c of pick(opts)) merged.push(...searchCorpus(opts.lexical ? { ...c, semantic: false } : c, query, take, store, env));
+    const ranked = merged.sort((a, b) => b.score - a.score); const sorted = opts.refine ? opts.refine(ranked) : ranked;
     const kept = opts.perFile ? sorted.filter((h, i) => sorted.slice(0, i).filter((x) => x.file === h.file).length < opts.perFile!) : sorted;
     return kept.slice(0, k).map((h, i) => ({ ...h, n: i + 1 }));
   };
   // The same search with the neural leg. It mirrors `search` above (the per-library result comes from retrieve.ts searchAsync, which IS the synchronous search when no embedding block applies); one question is embedded once, however many libraries are read.
   const searchAsync = async (query: string, opts: SearchOptions = {}): Promise<{ hits: Hit[]; note?: string }> => {
     const k = Math.max(1, Math.min(opts.k ?? 6, 20)); const merged: Hit[] = []; const notes: string[] = []; const ctx: NeuralCtx = { queries: new Map() };
-    for (const c of pick(opts)) { const r = await searchCorpusAsync(opts.lexical ? { ...c, semantic: false } : c, cfg, query, opts.perFile ? k * 4 : k, store, env, ctx); merged.push(...r.hits); if (r.note) notes.push(r.note); }
-    const sorted = merged.sort((a, b) => b.score - a.score);
+    const take = Math.max(opts.perFile ? k * 4 : k, opts.pool ? Math.min(Math.floor(opts.pool), 60) : 0);
+    for (const c of pick(opts)) { const r = await searchCorpusAsync(opts.lexical ? { ...c, semantic: false } : c, cfg, query, take, store, env, ctx); merged.push(...r.hits); if (r.note) notes.push(r.note); }
+    const ranked = merged.sort((a, b) => b.score - a.score); const sorted = opts.refine ? opts.refine(ranked) : ranked;
     const kept = opts.perFile ? sorted.filter((h, i) => sorted.slice(0, i).filter((x) => x.file === h.file).length < opts.perFile!) : sorted;
     return { hits: kept.slice(0, k).map((h, i) => ({ ...h, n: i + 1 })), ...(notes.length ? { note: notes.join(' ') } : {}) };
   };
