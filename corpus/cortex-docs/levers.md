@@ -1,6 +1,6 @@
 # nexus-cortex settings reference (every environment variable)
 
-Every setting of the nexus-cortex harness is an environment variable: 498 are documented here, grouped as the shipped defaults file groups them. Each section gives what the variable does and its shipped default. A line that is active in the shipped defaults is the default; a variable whose line is commented out is not set by default and the built-in default applies (the value shown is the documented or example value). How the layers combine (process environment, `~/.cortex/.env`, profiles) is explained in the configuration guide (docs/configuration.md). API keys can also live in the encrypted secrets vault (docs/secrets.md).
+Every setting of the nexus-cortex harness is an environment variable: 514 are documented here, grouped as the shipped defaults file groups them. Each section gives what the variable does and its shipped default. A line that is active in the shipped defaults is the default; a variable whose line is commented out is not set by default and the built-in default applies (the value shown is the documented or example value). How the layers combine (process environment, `~/.cortex/.env`, profiles) is explained in the configuration guide (docs/configuration.md). API keys can also live in the encrypted secrets vault (docs/secrets.md).
 
 ## API KEYS
 
@@ -2002,6 +2002,76 @@ endturn_user_halt / endturn_resolver skipped:user-halt). Keyed on the desktop TO
 
 **Shipped default:** not set (commented out in the defaults file)
 
+### CORTEX_ANNOUNCE_STOP_GUARD
+
+CORTEX_ANNOUNCE_STOP_GUARD — off | on. ON in the user-* profiles (user-fast / user-hybrid / user-careful) and for the runs the OS schedule
+ticker starts (jobInvocation sets it unless the caller did); OFF in standard, every bench-* profile, off and tools-only (dark control:
+request bodies byte-identical to a build without the guard). Never in a sub-agent (its final message is a report to its parent) and never
+in a user-halted desktop turn. The fault: a turn ends on "I will start X" and nobody continues it. When the closing part of the final
+message (last ~600 chars / 3 sentences) promises the agent's OWN future work ("I will / I'll / I'm going to / next I will / let me now /
+my next step is to" + an action verb) and names no blocker (waiting for the user's answer or go, another agent, a scheduled time, a running
+job or an outside event), the turn is NOT ended: one short correction is appended at the tail of the history (the same append-only
+mechanism as the surrender / EndTurn nudges; no earlier message is edited) and the turn continues, at most once per turn (a second
+announcement is let through and logged). Works on both turn loops (stream and non-stream) and both end paths (EndTurn offered; a plain
+final message). Questions, offers ("I can ... if you want"), quoted / code text and "the job will ..." are not announcements. Decisions
+event announce_stop_guard {fired, letThrough, phrase, blockerStated, turnId, turnNumber, toolsRan, streaming}: fires AND excused announcements
+are banked so a later pass can count fires and false positives. English only; the pattern tables are data (announceStopGuard.ts).
+
+**Shipped default:** not set (commented out in the defaults file)
+
+### CORTEX_NOOP_FINISH
+
+CORTEX_NOOP_FINISH — off | on. ON in the user-* profiles (user-fast / user-hybrid / user-careful) and for the runs the OS schedule ticker starts
+(jobInvocation sets it unless the caller did); OFF in standard, every bench-* profile, off and tools-only (dark control: request bodies
+byte-identical to a build without it). The fault (field report 12-15, a scheduled mail poll): the poll found nothing and said "Same state -
+no mail, ending the turn"; the EndTurn gate (ON everywhere) then wanted an attestation (2 nudges, then EndTurn with citations, rejects, a judge
+review) and the announce-then-stop guard could bounce a closing "I'll check again": ~6 minutes of back-to-back turns for an empty poll.
+When the FINAL message (or the EndTurn summary) is short (<= 280 chars, <= 4 sentences) and says nothing was actionable ("same state", "nothing
+actionable / to do / to report / new", "no new mail / messages / requests / updates / changes", "no action needed", "all quiet", "inbox empty";
+"ending the turn" only counts together with one of those) and the turn made no file edit, read / searched / used the web, mentions no error /
+failure / cannot / timeout, and is not a sub-agent: the gate nudges, the EndTurn grounding stages, the judge, the surrender / budget nudges and
+the announce correction stand aside and the turn ends. Decisions event noop_finish {stage, streaming}. English only; patterns are data
+(orchestrator/noOpFinish.ts). Reproduced with a scripted provider (noOpFinishLoop.test.ts): lever off = 4 requests for an idle poll with the gate
+on (tool, text, 2 EndTurn nudges), on = 2; an ungrounded-citation EndTurn chains off, is accepted on.
+
+**Shipped default:** not set (commented out in the defaults file)
+
+### CORTEX_TUI_TITLE
+
+CORTEX_TUI_TITLE — on | off. Default ON for the interactive TUIs (fuzzycortex, neoncortex) in every profile, in a real terminal only (never when
+stdout is not a TTY). The TUI sets a stable terminal title "neoncortex <session8>" / "fuzzycortex <session8>" (xterm OSC 0) at start and on a
+session change, after pushing the previous title (CSI 22;0 t), and pops it on exit (CSI 23;0 t), so automation and a person with many windows
+find the right one. off / false / 0 / no = no title sequence is written. It touches no request: the model sees nothing of it (dark control
+N/A). The state file `<cortex home>/.cortex/tui/<pid>.json` that `cortex sessions tui` reads is written regardless of this lever (it is not
+terminal output). Code: core session/tuiPresence.ts.
+
+**Shipped default:** not set (commented out in the defaults file)
+
+### CORTEX_TUI_HISTORY
+
+CORTEX_TUI_HISTORY — on | off. Default ON for the interactive TUIs (fuzzycortex, neoncortex) in every profile. The prompts a PERSON sent are kept in
+`<cortex home>/.cortex/prompt-history.jsonl` (one JSON line each, newest last, 1000 entries, owner-only 0600) so Up / Down and Ctrl+R (the
+incremental reverse search, `(reverse-i-search)`term': match`) reach back across restarts. Never written: a scheduled / injected prompt, a prompt
+longer than 4,000 characters (a pasted file; it stays in the session's list), a blank one. A prompt that matches the secret patterns (the vault /
+environment values, key shapes, bearer headers) is stored MASKED. off / false / 0 / no = nothing is read or written (the history is the session's only).
+It touches no request: the model sees nothing of it (dark control: request bodies byte-identical to 4.141.48). Code: core commands/promptHistory.ts.
+
+**Shipped default:** not set (commented out in the defaults file)
+
+### CORTEX_SCAN_HOME
+
+CORTEX_SCAN_HOME — 1 | true | on | yes. Default OFF. When the working folder of a TUI is the person's HOME folder (or a folder above it) the harness
+runs NO whole-tree scan from it: the end-of-turn judge's workspace delta (`find . -newermt`, `git status`), the environment recon (`find .`
+twice), a workspace snapshot and the per-turn git note say "working folder is the home folder: not scanned" instead. On macOS a walk of home
+reaches ~/Library/Containers and ~/Library/Group Containers (other apps' data), the system asks "iTerm.app would like to access data from other
+apps", and the blocked `find` waited on the unanswered dialog for 13+ minutes and leaked (the old timeout killed only the shell). ON = scan the
+home folder anyway, but pruned (Library on macOS, .Trash, node_modules, .git, caches, other users' folders), capped at depth 4 and 8 s. Every
+other folder is scanned as before (on macOS with `-path ./Library -prune -o` in front); every scan now runs under a hard limit that kills the
+whole process group. Request bodies of an ordinary project folder are unchanged (dark control byte-identical). Code: core utils/scanExclusions.ts,
+utils/boundedExec.ts, training/judgeEvidence.ts, training/liftPlanner.ts, utils/workspaceSnapshot.ts, system-messages/SystemReminderInjector.ts.
+
+**Shipped default:** not set (commented out in the defaults file)
+
 ### CORTEX_RESOLVER_WEB_RULE
 
 CORTEX_RESOLVER_WEB_RULE — EndTurn judge web-answer rubric, appended to the judge persona on WEB turns only (web results read, no files
@@ -2449,7 +2519,7 @@ Unset (default) = the old hop behaviour for servers started by hand.
 
 CORTEX_TUI_SCHEDULER — the in-session scheduler (operator 11-14: a first-class team member works through its TUI). While a fuzzycortex /
 neoncortex window is open it OWNS ~/.cortex/schedules.json (heartbeat ~/.cortex/schedule-owner.json, stale after 150 s): a due job runs
-as a turn in THAT session when the input box is empty and nobody typed for 60 s, marked "[scheduled <tag>]"; `cortex schedule run-due`
+as a turn in THAT session when nobody typed for 60 s (a draft in the box waits longer: CORTEX_SCHEDULE_DRAFT_GRACE_MIN), marked "[scheduled <tag>]"; `cortex schedule run-due`
 (the launchd/cron ticker) stands down meanwhile and takes over again when the window closes. off = the window never runs jobs (the ticker
 runs them headlessly as before). Default on.
 
@@ -2462,6 +2532,20 @@ CORTEX_SCHEDULE_MAIL_PEEK_CMD — a shell command TEMPLATE that keeps LEGACY `ma
 (shell-quoted). Same rule as the `when` gate: the job fires only when the command exits 0 AND prints something. Unset/empty = a legacy mailOnly
 job never fires and `cortex schedule list` shows "needs --when (legacy mail-only job)". New jobs: `cortex schedule add --when "<cmd>"`.
 The package ships no mail integration; the --mail-only / --mail-name options are accepted but hidden.
+
+**Shipped default:** not set (commented out in the defaults file)
+
+### CORTEX_SCHEDULE_DRAFT_GRACE_MIN
+
+CORTEX_SCHEDULE_DRAFT_GRACE_MIN — minutes of NO keystrokes after which a due scheduled job runs although the input box holds an unsent DRAFT
+(both TUIs; core config/scheduleDraft.ts decides, schedule.ts applies it before and after the job's `when` gate). Default 10; 0 = never run
+over a draft (the job waits until the box is empty); fractions allowed; blank / junk / negative = the default. An EMPTY box is unchanged
+(a job still starts after the 60 s idle grace); a draft always also needs that 60 s. The draft is KEPT: it is back in the box (text and cursor)
+when the scheduled turn has ended, with one muted line "scheduled job ran while a draft was waiting; the draft is back in the box". Only WHEN
+a turn starts changes, never what a turn sends: request bodies are byte-identical (dark control against the published build).
+Why: a field report — a team agent's fuzzycortex took NO scheduled turn for 3+ hours because two stray characters ("ab") sat in its box; the
+old rule ran a job only while the box was empty, so an abandoned draft blocked every job forever. neoncortex did not block (it ran over a
+draft after 60 s) — it now follows the same rule, so the lever means the same in both windows.
 
 **Shipped default:** not set (commented out in the defaults file)
 
@@ -2923,6 +3007,40 @@ NEXUS_BROWSER_NATIVE — 1 (with NEXUS_BROWSER_MODE=local) = the @nexus-cortex/b
 NEXUS_DESKTOP — virtual | real = the @nexus-cortex/desktop package is served IN-PROCESS as the `nexus-desktop` MCP server, auto-connected at boot
 and PINNED (its tool is sent every request even with MCP_AUTO_INJECT=false). virtual = a private Xvfb display; real = the user's screen (set by
 `cortex desktop enable --real`, typed confirmation in a TTY only). Wins over the legacy NEXUS_BROWSER_DESKTOP. Unset = off.
+
+**Shipped default:** not set (commented out in the defaults file)
+
+### NEXUS_DESKTOP_UNATTENDED
+
+NEXUS_DESKTOP_UNATTENDED — whether nobody is there to answer a macOS permission dialog (the desktop package, macOS real screen). 1 / true / on / yes = unattended: an
+action whose macOS permission is not known to be granted is REFUSED with the exact fix, before it can raise a dialog; 0 / false / off / no = a person is
+watching (dialogs may appear). DEFAULT UNDER THE HARNESS (since 2026-12-16): the embedded nexus-desktop server runs UNATTENDED on EVERY surface (fuzzycortex,
+neoncortex, the headless server, one-shot CLI, scheduled turns) unless you set 0 or 1 yourself (real env, ~/.cortex/.env, vault: a value you set always wins). Why:
+the server is served in-process and a TUI process has a terminal, so the package's own rule (no terminal = unattended) never applied there, and a TUI turn or a
+scheduled turn could raise a dialog. Dialogs now come only from `cortex desktop setup-permissions` (run at the keyboard; it stays interactive whatever this says,
+unless you force 1); `cortex desktop doctor` shows the mode the embedded server will run in (unattended unless you set it). Read when the server starts
+(restart or reconnect it after changing the value). The harness marks its own value with NEXUS_DESKTOP_UNATTENDED_SET_BY=harness so it is never mistaken for yours.
+
+**Shipped default:** not set (commented out in the defaults file)
+
+### NEXUS_DESKTOP_ALLOW_SHORTCUT_RUN
+
+NEXUS_DESKTOP_ALLOW_SHORTCUT_RUN — 1 / true / on / yes lets UNATTENDED mode run a macOS Shortcut (`macshortcut run`): a Shortcut's own actions can raise their
+own permission prompts that the tool cannot see, so the default refuses it unattended. Attended runs are not affected. Read at each call.
+
+**Shipped default:** not set (commented out in the defaults file)
+
+### NEXUS_DESKTOP_SAVE_DIRS
+
+NEXUS_DESKTOP_SAVE_DIRS — extra folders (':'-separated; ';' on Windows) a desktop screenshot may be SAVED to (`save:true|"name.png"`), besides <home>/screenshots,
+which always works. A path outside these folders (symlinks out included) is refused; an existing file is not replaced unless asked. Read at each save.
+
+**Shipped default:** not set (commented out in the defaults file)
+
+### NEXUS_DESKTOP_DIALOG_WATCHDOG
+
+NEXUS_DESKTOP_DIALOG_WATCHDOG — 0 turns OFF the look for a macOS permission / authentication dialog on screen before each mutating action (the default, on, REPORTS the
+dialog and does not start the action, so a click aimed elsewhere cannot land on Allow; it never answers a dialog). Read when the in-process server starts.
 
 **Shipped default:** not set (commented out in the defaults file)
 
@@ -3556,6 +3674,47 @@ CANON_REDACTION_REALIGN = keep a SEALED part when the source was only redacted i
 carries `[redacted:`), and append after it, instead of rewriting the stream from there (default on; 0 = the old rewrite).
 
 **Shipped default:** not set (commented out in the defaults file); the documented value is `1`
+
+### CANON_IDLE_COLLAPSE
+
+IDLE SCHEDULED TURNS (2026-12-17): `canon translate` replaces a RUN (>= 2) of idle scheduled exchanges in the CANONICAL tier with one
+`canon-idle-span` record ("Nothing new between <time> and <time> ..."). A scheduled turn = a turn the harness marks as scheduled (Claude Code:
+isMeta + turnOrigin scheduled) or whose text starts with a configured tag; idle = only read-only tool calls, no write / mail send / agent launch /
+cron change, a short final reply. The native tier is never touched; records before the epoch are never collapsed (forward-only, append-only).
+CANON_IDLE_COLLAPSE = master switch (default on; 0 = off, canonical output byte-identical to before).
+
+**Shipped default:** not set (commented out in the defaults file); the documented value is `1`
+
+### CANON_IDLE_COLLAPSE_FROM
+
+CANON_IDLE_COLLAPSE_FROM = ISO instant; only records stamped at or after it are collapsed. Default: canon/IDLE_COLLAPSE.json in the store, written
+by the first run as now + 10 minutes, so nothing already stored is rewritten. A very old instant re-translates history (a large, deliberate rewrite).
+
+**Shipped default:** not set (commented out in the defaults file)
+
+### CANON_IDLE_TAGS
+
+CANON_IDLE_TAGS = comma-separated text prefixes that mark a turn (or the reason text of a hook-blocked prompt) as scheduled, for harnesses that
+write no scheduled marker, e.g. "[nightly-check],[quiet-poll]". Default empty (built-in detection uses the harness marker only). The same list is
+read from canon/IDLE_TAGS.json ({"tags": [...]}) in the store, and also extends the machine-turn prefixes of `canon history-docs`.
+
+**Shipped default:** not set (commented out in the defaults file)
+
+### CANON_IDLE_MAX_REPLY
+
+CANON_IDLE_MAX_REPLY = longest final assistant reply (characters) an idle exchange may have (default 600).
+CANON_IDLE_MAX_BYTES = largest exchange (canonical bytes) that may be idle (default 98304 = 96 KB; bigger exchanges are kept whole).
+CANON_IDLE_MIN_RUN = fewest consecutive idle exchanges that become a span (default 2; a single idle exchange stays whole).
+
+**Shipped default:** not set (commented out in the defaults file); the documented value is `600`
+
+### CANON_IDLE_MAX_BYTES
+
+**Shipped default:** not set (commented out in the defaults file); the documented value is `98304`
+
+### CANON_IDLE_MIN_RUN
+
+**Shipped default:** not set (commented out in the defaults file); the documented value is `2`
 
 ### CANON_MACHINE_LABEL
 

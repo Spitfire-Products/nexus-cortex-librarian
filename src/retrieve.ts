@@ -6,7 +6,9 @@ import path from 'node:path';
 import { Bm25, stripAnswerInstruction } from './bm25.js';
 import { formatCite, openAt, type OpenAt } from './cite.js';
 import type { Chunk, ChunkLoc } from './chunk.js';
-import type { CorpusConfig } from './config.js';
+import type { CorpusConfig, LibrarianConfig } from './config.js';
+import { engineOf, resolveEmbedding } from './embed.js';
+import { fallbackLabel, neuralHits, neuralNote, type NeuralCtx } from './neural.js';
 import { sgrepSearch } from './sgrep.js';
 import { buildIndex, indexPath, perf } from './store.js';
 
@@ -75,3 +77,55 @@ export function rankSemantic<T extends { file: string; start: number; end: numbe
 }
 
 const relTo = (roots: string[], f: string): string => { for (const r of roots) { const x = path.relative(r, f); if (!x.startsWith('..')) return x; } return f; };
+
+// ---- the neural-aware search (async) -------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+export interface AsyncSearch { hits: Hit[]; /** only when an `embedding` block applies and the neural leg did not (fully) answer, or was switched off: what happened and what answered instead */ note?: string }
+
+/** The search for a caller that can await. When no embedding block applies to the library it IS the synchronous `search` above, untouched (same function, same result, same order). With a block, the neural leg is
+ *  added: the question is embedded (one call), the stored vectors are scanned flat, and the hits are fused with BM25 by the same reciprocal-rank fusion. `semantic.engine` decides what the neural leg does to sgrep:
+ *  auto (default) = it REPLACES sgrep while it answers, and sgrep (if installed) or words alone take over when it does not; embedding = neural only (words alone when it fails); both = the two semantic legs together;
+ *  sgrep = the embedding block is ignored. Every fallback is recorded (neuralHealth) and returned as `note`. This function mirrors `search`: keep the two in step (the test "an empty neural leg gives search's result" guards it). */
+export async function searchAsync(corpus: CorpusConfig, cfg: LibrarianConfig, query: string, k: number, storeDir: string, env: NodeJS.ProcessEnv = process.env, ctx: NeuralCtx = { queries: new Map() }): Promise<AsyncSearch> {
+  const r = resolveEmbedding(cfg, corpus, env); const engine = engineOf(cfg, corpus);
+  if (r.kind === 'none') return { hits: search(corpus, query, k, storeDir, env) };
+  if (r.kind === 'off') return { hits: search(corpus, query, k, storeDir, env), ...(r.killed ? { note: `Neural embeddings are switched off (LIBRARIAN_EMBEDDING=off) for ${corpus.id}; ${fallbackLabel(engine === 'embedding' ? 'auto' : engine, env)}.` } : {}) };
+  if (r.kind === 'invalid') return { hits: search(engine === 'embedding' ? { ...corpus, semantic: false } : corpus, query, k, storeDir, env), note: `Neural embeddings were not used for ${corpus.id}: ${r.reason}; ${fallbackLabel(engine, env)}.` };
+  const s = r.s; const idx = buildIndex(corpus, storeDir); if (!idx.chunks.length) return { hits: [] };
+  const LEX = Number(env['LIBRARIAN_LEX_DEPTH'] ?? 12), SEM = Number(env['LIBRARIAN_SEM_DEPTH'] ?? 8);
+  const lex = bm25For(idx.chunks, corpus).search(stripAnswerInstruction(query), LEX);
+  const score = new Map<string, { chunk: Chunk; s: number; via: Set<'bm25' | 'semantic'>; sem: number; nsem: number; cover: number }>();
+  const LEXW = corpus.lexWeight ?? Number(env['LIBRARIAN_LEX_W'] ?? 2);
+  const add = (c: Chunk, rank: number, via: 'bm25' | 'semantic', o: { sem?: number; nsem?: number; cover?: number } = {}): void => {
+    const e = score.get(c.id) ?? { chunk: c, s: 0, via: new Set(), sem: 0, nsem: 0, cover: 0 }; e.sem = Math.max(e.sem, o.sem ?? 0); e.nsem = Math.max(e.nsem, o.nsem ?? 0); e.cover = Math.max(e.cover, o.cover ?? 0); e.s += (via === 'bm25' ? LEXW : 1) / (RRF_K + rank); e.via.add(via); score.set(c.id, e);
+  };
+  lex.forEach((h, i) => add(h.chunk, i + 1, 'bm25', { cover: h.cover }));
+  const neural = engine === 'sgrep' ? null : await neuralHits(corpus, s, query, idx.chunks, storeDir, env, ctx, SEM);
+  if (neural?.outcome.state === 'ok') neural.hits.forEach((h, i) => add(h.chunk, i + 1, 'semantic', { nsem: h.score }));
+  const useSgrep = s.engine === 'both' || (s.engine === 'auto' && neural?.outcome.state !== 'ok');
+  if (useSgrep) {
+    const byFile = new Map<string, Chunk[]>(); for (const c of idx.chunks) (byFile.get(c.file) ?? byFile.set(c.file, []).get(c.file)!).push(c);
+    const floor = corpus.semanticMin ?? 0.30; const ASK = Math.max(SEM * 5, 40);
+    const mirror = path.join(path.dirname(indexPath(storeDir, corpus.id)), 'mirror'); const semRoots = fs.existsSync(mirror) ? [...corpus.paths, mirror] : corpus.paths;
+    const semHits = semRoots.flatMap((root) => sgrepSearch(query, root, ASK, path.join(storeDir, '.sgrep-cache'), env));
+    rankSemantic(semHits, floor, SEM).forEach((h, i) => {
+      const cs = byFile.get(h.file); if (!cs) return;
+      const best = cs.find((c) => h.start <= c.end && h.end >= c.start) ?? cs[0]!; add(best, i + 1, 'semantic', { sem: h.score });
+    });
+  }
+  const wt = (c: Chunk): number => {
+    let m = 1; const file = c.file; const base = path.basename(c.loc?.src ?? file);
+    for (const x of corpus.weights ?? []) { try { if (new RegExp(x.match).test(base)) { m = x.w; break; } } catch { /* bad pattern: ignored */ } }
+    if (corpus.demoteHeader) { try { if (headerMatches(file, corpus.demoteHeader.pattern)) m *= corpus.demoteHeader.w; } catch { /* unreadable */ } }
+    return m;
+  };
+  const roots = corpus.paths;
+  const semOnlyMin = corpus.semanticOnlyMin ?? Number(env['LIBRARIAN_SEM_ONLY_MIN'] ?? 0.50);
+  const hits = [...score.values()].filter((e) => e.via.has('bm25') || e.sem >= semOnlyMin || e.nsem >= s.semanticMin).map((e) => ({ ...e, s: e.s * wt(e.chunk) })).sort((a, b) => b.s - a.s).slice(0, k).map((e, i): Hit => ({
+    n: i + 1, corpus: corpus.id, file: e.chunk.loc?.src ?? e.chunk.file, rel: relTo(roots, e.chunk.loc?.src ?? e.chunk.file), heading: e.chunk.heading, start: e.chunk.start, end: e.chunk.end,
+    text: e.chunk.text, score: Math.round(e.s * 1e5) / 1e5, via: [...e.via], cover: e.cover,
+    ...(e.chunk.loc ? { loc: e.chunk.loc, cite: formatCite(relTo(roots, e.chunk.loc.src), e.chunk.loc), open: openAt(e.chunk.loc) } : {}),
+  }));
+  const note = neural ? neuralNote(corpus.id, neural.outcome, fallbackLabel(engine, env)) : null;
+  return { hits, ...(note ? { note } : {}) };
+}

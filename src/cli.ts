@@ -6,20 +6,21 @@
  *  status [--json]: every registered library (root, in scope here, everywhere, files, last indexed)
  *  set up:  add <dir> [--id x] [--title t] [--ext .md,.txt] [--exclude a,b] [--project] [--everywhere] [--dry-run] [--force] [--json] | remove <id> [--delete-index] | refresh [id] [--force] | scope | scope <id> --everywhere|--local
  *  exit codes: 0 ok · 1 unexpected error · 2 usage · 3 refused or failed precondition (nothing configured, bad path, over the size cap, corrupt registry, read-only) */
-import { evaluate, loadCases } from './eval.js';
-import { HELP, NO_LIBRARY } from './help.js';
+import { evaluateAsync, loadCases } from './eval.js';
+import { embeddingHelp, HELP, NO_LIBRARY } from './help.js';
 import { VERSION } from './version.js';
 import { describePlan, formatAnswer, openLibrary, planJson } from './library.js';
 import { buildIndex } from './store.js';
 import { extractCorpus, formatExtractSummary } from './extractPhase.js';
-import { doctorExitCode, doctorReport, formatDoctor } from './doctor.js';
-import { storeRoot } from './config.js';
+import { doctorExitCode, doctorReportAsync, formatDoctor } from './doctor.js';
+import { embedIndex } from './neural.js';
+import { loadConfig, storeRoot } from './config.js';
 import { addCorpus, describeScope, formatRefresh, formatScope, formatScopeChange, formatSetupSummary, refreshCorpus, removeCorpus, scopeNote, setCorpusScope, SetupError } from './setup.js';
 import { formatStatus, libraryStatus } from './status.js';
 
 const args = process.argv.slice(2); const cmd = args[0];
 if (cmd === '--version' || cmd === '-v' || cmd === 'version') { console.log(VERSION); process.exit(0); }
-if (cmd === undefined || args.includes('--help') || args.includes('-h') || cmd === 'help') { console.log(HELP); process.exit(0); }
+if (cmd === undefined || args.includes('--help') || args.includes('-h') || cmd === 'help') { console.log(HELP + embeddingHelp(loadConfig())); process.exit(0); }
 const flag = (n: string): string | undefined => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : undefined; };
 const has = (n: string): boolean => args.includes(n);
 const VALUE_FLAGS = ['--corpus', '-k', '--per-file', '--id', '--title', '--ext', '--exclude'];
@@ -69,17 +70,21 @@ switch (cmd) {
     const x = await extractCorpus(c, storeRoot(lib.cfg), { ...(has('--force') ? { force: true } : {}), onProgress: (p) => { if (p.total <= 200 || p.done % 10 === 0 || (p.status !== 'ok' && p.status !== 'partial') || p.done === p.total) console.error(`  [${p.done}/${p.total}] ${p.rel}  ${p.status}${p.cached ? ' (unchanged or cached)' : ` (${p.ms} ms)`}`); } });
     if (x.total) console.log(formatExtractSummary(x));
     const r = buildIndex(c, storeRoot(lib.cfg)); console.log(`${c.id}: ${r.chunks.length} chunks (${r.reparsed} files parsed, ${r.reused} reused, ${r.removed} removed)`);
+    // the neural embeddings (only when an `embedding` block applies to this library; nothing is printed and nothing is sent otherwise)
+    const e = await embedIndex(c, lib.cfg, storeRoot(lib.cfg), process.env, { ...(has('--yes') ? { yes: true } : {}), ...(has('--dry-run') ? { dryRun: true } : {}), ...(has('--force') ? { force: true } : {}), onProgress: (p) => console.error(`  embedding [${p.done}/${p.total}] passages (${p.ms} ms)`) });
+    for (const l of e.lines) console.log(l);
+    if (e.exitCode) process.exitCode = Math.max(Number(process.exitCode ?? 0), e.exitCode);
   } break;
-  case 'search': { const q = positional.join(' '); if (!q) usage(); unknownCorpus(); const hits = lib.search(q, { ...(corpus ? { corpus } : {}), k, ...(perFile ? { perFile } : {}), ...(all ? { all } : {}) });
+  case 'search': { const q = positional.join(' '); if (!q) usage(); unknownCorpus(); const found = await lib.searchAsync(q, { ...(corpus ? { corpus } : {}), k, ...(perFile ? { perFile } : {}), ...(all ? { all } : {}) }); const hits = found.hits;
     const plan = lib.plan({ ...(corpus ? { corpus } : {}), ...(all ? { all } : {}) }); const better = lib.better(q, hits, plan); const pend = lib.pending(plan);
     // --json: ONE object (0.1.2; 0.1.0/0.1.1 printed a bare array of hits): the passages plus which libraries were and were not read, the same keys `ask --json` and the corpus_search tool carry
-    console.log(has('--json') ? JSON.stringify({ hits, ...planJson(plan), ...(pend.length ? { notExtracted: pend } : {}), ...(better ? { better: { corpus: better.corpus, file: better.rel } } : {}) }, null, 2) : `${hits.map((h) => `[${h.n}] ${h.cite ?? `${h.rel}${h.heading ? ' › ' + h.heading : ''}:${h.start}-${h.end}`}  (${h.score}, ${h.via.join('+')})\n    ${h.text.replace(/\s+/g, ' ').slice(0, 200)}`).join('\n') || 'No matches.'}\n\n${describePlan(plan, 'cli', better, pend).join('\n')}`); break; }
-  case 'ask': { const q = positional.join(' '); if (!q) usage(); unknownCorpus(); const r = await lib.ask(q, { ...(corpus ? { corpus } : {}), k, ...(all ? { all } : {}) }); console.log(has('--json') ? JSON.stringify({ answer: r.answer, sources: r.answer.sources, hits: r.hits, ...planJson(r.plan), ...(lib.pending(r.plan).length ? { notExtracted: lib.pending(r.plan) } : {}), ...(r.better ? { better: { corpus: r.better.corpus, file: r.better.rel } } : {}) }, null, 2) : `${formatAnswer(r.answer)}\n\n${describePlan(r.plan, 'cli', r.better, lib.pending(r.plan)).join('\n')}`); break; }
-  case 'eval': { const f = positional[0]; if (!f) usage(); const r = evaluate(loadCases(f!), (q) => lib.search(q, { ...(corpus ? { corpus } : {}), k, ...(perFile ? { perFile } : {}) }), k);
+    console.log(has('--json') ? JSON.stringify({ hits, ...planJson(plan), ...(pend.length ? { notExtracted: pend } : {}), ...(better ? { better: { corpus: better.corpus, file: better.rel } } : {}), ...(found.note ? { note: found.note } : {}) }, null, 2) : `${hits.map((h) => `[${h.n}] ${h.cite ?? `${h.rel}${h.heading ? ' › ' + h.heading : ''}:${h.start}-${h.end}`}  (${h.score}, ${h.via.join('+')})\n    ${h.text.replace(/\s+/g, ' ').slice(0, 200)}`).join('\n') || 'No matches.'}\n\n${describePlan(plan, 'cli', better, pend).join('\n')}${found.note ? `\n${found.note}` : ''}`); break; }
+  case 'ask': { const q = positional.join(' '); if (!q) usage(); unknownCorpus(); const r = await lib.ask(q, { ...(corpus ? { corpus } : {}), k, ...(all ? { all } : {}) }); console.log(has('--json') ? JSON.stringify({ answer: r.answer, sources: r.answer.sources, hits: r.hits, ...planJson(r.plan), ...(lib.pending(r.plan).length ? { notExtracted: lib.pending(r.plan) } : {}), ...(r.better ? { better: { corpus: r.better.corpus, file: r.better.rel } } : {}), ...(r.note ? { note: r.note } : {}) }, null, 2) : `${formatAnswer(r.answer)}\n\n${describePlan(r.plan, 'cli', r.better, lib.pending(r.plan)).join('\n')}${r.note ? `\n${r.note}` : ''}`); break; }
+  case 'eval': { const f = positional[0]; if (!f) usage(); const r = await evaluateAsync(loadCases(f!), async (q) => (await lib.searchAsync(q, { ...(corpus ? { corpus } : {}), k, ...(perFile ? { perFile } : {}) })).hits, k);
     console.log(`cases=${r.cases} positives=${r.positives} hit@1=${r.hitAt1}/${r.positives} hit@${k}=${r.hitAtK}/${r.positives} negatives-that-fired=${r.negFire}/${r.negatives}`); for (const m of r.misses) console.log('MISS', m.query.slice(0, 70), '| want', m.expected.join('|'), '| got', m.got.join(', ')); break; }
   case 'doctor': {
     if (corpus && !lib.cfg.corpora.some((c) => c.id === corpus)) { console.error(`No corpus "${corpus}". Known: ${lib.cfg.corpora.map((c) => c.id).join(', ')}.`); process.exit(3); }
-    const r = doctorReport(lib.cfg, { ...(corpus ? { corpus } : {}), ...(all ? { all } : {}) });
+    const r = await doctorReportAsync(lib.cfg, { ...(corpus ? { corpus } : {}), ...(all ? { all } : {}) });
     console.log(has('--json') ? JSON.stringify(r, null, 2) : formatDoctor(r)); process.exitCode = doctorExitCode(r); break;
   }
   default: console.error(`nexus-librarian: unknown command "${cmd}".\n\n${HELP}`); process.exit(2);

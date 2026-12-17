@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Spitfire-Commercial
 // Copyright (c) 2025-2026 Spitfire Products. See LICENSE and LICENSE-COMMERCIAL.md.
+import type { LibrarianConfig } from './config.js';
 import { VERSION } from './version.js';
 
 /** `nexus-librarian --help`: every verb with one example. Printed to stdout with exit 0 for --help / -h / no arguments; printed to stderr with exit 2 for an unknown verb. */
@@ -32,3 +33,14 @@ First time: nexus-librarian add <folder>
 Exit codes: 0 ok · 1 error (doctor: semantic search degraded) · 2 usage · 3 refused or nothing configured.`;
 
 export const NO_LIBRARY = 'No library is set up yet. Add a folder of documents with one command: nexus-librarian add <folder>   (from the harness: cortex librarian add <folder>). Preview first with --dry-run.';
+
+/** Printed after the help only when the configuration has an `embedding` block (the help of a library without one is unchanged). */
+export function embeddingHelp(cfg: LibrarianConfig): string {
+  if (!cfg.embedding && !cfg.corpora.some((c) => c.embedding && typeof c.embedding === 'object')) return '';
+  return `
+
+Neural embeddings (an "embedding" block is configured):
+  index [id] [--yes] [--dry-run] [--force]   also embeds the passages that have no vector yet (unchanged passages are reused); --dry-run prints the estimate and sends nothing;
+                                              an endpoint outside this machine and private networks needs --yes; a "sensitive" library never uses one; --force embeds everything again
+  doctor / status                             say whether the neural leg answers (level 2) or what answers instead; LIBRARIAN_EMBEDDING=off switches the leg off`;
+}

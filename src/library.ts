@@ -5,13 +5,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { answer as makeAnswer, isPrivateEndpoint, type Answer } from './answer.js';
 import { loadConfig, storeRoot, type CorpusConfig, type LibrarianConfig } from './config.js';
-import { search as searchCorpus, type Hit } from './retrieve.js';
+import type { NeuralCtx } from './neural.js';
+import { search as searchCorpus, searchAsync as searchCorpusAsync, type Hit } from './retrieve.js';
 import { buildIndex } from './store.js';
 
 export interface ListedCorpus { id: string; title: string; paths: string[]; builtin?: true; /** only when the configuration has set-up corpora (any `root`): the directory this corpus was made from */ root?: string; /** only when the configuration has set-up corpora: is it searched by default from the current directory? */ inScope?: boolean; /** only when the configuration has set-up corpora: true = searched from every directory (added with --everywhere / `scope <id> --everywhere`) */ everywhere?: boolean; }
 export interface SearchOptions { corpus?: string; k?: number; perFile?: number; /** words only: no semantic leg, no sgrep process (fast, deterministic) */ lexical?: boolean; /** search every corpus the default rule would reach, whatever the directory */ all?: boolean; /** the working directory to scope from (default: process.cwd() at call time) */ cwd?: string; }
 export interface Better { corpus: string; title: string; rel: string; /** share of the question's rarity mass its words cover there */ cover: number; /** true = not a BETTER match: the out-of-scope built-in docs match the question about as well as what was searched (named so a user library never hides them) */ also?: true }
-export interface Library { cfg: LibrarianConfig; list(opts?: { cwd?: string }): ListedCorpus[]; search(query: string, opts?: SearchOptions): Hit[]; /** which libraries a search with these options reads, and which registered ones it does not (scope) */ plan(opts?: { corpus?: string; all?: boolean; cwd?: string }): SearchPlan; /** when the passages found are weak and a library that was NOT searched here (the built-in docs included) matches the question clearly better: where to ask instead */ better(query: string, hits: Hit[], plan: SearchPlan): Better | null; /** the searched libraries that hold document files (docx, xlsx, pdf, csv) with no up-to-date extraction yet: a search never extracts them, `nexus-librarian index` does */ pending(plan: SearchPlan): PendingExtraction[]; ask(query: string, opts?: Omit<SearchOptions, 'perFile'>): Promise<{ answer: Answer; hits: Hit[]; plan: SearchPlan; better: Better | null }>; }
+export interface Library { cfg: LibrarianConfig; list(opts?: { cwd?: string }): ListedCorpus[]; search(query: string, opts?: SearchOptions): Hit[]; /** the same search for a caller that can await, with the neural embedding leg when an `embedding` block applies to a library (see retrieve.ts searchAsync); without one the passages are exactly those of `search`. `note` is present only when a block applies and its leg did not fully answer. */ searchAsync(query: string, opts?: SearchOptions): Promise<{ hits: Hit[]; note?: string }>; /** which libraries a search with these options reads, and which registered ones it does not (scope) */ plan(opts?: { corpus?: string; all?: boolean; cwd?: string }): SearchPlan; /** when the passages found are weak and a library that was NOT searched here (the built-in docs included) matches the question clearly better: where to ask instead */ better(query: string, hits: Hit[], plan: SearchPlan): Better | null; /** the searched libraries that hold document files (docx, xlsx, pdf, csv) with no up-to-date extraction yet: a search never extracts them, `nexus-librarian index` does */ pending(plan: SearchPlan): PendingExtraction[]; ask(query: string, opts?: Omit<SearchOptions, 'perFile'>): Promise<{ answer: Answer; hits: Hit[]; plan: SearchPlan; better: Better | null; /** only when an `embedding` block applies and its leg did not fully answer */ note?: string }>; }
 
 /** The real path when it can be resolved, else the lexical one (a vanished root must not throw). */
 const canon = (p: string): string => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
@@ -112,6 +113,14 @@ export function openLibrary(cfg: LibrarianConfig = loadConfig(), env: NodeJS.Pro
     const kept = opts.perFile ? sorted.filter((h, i) => sorted.slice(0, i).filter((x) => x.file === h.file).length < opts.perFile!) : sorted;
     return kept.slice(0, k).map((h, i) => ({ ...h, n: i + 1 }));
   };
+  // The same search with the neural leg. It mirrors `search` above (the per-library result comes from retrieve.ts searchAsync, which IS the synchronous search when no embedding block applies); one question is embedded once, however many libraries are read.
+  const searchAsync = async (query: string, opts: SearchOptions = {}): Promise<{ hits: Hit[]; note?: string }> => {
+    const k = Math.max(1, Math.min(opts.k ?? 6, 20)); const merged: Hit[] = []; const notes: string[] = []; const ctx: NeuralCtx = { queries: new Map() };
+    for (const c of pick(opts)) { const r = await searchCorpusAsync(opts.lexical ? { ...c, semantic: false } : c, cfg, query, opts.perFile ? k * 4 : k, store, env, ctx); merged.push(...r.hits); if (r.note) notes.push(r.note); }
+    const sorted = merged.sort((a, b) => b.score - a.score);
+    const kept = opts.perFile ? sorted.filter((h, i) => sorted.slice(0, i).filter((x) => x.file === h.file).length < opts.perFile!) : sorted;
+    return { hits: kept.slice(0, k).map((h, i) => ({ ...h, n: i + 1 })), ...(notes.length ? { note: notes.join(' ') } : {}) };
+  };
   return {
     cfg,
     list: (o = {}) => {
@@ -120,13 +129,14 @@ export function openLibrary(cfg: LibrarianConfig = loadConfig(), env: NodeJS.Pro
       return cfg.corpora.map((c) => ({ id: c.id, title: (c.title ?? c.id) + (c.builtin ? ' (built-in)' : ''), paths: c.paths, ...(c.builtin ? { builtin: true as const } : {}), ...(scoped ? { ...(c.root ? { root: c.root } : {}), inScope: scoped.has(c.id), everywhere: c.everywhere === true } : {}) }));
     },
     search,
+    searchAsync,
     plan: (opts = {}) => planSearch(cfg, opts),
     better: (query, hits, plan) => betterElsewhere(cfg, store, env, query, hits, plan),
     pending: (plan) => plan.searched.flatMap((p) => { const c = cfg.corpora.find((x) => x.id === p.id); if (!c) return []; const idx = buildIndex(c, store); return idx.pending > 0 ? [{ corpus: c.id, pending: idx.pending, total: idx.extractTotal }] : []; }),
-    ask: async (query, opts) => { const hits = search(query, opts); const plan = planSearch(cfg, opts ?? {}); const better = betterElsewhere(cfg, store, env, query, hits, plan); // a library marked `sensitive` never sends a passage to an answer model that is not on this machine or a private network: the answer stays extractive and says so
+    ask: async (query, opts) => { const found = await searchAsync(query, opts); const hits = found.hits; const plan = planSearch(cfg, opts ?? {}); const better = betterElsewhere(cfg, store, env, query, hits, plan); // a library marked `sensitive` never sends a passage to an answer model that is not on this machine or a private network: the answer stays extractive and says so
       const sens = plan.searched.some((p) => cfg.corpora.find((c) => c.id === p.id)?.sensitive === true); const blocked = sens && cfg.answer?.provider === 'openai-compatible' && !isPrivateEndpoint(cfg.answer.baseUrl);
       const answer = await makeAnswer(query, hits, blocked ? { ...cfg.answer, provider: 'extractive' } : cfg.answer, env, fetch, plan.searched.map((c) => c.id));
-      return { hits, plan, better, answer: blocked ? { ...answer, note: 'a library searched here is marked sensitive and the answer model is not on this machine or a private network, so no passage was sent to it; showing the extracted passages' } : answer }; },
+      return { hits, plan, better, ...(found.note ? { note: found.note } : {}), answer: blocked ? { ...answer, note: 'a library searched here is marked sensitive and the answer model is not on this machine or a private network, so no passage was sent to it; showing the extracted passages' } : answer }; },
   };
 }
 

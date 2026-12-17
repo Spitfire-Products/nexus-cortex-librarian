@@ -1,23 +1,29 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Spitfire-Commercial
 // Copyright (c) 2025-2026 Spitfire Products. See LICENSE and LICENSE-COMMERCIAL.md.
 /** `nexus-librarian doctor`: is the semantic leg of the search actually answering? Searching falls back to words alone WITHOUT a word when sgrep is missing, failing or too slow;
- *  doctor makes that visible. It runs in the calling process: it indexes each corpus (reporting what was re-read) and runs ONE fixed probe search per corpus folder. */
+ *  doctor makes that visible. It runs in the calling process: it indexes each corpus (reporting what was re-read) and runs ONE fixed probe search per root the SEARCH itself asks sgrep about:
+ *  the library's folders that hold text files, plus the extracted-text copy (`<store>/<library>/mirror/`) of its Word / Excel / PDF / CSV files when it exists. A folder that holds only such
+ *  documents is not probed (sgrep cannot read a .docx: that answer would be an error about the file type, not about semantic search); its documents are searched through the copy. */
 import path from 'node:path';
-import type { CorpusConfig, LibrarianConfig } from './config.js';
-import { resolveScope } from './library.js';
+import type { CorpusConfig, LibrarianConfig, SemanticEngine } from './config.js';
+import { engineOf } from './embed.js';
+import { isInside, resolveScope } from './library.js';
+import { formatLevel, levelOf, type NeuralLeg, type SgrepLeg } from './level.js';
+import { neuralReport, probeNeural, type NeuralReport } from './neural.js';
 import { sgrepBinary, sgrepSearch, sgrepTimeoutMs, semanticHealth, type SemanticState } from './sgrep.js';
 import { NO_LIBRARY } from './help.js';
 import { LEGACY_SETUP_EXTENSIONS, scanDirectory } from './scan.js';
 import { extractionCoverage, formatCoverage, type ExtractionCoverage } from './coverage.js';
 import { formatOtherTypes } from './setup.js';
-import { buildIndex } from './store.js';
+import { isExtractExt } from './extractFormats.js';
+import { buildIndex, indexPath, listFiles } from './store.js';
 import fs from 'node:fs';
 import { configFiles, storeRoot } from './config.js';
 
 /** A fixed, neutral question: the probe measures whether sgrep answers and how fast, not what it finds. */
 export const PROBE_QUERY = 'overview of the main topics';
 
-export interface DoctorFolder { path: string; state: SemanticState; ms: number; hits: number; }
+export interface DoctorFolder { path: string; state: SemanticState; ms: number; hits: number; /** only the extracted-text copy of the library's Word / Excel / PDF / CSV files */ kind?: 'extracted-text'; }
 export interface DoctorCorpus {
   id: string; title: string; inScope: boolean;
   /** files in the index and how this call found it */
@@ -29,10 +35,18 @@ export interface DoctorCorpus {
   /** when degraded: the worst state seen over the folders (timeout, then error, then absent) */
   degraded?: Exclude<SemanticState, 'ok'>;
   folders: DoctorFolder[];
+  /** only when the library holds Word / Excel / PDF / CSV files and a folder of it was not probed: that folder and why (those files are searched through the extracted-text copy) */
+  notProbed?: Array<{ path: string; reason: string }>;
+  /** only when the library holds document files and there is no extracted text to search: `unextracted` = they wait for `nexus-librarian index`; `empty` = they were read and hold no text */
+  extractedText?: 'unextracted' | 'empty';
   /** files left out only because of their type (extension -> count) */
   otherTypes?: Record<string, number>;
   /** only when the library holds document files (docx, xlsx, pdf, csv): extracted / failed / protected / skipped / pending per type, and the unindexed pages */
   extraction?: ExtractionCoverage;
+  /** the level of this library (1 = word matching, plus sgrep when it answers; 2 = the neural embedding leg answers too) and what it is made of: the text of the `level:` line */
+  level: 1 | 2; levelNote: string;
+  /** only when an `embedding` block applies (or is switched off): the neural leg (state, model, host, passages embedded, the probe that `doctor` ran) */
+  neural?: NeuralReport;
 }
 /** One line per REGISTERED library, checked or not. state: ok | absent | timeout | error (the semantic leg's outcome) | off (switched off for the library, by choice) | not-checked (out of scope here, or not the one --corpus named). */
 export type DoctorState = SemanticState | 'off' | 'not-checked';
@@ -55,28 +69,67 @@ const worst = (states: SemanticState[]): Exclude<SemanticState, 'ok'> | undefine
   return w;
 };
 
-export function doctorReport(cfg: LibrarianConfig, o: DoctorOptions = {}): DoctorReport {
-  const env = o.env ?? process.env; const store = storeRoot(cfg, env);
-  const inScope = new Set(resolveScope(cfg, o.cwd ?? process.cwd()).corpora.map((c) => c.id));
-  const corpora: DoctorCorpus[] = doctorScope(cfg, o).map((c) => {
-    const idx = buildIndex(c, store);
-    const folders: DoctorFolder[] = [];
-    if (c.semantic !== false) {
-      for (const root of c.paths) {
-        sgrepSearch(PROBE_QUERY, root, 5, path.join(store, '.sgrep-cache'), env);
-        const h = semanticHealth()[root];
-        folders.push({ path: root, state: h?.state ?? 'error', ms: h?.ms ?? 0, hits: h?.hits ?? 0 });
-      }
+const isNeuralOn = (n: NeuralReport | undefined): n is NeuralReport => !!n && n.state !== 'none' && n.state !== 'off';
+const neuralUsable = (n: NeuralReport | undefined): boolean => !!n && (n.state === 'ready' || n.state === 'stale' || n.state === 'ok');
+/** The one-word state of the neural leg as the semantic-state vocabulary of the report (`degraded`): timeout and absent keep their meaning, everything else is an error. */
+const asSemantic = (n: NeuralReport): Exclude<SemanticState, 'ok'> => (n.state === 'timeout' ? 'timeout' : n.state === 'absent' ? 'absent' : 'error');
+
+/** status, degraded and level of one library from what was measured: the sgrep folders and the neural report. Without an embedding block this is exactly the earlier rule. With one, the leg that ANSWERS counts:
+ *  the neural leg replaces sgrep (engine auto) while it works, so a missing sgrep binary is not a degradation then; when it does not work the library is degraded whatever sgrep does. */
+function derive(c: CorpusConfig, engine: SemanticEngine, folders: DoctorFolder[], neural: NeuralReport | undefined, extractedText?: DoctorCorpus['extractedText']): Pick<DoctorCorpus, 'status' | 'level' | 'levelNote'> & { degraded?: Exclude<SemanticState, 'ok'> } {
+  const sgrepBad = worst(folders.map((f) => f.state)); const on = isNeuralOn(neural); const usable = neuralUsable(neural);
+  // nothing to ask sgrep about (only documents that are not extracted yet): not an sgrep failure, and not a degraded library; the level says what is missing
+  const sgrepLeg: SgrepLeg = sgrepBad ?? (extractedText && !folders.length ? extractedText : 'ok');
+  const lv = levelOf({ semanticOff: c.semantic === false, engine, sgrep: sgrepLeg, ...(on ? { neural: { state: neural!.state as NeuralLeg, embedded: neural!.embedded, total: neural!.total } } : {}) });
+  if (c.semantic === false) return { status: 'off', level: lv.level, levelNote: lv.note };
+  let degraded: Exclude<SemanticState, 'ok'> | undefined = sgrepBad;
+  if (on) {
+    if (engine === 'both') degraded = !usable ? asSemantic(neural!) : sgrepBad;
+    else degraded = usable ? undefined : asSemantic(neural!);   // auto and embedding: sgrep is the fallback, not the leg that is measured
+  }
+  return { status: degraded ? 'degraded' : 'ok', ...(degraded ? { degraded } : {}), level: lv.level, levelNote: lv.note };
+}
+
+function checkCorpus(cfg: LibrarianConfig, c: CorpusConfig, store: string, env: NodeJS.ProcessEnv, inScope: Set<string>): DoctorCorpus {
+  const idx = buildIndex(c, store);
+  const engine = engineOf(cfg, c); const neural = neuralReport(cfg, c, store, env, idx.chunks); const on = isNeuralOn(neural);
+  const folders: DoctorFolder[] = []; let notProbed: DoctorCorpus['notProbed']; let extractedText: DoctorCorpus['extractedText'];
+  if (c.semantic !== false && !(on && engine === 'embedding')) {
+    // the roots a search asks sgrep about (retrieve.ts): the library's folders, plus the extracted-text copy once it exists. A folder with only document files in it (nothing sgrep can read) is left out of the probe.
+    const mirror = path.join(path.dirname(indexPath(store, c.id)), 'mirror'); let hasMirror = false; try { hasMirror = fs.readdirSync(mirror).length > 0; } catch { /* no copy yet */ }
+    let roots = c.paths;
+    if (idx.extractTotal > 0) {
+      try {
+        const text = listFiles(c).filter((f) => !isExtractExt(path.extname(f)));
+        roots = c.paths.filter((r) => text.some((f) => isInside(r, f)));
+        const left = c.paths.filter((r) => !roots.includes(r));
+        if (left.length) notProbed = left.map((p) => ({ path: p, reason: 'only Word, Excel, PDF or CSV files, which sgrep cannot read: they are searched through the extracted-text copy' }));
+      } catch { roots = c.paths; /* the folder cannot be listed: probe it as before */ }
     }
-    const bad = worst(folders.map((f) => f.state));
-    let otherTypes: Record<string, number> | undefined; if (c.root && !c.builtin) { try { const t = scanDirectory(c.root, { extensions: c.extensions ?? LEGACY_SETUP_EXTENSIONS, exclude: c.exclude ?? [], enforceCaps: true, ...(c.extract ? { extract: c.extract } : {}) }).otherTypes; if (Object.keys(t).length) otherTypes = t; } catch { /* folder gone */ } }
-    let extraction: ExtractionCoverage | undefined; try { extraction = extractionCoverage(c, store); } catch { /* none */ }
-    return {
-      id: c.id, title: c.title ?? c.id, inScope: inScope.has(c.id),
-      files: idx.reused + idx.reparsed, chunks: idx.chunks.length, index: { rebuilt: idx.reparsed > 0 || idx.removed > 0, reused: idx.reused, reparsed: idx.reparsed, removed: idx.removed },
-      semantic: c.semantic !== false, status: c.semantic === false ? 'off' : bad ? 'degraded' : 'ok', ...(bad ? { degraded: bad } : {}), folders, ...(otherTypes ? { otherTypes } : {}), ...(extraction ? { extraction } : {}),
-    };
-  });
+    for (const root of roots) {
+      sgrepSearch(PROBE_QUERY, root, 5, path.join(store, '.sgrep-cache'), env);
+      const h = semanticHealth()[root];
+      folders.push({ path: root, state: h?.state ?? 'error', ms: h?.ms ?? 0, hits: h?.hits ?? 0 });
+    }
+    if (hasMirror) {
+      sgrepSearch(PROBE_QUERY, mirror, 5, path.join(store, '.sgrep-cache'), env);
+      const h = semanticHealth()[mirror];
+      folders.push({ path: mirror, state: h?.state ?? 'error', ms: h?.ms ?? 0, hits: h?.hits ?? 0, kind: 'extracted-text' });
+    } else if (idx.extractTotal > 0) extractedText = idx.pending > 0 ? 'unextracted' : 'empty';
+  }
+  let otherTypes: Record<string, number> | undefined; if (c.root && !c.builtin) { try { const t = scanDirectory(c.root, { extensions: c.extensions ?? LEGACY_SETUP_EXTENSIONS, exclude: c.exclude ?? [], enforceCaps: true, ...(c.extract ? { extract: c.extract } : {}) }).otherTypes; if (Object.keys(t).length) otherTypes = t; } catch { /* folder gone */ } }
+  let extraction: ExtractionCoverage | undefined; try { extraction = extractionCoverage(c, store); } catch { /* none */ }
+  const d = derive(c, engine, folders, neural, extractedText);
+  return {
+    id: c.id, title: c.title ?? c.id, inScope: inScope.has(c.id),
+    files: idx.reused + idx.reparsed, chunks: idx.chunks.length, index: { rebuilt: idx.reparsed > 0 || idx.removed > 0, reused: idx.reused, reparsed: idx.reparsed, removed: idx.removed },
+    semantic: c.semantic !== false, status: d.status, ...(d.degraded ? { degraded: d.degraded } : {}), folders, ...(notProbed ? { notProbed } : {}), ...(extractedText ? { extractedText } : {}), ...(otherTypes ? { otherTypes } : {}), ...(extraction ? { extraction } : {}), level: d.level, levelNote: d.levelNote, ...(neural.state !== 'none' ? { neural } : {}),
+  };
+}
+
+function assemble(cfg: LibrarianConfig, corpora: DoctorCorpus[], o: DoctorOptions): DoctorReport {
+  const env = o.env ?? process.env;
+  const inScope = new Set(resolveScope(cfg, o.cwd ?? process.cwd()).corpora.map((c) => c.id));
   const checkedIds = new Map(corpora.map((c) => [c.id, c]));
   const selected = o.corpus ? 'corpus' : o.all ? 'all' : 'scope';
   const libraries: DoctorLibrary[] = cfg.corpora.map((c) => {
@@ -85,6 +138,29 @@ export function doctorReport(cfg: LibrarianConfig, o: DoctorOptions = {}): Docto
     return { id: c.id, title: c.title ?? c.id, inScope: inScope.has(c.id), checked: false, state: 'not-checked', reason: selected === 'corpus' ? `only ${o.corpus} was asked for` : 'out of scope; use --all' };
   });
   return { sgrep: { binary: sgrepBinary(env), timeoutMs: sgrepTimeoutMs(env) }, probe: PROBE_QUERY, corpora, libraries, ok: corpora.every((c) => c.status !== 'degraded'), selected, configRead: configFiles(env, o.cwd ?? process.cwd()).filter((f) => { try { return fs.statSync(f).isFile(); } catch { return false; } }) };
+}
+
+/** The report, synchronously: it never calls an embedding endpoint (an `embedding` block is read from its stored vectors only: state `ready`, not `ok`). `doctorReportAsync` also probes the endpoint. */
+export function doctorReport(cfg: LibrarianConfig, o: DoctorOptions = {}): DoctorReport {
+  const env = o.env ?? process.env; const store = storeRoot(cfg, env);
+  const inScope = new Set(resolveScope(cfg, o.cwd ?? process.cwd()).corpora.map((c) => c.id));
+  return assemble(cfg, doctorScope(cfg, o).map((c) => checkCorpus(cfg, c, store, env, inScope)), o);
+}
+
+/** `doctorReport` plus one real embedding call (the fixed probe question) per library whose neural leg is ready: the state becomes ok, timeout or error, and the level, status and exit code follow. Without an `embedding` block this is `doctorReport`. */
+export async function doctorReportAsync(cfg: LibrarianConfig, o: DoctorOptions & { fetchFn?: typeof fetch; sleep?: (ms: number) => Promise<void> } = {}): Promise<DoctorReport> {
+  const r = doctorReport(cfg, o);
+  if (!r.corpora.some((c) => c.neural && (c.neural.state === 'ready' || c.neural.state === 'stale'))) return r;
+  const env = o.env ?? process.env; const corpora: DoctorCorpus[] = [];
+  for (const dc of r.corpora) {
+    const c = cfg.corpora.find((x) => x.id === dc.id);
+    if (!c || !dc.neural || (dc.neural.state !== 'ready' && dc.neural.state !== 'stale')) { corpora.push(dc); continue; }
+    const neural = await probeNeural(cfg, c, env, dc.neural, PROBE_QUERY, { ...(o.fetchFn ? { fetchFn: o.fetchFn } : {}), ...(o.sleep ? { sleep: o.sleep } : {}) });
+    const d = derive(c, engineOf(cfg, c), dc.folders, neural, dc.extractedText);
+    const { degraded: _drop, ...rest } = dc; void _drop;
+    corpora.push({ ...rest, status: d.status, ...(d.degraded ? { degraded: d.degraded } : {}), level: d.level, levelNote: d.levelNote, neural });
+  }
+  return assemble(cfg, corpora, o);
 }
 
 /** Exit code of `doctor`: 0 when every leg is ok or off by choice, 1 when a leg is degraded. */
@@ -99,6 +175,23 @@ export function degradedSentence(state: Exclude<SemanticState, 'ok'>, timeoutMs:
   return `semantic search failed for this library (sgrep returned an error): results use word matching only. Run sgrep by hand on the folder to see why, ${off}.`;
 }
 
+/** The lines about the neural leg of one library (only when an `embedding` block applies to it). */
+function formatNeural(id: string, n: NeuralReport, sgrep: string | null): string[] {
+  const instead = n.engine !== 'embedding' && sgrep ? 'sgrep answers instead' : 'results use word matching only';
+  const detail = `${n.model ?? ''}${n.dim ? `, ${n.dim}-d ${n.quantize}` : ''}${n.host ? `, ${n.host}` : ''}`;
+  const ms = n.probe ? `${String(n.probe.ms).padStart(6)} ms  ` : '';
+  const head = (word: string): string => `  neural ${word.padEnd(7)} ${ms}`;
+  switch (n.state) {
+    case 'off': return [`  neural embeddings off: ${n.reason ?? 'not used'}`];
+    case 'invalid': return [`  neural invalid  the embedding settings cannot be used: ${n.reason}. ${instead.replace(/^./, (x) => x.toUpperCase())} meanwhile.`];
+    case 'absent': return [`  neural absent   ${n.reason ?? 'no vectors'}: run nexus-librarian index ${id}. Until then ${instead}.`];
+    case 'reindex': return [`  neural reindex  the stored vectors cannot be used (${n.reason}): run nexus-librarian index ${id} to rebuild them. Until then ${instead}.`];
+    case 'timeout': case 'error': return [`${head(n.state)}${n.probe?.message ?? 'the endpoint did not work'} (${detail}): ${instead}.`.trimEnd()];
+    case 'stale': return [`${head('stale')}${n.total - n.embedded} of ${n.total} passages have no vector yet and are found by words only (${detail}): run nexus-librarian index ${id}.`];
+    default: return [`${head(n.state)}${n.embedded} of ${n.total} passages embedded (${detail})${n.probe ? '' : '; the endpoint was not probed'}${n.keySet === false ? '; the variable named in apiKeyEnv is not set' : ''}`];
+  }
+}
+
 export function formatDoctor(r: DoctorReport): string {
   const lines = [`sgrep: ${r.sgrep.binary ?? 'not installed'}   (probe limit ${secs(r.sgrep.timeoutMs)}, probe question "${r.probe}")`];
   lines.push(`config read: ${r.configRead.length ? r.configRead.join(', ') : 'none found (~/.cortex/corpora.json does not exist yet)'}`);
@@ -110,10 +203,18 @@ export function formatDoctor(r: DoctorReport): string {
       lines.push('', `${c.id.padEnd(idW)}  ${String(c.files).padStart(filesW)} files  index ${idx}`);
       { const ot = formatOtherTypes(c.otherTypes); if (ot) lines.push(`  ${ot}`); }
       if (c.extraction) lines.push(...formatCoverage(c.extraction, '  '));
-      if (!c.semantic) { lines.push(`  semantic search off for this library`); continue; }
+      if (!c.semantic) { lines.push(`  semantic search off for this library`); lines.push(`  ${formatLevel({ level: c.level, note: c.levelNote })}`); continue; }
       const pathW = Math.max(...c.folders.map((f) => f.path.length));
-      for (const f of c.folders) lines.push(`  semantic ${f.state.padEnd(7)} ${String(f.ms).padStart(6)} ms  ${String(f.hits).padStart(3)} hits  ${f.path.padEnd(pathW)}`.trimEnd());
-      if (c.degraded) lines.push(`  ${degradedSentence(c.degraded, r.sgrep.timeoutMs)}`);
+      for (const f of c.folders) lines.push(`  semantic ${f.state.padEnd(7)} ${String(f.ms).padStart(6)} ms  ${String(f.hits).padStart(3)} hits  ${f.path.padEnd(pathW)}${f.kind ? '  (extracted-text copy)' : ''}`.trimEnd());
+      for (const np of c.notProbed ?? []) lines.push(`  not probed: ${np.path}  (${np.reason})`);
+      if (c.extractedText === 'unextracted') lines.push(`  no extracted text yet: run nexus-librarian index ${c.id} (until then semantic search has nothing to read in its document files)`);
+      else if (c.extractedText === 'empty') lines.push('  no extracted text: its document files were read and hold no text (see the extraction lines above)');
+      const n = c.neural; const nOn = isNeuralOn(n);
+      if (n) lines.push(...formatNeural(c.id, n, r.sgrep.binary));
+      // sgrep's own sentence: whenever it is the leg that answers (no embedding block, engine "both", or "auto" while the neural leg is not usable)
+      const sgrepBad = worst(c.folders.map((f) => f.state));
+      if (sgrepBad && (!nOn || n!.engine === 'both' || (n!.engine === 'auto' && !neuralUsable(n)))) lines.push(`  ${degradedSentence(sgrepBad, r.sgrep.timeoutMs)}`);
+      lines.push(`  ${formatLevel({ level: c.level, note: c.levelNote })}`);
     }
   }
   // every REGISTERED library, with the outcome or the reason it was not looked at (a field report: "for every library checked" hid that only one of three was)
@@ -124,7 +225,7 @@ export function formatDoctor(r: DoctorReport): string {
   const bad = checked.filter((l) => l.state !== 'ok' && l.state !== 'off');
   lines.push('');
   if (!checked.length) lines.push('Nothing was checked: no registered library is in scope here (run with --all to check them all).');
-  else if (bad.length) lines.push(`Semantic search is degraded for ${bad.length === checked.length ? (checked.length === 1 ? 'the 1 library' : `all ${checked.length} libraries`) : `${bad.length} of the ${checked.length} libraries`} checked (${names(bad)}): word matching only (exit code 1).${notChecked.length ? ` Not checked: ${names(notChecked)}.` : ''}`);
+  else if (bad.length) { const viaNeural = r.corpora.some((c) => c.status === 'degraded' && isNeuralOn(c.neural) && !neuralUsable(c.neural)); lines.push(`Semantic search is degraded for ${bad.length === checked.length ? (checked.length === 1 ? 'the 1 library' : `all ${checked.length} libraries`) : `${bad.length} of the ${checked.length} libraries`} checked (${names(bad)}): ${viaNeural ? 'see the neural lines above' : 'word matching only'} (exit code 1).${notChecked.length ? ` Not checked: ${names(notChecked)}.` : ''}`); }
   else if (!notChecked.length) lines.push(`Semantic search is working (or off by choice) for all ${total} registered ${total === 1 ? 'library' : 'libraries'} (${names(checked)}).`);
   else lines.push(`Semantic search is working (or off by choice) for ${checked.length} of ${total} registered ${total === 1 ? 'library' : 'libraries'} (${names(checked)}). Not checked: ${names(notChecked)} (${r.selected === 'corpus' ? 'only the named library was asked for' : 'out of scope here; run with --all to check them'}).`);
   return lines.join('\n');

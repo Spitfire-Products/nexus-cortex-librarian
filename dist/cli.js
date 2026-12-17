@@ -3,13 +3,14 @@ import {
   HELP,
   NO_LIBRARY,
   doctorExitCode,
-  doctorReport,
-  evaluate,
+  doctorReportAsync,
+  embeddingHelp,
+  evaluateAsync,
   formatDoctor,
   formatStatus,
   libraryStatus,
   loadCases
-} from "./chunk-LMVHMU2A.js";
+} from "./chunk-LV5OF44S.js";
 import {
   SetupError,
   VERSION,
@@ -25,15 +26,17 @@ import {
   removeCorpus,
   scopeNote,
   setCorpusScope
-} from "./chunk-AOS65GV2.js";
+} from "./chunk-RIQO5G3B.js";
 import {
   buildIndex,
   describePlan,
+  embedIndex,
   formatAnswer,
+  loadConfig,
   openLibrary,
   planJson,
   storeRoot
-} from "./chunk-PKXDLUNF.js";
+} from "./chunk-ZYAVV2BV.js";
 import "./chunk-XVHLTCIY.js";
 import "./chunk-XLPLZCPL.js";
 
@@ -45,7 +48,7 @@ if (cmd === "--version" || cmd === "-v" || cmd === "version") {
   process.exit(0);
 }
 if (cmd === void 0 || args.includes("--help") || args.includes("-h") || cmd === "help") {
-  console.log(HELP);
+  console.log(HELP + embeddingHelp(loadConfig()));
   process.exit(0);
 }
 var flag = (n) => {
@@ -151,20 +154,25 @@ switch (cmd) {
       if (x.total) console.log(formatExtractSummary(x));
       const r = buildIndex(c, storeRoot(lib.cfg));
       console.log(`${c.id}: ${r.chunks.length} chunks (${r.reparsed} files parsed, ${r.reused} reused, ${r.removed} removed)`);
+      const e = await embedIndex(c, lib.cfg, storeRoot(lib.cfg), process.env, { ...has("--yes") ? { yes: true } : {}, ...has("--dry-run") ? { dryRun: true } : {}, ...has("--force") ? { force: true } : {}, onProgress: (p) => console.error(`  embedding [${p.done}/${p.total}] passages (${p.ms} ms)`) });
+      for (const l of e.lines) console.log(l);
+      if (e.exitCode) process.exitCode = Math.max(Number(process.exitCode ?? 0), e.exitCode);
     }
     break;
   case "search": {
     const q = positional.join(" ");
     if (!q) usage();
     unknownCorpus();
-    const hits = lib.search(q, { ...corpus ? { corpus } : {}, k, ...perFile ? { perFile } : {}, ...all ? { all } : {} });
+    const found = await lib.searchAsync(q, { ...corpus ? { corpus } : {}, k, ...perFile ? { perFile } : {}, ...all ? { all } : {} });
+    const hits = found.hits;
     const plan = lib.plan({ ...corpus ? { corpus } : {}, ...all ? { all } : {} });
     const better = lib.better(q, hits, plan);
     const pend = lib.pending(plan);
-    console.log(has("--json") ? JSON.stringify({ hits, ...planJson(plan), ...pend.length ? { notExtracted: pend } : {}, ...better ? { better: { corpus: better.corpus, file: better.rel } } : {} }, null, 2) : `${hits.map((h) => `[${h.n}] ${h.cite ?? `${h.rel}${h.heading ? " \u203A " + h.heading : ""}:${h.start}-${h.end}`}  (${h.score}, ${h.via.join("+")})
+    console.log(has("--json") ? JSON.stringify({ hits, ...planJson(plan), ...pend.length ? { notExtracted: pend } : {}, ...better ? { better: { corpus: better.corpus, file: better.rel } } : {}, ...found.note ? { note: found.note } : {} }, null, 2) : `${hits.map((h) => `[${h.n}] ${h.cite ?? `${h.rel}${h.heading ? " \u203A " + h.heading : ""}:${h.start}-${h.end}`}  (${h.score}, ${h.via.join("+")})
     ${h.text.replace(/\s+/g, " ").slice(0, 200)}`).join("\n") || "No matches."}
 
-${describePlan(plan, "cli", better, pend).join("\n")}`);
+${describePlan(plan, "cli", better, pend).join("\n")}${found.note ? `
+${found.note}` : ""}`);
     break;
   }
   case "ask": {
@@ -172,15 +180,16 @@ ${describePlan(plan, "cli", better, pend).join("\n")}`);
     if (!q) usage();
     unknownCorpus();
     const r = await lib.ask(q, { ...corpus ? { corpus } : {}, k, ...all ? { all } : {} });
-    console.log(has("--json") ? JSON.stringify({ answer: r.answer, sources: r.answer.sources, hits: r.hits, ...planJson(r.plan), ...lib.pending(r.plan).length ? { notExtracted: lib.pending(r.plan) } : {}, ...r.better ? { better: { corpus: r.better.corpus, file: r.better.rel } } : {} }, null, 2) : `${formatAnswer(r.answer)}
+    console.log(has("--json") ? JSON.stringify({ answer: r.answer, sources: r.answer.sources, hits: r.hits, ...planJson(r.plan), ...lib.pending(r.plan).length ? { notExtracted: lib.pending(r.plan) } : {}, ...r.better ? { better: { corpus: r.better.corpus, file: r.better.rel } } : {}, ...r.note ? { note: r.note } : {} }, null, 2) : `${formatAnswer(r.answer)}
 
-${describePlan(r.plan, "cli", r.better, lib.pending(r.plan)).join("\n")}`);
+${describePlan(r.plan, "cli", r.better, lib.pending(r.plan)).join("\n")}${r.note ? `
+${r.note}` : ""}`);
     break;
   }
   case "eval": {
     const f = positional[0];
     if (!f) usage();
-    const r = evaluate(loadCases(f), (q) => lib.search(q, { ...corpus ? { corpus } : {}, k, ...perFile ? { perFile } : {} }), k);
+    const r = await evaluateAsync(loadCases(f), async (q) => (await lib.searchAsync(q, { ...corpus ? { corpus } : {}, k, ...perFile ? { perFile } : {} })).hits, k);
     console.log(`cases=${r.cases} positives=${r.positives} hit@1=${r.hitAt1}/${r.positives} hit@${k}=${r.hitAtK}/${r.positives} negatives-that-fired=${r.negFire}/${r.negatives}`);
     for (const m of r.misses) console.log("MISS", m.query.slice(0, 70), "| want", m.expected.join("|"), "| got", m.got.join(", "));
     break;
@@ -190,7 +199,7 @@ ${describePlan(r.plan, "cli", r.better, lib.pending(r.plan)).join("\n")}`);
       console.error(`No corpus "${corpus}". Known: ${lib.cfg.corpora.map((c) => c.id).join(", ")}.`);
       process.exit(3);
     }
-    const r = doctorReport(lib.cfg, { ...corpus ? { corpus } : {}, ...all ? { all } : {} });
+    const r = await doctorReportAsync(lib.cfg, { ...corpus ? { corpus } : {}, ...all ? { all } : {} });
     console.log(has("--json") ? JSON.stringify(r, null, 2) : formatDoctor(r));
     process.exitCode = doctorExitCode(r);
     break;

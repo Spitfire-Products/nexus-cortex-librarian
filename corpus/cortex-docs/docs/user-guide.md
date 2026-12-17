@@ -90,11 +90,31 @@ file that comes with a cloned repo) is **never** honoured for this key; cortex p
 lifts the safety floors (screen/app automation, keys written into files, saved browser sign-ins): those are refused at once
 when nobody is asked.
 
+### Keys and terminal setup
+
+`/help` in either TUI lists the keys. **`Ctrl+J` is the new-line key** (works everywhere; `Shift+Enter` only where the terminal sends it,
+which Terminal.app and a default iTerm2 profile do not). `Alt+B` / `Alt+F` need Option sent as Escape (Terminal.app "Use Option as Meta
+key", iTerm2 Left Option key = "Esc+"). `Home` / `End` are never sent by Terminal.app: use `Ctrl+A` / `Ctrl+E`. `Ctrl+O` expands a
+collapsed long paste in the box (again: collapses it), and otherwise toggles the document previews. **`Ctrl+Z` undoes the last edit** in the box (typing goes
+back a word at a time; a paste, a delete or kill, a history recall, a clear are one step each) and **`Alt+Z` redoes it** (`Ctrl+Shift+Z` too, in a terminal that
+sends it apart from `Ctrl+Z`; on a Mac without the Option-as-Escape setting, Option+Z types `Ω`, which the box takes as redo while there is something to redo);
+`Ctrl+Z` never suspends the program. Details:
+[packages/tui/README.md](../packages/tui/README.md#keys-and-terminal-setup).
+
+### Source document to procedure (`cortex genie`, optional)
+
+`cortex genie <arguments>` turns a source document into a checked, step-by-step procedure with revisions. It is a separately licensed private package that is
+not on the public package registry, so nexus-cortex does not depend on it and never fetches it. If you are entitled to it, install it from the source your vendor
+gave you (for example `npm i -g <tarball or git URL>`, into the same prefix as nexus-cortex). When it is installed, everything you type after `cortex genie` goes to
+it unchanged, and its output and exit code come back as they are (`cortex genie --help` shows its own help). When it is not installed, `cortex genie` prints one
+paragraph saying so and exits with 2; `cortex genie --help` prints the paragraph and exits 0. Nothing about it is added to a model request.
+
 ### Saved browser sign-ins
 
 `cortex browser-secrets import` saves your session for chosen sites from Chrome, Brave, Edge, Arc or Chromium into an encrypted vault; the
 agent's browser gets one only after you approve it (`/signins` manages them); the agent then releases an approved session into its own
-browser with the **`load_session`** tool (CDP cookie injection — the cookie values never reach the model). See [saved-signins.md](saved-signins.md).
+browser with the **`load_session`** tool (CDP cookie injection — the cookie values never reach the model). When a site rolls your session, press `r` on it in
+`/signins` (or `cortex browser-secrets refresh <site>`) to re-read it from your browser and keep its approval. See [saved-signins.md](saved-signins.md).
 
 ### Scheduled jobs
 
@@ -121,7 +141,7 @@ connected, in plain language, read-only (`cortex ontology connect --sqlite <file
 separately licensed package (`cortex librarian install`, `cortex ontology install`; AGPL-3.0-only or commercial) and nothing else. They are handled by the
 terminal UI itself: no model is involved and the question and answer stay out of the conversation.
 
-A library answers by default only from inside its own folder (`cortex ask --all` searches every library, `--corpus <id>` one, `cortex librarian add <folder> --everywhere` or `cortex librarian scope <id> --everywhere` makes one answer from anywhere); `add` and every answer say which libraries were searched and which were not. PDF, Word and Excel files are not read in this version (they are counted as "not indexed" when you add a folder). A folder is skipped or refused in the cases you would expect: secret-looking file names, symlinks, git-ignored files and files over 2 MB are not read; your home
+A library answers by default only from inside its own folder (`cortex ask --all` searches every library, `--corpus <id>` one, `cortex librarian add <folder> --everywhere` or `cortex librarian scope <id> --everywhere` makes one answer from anywhere); `add` and every answer say which libraries were searched and which were not. Word (.docx), Excel (.xlsx), PDF files that carry a text layer, and CSV are read (librarian 0.2 and later; reading a PDF needs Node.js 22 or newer). There is no OCR: a scanned PDF page has no text to read, so it is not indexed and is counted as "not indexed" when you add a folder. A folder is skipped or refused in the cases you would expect: secret-looking file names, symlinks, git-ignored files and files over 2 MB are not read; your home
 directory, system folders and `~/.cortex` are refused; more than 5,000 files or 200 MB stops the add. Nothing is written in the folder (the registry is
 `~/.cortex/corpora.json`, the index is under `~/.cortex/librarian/`). Every question re-checks the folder, so edits are picked up without a refresh. A freshly
 connected database is marked **unreviewed** in every answer until you check the drafted definitions and run `cortex ontology approve <name>`.

@@ -48,6 +48,13 @@ Parts List.xlsx › Parts!A12:F18             (sheet and cell range; CSV: the fi
 ```
 `"sensitive": true` keeps passages off any answer model that is not on this machine or a private network (the answer stays extractive and says so). Upgrading from 0.1.x: the stored index is rebuilt once on the next search or `index` (text files are re-read, nothing is lost).
 
+## 0.3.0 (levels, optional neural embeddings, doctor probes the extracted-text copy)
+
+- `status` and `doctor` show each library's **level** (1 = word matching + sgrep, 2 = with neural embeddings), see "Levels, and optional neural embeddings" below.
+- Optional **neural embeddings**: an `embedding` block points the search at any OpenAI-compatible `/v1/embeddings` endpoint (local or hosted); off unless configured, sgrep stays the default and the fallback; with no block every output is identical to 0.2.8 except the new `level` line. `index` embeds incrementally (a hosted endpoint needs `--yes` after a dry-run estimate; a `sensitive` library accepts private-network endpoints only), `Library.searchAsync` is the new async path.
+- `doctor` no longer reports a false semantic error for a library of Word / Excel / PDF / CSV files: it probes the same folders a search uses (text folders and the extracted-text copy), and says `no extracted text yet: run nexus-librarian index <id>` when that copy is missing.
+- Kill switch: `LIBRARIAN_EMBEDDING=off`.
+
 ## 0.2.8 (pictures: never fewer than the plain reading)
 
 - With `images: true`, 0.2.7 could return fewer pictures than 0.2.6 for a Word file with text boxes (in some files none): the pictures it added were written without declaring the DrawingML prefixes, which Word's own files do not declare at the document root, so the converter read them as nothing while the copies it had read before were taken out.
@@ -187,9 +194,49 @@ nexus-librarian doctor [--corpus ID] [--all] [--json]
 - `timeout` — sgrep did not answer within the limit (8 s). Typical cause: a stock sgrep 0.3.0 rebuilds the whole folder's index after every change; only the pinned incremental build (`cortex tools install`) updates it in place.
 - `error` — sgrep exited with an error or printed something that is not a result list.
 
+`doctor` probes the folders a search asks sgrep about: the library's folders that hold text files, plus the extracted-text copy of its Word, Excel, PDF and CSV files (`<store>/<library>/mirror/`, made by `index`; marked `(extracted-text copy)`), one result per folder. A folder that holds only such documents is listed as `not probed` (sgrep cannot read a .docx; those documents are searched through the copy), and a library whose documents are not extracted yet says `no extracted text yet: run nexus-librarian index <id>` instead of reporting an sgrep error (`--json`: `notProbed`, `extractedText`).
+
 A degraded library gets a plain sentence (what it means and what to do); results from it use word matching only. **Exit code 0** when every library is ok or off by choice, **1** when any library is degraded (3 for an unknown `--corpus`), so a script can gate on it. `cortex librarian status` shows the same verdict as one line. `LIBRARIAN_SGREP_TIMEOUT_MS` (default `8000`) sets the limit for one sgrep run, in searches and in `doctor` alike (a package-level variable, not a harness lever). `corpus_search` / `corpus_answer` and `search --json` keep their output exactly as before; `doctor` is the one place the leg's state is reported (the worker thread that serves the MCP tools keeps its own record, which `doctor` does not read: it runs its own probe in the calling process).
 
+## Levels, and optional neural embeddings
+
+`status` and `doctor` end each library's block with one line, its **level**, worked out from what the search legs are really doing:
+
+```
+level: 1 (word matching + sgrep ok)                          sgrep answered the probe (status says "sgrep installed": it runs nothing)
+level: 1 (word matching only: sgrep absent)                  also: sgrep timeout / sgrep error / semantic search off for this library
+level: 2 (word matching + neural embeddings ok)              the embedding leg below answers (status says "ready": vectors match, endpoint not probed)
+level: 1 (word matching + sgrep ok; neural embeddings timeout)   a configured embedding leg that does not answer, and what answers instead
+```
+`nexus-librarian status --json` and `doctor --json` carry the same as `level` (1 or 2) and `levelNote` (the text inside the brackets) per library.
+
+**Neural embeddings (optional, off unless configured).** With an `embedding` block the search also asks any OpenAI-compatible `/v1/embeddings` endpoint (a local server such as Ollama or llama.cpp, or a hosted one) for the meaning of the passages and of the question, so a question that shares no word with the passage that answers it can still find it. Without the block nothing changes: every output (CLI, `search --json`, MCP tools and their schemas, `doctor`, `status`) is exactly what it was before, apart from the `level:` line.
+
+```
+{ "embedding": { "provider": "openai-compatible",          // the only provider
+                 "baseUrl": "http://127.0.0.1:11434/v1",   // required; POST {baseUrl}/embeddings
+                 "model": "nomic-embed-text",              // required
+                 "apiKeyEnv": "MY_EMBEDDING_KEY",          // the NAME of an environment variable (never the key); sent as a bearer token, never logged or stored
+                 "dimensions": 768,                        // optional: asked for from the endpoint, and checked in the reply
+                 "queryPrefix": "search_query: ",          // optional, for models that want one
+                 "documentPrefix": "search_document: ",    // optional
+                 "batch": 32,                              // passages per request when indexing (default 32)
+                 "timeoutMs": 4000,                        // default 4000 for a question, 30000 for an indexing batch; when set it is the limit of both
+                 "quantize": "int8",                       // "int8" (default: a quarter of the size, within about 0.01 of float32) or "float32"
+                 "semanticMin": 0.30 },                    // passages scoring below it are not neural hits (default 0.30; each model needs its own: calibrate with `eval`)
+  "semantic": { "engine": "auto" } }                       // auto (default) | sgrep | embedding | both
+```
+The block can also sit inside one library (`"embedding": { "model": "…" }` overrides the top-level fields for that library; `"embedding": false` switches it off there). A library with `"semantic": false` uses neither leg.
+
+- **Build the vectors:** `nexus-librarian index [id]` embeds the passages that have no vector yet and reuses every unchanged one (a second run sends nothing; an edited file re-embeds only its changed passages; moving the folder re-embeds nothing). Progress goes to stderr. An interrupted run keeps what it embedded and the next run continues. `--force` embeds everything again. `add` and `refresh` do not embed: run `index` afterwards (`doctor` and `status` say how many passages wait: `stale 3 of 40`).
+- **What leaves the machine.** An endpoint on this machine or a private network (loopback, 10/8, 172.16/12, 192.168/16, link-local, `*.local`, `*.localhost`; judged by the host name only, no DNS lookup) is used as is. Any other endpoint makes `index` print an estimate (passages, characters, roughly tokens; never a price) and stop with exit code 3 until you pass `--yes`; `index --dry-run` prints the estimate for any endpoint and sends nothing. A library marked `"sensitive": true` accepts only a private-network endpoint, for indexing AND for questions, and `--yes` does not change that. Changing the endpoint host of stored vectors to one off the private networks also needs `--yes`, and a question is never sent to a host other than the one the vectors were built against until `index` has been run for the new host.
+- **The search** (`search`, `ask`, `eval`, the MCP tools, from the CLI, a host process or the worker thread): the question is embedded once, the stored vectors are scanned flat (no vector database), and the best passages are fused with the word-matching ones by the same rank fusion. With `engine: "auto"` the neural leg REPLACES sgrep while it answers; when it does not (the endpoint is down, slow, answers with vectors of another length, the model changed, no vectors built yet) sgrep takes over if it is installed, otherwise word matching alone, and the fallback is recorded and reported: `doctor` shows it, and `search --json` carries a `note` (the MCP `corpus_search` result has it in its `note`, `corpus_answer` ends with it). The `note` appears only when an `embedding` block applies and its leg did not fully answer. `engine: "embedding"` never starts sgrep; `engine: "both"` fuses the two semantic legs; `engine: "sgrep"` ignores the block. Passages that have no vector yet are still found by words.
+- **Stored vectors** (`<store>/<library>/`, mode 0600): `vectors.bin` (16-byte header, then one row per passage, int8 or float32, keyed by `sha1(file, heading, text)`, not by the passage number that shifts when a heading is inserted) and `vectors.meta.json` (`model`, `endpointHost`, `dim`, `quantize`, `count`, `keys`, `prefixes`, `builtAt`, `buildId`). A different model, dimension, document prefix or endpoint host makes the vectors unusable: nothing is sent to the endpoint, searches fall back as above and `doctor` says `reindex` (run `nexus-librarian index <id>`, which reuses the vectors when only the host changed). A damaged or half-written pair is unusable too, never wrong results.
+- **`doctor`** runs one real embedding call (the fixed probe question) per library whose vectors match and shows `ok`, `timeout` or `error` with the time and the model; `reindex`, `absent`, `stale n of m` and `off` need no call. A configured embedding leg that does not answer degrades the library (exit code 1) even when sgrep answers in its place.
+- **Switch:** `LIBRARIAN_EMBEDDING=off` (also `0`, `false`, `no`) makes the package ignore every `embedding` block: no embedding call, no stored vector read, today's Level 1 behaviour (a note says so). Its other variables are the ones above (`LIBRARIAN_SGREP_TIMEOUT_MS`, `LIBRARIAN_NO_WORKER`, `LIBRARIAN_WORKER_TIMEOUT_MS`, `LIBRARIAN_READONLY`, `LIBRARIAN_CONFIG`); the key variable is the one YOU name in `apiKeyEnv`.
+- **Not checked against a real service in this release's tests:** the endpoint is a fake server on 127.0.0.1 with deterministic vectors. Calibrate `semanticMin` on questions of your own (`nexus-librarian eval cases.tsv`) before relying on a model; sgrep's floors (0.30 / 0.50) do not transfer to another model.
+
 Retrieval = BM25 (pure TypeScript) fused with the harness's `sgrep` semantic search when installed, with floors so an unrelated question returns nothing instead of a stray hit.
-Answers cite the passages they came from (`[n]` → file › heading : lines). Status: 0.2.8.
+Answers cite the passages they came from (`[n]` → file › heading : lines). Status: 0.3.0.
 
 License: AGPL-3.0-only OR a Spitfire commercial licence (see LICENSE, LICENSE-COMMERCIAL.md) — the same terms as `@nexus-cortex/browser` and `@nexus-cortex/desktop`.

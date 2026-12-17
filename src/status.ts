@@ -4,8 +4,12 @@
  *  Read-only and cheap: it reads each library's stored index header, never rebuilds an index and never runs sgrep. */
 import fs from 'node:fs';
 import { loadConfig, storeRoot, type LibrarianConfig } from './config.js';
+import { engineOf } from './embed.js';
 import { resolveScope } from './library.js';
-import { indexPath } from './store.js';
+import { formatLevel, levelOf, type NeuralLeg } from './level.js';
+import { neuralReport, type NeuralReport } from './neural.js';
+import { sgrepBinary } from './sgrep.js';
+import { indexPath, readIndexFile } from './store.js';
 import { LEGACY_SETUP_EXTENSIONS, scanDirectory } from './scan.js';
 import { extractionCoverage, formatCoverage, type ExtractionCoverage } from './coverage.js';
 import { formatOtherTypes } from './setup.js';
@@ -18,6 +22,8 @@ export interface LibraryStatus {
   /** ISO time the stored index was last rewritten; null = not indexed yet */ lastIndexed: string | null;
   /** files in its folder left out only because of their type (extension -> count); absent for the built-in docs and hand-written entries */ otherTypes?: Record<string, number>;
   /** only when the library holds document files (docx, xlsx, pdf, csv): per type how many were extracted, failed, protected, skipped or are still waiting for `index`, and the pages without a text layer */ extraction?: ExtractionCoverage;
+  /** 1 = word matching, plus sgrep when it is installed; 2 = the neural embedding leg is ready too. Nothing is run to find out (`doctor` runs the probes); levelNote is the text of the `level:` line */ level: 1 | 2; levelNote: string;
+  /** only when an `embedding` block applies (or is switched off) */ neural?: NeuralReport;
 }
 export interface StatusReport { cwd: string; registered: number; searchedHere: number; libraries: LibraryStatus[]; }
 export interface StatusOptions { env?: NodeJS.ProcessEnv; builtinDir?: string | null }
@@ -37,7 +43,12 @@ export function libraryStatus(cwd: string = process.cwd(), o: StatusOptions = {}
     const idx = indexInfo(indexPath(store, x.id));
     let otherTypes: Record<string, number> | undefined; if (x.root && !x.builtin) { try { const t = scanDirectory(x.root, { extensions: x.extensions ?? LEGACY_SETUP_EXTENSIONS, exclude: x.exclude ?? [], enforceCaps: true, ...(x.extract ? { extract: x.extract } : {}) }).otherTypes; if (Object.keys(t).length) otherTypes = t; } catch { /* folder gone */ } }
     let extraction: ExtractionCoverage | undefined; try { extraction = extractionCoverage(x, store); } catch { /* unreadable folder or index: no extraction lines */ }
-    return { id: x.id, title: x.title ?? x.id, ...(x.root ? { root: x.root } : {}), ...(x.builtin ? { builtin: true as const } : {}), inScope: here.has(x.id), everywhere: !x.builtin && (x.everywhere === true || !x.root), files: idx?.files ?? null, passages: idx?.passages ?? null, lastIndexed: idx?.lastIndexed ?? null, ...(otherTypes ? { otherTypes } : {}), ...(extraction ? { extraction } : {}) };
+    // the neural leg is read from the stored vectors and the stored index only (nothing is run, nothing is sent); the passages come from the index file as it is
+    const hasBlock = !!c.embedding || (typeof x.embedding === 'object' && x.embedding !== null);
+    const neural: NeuralReport | undefined = hasBlock ? (() => { const n = neuralReport(c, x, store, env, Object.values(readIndexFile(indexPath(store, x.id))?.files ?? {}).flatMap((e) => e.chunks)); return n.state === 'none' ? undefined : n; })() : undefined;
+    const on = !!neural && neural.state !== 'off';
+    const lv = levelOf({ semanticOff: x.semantic === false, engine: engineOf(c, x), sgrep: sgrepBinary(env) ? 'installed' : 'absent', ...(on ? { neural: { state: neural!.state as NeuralLeg, embedded: neural!.embedded, total: neural!.total } } : {}) });
+    return { id: x.id, title: x.title ?? x.id, ...(x.root ? { root: x.root } : {}), ...(x.builtin ? { builtin: true as const } : {}), inScope: here.has(x.id), everywhere: !x.builtin && (x.everywhere === true || !x.root), files: idx?.files ?? null, passages: idx?.passages ?? null, lastIndexed: idx?.lastIndexed ?? null, ...(otherTypes ? { otherTypes } : {}), ...(extraction ? { extraction } : {}), level: lv.level, levelNote: lv.note, ...(neural ? { neural } : {}) };
   });
   return { cwd, registered: libraries.length, searchedHere: libraries.filter((l) => l.inScope).length, libraries };
 }
@@ -53,6 +64,8 @@ export function formatStatus(r: StatusReport): string {
     lines.push(`  ${l.id.padEnd(idW)}  in scope here: ${l.inScope ? 'yes' : 'no '}  everywhere: ${l.builtin ? 'no ' : l.everywhere ? 'yes' : 'no '}  ${idx}  (${where})`);
     if (l.extraction) lines.push(...formatCoverage(l.extraction, '    '));
     if (ot) lines.push(`    ${ot}`);
+    if (l.neural) lines.push(`    neural embeddings ${l.neural.state}${l.neural.state === 'off' || l.neural.state === 'invalid' || l.neural.state === 'absent' || l.neural.state === 'reindex' ? `: ${l.neural.reason ?? ''}` : `: ${l.neural.embedded} of ${l.neural.total} passages (${l.neural.model}${l.neural.dim ? `, ${l.neural.dim}-d ${l.neural.quantize}` : ''}, ${l.neural.host}); the endpoint is not probed here (nexus-librarian doctor)`}`);
+    lines.push(`    ${formatLevel({ level: l.level, note: l.levelNote })}`);
   }
   const out = r.libraries.filter((l) => !l.inScope && !l.builtin).map((l) => l.id);
   if (out.length) lines.push(`Not searched from here: ${out.join(', ')}. Include them with --all, name one with --corpus <id>, or make one searched from every directory: nexus-librarian scope <id> --everywhere.`);

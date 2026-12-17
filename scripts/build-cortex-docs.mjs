@@ -232,7 +232,10 @@ export async function loadSlashCommands(repoRoot) {
 export async function loadCliProgram(repoRoot) {
   const esbuild = await esbuildOf(repoRoot);
   const entry = path.join(repoRoot, 'packages/cli/src/index.ts');
-  const src = fs.readFileSync(entry, 'utf8');
+  let src = fs.readFileSync(entry, 'utf8');
+  // 4.141.52: `cortex genie …` is handled BEFORE commander in a block with a top-level await (`await import('./commands/genie/index.js')`); the cjs bundle used here cannot hold a top-level await, and that block
+  // registers no commander command, so it is cut out for the capture.
+  src = src.replace(/\n\{\n  const \{ rawGenieArgs, runGenieCommand \} = await import\('[^']+'\);[\s\S]*?\n\}\n/, '\n');
   const names = new Map();
   for (const m of src.matchAll(/import\s+(?:type\s+)?([^;'"]*?)\s+from\s+'(\.[^']+|chalk)'/g)) {
     const set = names.get(m[2]) ?? new Set(); names.set(m[2], set);

@@ -22,14 +22,14 @@ import {
   scanDirectory,
   storeRoot,
   writeIndexFile
-} from "./chunk-PKXDLUNF.js";
+} from "./chunk-ZYAVV2BV.js";
 import {
   isExtractExt,
   resolveExtractConfig
 } from "./chunk-XLPLZCPL.js";
 
 // src/version.ts
-var VERSION = "0.2.8";
+var VERSION = "0.3.0";
 
 // src/extractPhase.ts
 import fs from "node:fs";
@@ -670,4 +670,4 @@ export {
   formatScope,
   formatScopeChange
 };
-//# sourceMappingURL=chunk-AOS65GV2.js.map
+//# sourceMappingURL=chunk-RIQO5G3B.js.map

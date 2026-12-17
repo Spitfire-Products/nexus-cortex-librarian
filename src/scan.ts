@@ -139,7 +139,7 @@ export interface ScanResult {
   /** Their total size. */
   bytes: number;
   skipped: ScanSkipped;
-  /** Files that were passed over only because their TYPE is not one this version reads (extension -> count; "(none)" = no extension). Dot-files are not counted. PDF, Word and Excel land here: they are not extracted in 0.1.x. */
+  /** Files that were passed over only because their TYPE is not one this version reads (extension -> count; "(none)" = no extension). Dot-files are not counted. Legacy .doc / .xls / .ppt and .pptx land here (Word, Excel, PDF and CSV are read since 0.2.0). */
   otherTypes: Record<string, number>;
   /** Files of an extracted type that are candidates (extension -> count): they are read by the extraction phase (`index`), not by the scan. Their source bytes are NOT in `bytes` (the 200 MB cap applies to extracted text, checked while extracting). */
   extractable: Record<string, number>;

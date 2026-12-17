@@ -22,4 +22,9 @@ export function evaluate(cases: EvalCase[], run: (q: string) => Hit[], k: number
   }
   return { cases: cases.length, positives: pos, negatives: neg, hitAtK: hitK, hitAt1: hit1, negFire: fire, misses };
 }
+/** `evaluate` for a search that is asynchronous (the neural leg embeds the question over the network): the questions are asked first, one at a time, then scored by the same code. */
+export async function evaluateAsync(cases: EvalCase[], run: (q: string) => Promise<Hit[]>, k: number, minScore = 0): Promise<EvalResult> {
+  const answers = new Map<string, Hit[]>(); for (const c of cases) if (!answers.has(c.query)) answers.set(c.query, await run(c.query));
+  return evaluate(cases, (q) => answers.get(q) ?? [], k, minScore);
+}
 export const loadCases = (file: string): EvalCase[] => parseCases(fs.readFileSync(file, 'utf8'));

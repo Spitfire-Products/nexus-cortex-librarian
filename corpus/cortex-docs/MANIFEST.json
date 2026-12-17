@@ -2,25 +2,25 @@
   "corpus": "cortex-docs",
   "generator": "build-cortex-docs",
   "generatorVersion": 1,
-  "nexusCortexVersion": "4.141.36",
+  "nexusCortexVersion": "4.141.54",
   "counts": {
     "docs": 23,
-    "settings": 498,
+    "settings": 514,
     "slashCommands": 45,
-    "cliCommands": 125
+    "cliCommands": 128
   },
   "sources": [
     {
       "path": "packages/cli/bin/cortex.js",
       "as": "commands.md",
-      "sha256": "02dfa7826a55c77c9f77ca115a34601ae66e22872dcca0f3b8536ae48b0bfb93",
-      "bytes": 44471
+      "sha256": "0b9f413e8d96a4d382746be900b81228cdf744f35b96f22d22c19a0be2453164",
+      "bytes": 47160
     },
     {
       "path": "packages/cli/src/index.ts",
       "as": "commands.md",
-      "sha256": "af6c69ed29198d31d1c3074cfe9c56313a96cb2c699e5747264825d112fa131c",
-      "bytes": 77891
+      "sha256": "162428cdd126a7f83e8cf274ea2360ed6a9e37c485f3db556b28f43bc3905d81",
+      "bytes": 82611
     },
     {
       "path": "packages/core/src/commands/SlashCommandRegistry.ts",
@@ -55,14 +55,14 @@
     {
       "path": "docs/CANON.md",
       "as": "docs/CANON.md",
-      "sha256": "b813e2e6d08d4d52e9dc4f210e2ff2b1e34c5cb4935b751eaf1eb80dd1f04beb",
-      "bytes": 28115
+      "sha256": "ca9ea4a04ec160807eee83a1477662fc3d90e1c6a2610db6e94b771aaed0d220",
+      "bytes": 32180
     },
     {
       "path": "docs/configuration.md",
       "as": "docs/configuration.md",
-      "sha256": "0e0bdb197803aa47d0a8304cb2d69249d636a3723ba496231474724805219210",
-      "bytes": 17860
+      "sha256": "f14f1db8106e629ec7c5f945212e97fe0434e8d97bb6ed05721e40225c5f71f1",
+      "bytes": 19312
     },
     {
       "path": "docs/HARNESS_ONBOARDING.md",
@@ -79,8 +79,8 @@
     {
       "path": "docs/library-and-data.md",
       "as": "docs/library-and-data.md",
-      "sha256": "e6a512a18da29228d5e94f12da20eb32a1508370142ec284f4d7f00a20b7eefe",
-      "bytes": 46560
+      "sha256": "69f697273b171b88f38f3ee42645e3c7eb7b85a014b1acf952964be6e1fbc88f",
+      "bytes": 49205
     },
     {
       "path": "docs/REPRODUCING_BENCH_RESULTS.md",
@@ -91,14 +91,14 @@
     {
       "path": "docs/saved-signins.md",
       "as": "docs/saved-signins.md",
-      "sha256": "b216458d2d82ebf90f7be3d5a61f05b1ea7d9461e7d006c2894391d1840a4d23",
-      "bytes": 7317
+      "sha256": "192f5b21595ebee5907152c9f9db19119fcbe5552b5765133098ed63674ae663",
+      "bytes": 9907
     },
     {
       "path": "docs/schedule.md",
       "as": "docs/schedule.md",
-      "sha256": "b7fb8fa2af2a8b3ac9ec5e24311d6a0e38e46a80b010afe10663f975afd356be",
-      "bytes": 3435
+      "sha256": "86c8e364e38bba4b7c89b341b574b99712ab04f6351cdca78f8df4fb2912047c",
+      "bytes": 4696
     },
     {
       "path": "docs/secrets.md",
@@ -109,14 +109,14 @@
     {
       "path": "docs/user-guide.md",
       "as": "docs/user-guide.md",
-      "sha256": "2ee63849349d9fa84a8f990869188a9949117c284f5a018fedac17578852d1bd",
-      "bytes": 17996
+      "sha256": "943125faf4744caac9ccbf91e3562188fc28ffad86d2636d4b6cc2f26d7682ca",
+      "bytes": 20212
     },
     {
       "path": ".env.defaults",
       "as": "levers.md",
-      "sha256": "81253ac0d7a015808cfc5ec13f20004ff75804e3e3d4d59530af2c84a5182b49",
-      "bytes": 376517
+      "sha256": "1d5109c2ad8bacfe3ebe5b78bafb9361c8d87994dda35c5452a206a9792f130c",
+      "bytes": 393066
     },
     {
       "path": "packages/canon/README.md",
@@ -157,8 +157,8 @@
     {
       "path": "packages/tui/README.md",
       "as": "packages/tui.md",
-      "sha256": "003a2170b0ce8b8f9ecf8b37b1585bcad96a4ff016e57a7793dddd9dc6bf0759",
-      "bytes": 510
+      "sha256": "31b741effe30f6b47efa8d1ec3c5b906a6db4d4f243fc0319315ff1019c8ddb8",
+      "bytes": 4276
     },
     {
       "path": "packages/types/README.md",
@@ -176,8 +176,8 @@
   "files": [
     {
       "path": "commands.md",
-      "sha256": "209c3ef69e2cbc9adf0bc027ab7135c0ed1107d4671c9d2e1649a9fb854b8bc0",
-      "bytes": 65179
+      "sha256": "fe328b88be09b4d878e6a637db09bcf91458efda1220b97a4cf8fc4c65705335",
+      "bytes": 67967
     },
     {
       "path": "docs/architecture.md",
@@ -201,13 +201,13 @@
     },
     {
       "path": "docs/CANON.md",
-      "sha256": "b813e2e6d08d4d52e9dc4f210e2ff2b1e34c5cb4935b751eaf1eb80dd1f04beb",
-      "bytes": 28115
+      "sha256": "ca9ea4a04ec160807eee83a1477662fc3d90e1c6a2610db6e94b771aaed0d220",
+      "bytes": 32180
     },
     {
       "path": "docs/configuration.md",
-      "sha256": "0e0bdb197803aa47d0a8304cb2d69249d636a3723ba496231474724805219210",
-      "bytes": 17860
+      "sha256": "f14f1db8106e629ec7c5f945212e97fe0434e8d97bb6ed05721e40225c5f71f1",
+      "bytes": 19312
     },
     {
       "path": "docs/HARNESS_ONBOARDING.md",
@@ -221,8 +221,8 @@
     },
     {
       "path": "docs/library-and-data.md",
-      "sha256": "e6a512a18da29228d5e94f12da20eb32a1508370142ec284f4d7f00a20b7eefe",
-      "bytes": 46560
+      "sha256": "69f697273b171b88f38f3ee42645e3c7eb7b85a014b1acf952964be6e1fbc88f",
+      "bytes": 49205
     },
     {
       "path": "docs/REPRODUCING_BENCH_RESULTS.md",
@@ -231,13 +231,13 @@
     },
     {
       "path": "docs/saved-signins.md",
-      "sha256": "b216458d2d82ebf90f7be3d5a61f05b1ea7d9461e7d006c2894391d1840a4d23",
-      "bytes": 7317
+      "sha256": "192f5b21595ebee5907152c9f9db19119fcbe5552b5765133098ed63674ae663",
+      "bytes": 9907
     },
     {
       "path": "docs/schedule.md",
-      "sha256": "b7fb8fa2af2a8b3ac9ec5e24311d6a0e38e46a80b010afe10663f975afd356be",
-      "bytes": 3435
+      "sha256": "86c8e364e38bba4b7c89b341b574b99712ab04f6351cdca78f8df4fb2912047c",
+      "bytes": 4696
     },
     {
       "path": "docs/secrets.md",
@@ -246,13 +246,13 @@
     },
     {
       "path": "docs/user-guide.md",
-      "sha256": "2ee63849349d9fa84a8f990869188a9949117c284f5a018fedac17578852d1bd",
-      "bytes": 17996
+      "sha256": "943125faf4744caac9ccbf91e3562188fc28ffad86d2636d4b6cc2f26d7682ca",
+      "bytes": 20212
     },
     {
       "path": "levers.md",
-      "sha256": "25284b310af9f9ca91e31e3abb6a46a879ba4c4fea6d2ec89e7a10b66f4d9442",
-      "bytes": 226035
+      "sha256": "413cb4caa57ba2358cf6c277656333474fbade330794f5b6ec4955f7bbe0d6a4",
+      "bytes": 239142
     },
     {
       "path": "packages/canon.md",
@@ -286,8 +286,8 @@
     },
     {
       "path": "packages/tui.md",
-      "sha256": "003a2170b0ce8b8f9ecf8b37b1585bcad96a4ff016e57a7793dddd9dc6bf0759",
-      "bytes": 510
+      "sha256": "31b741effe30f6b47efa8d1ec3c5b906a6db4d4f243fc0319315ff1019c8ddb8",
+      "bytes": 4276
     },
     {
       "path": "packages/types.md",

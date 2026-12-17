@@ -1,6 +1,6 @@
 # nexus-cortex commands reference (slash commands and the cortex command line)
 
-Two groups: 45 slash commands you type inside the interactive terminal UIs (neoncortex, fuzzycortex), and 125 subcommands of the `cortex` command line. Generated from the harness's own command registries, so it lists every registered command.
+Two groups: 45 slash commands you type inside the interactive terminal UIs (neoncortex, fuzzycortex), and 128 subcommands of the `cortex` command line. Generated from the harness's own command registries, so it lists every registered command.
 
 ## Slash commands
 
@@ -577,6 +577,11 @@ USAGE:
   cortex --shutdown                      Stop the running server
   cortex --idle-timeout 300 "prompt"     Auto-shutdown server after 300s idle
 
+TERMINAL UIs:
+  fuzzycortex, neoncortex                Interactive chat. Type /help inside fuzzycortex / neoncortex for the slash
+                                         commands (/model, /session, /continue, /secrets, /config, /about, /exit ...);
+                                         they are typed in the chat, they are not flags of this command.
+
 AGENT (autonomous one-shot):
   cortex agent "<task>"                  Run one autonomous agent task to completion, then exit.
   cortex agent --cwd <dir> "<task>"      Target a directory (no need to cd into it first).
@@ -590,7 +595,7 @@ AGENT (autonomous one-shot):
 FLAGS:
   --help, -h          Show this help
   --version, -v       Print the cortex version and exit
-  --model, -m ID      Model to use (overrides server default)
+  --model, -m ID      Model to use (default: ${__defaultModel})
   --new               Start a fresh session before sending
   --resume ID         Resume a specific session by UUID
   --json              Output full JSON response (for scripting/agents)
@@ -621,7 +626,11 @@ LIBRARY & DATA (optional packages: cortex librarian install / cortex ontology in
   cortex data "<question>"               Plain-language question over a connected database (read-only)
   cortex librarian add <folder>          Set up a library on a folder of documents; also: status, list, scope, refresh, remove
   cortex ontology connect --sqlite <f>   Connect a database read-only; also: status, detect, approve <name>, sources, remove
+  cortex ontology proposals <source>     Changes the agent or usage proposed; then: review <source> <id> --accept|--reject, certify <source> <kind>.<id>, learn <source>, replay <source> last
   In the terminal UI: /ask and /data. After enable, restart the session so the agent gets the tools.
+
+SOURCE DOCUMENT TO PROCEDURE (optional, separately licensed package; not on the public registry):
+  cortex genie <args…>                   Passed to the installed package unchanged (output and exit code too); without it: what it is and how to install it
 
 PR MANAGEMENT:
   cortex --pr review owner/repo 123      Review a PR with parallel agents
@@ -769,6 +778,7 @@ Usage: `cortex sessions`
 Subcommands:
 
 - `cortex sessions list` — List all sessions
+- `cortex sessions tui` — Which version and session is the running fuzzycortex / neoncortex? (read from the state file each TUI writes under the cortex home; no server needed)
 - `cortex sessions view` — View session details
 - `cortex sessions export` — Export session to JSON
 - `cortex sessions resume` — Resume from a checkpoint
@@ -786,6 +796,12 @@ Usage: `cortex sessions list [options]`
 Options:
 
 - `--limit <number>` — Limit number of sessions
+
+### cortex sessions tui
+
+Which version and session is the running fuzzycortex / neoncortex? (read from the state file each TUI writes under the cortex home; no server needed)
+
+Usage: `cortex sessions tui`
 
 ### cortex sessions view
 
@@ -1017,7 +1033,7 @@ Options:
 
 ### cortex browser-secrets
 
-Saved browser sessions (metadata only): list [--json] | import [--browser <b[:profile]>] [site...] [--sensitive] | grant <site> | clear <site> | revoke <site>
+Saved browser sessions (metadata only): list [--json] | import [--browser <b[:profile]>] [site...] [--sensitive] | refresh <site> [--browser <b[:profile]>] [--sensitive] | grant <site> | clear <site> | revoke <site>
 
 Usage: `cortex browser-secrets [action] [args...] [options]`
 
@@ -1025,8 +1041,8 @@ Options:
 
 - `--json` — machine-readable output
 - `--session` — (refused here: a "this session" grant lives in the running agent — use /signins in the TUI)
-- `--browser <spec>` — import: chrome | brave | edge | arc | chromium, optionally :<profile dir or name> (default chrome)
-- `--sensitive` — import: also import named sensitive sites (banking, email/identity, government, health, payments, passwords)
+- `--browser <spec>` — import / refresh: chrome | brave | edge | arc | chromium, optionally :<profile dir or name> (import default: chrome; refresh default: the profile the site was imported from)
+- `--sensitive` — import / refresh: also take named sensitive sites (banking, email/identity, government, health, payments, passwords)
 
 ### cortex browser
 
@@ -1057,7 +1073,7 @@ Options:
 
 ### cortex desktop
 
-Host-computer control (the desktop tool): status | install | enable [--virtual|--real] | disable. --real needs a typed confirmation in a terminal
+Host-computer control (the desktop tool): status | doctor [--json] [--dialogs] | setup-permissions | install | enable [--virtual|--real] | disable. --real needs a typed confirmation in a terminal
 
 Usage: `cortex desktop [action] [options]`
 
@@ -1065,8 +1081,11 @@ Options:
 
 - `--virtual` — enable: a private virtual display (Linux / containers) — never your screen
 - `--real` — enable: YOUR screen, mouse and keyboard (interactive confirmation required)
-- `-y, --yes` — enable --virtual without prompts (refused for --real)
-- `--json` — status: machine-readable output
+- `-y, --yes` — enable --virtual without prompts (refused for --real and for setup-permissions)
+- `--json` — status / doctor: machine-readable output
+- `--dialogs` — doctor: only say whether a macOS permission or authentication dialog is on screen
+- `--targets <apps>` — doctor / setup-permissions: also check or ask Automation for these apps (comma-separated)
+- `--required-only` — setup-permissions: skip the optional Automation questions
 
 ### cortex librarian
 
@@ -1081,13 +1100,32 @@ Options:
 
 ### cortex ontology
 
-Give the agent the data tools (data_describe, data_query, data_sql, data_detect, data_connect, data_approve, data_remove): status | install | enable | disable; connect a database: detect [dir] | connect --sqlite <file> | --stdb <database> [--host url] [--tables a,b] [--name x] [--project] [--dry-run] | approve <name> | remove <name> [--delete-draft] | sources — needs the optional @nexus-cortex/ontology package
+Give the agent the data tools (data_describe, data_query, data_sql, data_propose, data_proposals, data_detect, data_connect, data_approve, data_remove): status | install | enable | disable; connect a database: detect [dir] | connect --sqlite <file> | --stdb <database> [--host url] [--tables a,b] [--name x] [--project] [--dry-run] | approve <name> | remove <name> [--delete-draft] | sources; trust and review (acts of a person, not of the agent): certify <source> <kind>.<id> | uncertify <source> <kind>.<id> | proposals <source> | review <source> <id> --accept|--reject | learn <source> | replay <source> <line|id|last> — needs the optional @nexus-cortex/ontology package
 
 Usage: `cortex ontology [action] [args...] [options]`
 
 Options:
 
 - `--json` — machine-readable output
+
+### cortex genie
+
+Turn a source document into a checked, step-by-step procedure with revisions — a pass-through to an optional, separately licensed package that is not on the public registry (arguments are passed on unchanged; without the package: what it is and how an entitled user installs it)
+
+Usage: `cortex genie [args...]`
+
+### cortex complete
+
+One plain answer from the model for text on stdin: no tools, no session context; for scripts and other programs
+
+Usage: `cortex complete [options]`
+
+Options:
+
+- `--json-in` — stdin is a JSON object { "system"?: string, "prompt": string } instead of plain prompt text
+- `-m, --model <id>` — model id (default: the model this harness uses)
+- `--max-tokens <n>` — cap on the answer length in tokens
+- `--timeout <ms>` — give up after this many milliseconds
 
 ### cortex ask
 
