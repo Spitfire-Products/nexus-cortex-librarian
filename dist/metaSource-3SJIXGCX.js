@@ -1,7 +1,7 @@
 import {
   isSecretLike,
   textToBlocks
-} from "./chunk-GPHGVSG7.js";
+} from "./chunk-GWO4SI2K.js";
 import {
   bytesToText,
   decodeEntities,
@@ -385,4 +385,4 @@ export {
   readSource,
   readTextBlocks
 };
-//# sourceMappingURL=metaSource-C5JMMART.js.map
+//# sourceMappingURL=metaSource-3SJIXGCX.js.map

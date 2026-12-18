@@ -252,13 +252,19 @@ function glueRe(rm: ResolvedMetadata): RegExp | null {
 /** `Quality ManualEffective 9/1/2026` as `Quality Manual Effective 9/1/2026`: a space where a known label is glued to the text before it. */
 export function unglue(text: string, rm: ResolvedMetadata): string { const re = glueRe(rm); return re ? text.replace(re, ' $1') : text; }
 const ungluedBlocks = (blocks: readonly MetaBlock[], rm: ResolvedMetadata): MetaBlock[] => blocks.map((b) => (typeof b === 'string' ? unglue(b, rm) : b.map((row) => row.map((c) => unglue(c, rm)))));
+/** An id that looks like one (0.6.6, page 1 of a PDF): a letter, a digit AND a hyphen (`QPP-083-1-F1`), or at least 5 characters with both letters and digits (`SOP0831`). Digits only (`1`, `0831`), a short token (`A1`) and a size (`10x20`) are not. */
+export function isStructuredId(id: string): boolean {
+  const L = /[A-Za-z]/.test(id), D = /\d/.test(id); if (!L || !D || /^\d+[xX×]\d+$/.test(id)) return false;
+  return /-/.test(id) ? id.replace(/-/g, '').length >= 3 : id.length >= 5;
+}
 /** The doc_id pattern as a search for the id ANYWHERE in a text (first match in reading order), on word edges: not glued to a letter, a digit or a dash before it, ending where a word does. A match of digits and punctuation only (what a broad pattern such as `[0-9]{1,4}`
  *  finds in `Plotter 1:1 scale` or `Section 2.3`) is taken when it is the ENTIRE text of the cell, or a whole standalone token (spaces, brackets, bars or commas on both sides), never when it is joined to other characters (`1:1`, `2.3`, `3/4`, `A1`). */
-function findIdIn(f: ResolvedField, text: string): string | undefined {
+function findIdIn(f: ResolvedField, text: string, structured = false): string | undefined {
   const re = new RegExp('(?<![A-Za-z0-9-])(?:' + f.pattern!.source + ')(?=$|[\\s:|,;)])', f.pattern!.flags.replace(/[gy]/g, '') + 'g'); const whole = text.trim();
   for (const m of text.matchAll(re)) {
     const hit = m[0].trim(); const at = m.index ?? 0; const id = collapse(m[1] ?? m[0]);
     if (!id) continue;
+    if (structured) { if (isStructuredId(id)) return id; continue; }   // (page 1 of a PDF: only an id that looks like one: no digits-only match, no short token)
     if (/[A-Za-z]/.test(hit)) return id;   // an id with letters in it (QPP-083-1): word edges are enough
     if (hit === whole) return id;   // a number that is the whole cell
     const before = at === 0 ? '' : text[at - 1]!; const after = text[at + m[0].length] ?? '';
@@ -268,15 +274,25 @@ function findIdIn(f: ResolvedField, text: string): string | undefined {
 }
 /** `unlabelled: 'first-cell'`: the first cell of the block reads `<ID> <title> ...`. The id is picked from its START with the doc_id pattern; the title is what follows it up to the first label. Where the id is not at the start, the same pattern is looked for (0.6.3) anywhere in that
  *  cell, and (0.6.4) in the cells of the FIRST TABLE of the block in reading order (the id alone in the last cell of a row, or the second run of a cell); an id found in another cell leaves the first cell as the title when it is plain text. A value a label already gave is kept. */
-function applyUnlabelled(blocks: readonly MetaBlock[], rm: ResolvedMetadata, r: SourceRead, anywhere: boolean): void {
+function applyUnlabelled(blocks: readonly MetaBlock[], rm: ResolvedMetadata, r: SourceRead, anywhere: boolean, pdfPage1 = false): void {
   const u = rm.unlabelled; if (!u) return; const first = firstCell(blocks); if (!first) return; const cell = first.cell;
   const lines = cell.split(/\r?\n/).map(collapse).filter(Boolean); const line = lines[0]; if (!line) return;
-  const raw = line.length > 200 ? line.slice(0, 200) : line; const idField = rm.byName.get('doc_id'); let idText: string | undefined; let rest = line; let mid: string | undefined; let elsewhere: string | undefined;
+  const raw = line.length > 200 ? line.slice(0, 200) : line; const idField = rm.byName.get('doc_id'); let idText: string | undefined; let rest = line; let mid: string | undefined; let elsewhere: string | undefined; let pdfTitle: string | undefined;
   if (idField?.pattern) {
     const m = new RegExp('^\\s*(?:' + idField.pattern.source + ')', idField.pattern.flags.replace(/[gy]/g, '')).exec(line);
     if (m && /^(?:$|[\s:|])/.test(line.slice(m[0].length))) { idText = collapse(m[1] ?? m[0]); rest = line.slice(m[0].length); }   // (the id ends where a word does: `QPP-075` of `QPP-075-1` is the pattern being too narrow, not an id)
     else if (u.id) {
       const any = anywhere ? findIdIn(idField, collapse(cell.replace(/\r?\n/g, ' '))) : undefined; if (any) mid = any;   // in the MIDDLE of the first cell (`Issued by: QA QPP-083-1-F1 Revision: A`): no title is taken from such a cell
+      else if (pdfPage1 && !r.fields.has(idField.name) && !r.placeholders.includes(idField.name)) {
+        // 0.6.6, page 1 of a PDF: a STRUCTURED id (see isStructuredId) in the first 8 non-empty lines, first match in reading order; its title is the nearest line of plain text (no label, no page count) BEFORE it, and only when none stands before it the nearest one after it, within those lines
+        const rows = ((blocks.find((b): b is string[][] => typeof b !== 'string') ?? []) as string[][]).filter((row) => row.some((c) => c.trim())).slice(0, 8);
+        let at = -1; scan2: for (let i = 0; i < rows.length; i++) for (const c of rows[i]!) { const x = findIdIn(idField, collapse(c.replace(/\r?\n/g, ' ')), true); if (x) { elsewhere = x; at = i; break scan2; } }
+        if (at >= 0) {
+          const text = (row: string[]): string | undefined => { for (const c of row) { const t = collapse(c.replace(/\r?\n/g, ' ')); if (t && !t.includes(elsewhere!) && !/^(?:pg|page)\b/i.test(t) && !/\b\d+\s+of\s+\d+\b/i.test(t) && labelBoundary(t, rm) < 0 && !colonPairs(t, rm).length && !/[:：]\s*\S/.test(t) && analyseCell(t, rm).k === 'text' && /\p{L}{2}/u.test(t)) return t; } return undefined; };
+          for (let d = 1; d <= at && pdfTitle === undefined; d++) pdfTitle = text(rows[at - d]!);   // (before the id first: a title is above the id, a line below it is body text)
+          for (let d = 1; at + d < rows.length && pdfTitle === undefined; d++) pdfTitle = text(rows[at + d]!);
+        }
+      }
       else {
         const table = blocks.find((b): b is string[][] => typeof b !== 'string');   // in another cell of the first table, first match in reading order
         scan: for (const row of anywhere ? table ?? [] : []) for (const c of row) { const x = findIdIn(idField, collapse(c.replace(/\r?\n/g, ' '))); if (x) { elsewhere = x; break scan; } }
@@ -291,6 +307,7 @@ function applyUnlabelled(blocks: readonly MetaBlock[], rm: ResolvedMetadata, r: 
   if (u.id) set(u.id, mid ?? elsewhere ?? idText);
   if (u.title) {
     if (mid !== undefined) return;
+    if (pdfTitle !== undefined) { set(u.title, pdfTitle); return; }
     if (u.id && idText === undefined) {
       if (elsewhere === undefined) return;   // (an id was expected first and the block has none: it is not the "<ID> <title>" cell)
       if (analyseCell(cell, rm).k === 'text') { const t = lines[0]!; const b = labelBoundary(t, rm); set(u.title, (b >= 0 ? t.slice(0, b) : t).replace(/[\s:|\-–—,;]+$/, '')); }   // (the id is in a later cell: the first cell that holds text, a logo cell being empty, is the title)
@@ -316,11 +333,11 @@ function applyImplicitRevision(blocks: readonly MetaBlock[], rm: ResolvedMetadat
 }
 
 /** Read blocks (text lines and tables) into fields. Without `rm` the built-in settings are used. */
-export function readBlocks(blocks0: readonly MetaBlock[], rm: ResolvedMetadata = defaultMetadata(), o: { implicitRevision?: boolean; /** look for the id anywhere in the first cell and in the cells of the first table (only the header of a Word file: never page 1 of a PDF or the beginning of a body) */ anywhere?: boolean } = {}): SourceRead {
+export function readBlocks(blocks0: readonly MetaBlock[], rm: ResolvedMetadata = defaultMetadata(), o: { implicitRevision?: boolean; /** look for the id anywhere in the first cell and in the cells of the first table (only the header of a Word file: never page 1 of a PDF or the beginning of a body) */ anywhere?: boolean; /** page 1 of a PDF: only a structured id is looked for, in the first 8 lines */ pdfPage1?: boolean } = {}): SourceRead {
   const blocks = ungluedBlocks(blocks0, rm); const cands: Pair[] = []; const seen = { labels: 0 }; let lines: string[][] = [];
   const flush = (): void => { if (lines.length) groupCandidates(lines, rm, cands, seen); lines = []; };
   for (const b of blocks) { if (typeof b === 'string') { lines.push([b]); continue; } flush(); groupCandidates(b, rm, cands, seen); }
-  flush(); const r = finish(cands, seen.labels, rm); applyUnlabelled(blocks, rm, r, o.anywhere === true); if (o.implicitRevision) applyImplicitRevision(blocks, rm, r); return r;
+  flush(); const r = finish(cands, seen.labels, rm); applyUnlabelled(blocks, rm, r, o.anywhere === true, o.pdfPage1 === true); if (o.implicitRevision) applyImplicitRevision(blocks, rm, r); return r;
 }
 
 /** Does this read say anything about effective_date (a value, template text, or text that could not be read)? Then the header HAS a label for it. */
@@ -365,11 +382,11 @@ const TEMPLATE_REVISIONS: ReadonlySet<string> = new Set(['0', '00', '1', '01', '
 
 /** The metadata of one document from its sources, in the order of `rm.sources`: for each field the first source with a value wins; a field whose every text was a placeholder is listed in `placeholders` and not set. `found` = at least one label or sidecar field was seen.
  *  Also: `patternMiss` (a value kept although it did not match its pattern, `patternMode: 'prefer'`), `blank_template` (doc_id and every date field are placeholders or absent, and at least one placeholder was seen) and `revisionIsDefault` (the revision is a template default and the doc_id a placeholder). */
-export function interpretSources(rm: ResolvedMetadata, parts: { sidecar?: Record<string, unknown> | undefined; header?: readonly MetaBlock[] | undefined; page1?: readonly MetaBlock[] | undefined }): { meta: DocumentMeta; found: boolean } {
+export function interpretSources(rm: ResolvedMetadata, parts: { sidecar?: Record<string, unknown> | undefined; header?: readonly MetaBlock[] | undefined; page1?: readonly MetaBlock[] | undefined; /** `page1` is page 1 of a PDF (its text as rows of cells) */ page1Pdf?: boolean | undefined }): { meta: DocumentMeta; found: boolean } {
   const reads = new Map<MetaSourceName, SourceRead>();
   for (const s of rm.sources) {
     if (s === 'sidecar') { if (parts.sidecar) reads.set(s, readSidecar(parts.sidecar, rm)); }
-    else { const b = parts[s]; if (b && b.length) reads.set(s, readBlocks(b, rm, s === 'header' ? { implicitRevision: true, anywhere: true } : {})); }
+    else { const b = parts[s]; if (b && b.length) reads.set(s, readBlocks(b, rm, s === 'header' ? { implicitRevision: true, anywhere: true } : parts.page1Pdf ? { pdfPage1: true } : {})); }
   }
   if (rm.dateFallback) {   // (a source that is not a header or first page, the sidecar, has no `Date` label to find: it reads as nothing)
     const keys = [...reads.keys()]; addDateFallback(rm, [...reads.values()], (rm2, i) => { const k = keys[i]!; return k === 'sidecar' ? { fields: new Map(), placeholders: [], rejected: new Map(), found: false } : readBlocks(parts[k]!, rm2); });

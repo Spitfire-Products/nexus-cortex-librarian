@@ -5,7 +5,7 @@ import {
   formatPdfCopyReport,
   metaReport,
   pdfCopyReport
-} from "./chunk-G2NWIPE5.js";
+} from "./chunk-QOJQKK7K.js";
 import {
   LibrarianError,
   buildIndex,
@@ -34,13 +34,13 @@ import {
   sgrepSearch,
   sgrepTimeoutMs,
   storeRoot
-} from "./chunk-FTGUBPK4.js";
+} from "./chunk-G7O6UIEG.js";
 import {
   DEFAULT_FIELD_NAMES,
   LEGACY_SETUP_EXTENSIONS,
   resolveMetadata,
   scanDirectory
-} from "./chunk-GPHGVSG7.js";
+} from "./chunk-GWO4SI2K.js";
 import {
   isExtractExt
 } from "./chunk-5BM2ABLE.js";
@@ -756,4 +756,4 @@ export {
   documentsCsv,
   formatDocuments
 };
-//# sourceMappingURL=chunk-R6TJIXTM.js.map
+//# sourceMappingURL=chunk-QSTGAWZD.js.map

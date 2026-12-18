@@ -8,7 +8,7 @@ import {
 // src/metaConfig.ts
 import { createHash } from "node:crypto";
 var READER_VERSION = 2;
-var INTERPRET_VERSION = 5;
+var INTERPRET_VERSION = 6;
 var DEFAULT_SOURCES = ["sidecar", "header", "page1"];
 var SOURCE_NAMES = ["sidecar", "header", "page1"];
 var RESERVED = /* @__PURE__ */ new Set(["provenance", "placeholders", "raw", "patternMiss", "blank_template", "revisionIsDefault"]);
@@ -1009,7 +1009,12 @@ function unglue(text, rm) {
   return re ? text.replace(re, " $1") : text;
 }
 var ungluedBlocks = (blocks, rm) => blocks.map((b) => typeof b === "string" ? unglue(b, rm) : b.map((row) => row.map((c) => unglue(c, rm))));
-function findIdIn(f, text) {
+function isStructuredId(id) {
+  const L = /[A-Za-z]/.test(id), D = /\d/.test(id);
+  if (!L || !D || /^\d+[xX×]\d+$/.test(id)) return false;
+  return /-/.test(id) ? id.replace(/-/g, "").length >= 3 : id.length >= 5;
+}
+function findIdIn(f, text, structured = false) {
   const re = new RegExp("(?<![A-Za-z0-9-])(?:" + f.pattern.source + ")(?=$|[\\s:|,;)])", f.pattern.flags.replace(/[gy]/g, "") + "g");
   const whole = text.trim();
   for (const m of text.matchAll(re)) {
@@ -1017,6 +1022,10 @@ function findIdIn(f, text) {
     const at = m.index ?? 0;
     const id = collapse2(m[1] ?? m[0]);
     if (!id) continue;
+    if (structured) {
+      if (isStructuredId(id)) return id;
+      continue;
+    }
     if (/[A-Za-z]/.test(hit)) return id;
     if (hit === whole) return id;
     const before = at === 0 ? "" : text[at - 1];
@@ -1025,7 +1034,7 @@ function findIdIn(f, text) {
   }
   return void 0;
 }
-function applyUnlabelled(blocks, rm, r, anywhere) {
+function applyUnlabelled(blocks, rm, r, anywhere, pdfPage1 = false) {
   const u = rm.unlabelled;
   if (!u) return;
   const first = firstCell(blocks);
@@ -1040,6 +1049,7 @@ function applyUnlabelled(blocks, rm, r, anywhere) {
   let rest = line;
   let mid;
   let elsewhere;
+  let pdfTitle;
   if (idField?.pattern) {
     const m = new RegExp("^\\s*(?:" + idField.pattern.source + ")", idField.pattern.flags.replace(/[gy]/g, "")).exec(line);
     if (m && /^(?:$|[\s:|])/.test(line.slice(m[0].length))) {
@@ -1048,7 +1058,29 @@ function applyUnlabelled(blocks, rm, r, anywhere) {
     } else if (u.id) {
       const any = anywhere ? findIdIn(idField, collapse2(cell.replace(/\r?\n/g, " "))) : void 0;
       if (any) mid = any;
-      else {
+      else if (pdfPage1 && !r.fields.has(idField.name) && !r.placeholders.includes(idField.name)) {
+        const rows = (blocks.find((b) => typeof b !== "string") ?? []).filter((row) => row.some((c) => c.trim())).slice(0, 8);
+        let at = -1;
+        scan2: for (let i = 0; i < rows.length; i++) for (const c of rows[i]) {
+          const x = findIdIn(idField, collapse2(c.replace(/\r?\n/g, " ")), true);
+          if (x) {
+            elsewhere = x;
+            at = i;
+            break scan2;
+          }
+        }
+        if (at >= 0) {
+          const text = (row) => {
+            for (const c of row) {
+              const t = collapse2(c.replace(/\r?\n/g, " "));
+              if (t && !t.includes(elsewhere) && !/^(?:pg|page)\b/i.test(t) && !/\b\d+\s+of\s+\d+\b/i.test(t) && labelBoundary(t, rm) < 0 && !colonPairs(t, rm).length && !/[:：]\s*\S/.test(t) && analyseCell(t, rm).k === "text" && new RegExp("\\p{L}{2}", "u").test(t)) return t;
+            }
+            return void 0;
+          };
+          for (let d = 1; d <= at && pdfTitle === void 0; d++) pdfTitle = text(rows[at - d]);
+          for (let d = 1; at + d < rows.length && pdfTitle === void 0; d++) pdfTitle = text(rows[at + d]);
+        }
+      } else {
         const table = blocks.find((b) => typeof b !== "string");
         scan: for (const row of anywhere ? table ?? [] : []) for (const c of row) {
           const x = findIdIn(idField, collapse2(c.replace(/\r?\n/g, " ")));
@@ -1078,6 +1110,10 @@ function applyUnlabelled(blocks, rm, r, anywhere) {
   if (u.id) set(u.id, mid ?? elsewhere ?? idText);
   if (u.title) {
     if (mid !== void 0) return;
+    if (pdfTitle !== void 0) {
+      set(u.title, pdfTitle);
+      return;
+    }
     if (u.id && idText === void 0) {
       if (elsewhere === void 0) return;
       if (analyseCell(cell, rm).k === "text") {
@@ -1135,7 +1171,7 @@ function readBlocks(blocks0, rm = defaultMetadata(), o = {}) {
   }
   flush();
   const r = finish(cands, seen.labels, rm);
-  applyUnlabelled(blocks, rm, r, o.anywhere === true);
+  applyUnlabelled(blocks, rm, r, o.anywhere === true, o.pdfPage1 === true);
   if (o.implicitRevision) applyImplicitRevision(blocks, rm, r);
   return r;
 }
@@ -1203,7 +1239,7 @@ function interpretSources(rm, parts) {
       if (parts.sidecar) reads.set(s, readSidecar(parts.sidecar, rm));
     } else {
       const b = parts[s];
-      if (b && b.length) reads.set(s, readBlocks(b, rm, s === "header" ? { implicitRevision: true, anywhere: true } : {}));
+      if (b && b.length) reads.set(s, readBlocks(b, rm, s === "header" ? { implicitRevision: true, anywhere: true } : parts.page1Pdf ? { pdfPage1: true } : {}));
     }
   }
   if (rm.dateFallback) {
@@ -1289,4 +1325,4 @@ export {
   interpretSources,
   metaFound
 };
-//# sourceMappingURL=chunk-GPHGVSG7.js.map
+//# sourceMappingURL=chunk-GWO4SI2K.js.map

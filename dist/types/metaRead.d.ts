@@ -44,10 +44,13 @@ export interface SourceRead {
 }
 /** `Quality ManualEffective 9/1/2026` as `Quality Manual Effective 9/1/2026`: a space where a known label is glued to the text before it. */
 export declare function unglue(text: string, rm: ResolvedMetadata): string;
+/** An id that looks like one (0.6.6, page 1 of a PDF): a letter, a digit AND a hyphen (`QPP-083-1-F1`), or at least 5 characters with both letters and digits (`SOP0831`). Digits only (`1`, `0831`), a short token (`A1`) and a size (`10x20`) are not. */
+export declare function isStructuredId(id: string): boolean;
 /** Read blocks (text lines and tables) into fields. Without `rm` the built-in settings are used. */
 export declare function readBlocks(blocks0: readonly MetaBlock[], rm?: ResolvedMetadata, o?: {
     implicitRevision?: boolean; /** look for the id anywhere in the first cell and in the cells of the first table (only the header of a Word file: never page 1 of a PDF or the beginning of a body) */
-    anywhere?: boolean;
+    anywhere?: boolean; /** page 1 of a PDF: only a structured id is looked for, in the first 8 lines */
+    pdfPage1?: boolean;
 }): SourceRead;
 /** What `readHeaderBlock` returns: the values as plain data. `fields` holds only values that are really there (a placeholder is NOT one); `raw` the text as written for a value that reading changed, or for a field whose text could not be read (then it is not in `fields`). `patternMiss` only with `patternMode: 'prefer'`. */
 export interface HeaderRead {
@@ -67,7 +70,8 @@ export declare function readSidecar(obj: Record<string, unknown>, rm: ResolvedMe
 export declare function interpretSources(rm: ResolvedMetadata, parts: {
     sidecar?: Record<string, unknown> | undefined;
     header?: readonly MetaBlock[] | undefined;
-    page1?: readonly MetaBlock[] | undefined;
+    page1?: readonly MetaBlock[] | undefined; /** `page1` is page 1 of a PDF (its text as rows of cells) */
+    page1Pdf?: boolean | undefined;
 }): {
     meta: DocumentMeta;
     found: boolean;

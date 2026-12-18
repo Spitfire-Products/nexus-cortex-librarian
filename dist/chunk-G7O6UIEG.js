@@ -11,7 +11,7 @@ import {
   mergeMetadataBlocks,
   resolveMetadata,
   scanDirectory
-} from "./chunk-GPHGVSG7.js";
+} from "./chunk-GWO4SI2K.js";
 import {
   cleanExtractSettings,
   formatSwitchedOff,
@@ -66,7 +66,7 @@ import path from "node:path";
 var PDF_COPY_WORD_EXTENSIONS = [".docx", ".docm", ".dotx", ".dotm"];
 var PDF_COPY_DEFAULT_TIMEOUT_SEC = 180;
 var PDF_COPY_FORMAT_VERSION = 1;
-var PDF_COPY_MAP_VERSION = 3;
+var PDF_COPY_MAP_VERSION = 4;
 var isObj = (x) => typeof x === "object" && x !== null && !Array.isArray(x);
 function pathFromFile(p, file, env) {
   if (p === "~" || p.startsWith("~/")) return path.join(env.CORTEX_HOME || env.HOME || os.homedir(), p.slice(1));
@@ -2145,4 +2145,4 @@ export {
   openLibrary,
   formatAnswer
 };
-//# sourceMappingURL=chunk-FTGUBPK4.js.map
+//# sourceMappingURL=chunk-G7O6UIEG.js.map

@@ -43,7 +43,7 @@ export async function metaCorpus(corpus: CorpusConfig, cfg: LibrarianConfig, sto
     let src = needSource && oldSrc && oldSrc.key === key ? oldSrc.src : undefined;
     if (needSource && !src) { src = await readSource(f, rm, maxBytes); metaPerf.sourceReads++; opened++; if (++sinceYield % 10 === 0) await new Promise<void>((r) => setImmediate(r)); }
     if (needSource && src) srcs[f] = { key, src };
-    const { meta, found } = interpretSources(rm, { sidecar: side.obj, ...(src?.header ? { header: src.header } : {}), ...(src?.page1 ? { page1: src.page1 } : {}) });
+    const { meta, found } = interpretSources(rm, { sidecar: side.obj, ...(src?.header ? { header: src.header } : {}), ...(src?.page1 ? { page1: src.page1, page1Pdf: path.extname(f).toLowerCase() === '.pdf' } : {}) });
     metaPerf.interpretations++; made++;
     docs[f] = { key, sig, found, meta };
   }

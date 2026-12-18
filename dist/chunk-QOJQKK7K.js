@@ -36,7 +36,7 @@ import {
   writePdfCopyFile,
   writePrivateBytes,
   writePrivateJson
-} from "./chunk-FTGUBPK4.js";
+} from "./chunk-G7O6UIEG.js";
 import {
   DEFAULT_EXTRACT_CONFIG
 } from "./chunk-OKIXWBGA.js";
@@ -55,7 +55,7 @@ import {
   isSecretLike,
   resolveMetadata,
   scanDirectory
-} from "./chunk-GPHGVSG7.js";
+} from "./chunk-GWO4SI2K.js";
 import {
   bytesToText,
   decodeEntities,
@@ -71,7 +71,7 @@ import {
 } from "./chunk-XWAT7PTQ.js";
 
 // src/version.ts
-var VERSION = "0.6.5";
+var VERSION = "0.6.6";
 
 // src/extractPhase.ts
 import fs from "node:fs";
@@ -245,7 +245,7 @@ async function metaCorpus(corpus, cfg, store, o = {}) {
     }
     return null;
   }
-  const { SidecarReader, readSource } = await import("./metaSource-C5JMMART.js");
+  const { SidecarReader, readSource } = await import("./metaSource-3SJIXGCX.js");
   const idx = readIndexFile(indexPath(store, corpus.id));
   const files = listFiles(corpus);
   const prev = readMetaFile(mfile, corpus.id);
@@ -293,7 +293,7 @@ async function metaCorpus(corpus, cfg, store, o = {}) {
       if (++sinceYield % 10 === 0) await new Promise((r) => setImmediate(r));
     }
     if (needSource && src) srcs[f] = { key, src };
-    const { meta, found } = interpretSources(rm, { sidecar: side.obj, ...src?.header ? { header: src.header } : {}, ...src?.page1 ? { page1: src.page1 } : {} });
+    const { meta, found } = interpretSources(rm, { sidecar: side.obj, ...src?.header ? { header: src.header } : {}, ...src?.page1 ? { page1: src.page1, page1Pdf: path2.extname(f).toLowerCase() === ".pdf" } : {} });
     metaPerf.interpretations++;
     made++;
     docs[f] = { key, sig, found, meta };
@@ -1072,6 +1072,7 @@ function prepare(text, at) {
   let headKey;
   let firstRowOfTable = false;
   let rowNo = 0;
+  let prevCols = /* @__PURE__ */ new Map();
   for (const line of body) {
     if (/^\s*\|/.test(line)) {
       const cells = cellsOf(line);
@@ -1081,21 +1082,31 @@ function prepare(text, at) {
         firstRowOfTable = true;
       }
       hasTable = true;
+      const spanRow = cells.length >= 3 && cells.filter((c) => tokenize(c).length > 0).length === 1;
       const rowTokens = [];
       const row = rowNo;
-      for (const c of cells) {
+      const mine = /* @__PURE__ */ new Map();
+      cells.forEach((c, col) => {
         const t = tokenize(c);
-        if (!t.length) continue;
+        if (!t.length) {
+          const up = prevCols.get(col);
+          if (up) up.merged = true;
+          return;
+        }
         const wa = at + tokens.length;
         tokens.push(...t);
         rowTokens.push(...t);
-        units.push({ row, tokens: t, wa, wb: at + tokens.length, ...firstRowOfTable ? { headerRow: true } : {} });
-      }
+        const u = { row, tokens: t, wa, wb: at + tokens.length, ...firstRowOfTable ? { headerRow: true } : {}, ...spanRow ? { span: true } : {} };
+        units.push(u);
+        mine.set(col, u);
+      });
+      prevCols = mine;
       if (firstRowOfTable && headKey === void 0) headKey = rowTokens.join(" ");
       firstRowOfTable = false;
       rowNo++;
     } else {
       table = false;
+      prevCols = /* @__PURE__ */ new Map();
       const t = tokenize(line);
       if (!t.length) continue;
       const wa = at + tokens.length;
@@ -1173,7 +1184,7 @@ function mapPassagesToPages(pages, passages, opts = {}) {
     const end = pageOfT[mw[last]];
     const coverage = (hi - lo + 1) / Math.max(1, total);
     const slack = Math.max(6, Math.ceil(0.25 * total));
-    const weak = coverage < minCoverage || first - a > slack || b - 1 - last > slack;
+    const weak = coverage < minCoverage || first - a > slack || b - 1 - last > slack || pr.units !== void 0;
     cursor = Math.max(cursor, mw[last] + 1);
     return { page, ...end > page ? { pageEnd: end } : {}, approx: weak, located: true, coverage: Math.round(coverage * 1e3) / 1e3 };
   });
@@ -1214,80 +1225,132 @@ function mapPassagesToPages(pages, passages, opts = {}) {
   const none = res.filter((r) => r.page === void 0).length;
   return { passages: res, mapped, approx, none, pages: pages.length };
 }
+var distinctive = (t) => t.filter((x) => /[a-z]/.test(x) && x.length >= 2).length >= 3 || t.some((x) => x.length >= 8);
 function tablePassage(pr, pageOfT, T, mw, from, to0, prevHead) {
   const to = to0 > from ? to0 : T.length;
   let units = pr.units;
   if (pr.headKey !== void 0 && pr.headKey === prevHead) units = units.filter((u) => !u.headerRow);
   const head = (t) => {
-    const n = t.length;
-    const c = [t.slice(0, Math.min(n, 8))];
-    if (n > 3) c.push(t.slice(0, 3));
-    if (n > 2) c.push(t.slice(0, 2));
+    const c = [t.slice(0, Math.min(t.length, 8))];
+    if (t.length > 3) c.push(t.slice(0, 3));
     return c;
   };
   const tail = (t) => {
-    const n = t.length;
-    const c = [t.slice(Math.max(0, n - 8))];
-    if (n > 3) c.push(t.slice(n - 3));
-    if (n > 2) c.push(t.slice(n - 2));
+    const c = [t.slice(Math.max(0, t.length - 8))];
+    if (t.length > 3) c.push(t.slice(t.length - 3));
     return c;
   };
-  const startOf = (u) => {
-    const c = [];
-    if (mw[u.wa] >= 0) c.push(mw[u.wa]);
-    for (const seq of head(u.tokens)) {
-      const i = find(T, seq, from, to, false);
-      if (i >= 0) {
-        c.push(i);
-        break;
-      }
+  const all = (seq, lo, hi) => {
+    const out = [];
+    for (let i = lo; ; ) {
+      const x = find(T, seq, i, hi, false);
+      if (x < 0) break;
+      out.push(x);
+      i = x + seq.length;
     }
-    if (c.length) return Math.min(...c);
-    for (let i = u.wa; i < u.wb; i++) if (mw[i] >= 0) return mw[i];
-    return -1;
+    return out;
   };
-  const endOf = (u) => {
-    const c = [];
-    if (mw[u.wb - 1] >= 0) c.push(mw[u.wb - 1]);
-    for (const seq of tail(u.tokens)) {
-      const i = find(T, seq, from, to, true);
-      if (i >= 0) {
-        c.push(i + seq.length - 1);
-        break;
+  const pagesIn = (pos) => [...new Set(pos.map((i) => pageOfT[i]))].sort((x, y) => x - y);
+  const cache2 = /* @__PURE__ */ new Map();
+  const look = (u, last) => {
+    const key = `${u.wa}:${last ? 1 : 0}`;
+    if (cache2.has(key)) return cache2.get(key);
+    const long = u.tokens.reduce((m, x) => x.length > m.length ? x : m, "");
+    const t = u.tokens;
+    const strong = last ? tail(t) : head(t);
+    const short = t.length > 2 ? [last ? t.slice(t.length - 2) : t.slice(0, 2)] : [];
+    let out = null;
+    const probes = [...strong.map((q) => [q, false]), ...short.map((q) => [q, true]), ...long.length >= 8 ? [[[long], true]] : []];
+    for (const [seq, weak] of probes) {
+      let at = all(seq, from, to);
+      if (!at.length) at = all(seq, 0, T.length);
+      if (!at.length) continue;
+      const agree = (i) => {
+        let k = 0;
+        if (last) {
+          const e = i + seq.length - 1;
+          while (k < t.length && e - k >= 0 && T[e - k] === t[t.length - 1 - k]) k++;
+        } else while (k < t.length && T[i + k] === t[k]) k++;
+        return k;
+      };
+      if (at.length > 1) {
+        const sc = at.map(agree);
+        const best = Math.max(...sc);
+        if (best > seq.length) at = at.filter((_, x) => sc[x] === best);
       }
+      const pos = at.map((i) => last ? i + seq.length - 1 : i);
+      const pages = pagesIn(pos);
+      if (weak && pages.length > 1) continue;
+      const text = t.join(" ");
+      const identifier = /\d/.test(text) && /[a-z]/.test(text);
+      const placing = distinctive(t) || identifier && pagesIn(all(seq, 0, T.length)).length === 1;
+      out = { pages, pos, placing, ambiguous: pages.length > 1 };
+      break;
     }
-    if (c.length) return Math.max(...c);
-    for (let i = u.wb - 1; i >= u.wa; i--) if (mw[i] >= 0) return mw[i];
-    return -1;
+    cache2.set(key, out);
+    return out;
+  };
+  const rowOf = (row, last) => {
+    const mine = units.filter((x) => x.row === row);
+    const ps = [];
+    const pos = [];
+    let ambiguous = false;
+    for (const u of mine) {
+      const f = look(u, last);
+      if (!f || u.merged || u.span) continue;
+      if (!f.placing) continue;
+      if (f.ambiguous) ambiguous = true;
+      ps.push(...f.pages);
+      pos.push(...f.pos);
+    }
+    if (ps.length) return { pages: ps, pos, ambiguous };
+    return mine.some((x) => !x.span && distinctive(x.tokens)) ? "none" : "weak";
   };
   const rows = [...new Set(units.map((u) => u.row))];
-  let s = -1, e = -1;
   let approx = false;
-  for (const r of rows) {
-    const xs = units.filter((u) => u.row === r).map(startOf).filter((x) => x >= 0);
-    if (xs.length) {
-      s = Math.min(...xs);
-      break;
+  const side = (order, last) => {
+    let skipped = false;
+    let blank = 0;
+    const fm = last ? Math.max : Math.min;
+    for (let i = 0; i < order.length; i++) {
+      const r = rowOf(order[i], last);
+      if (r === "none") {
+        skipped = true;
+        continue;
+      }
+      if (r === "weak") {
+        blank++;
+        continue;
+      }
+      let page = fm(...r.pages);
+      let flag = skipped || blank > 2 || r.ambiguous || new Set(r.pages).size > 1;
+      for (let k = i + 1, seen = 0; k < order.length && seen < 3; k++) {
+        const nx = rowOf(order[k], last);
+        if (typeof nx === "string") continue;
+        seen++;
+        const np = fm(...nx.pages);
+        if (last ? np > page : np < page) {
+          page = np;
+          flag = true;
+        }
+        break;
+      }
+      if (flag) approx = true;
+      return { page, pos: fm(...r.pos) };
     }
+    return null;
+  };
+  const sp = side(rows, false);
+  if (!sp) return { approx: true, coverage: 0, end: -1 };
+  const ep = side([...rows].reverse(), true);
+  const p1 = sp.page;
+  let p2 = ep ? ep.page : sp.page;
+  if (!ep) approx = true;
+  if (p2 < p1) {
+    p2 = p1;
     approx = true;
   }
-  if (s < 0) return { approx: true, coverage: 0, end: -1 };
-  for (const r of [...rows].reverse()) {
-    const xs = units.filter((u) => u.row === r).map(endOf).filter((x) => x >= 0);
-    if (xs.length) {
-      e = Math.max(...xs);
-      break;
-    }
-    approx = true;
-  }
-  if (e < 0) {
-    e = s;
-    approx = true;
-  }
-  const p1 = pageOfT[s], p2 = pageOfT[e];
-  let found = 0;
-  for (const u of units) if (mw[u.wa] >= 0 || mw[u.wb - 1] >= 0) found++;
-  return { page: Math.min(p1, p2), pageEnd: Math.max(p1, p2), approx, coverage: Math.round(found / Math.max(1, units.length) * 1e3) / 1e3, end: Math.max(s, e) };
+  return { page: p1, pageEnd: p2, approx, coverage: Math.round(units.filter((u) => mw[u.wa] >= 0 || mw[u.wb - 1] >= 0).length / Math.max(1, units.length) * 1e3) / 1e3, end: Math.max(sp.pos, ep ? ep.pos : sp.pos) };
 }
 
 // src/pdfCopyPhase.ts
@@ -2378,4 +2441,4 @@ export {
   formatScope,
   formatScopeChange
 };
-//# sourceMappingURL=chunk-G2NWIPE5.js.map
+//# sourceMappingURL=chunk-QOJQKK7K.js.map
