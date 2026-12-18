@@ -2,6 +2,8 @@ import type { CorpusConfig, LibrarianConfig } from './config.js';
 import type { DateOrder, MetadataConfig, MetaFieldType, MetaSourceName } from './metaTypes.js';
 /** Bump when the way a document's header / first page is READ (the stored source) or read into fields changes: every stored reading is then made again. */
 export declare const READER_VERSION = 1;
+/** Bump when the way the stored text is read INTO fields changes (a new default label, a new flag): every stored reading is made again from the stored text (`meta.src.json`), without opening the files. 2 = the `Date` label of forms, `blank_template`, `revisionIsDefault`, `patternMiss`, the unlabelled first cell. */
+export declare const INTERPRET_VERSION = 2;
 export declare const DEFAULT_SOURCES: readonly MetaSourceName[];
 export interface FieldDef {
     name: string;
@@ -27,7 +29,9 @@ export interface ResolvedField {
     type: MetaFieldType;
     labels: string[];
     pattern?: RegExp;
-    patternSource?: string;
+    patternSource?: string; /** `patternMode: 'prefer'`: a labelled value that does not match the pattern is kept (and flagged) */
+    prefer?: true; /** only doc_id and title: the value at the start of the header block (`unlabelled: 'first-cell'`) */
+    unlabelled?: 'first-cell';
 }
 export interface ResolvedMetadata {
     sources: MetaSourceName[];
@@ -37,10 +41,16 @@ export interface ResolvedMetadata {
     /** normalised label to the field it names */ labelToField: Map<string, string>;
     /** finds `Label:` in running text (global, unicode); null when no field has a label */ scan: RegExp | null;
     /** a label at the very start of a text that is followed by something (`Revision B ...`), no colon needed; null when no field has a label */ head: RegExp | null;
+    /** every label as a whole word anywhere in a text, a colon or not (where the title of an unlabelled first cell ends); null when no field has a label */ bare: RegExp | null;
     /** the whole label of each field, for a lookup of a text found by `scan` or of a whole cell */ labelRes: Array<{
         field: string;
         re: RegExp;
     }>;
+    /** the fields read from the start of the first cell of a header block (only with `unlabelled: 'first-cell'`); null = none */ unlabelled: {
+        id?: ResolvedField;
+        title?: ResolvedField;
+    } | null;
+    /** the same settings with `Date` as one more label of effective_date (forms): used only for a document whose header has no label of effective_date at all; undefined when the field has labels of your own (or is off) */ dateFallback?: ResolvedMetadata;
     placeholders: PlaceholderRule[];
     statusMap: Map<string, string>;
     classMap: Map<string, string>;

@@ -10,12 +10,18 @@ import type { DocumentMeta, MetaFilter } from './metaTypes.js';
 const ISO = /^(\d{4})-(\d{2})-(\d{2})$/;
 const validIso = (s: string): boolean => { const m = ISO.exec(s); if (!m) return false; const d = new Date(Date.UTC(+m[1]!, +m[2]! - 1, +m[3]!)); return d.getUTCFullYear() === +m[1]! && d.getUTCMonth() === +m[2]! - 1 && d.getUTCDate() === +m[3]!; };
 const bad = (m: string): LibrarianError => new LibrarianError('invalid_argument', m);
+/** The flag `meta.blank_template` (true only for a blank template): `filter.meta.blank_template` is `true` or `false`. */
+export const BLANK_TEMPLATE = 'blank_template';
 
 /** A filter as a caller gave it, checked: only `known` field names (a range only for `dateFields`), every value a text, a non-empty list of texts or a `{ from, to }` range of YYYY-MM-DD dates. Returns a copy. `known` = the fields of the libraries this call may see. */
 export function validateMetaFilter(raw: unknown, known: readonly string[], where = 'filter.meta', dateFields?: readonly string[]): MetaFilter {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw bad(`${where} must be an object that maps a metadata field to the value it must have.`);
   const out: MetaFilter = {};
   for (const [name, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (name === BLANK_TEMPLATE && known.length) {   // (not a field of the header but a flag of the reading: `true` = only blank templates, `false` = none; `'true'` / `'false'` from a flag of the CLI)
+      const b = typeof v === 'boolean' ? v : typeof v === 'string' && /^(?:true|false)$/i.test(v.trim()) ? v.trim().toLowerCase() === 'true' : undefined;
+      if (b === undefined) throw bad(`${where}.${name} must be true or false.`); out[name] = b; continue;
+    }
     if (!known.includes(name)) throw bad(`${where}: unknown metadata field "${name.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').slice(0, 60)}". Known: ${known.length ? known.join(', ') : '(none: no library has a metadata block)'}.`);
     if (typeof v === 'string') { if (!v.trim()) throw bad(`${where}.${name} must not be empty.`); out[name] = v; }
     else if (Array.isArray(v)) {
@@ -39,18 +45,20 @@ export function isRangeField(rm: ResolvedMetadata, name: string): boolean { retu
 
 /** The test of one library: does this stored metadata satisfy the filter? A library that does not read one of the fields can match nothing. */
 export function compileMetaFilter(filter: MetaFilter, rm: ResolvedMetadata): (m: DocumentMeta | undefined) => boolean {
-  type Rule = { name: string; any?: Set<string>; from?: string; to?: string };
+  type Rule = { name: string; any?: Set<string>; from?: string; to?: string; flag?: boolean };
   const rules: Rule[] = [];
   for (const [name, v] of Object.entries(filter)) {
+    if (name === BLANK_TEMPLATE && typeof v === 'boolean') { rules.push({ name, flag: v }); continue; }
     const f = rm.byName.get(name); if (!f) return () => false;
     if (typeof v === 'string' || Array.isArray(v)) {
       const set = new Set<string>(); for (const x of (typeof v === 'string' ? [v] : (v as readonly string[]))) { const c = comparable(f, x, rm); if (c !== null) set.add(c); }
       rules.push({ name, any: set });
-    } else { if (f.type !== 'date') return () => false; const r = v as { from?: string; to?: string }; rules.push({ name, ...(r.from !== undefined ? { from: r.from } : {}), ...(r.to !== undefined ? { to: r.to } : {}) }); }
+    } else { if (f.type !== 'date' || typeof v === 'boolean') return () => false; const r = v as { from?: string; to?: string }; rules.push({ name, ...(r.from !== undefined ? { from: r.from } : {}), ...(r.to !== undefined ? { to: r.to } : {}) }); }
   }
   return (m) => {
     if (!m) return false;
     for (const r of rules) {
+      if (r.flag !== undefined) { if ((m[r.name] === true) !== r.flag) return false; continue; }
       const raw = m[r.name]; if (typeof raw !== 'string') return false;
       if (r.any) { const f = rm.byName.get(r.name)!; const c = comparable(f, raw, rm); if (c === null || !r.any.has(c)) return false; }
       else { if (r.from !== undefined && raw < r.from) return false; if (r.to !== undefined && raw > r.to) return false; }

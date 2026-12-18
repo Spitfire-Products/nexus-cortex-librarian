@@ -31,9 +31,12 @@ export { listDocuments, sortDocuments, documentsCsv, formatDocuments, compareRev
 // PDF copies of Word files (README: "PDF copies of Word files (page citations)"): the settings, the converter, the page mapping and the step `index` / `refresh` run.
 export { resolvePdfCopy, cleanPdfCopyBlock, mergePdfCopyBlocks, PDF_COPY_WORD_EXTENSIONS, PDF_COPY_DEFAULT_TIMEOUT_SEC, type PdfCopyConfig, type ResolvedPdfCopy } from './pdfCopyConfig.js';
 export { findSoffice, sofficeVersion, convertToPdf, convertMany, converterEnv, installPlaces, BATCH_MAX, type SofficeFound, type ConvertResult } from './pdfCopyConvert.js';
-export { fontNamesOfDocx, fontReport, formatFontReport, resolveFont, isResolved, pdfFontNames, embeddedStandsFor, METRIC_COMPATIBLE, type FontReport } from './pdfCopyFonts.js';
+export { fontNamesOfDocx, fontReport, formatFontReport, formatFontReportLines, resolveFont, isResolved, pdfFontNames, embeddedStandsFor, METRIC_COMPATIBLE, NO_FREE_EQUIVALENT, type FontReport, type FontFinding } from './pdfCopyFonts.js';
 export { mapPassagesToPages, normalizeForMatch, tokenize as pageWords, type PageMapResult, type PassagePage } from './pdfPageMap.js';
 export { readPdfPages, canReadPdf, type CopyPages } from './pdfCopyRead.js';
 export { pdfCopyCorpus, formatPdfCopySummary, pdfCopyReport, formatPdfCopyReport, type PdfCopySummary, type PdfCopyReport, type PdfCopyProgress } from './pdfCopyPhase.js';
 export { pdfCopyPathFor, pdfCopyDir, pdfCopyView, type PdfCopyEntry, type PdfCopyFile } from './pdfCopyStore.js';
 export type { MetadataConfig, MetaFieldConfig, MetaFieldType, MetaSourceName, MetaBlock, MetaSourceBlocks, MetaFilter, MetaFilterValue, DateOrder, DocumentMeta, DocumentInfo, MetaSummary } from './metaTypes.js';
+// The index lock (README: "Two processes, one library"): one advisory lock per library store folder, taken by `index`, `refresh` and `add`.
+export { acquireLibraryLock, withLibraryLock, lockPath, lockWaitSec, LibraryBusyError, LOCK_FILE, STALE_MS, HEARTBEAT_MS, DEFAULT_LOCK_WAIT_SEC, type LockInfo, type LockOptions, type HeldLock } from './lock.js';
+export { refineBy, poolFor, type DedupeMode } from './perDocument.js';

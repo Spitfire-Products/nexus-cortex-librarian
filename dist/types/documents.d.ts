@@ -25,7 +25,7 @@ export declare function sortDocuments(rows: DocumentInfo[], sort: string | {
     by: string;
     dir?: 'asc' | 'desc';
 }, fields: readonly string[]): DocumentInfo[];
-/** The rows as CSV (RFC 4180 quoting, `\n` line ends): library, path, size, time, extraction, then every metadata field (the built-in ones first, then yours), then `placeholders` (names joined by `;`). */
+/** The rows as CSV (RFC 4180 quoting, `\n` line ends): library, path, size, time, extraction, then every metadata field (the built-in ones first, then yours), then `placeholders` (names joined by `;`). The flags of a reading (`blank_template`, `revisionIsDefault`, `patternMiss`) are in `--json` and the API only. */
 export declare function documentsCsv(rows: readonly DocumentInfo[]): string;
 /** The rows as plain text for a person: one line per document. */
 export declare function formatDocuments(rows: readonly DocumentInfo[]): string;

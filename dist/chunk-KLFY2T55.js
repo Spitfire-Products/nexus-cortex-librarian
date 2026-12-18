@@ -5,7 +5,7 @@ import {
   formatPdfCopyReport,
   metaReport,
   pdfCopyReport
-} from "./chunk-JBMKRRHE.js";
+} from "./chunk-3FXAFYK6.js";
 import {
   LibrarianError,
   buildIndex,
@@ -34,13 +34,13 @@ import {
   sgrepSearch,
   sgrepTimeoutMs,
   storeRoot
-} from "./chunk-PNFRBEQQ.js";
+} from "./chunk-JU3X4PI3.js";
 import {
   DEFAULT_FIELD_NAMES,
   LEGACY_SETUP_EXTENSIONS,
   resolveMetadata,
   scanDirectory
-} from "./chunk-5NNZE6JE.js";
+} from "./chunk-JKRRZYV7.js";
 import {
   isExtractExt
 } from "./chunk-5BM2ABLE.js";
@@ -269,11 +269,14 @@ Set up a library (nothing is changed in your documents; the index lives under ~/
 Ask:
   ask <question>              nexus-librarian ask "how many vacation days carry over?"      cited answer
   search <query> [-k N]       nexus-librarian search "lockout tagout" -k 5                  passages only
-      options: --corpus <id> (one library), --all (every library, whatever the directory), --json
+      options: --corpus <id> (one library), --all (every library, whatever the directory), --json,
+               --meta key=value (only documents whose metadata matches), --per-document <n> [--dedupe stem|document] (up to n passages of each document; Manual.docx and Manual.pdf count once with stem)
 
 Look:
   status [--json]             nexus-librarian status        every library: root, in scope here, everywhere, files, last indexed
   list                        nexus-librarian list          the libraries as JSON
+  documents [<id>] [--meta key=value ...] [--sort field] [--json | --csv]
+      nexus-librarian documents handbook --sort -revised_date --csv    one row per document of a library: path, size, changed and, with a "metadata" block, its doc_id, revision, status, dates (nexus-librarian documents --help)
   doctor [--all] [--corpus id]  nexus-librarian doctor --all  is semantic search answering? (exit 1 = word matching only)
   index [id] [--force]        nexus-librarian index handbook    extract Word / Excel / PDF / CSV files and build or update the index (a search never extracts: run this after adding or changing such files)
   eval <cases.tsv> [-k N]     nexus-librarian eval cases.tsv    measure retrieval on your own questions
@@ -281,6 +284,19 @@ Look:
 Other: --version (-v), --help (-h). The agent server is nexus-librarian-mcp. From the nexus-cortex harness the same commands are: cortex librarian add|scope|status|\u2026, cortex ask "\u2026".
 First time: nexus-librarian add <folder>
 Exit codes: 0 ok \xB7 1 error (doctor: semantic search degraded) \xB7 2 usage \xB7 3 refused or nothing configured.`;
+var DOCUMENTS_HELP = `nexus-librarian documents [<id>] [--corpus id] [--all] [--meta key=value ...] [--sort field] [--json | --csv]
+
+One row per original document of a library (a Word, PDF, Excel, CSV or text file), from the stored index: no document is opened, and a document is listed with the size and time it had when \`index\` last read it.
+  <id>, --corpus id    the library: \`documents handbook\` is the same as \`documents --corpus handbook\`. With neither, the libraries a question from this directory would search; --all = every library
+  --meta key=value     only documents whose metadata matches; repeat it (all must match); a comma = any of; from..to = a range of dates (either end may be empty); blank_template=true|false.
+                       Needs a "metadata" block in the library's configuration, and \`index\` having read it.
+  --sort field         a metadata field, or rel, size, mtime, corpus; a leading - is descending (--sort -revised_date); rows with no value come last
+  --json | --csv       the rows as JSON (with each document's metadata, where each value came from, and the PDF copy of a Word file), or as CSV for a spreadsheet; the default is a table
+Table columns: library, document, and with a metadata block doc_id, revision, status, effective_date, class, department; without one size and changed.
+Exit codes: 0 ok \xB7 2 usage (a library given twice, an unknown --meta field or --sort field) \xB7 3 no such library, or nothing configured.
+Examples:
+  nexus-librarian documents handbook
+  nexus-librarian documents sops --meta status=effective --sort -revised_date --csv > register.csv`;
 var NO_LIBRARY = "No library is set up yet. Add a folder of documents with one command: nexus-librarian add <folder>   (from the harness: cortex librarian add <folder>). Preview first with --dry-run.";
 function embeddingHelp(cfg) {
   if (!cfg.embedding && !cfg.corpora.some((c) => c.embedding && typeof c.embedding === "object")) return "";
@@ -552,16 +568,55 @@ function formatDoctor(r) {
   return lines.join("\n");
 }
 
-// src/documents.ts
+// src/perDocument.ts
 import path4 from "node:path";
+var stemOf = (rel) => {
+  const x = path4.extname(rel);
+  return x ? rel.slice(0, -x.length) : rel;
+};
+function refineBy(mode, perDocument) {
+  if (mode === "none" && perDocument === void 0) return void 0;
+  const n = Math.max(1, Math.floor(perDocument ?? 1));
+  const byStem = mode === "stem";
+  return (hits) => {
+    const primary = /* @__PURE__ */ new Map();
+    const taken = /* @__PURE__ */ new Map();
+    const siblings = /* @__PURE__ */ new Map();
+    const kept = [];
+    for (const h of hits) {
+      const key = `${h.corpus}\0${byStem ? stemOf(h.rel) : h.rel}`;
+      const first = primary.get(key) ?? (primary.set(key, h.rel), h.rel);
+      if (h.rel !== first) {
+        const l = siblings.get(key) ?? [];
+        if (!l.includes(h.rel)) l.push(h.rel);
+        siblings.set(key, l);
+        continue;
+      }
+      const c = taken.get(key) ?? 0;
+      if (c >= n) continue;
+      taken.set(key, c + 1);
+      kept.push({ h, key });
+    }
+    return kept.map(({ h, key }) => {
+      const also = siblings.get(key);
+      return also?.length ? { ...h, alsoIn: [...also] } : h;
+    });
+  };
+}
+var poolFor = (k, perDocument) => Math.min(Math.max(k, 1) * 3 * Math.max(1, perDocument ?? 1), 60);
+
+// src/documents.ts
+import path5 from "node:path";
 import fs5 from "node:fs";
 var BASE_SORT = ["corpus", "rel", "file", "size", "mtime"];
+var FLAGS = ["blank_template", "revisionIsDefault", "patternMiss"];
 function copyMeta(m) {
   const out = {};
   for (const [k, v] of Object.entries(m)) {
     if (k === "provenance" || k === "raw") out[k] = { ...v };
-    else if (k === "placeholders") out[k] = [...v];
+    else if (k === "placeholders" || k === "patternMiss") out[k] = [...v];
     else if (typeof v === "string") out[k] = v;
+    else if (v === true) out[k] = true;
   }
   return out;
 }
@@ -585,7 +640,7 @@ var iso = (ms) => new Date(ms).toISOString();
 function pdfCopyOf(e, dir) {
   if (!e) return { status: "pending" };
   if (e.status === "failed") return { status: "failed", ...e.reason ? { reason: e.reason } : {} };
-  return { status: "ok", ...e.pdf ? { path: path4.join(dir, e.pdf) } : {}, ...e.pages !== void 0 ? { pages: e.pages } : {} };
+  return { status: "ok", ...e.pdf ? { path: path5.join(dir, e.pdf) } : {}, ...e.pages !== void 0 ? { pages: e.pages } : {} };
 }
 function listDocuments(cfg, corpora, env, o = {}) {
   const store = storeRoot(cfg, env);
@@ -611,7 +666,7 @@ function listDocuments(cfg, corpora, env, o = {}) {
       const meta = rm ? view?.docs.get(f) : void 0;
       if (test && !test(meta)) continue;
       const rel = relTo(c.paths, f);
-      rows.push({ corpus: c.id, file: f, rel, docKey: rel, size: st.size, mtime: iso(st.mtimeMs), ...isExtractExt(path4.extname(f)) ? { extraction: current ? e.status ?? "ok" : "pending" } : {}, ...meta ? { meta: copyMeta(meta) } : {}, ...pc && pc.extensions.includes(path4.extname(f).toLowerCase()) ? { pdfCopy: pdfCopyOf(pcView?.entries[copyNameFor(c, f).rel], pdfCopyDir(store, c.id)) } : {} });
+      rows.push({ corpus: c.id, file: f, rel, docKey: rel, size: st.size, mtime: iso(st.mtimeMs), ...isExtractExt(path5.extname(f)) ? { extraction: current ? e.status ?? "ok" : "pending" } : {}, ...meta ? { meta: copyMeta(meta) } : {}, ...pc && pc.extensions.includes(path5.extname(f).toLowerCase()) ? { pdfCopy: pdfCopyOf(pcView?.entries[copyNameFor(c, f).rel], pdfCopyDir(store, c.id)) } : {} });
     }
   }
   return o.sort !== void 0 ? sortDocuments(rows, o.sort, metaFieldsOf(cfg, corpora).names) : rows;
@@ -651,7 +706,7 @@ function sortDocuments(rows, sort, fields) {
 }
 function documentsCsv(rows) {
   const extra = /* @__PURE__ */ new Set();
-  for (const r of rows) for (const k of Object.keys(r.meta ?? {})) if (!DEFAULT_FIELD_NAMES.includes(k) && !["provenance", "placeholders", "raw"].includes(k)) extra.add(k);
+  for (const r of rows) for (const k of Object.keys(r.meta ?? {})) if (!DEFAULT_FIELD_NAMES.includes(k) && !["provenance", "placeholders", "raw", ...FLAGS].includes(k)) extra.add(k);
   const fields = [...DEFAULT_FIELD_NAMES, ...[...extra].sort()];
   const q = (s) => /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   const lines = [["corpus", "rel", "size", "mtime", "extraction", ...fields, "placeholders"].join(",")];
@@ -680,6 +735,7 @@ export {
   libraryStatus,
   formatStatus,
   HELP,
+  DOCUMENTS_HELP,
   NO_LIBRARY,
   embeddingHelp,
   metadataHelp,
@@ -690,6 +746,8 @@ export {
   doctorExitCode,
   degradedSentence,
   formatDoctor,
+  refineBy,
+  poolFor,
   copyMeta,
   metaFieldsOf,
   listDocuments,
@@ -698,4 +756,4 @@ export {
   documentsCsv,
   formatDocuments
 };
-//# sourceMappingURL=chunk-FSNL5XDP.js.map
+//# sourceMappingURL=chunk-KLFY2T55.js.map

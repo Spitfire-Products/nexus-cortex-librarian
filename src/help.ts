@@ -19,11 +19,14 @@ Set up a library (nothing is changed in your documents; the index lives under ~/
 Ask:
   ask <question>              nexus-librarian ask "how many vacation days carry over?"      cited answer
   search <query> [-k N]       nexus-librarian search "lockout tagout" -k 5                  passages only
-      options: --corpus <id> (one library), --all (every library, whatever the directory), --json
+      options: --corpus <id> (one library), --all (every library, whatever the directory), --json,
+               --meta key=value (only documents whose metadata matches), --per-document <n> [--dedupe stem|document] (up to n passages of each document; Manual.docx and Manual.pdf count once with stem)
 
 Look:
   status [--json]             nexus-librarian status        every library: root, in scope here, everywhere, files, last indexed
   list                        nexus-librarian list          the libraries as JSON
+  documents [<id>] [--meta key=value ...] [--sort field] [--json | --csv]
+      nexus-librarian documents handbook --sort -revised_date --csv    one row per document of a library: path, size, changed and, with a "metadata" block, its doc_id, revision, status, dates (nexus-librarian documents --help)
   doctor [--all] [--corpus id]  nexus-librarian doctor --all  is semantic search answering? (exit 1 = word matching only)
   index [id] [--force]        nexus-librarian index handbook    extract Word / Excel / PDF / CSV files and build or update the index (a search never extracts: run this after adding or changing such files)
   eval <cases.tsv> [-k N]     nexus-librarian eval cases.tsv    measure retrieval on your own questions
@@ -31,6 +34,21 @@ Look:
 Other: --version (-v), --help (-h). The agent server is nexus-librarian-mcp. From the nexus-cortex harness the same commands are: cortex librarian add|scope|status|…, cortex ask "…".
 First time: nexus-librarian add <folder>
 Exit codes: 0 ok · 1 error (doctor: semantic search degraded) · 2 usage · 3 refused or nothing configured.`;
+
+/** `nexus-librarian documents --help`. */
+export const DOCUMENTS_HELP = `nexus-librarian documents [<id>] [--corpus id] [--all] [--meta key=value ...] [--sort field] [--json | --csv]
+
+One row per original document of a library (a Word, PDF, Excel, CSV or text file), from the stored index: no document is opened, and a document is listed with the size and time it had when \`index\` last read it.
+  <id>, --corpus id    the library: \`documents handbook\` is the same as \`documents --corpus handbook\`. With neither, the libraries a question from this directory would search; --all = every library
+  --meta key=value     only documents whose metadata matches; repeat it (all must match); a comma = any of; from..to = a range of dates (either end may be empty); blank_template=true|false.
+                       Needs a "metadata" block in the library's configuration, and \`index\` having read it.
+  --sort field         a metadata field, or rel, size, mtime, corpus; a leading - is descending (--sort -revised_date); rows with no value come last
+  --json | --csv       the rows as JSON (with each document's metadata, where each value came from, and the PDF copy of a Word file), or as CSV for a spreadsheet; the default is a table
+Table columns: library, document, and with a metadata block doc_id, revision, status, effective_date, class, department; without one size and changed.
+Exit codes: 0 ok · 2 usage (a library given twice, an unknown --meta field or --sort field) · 3 no such library, or nothing configured.
+Examples:
+  nexus-librarian documents handbook
+  nexus-librarian documents sops --meta status=effective --sort -revised_date --csv > register.csv`;
 
 export const NO_LIBRARY = 'No library is set up yet. Add a folder of documents with one command: nexus-librarian add <folder>   (from the harness: cortex librarian add <folder>). Preview first with --dry-run.';
 

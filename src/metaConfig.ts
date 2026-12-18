@@ -8,9 +8,11 @@ import type { DateOrder, MetadataConfig, MetaFieldConfig, MetaFieldType, MetaSou
 
 /** Bump when the way a document's header / first page is READ (the stored source) or read into fields changes: every stored reading is then made again. */
 export const READER_VERSION = 1;
+/** Bump when the way the stored text is read INTO fields changes (a new default label, a new flag): every stored reading is made again from the stored text (`meta.src.json`), without opening the files. 2 = the `Date` label of forms, `blank_template`, `revisionIsDefault`, `patternMiss`, the unlabelled first cell. */
+export const INTERPRET_VERSION = 2;
 export const DEFAULT_SOURCES: readonly MetaSourceName[] = ['sidecar', 'header', 'page1'];
 const SOURCE_NAMES: readonly string[] = ['sidecar', 'header', 'page1'];
-const RESERVED = new Set(['provenance', 'placeholders', 'raw']);
+const RESERVED = new Set(['provenance', 'placeholders', 'raw', 'patternMiss', 'blank_template', 'revisionIsDefault']);
 
 export interface FieldDef { name: string; type: MetaFieldType; labels: readonly string[] }
 /** The built-in fields and their default label texts. Case, `No.` / `No` / `Number` / `#` and a trailing colon do not matter; the field's own name (`effective_date` = `effective date`) is always a label too. */
@@ -58,13 +60,16 @@ function labelSource(norm: string): string {
 }
 
 export interface PlaceholderRule { source: string; test: (value: string, type: MetaFieldType) => boolean }
-export interface ResolvedField { name: string; type: MetaFieldType; labels: string[]; pattern?: RegExp; patternSource?: string }
+export interface ResolvedField { name: string; type: MetaFieldType; labels: string[]; pattern?: RegExp; patternSource?: string; /** `patternMode: 'prefer'`: a labelled value that does not match the pattern is kept (and flagged) */ prefer?: true; /** only doc_id and title: the value at the start of the header block (`unlabelled: 'first-cell'`) */ unlabelled?: 'first-cell' }
 export interface ResolvedMetadata {
   sources: MetaSourceName[]; dateOrder: DateOrder; fields: ResolvedField[]; byName: Map<string, ResolvedField>;
   /** normalised label to the field it names */ labelToField: Map<string, string>;
   /** finds `Label:` in running text (global, unicode); null when no field has a label */ scan: RegExp | null;
   /** a label at the very start of a text that is followed by something (`Revision B ...`), no colon needed; null when no field has a label */ head: RegExp | null;
+  /** every label as a whole word anywhere in a text, a colon or not (where the title of an unlabelled first cell ends); null when no field has a label */ bare: RegExp | null;
   /** the whole label of each field, for a lookup of a text found by `scan` or of a whole cell */ labelRes: Array<{ field: string; re: RegExp }>;
+  /** the fields read from the start of the first cell of a header block (only with `unlabelled: 'first-cell'`); null = none */ unlabelled: { id?: ResolvedField; title?: ResolvedField } | null;
+  /** the same settings with `Date` as one more label of effective_date (forms): used only for a document whose header has no label of effective_date at all; undefined when the field has labels of your own (or is off) */ dateFallback?: ResolvedMetadata;
   placeholders: PlaceholderRule[]; statusMap: Map<string, string>; classMap: Map<string, string>;
   /** changes whenever anything that changes how a document is read changes */ sig: string;
   /** mistakes found in the block (an unknown key, a regular expression that does not compile ...); none = clean */ problems: string[];
@@ -101,7 +106,7 @@ export function cleanMetadataBlock(raw: unknown): MetadataConfig | false | undef
     else {
       const fields: Record<string, MetaFieldConfig | false> = {};
       for (const [name, v] of Object.entries(raw['fields'])) {
-        if (!FIELD_NAME.test(name) || RESERVED.has(name)) { problems.push(`field name "${name.slice(0, 40)}" is not allowed (letters, digits and _, starting with a letter; not provenance, placeholders or raw)`); continue; }
+        if (!FIELD_NAME.test(name) || RESERVED.has(name)) { problems.push(`field name "${name.slice(0, 40)}" is not allowed (letters, digits and _, starting with a letter; not provenance, placeholders, raw, patternMiss, blank_template or revisionIsDefault)`); continue; }
         if (v === false) { fields[name] = false; continue; }
         if (!isObj(v)) { problems.push(`field "${name}" must be an object or false (ignored)`); continue; }
         const f: MetaFieldConfig = {}; const labels = strList(v['labels']); const add = strList(v['addLabels']);
@@ -109,6 +114,12 @@ export function cleanMetadataBlock(raw: unknown): MetadataConfig | false | undef
         if (labels) f.labels = labels; if (add) f.addLabels = add;
         if (typeof v['pattern'] === 'string' && v['pattern'] !== '') f.pattern = v['pattern']; else if (v['pattern'] !== undefined) problems.push(`field "${name}": "pattern" must be a non-empty text (ignored)`);
         if (v['type'] !== undefined) { if (v['type'] === 'string' || v['type'] === 'date' || v['type'] === 'revision') f.type = v['type']; else problems.push(`field "${name}": type must be string, date or revision (ignored)`); }
+        if (v['patternMode'] !== undefined) { if (v['patternMode'] === 'require' || v['patternMode'] === 'prefer') f.patternMode = v['patternMode']; else problems.push(`field "${name}": patternMode must be require or prefer (ignored)`); }
+        if (v['unlabelled'] !== undefined) {
+          if (v['unlabelled'] !== 'first-cell') problems.push(`field "${name}": unlabelled must be "first-cell" (ignored)`);
+          else if (name !== 'doc_id' && name !== 'title') problems.push(`field "${name}": unlabelled is only for doc_id and title (ignored)`);
+          else f.unlabelled = 'first-cell';
+        }
         fields[name] = f;
       }
       out.fields = fields;
@@ -167,27 +178,39 @@ const resolved = new Map<string, ResolvedMetadata>();   // (compiling the label 
 /** The settings of ONE block over the built-in defaults (no library, no top level): what `readHeaderBlock` uses when it is given nothing else. */
 export function resolveBlocks(top: MetadataConfig | undefined, own: MetadataConfig | undefined): ResolvedMetadata {
   const problems = [...(top?._problems ?? []), ...(own?._problems ?? [])];
+  const { rm, dateEligible } = resolveCore(top, own, false, problems);
+  if (dateEligible) rm.dateFallback = resolveCore(top, own, true, []).rm;   // (the second compile reports nothing: its mistakes are the first one's)
+  return rm;
+}
+
+function resolveCore(top: MetadataConfig | undefined, own: MetadataConfig | undefined, withDate: boolean, problems: string[]): { rm: ResolvedMetadata; dateEligible: boolean } {
   const sources = (own?.sources ?? top?.sources ?? [...DEFAULT_SOURCES]) as MetaSourceName[]; const dateOrder = own?.dateOrder ?? top?.dateOrder ?? 'mdy';
   const names: string[] = [...DEFAULT_FIELD_NAMES]; for (const src of [top?.fields, own?.fields]) for (const n of Object.keys(src ?? {})) if (!names.includes(n)) names.push(n);
-  const fields: ResolvedField[] = [];
+  const fields: ResolvedField[] = []; let dateEligible = false;
   for (const name of names) {
     const t = top?.fields?.[name]; const o = own?.fields?.[name]; const def = DEFAULT_FIELDS.find((f) => f.name === name);
     if (o === false || (o === undefined && t === false)) continue;
     const tt = typeof t === 'object' ? t : undefined; const oo = typeof o === 'object' ? o : undefined;
     const given = oo?.labels ?? tt?.labels;   // labels you give are the ones used; with none given the default labels (and the field's own name, `effective date` for effective_date) are
     const labels = [...(given ?? [...(def?.labels ?? []), name.replace(/_/g, ' ')]), ...(tt?.addLabels ?? []), ...(oo?.addLabels ?? [])];
+    const type = oo?.type ?? tt?.type ?? def?.type ?? 'string';
+    if (name === 'effective_date' && given === undefined && type === 'date') { dateEligible = true; if (withDate) labels.push('Date'); }
     const patternSource = oo?.pattern ?? tt?.pattern; let pattern: RegExp | undefined;
     if (patternSource) { try { pattern = new RegExp(patternSource); } catch { problems.push(`field "${name}": the pattern is not a valid regular expression (the field is read without it)`); } }
-    fields.push({ name, type: oo?.type ?? tt?.type ?? def?.type ?? 'string', labels: [...new Set(labels.map((l) => collapse(l)).filter(Boolean))], ...(pattern ? { pattern, patternSource: patternSource! } : {}) });
+    const mode = oo?.patternMode ?? tt?.patternMode; if (mode === 'prefer' && !pattern && patternSource === undefined) problems.push(`field "${name}": patternMode "prefer" has no effect without a pattern`);
+    let unlabelled: 'first-cell' | undefined = oo?.unlabelled ?? tt?.unlabelled;
+    if (unlabelled && name === 'doc_id' && !pattern) { problems.push('field "doc_id": unlabelled needs a pattern (the id is picked from the start of the first cell with it); it is not read without one'); unlabelled = undefined; }
+    fields.push({ name, type, labels: [...new Set(labels.map((l) => collapse(l)).filter(Boolean))], ...(pattern ? { pattern, patternSource: patternSource! } : {}), ...(pattern && mode === 'prefer' ? { prefer: true as const } : {}), ...(unlabelled ? { unlabelled } : {}) });
   }
   const byName = new Map(fields.map((f) => [f.name, f] as const));
   const labelToField = new Map<string, string>(); const labelNorms: string[] = [];
   for (const f of fields) for (const l of f.labels) { const n = normLabel(l); if (!n || labelToField.has(n)) continue; labelToField.set(n, f.name); labelNorms.push(n); }
   const sorted = [...labelNorms].sort((a, b) => b.length - a.length || (a < b ? -1 : 1));
-  let scan: RegExp | null = null; let head: RegExp | null = null; const labelRes: ResolvedMetadata['labelRes'] = [];
+  let scan: RegExp | null = null; let head: RegExp | null = null; let bare: RegExp | null = null; const labelRes: ResolvedMetadata['labelRes'] = [];
   if (sorted.length) {
     scan = new RegExp('(?<![\\p{L}\\p{N}])(?:' + sorted.map(labelSource).join('|') + ')(?=\\s*[:：])', 'giu');
     head = new RegExp('^(?:' + sorted.map(labelSource).join('|') + ')(?=\\s+\\S)', 'iu');
+    bare = new RegExp('(?<![\\p{L}\\p{N}])(?:' + sorted.map(labelSource).join('|') + ')(?![\\p{L}\\p{N}])', 'giu');
     for (const n of sorted) labelRes.push({ field: labelToField.get(n)!, re: new RegExp('^(?:' + labelSource(n) + ')$', 'iu') });
   }
   const useDefaults = own?.defaultPlaceholders ?? top?.defaultPlaceholders ?? true; const userTexts = [...new Set([...(top?.placeholders ?? []), ...(own?.placeholders ?? [])])];
@@ -196,8 +219,11 @@ export function resolveBlocks(top: MetadataConfig | undefined, own: MetadataConf
   const statusMap = new Map<string, string>(); const classMap = new Map<string, string>();
   for (const [k, v] of Object.entries(DEFAULT_STATUS_MAP)) statusMap.set(keyOf(k), v); for (const src of [top?.statusMap, own?.statusMap]) for (const [k, v] of Object.entries(src ?? {})) statusMap.set(keyOf(k), v);
   for (const [k, v] of Object.entries(DEFAULT_CLASS_MAP)) classMap.set(keyOf(k), v); for (const src of [top?.classMap, own?.classMap]) for (const [k, v] of Object.entries(src ?? {})) classMap.set(keyOf(k), v);
-  const sig = createHash('sha256').update(JSON.stringify({ v: READER_VERSION, sources, dateOrder, fields: fields.map((f) => [f.name, f.type, f.labels, f.patternSource ?? null]), ph: [useDefaults, userTexts], s: [...statusMap], c: [...classMap] })).digest('hex').slice(0, 24);
-  return { sources, dateOrder, fields, byName, labelToField, scan, head, labelRes, placeholders, statusMap, classMap, sig, problems };
+  const idF = byName.get('doc_id'); const titleF = byName.get('title'); const uid = idF?.unlabelled ? idF : undefined; const utitle = titleF?.unlabelled ? titleF : undefined;
+  const unlabelledFields = uid || utitle ? { ...(uid ? { id: uid } : {}), ...(utitle ? { title: utitle } : {}) } : null;
+  // (the signature of a block with none of the newer options is what it was before them, apart from the reader version: only that makes the stored readings be made again, from the stored text)
+  const sig = createHash('sha256').update(JSON.stringify({ v: READER_VERSION, i: INTERPRET_VERSION, sources, dateOrder, fields: fields.map((f) => [f.name, f.type, f.labels, f.patternSource ?? null, ...(f.prefer || f.unlabelled ? [{ ...(f.prefer ? { prefer: 1 } : {}), ...(f.unlabelled ? { unlabelled: f.unlabelled } : {}) }] : [])]), ph: [useDefaults, userTexts], s: [...statusMap], c: [...classMap] })).digest('hex').slice(0, 24);
+  return { rm: { sources, dateOrder, fields, byName, labelToField, scan, head, bare, labelRes, unlabelled: unlabelledFields, placeholders, statusMap, classMap, sig, problems }, dateEligible };
 }
 
 /** Two top-level blocks from two configuration files: `over` wins key by key; fields by name; placeholders are added; the maps merge key by key. */

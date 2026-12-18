@@ -13,7 +13,7 @@ import path from 'node:path';
 import { chunkText, type Chunk } from './chunk.js';
 import type { CorpusConfig, LibrarianConfig } from './config.js';
 import { BATCH_MAX, convertMany, converterEnv, findSoffice, sofficeVersion, type ConvertResult } from './pdfCopyConvert.js';
-import { fontNamesOfDocx, fontReport, fontSignature, formatFontReport, type FontReport } from './pdfCopyFonts.js';
+import { FONT_RULE_VERSION, fontNamesOfDocx, fontReport, fontSignature, formatFontReportLines, type FontReport } from './pdfCopyFonts.js';
 import { PDF_COPY_FORMAT_VERSION, PDF_COPY_MAP_VERSION, resolvePdfCopy, type ResolvedPdfCopy } from './pdfCopyConfig.js';
 import { canReadPdf, readPdfPages } from './pdfCopyRead.js';
 import { readZipSafe } from './extract/zipGuard.js';
@@ -113,9 +113,12 @@ export async function pdfCopyCorpus(corpus: CorpusConfig, cfg: LibrarianConfig, 
     let st: fs.Stats; try { st = fs.lstatSync(f); } catch { continue; }
     const current = !!fe && (fe.status === 'ok' || fe.status === 'partial') && !!fe.hash && fe.mtimeMs === st.mtimeMs && fe.size === st.size;
     if (!current) { if (old) entries[rel] = old; continue; }   // not extracted yet (or changed since): what it had stays until `index` has read it
-    const fileSha = fe!.hash!; const known = old && old.sha === fileSha ? old : undefined;
+    const fileSha = fe!.hash!; const stored = old && old.sha === fileSha ? old : undefined;
     let bytes: Uint8Array | undefined; const read1 = (): Uint8Array => (bytes ??= new Uint8Array(fs.readFileSync(f)));
-    const names = known?.fonts ?? (can ? readFonts(f) : []); const key = keyOf(fileSha, version, can ? fontSignature(names, cenv) : '');
+    // the names stored under an older rule (every entry of the font table counted) are read again; a copy made under the converter and fonts it was made with stays valid (its key is the one those names gave), so it is only re-labelled, never rendered again for that
+    const oldRule = !!stored && stored.fontsRule !== FONT_RULE_VERSION && can;
+    const names = stored && !oldRule ? stored.fonts ?? (can ? readFonts(f) : []) : can ? readFonts(f) : stored?.fonts ?? []; const key = keyOf(fileSha, version, can ? fontSignature(names, cenv) : '');
+    const known = stored && oldRule && stored.key === keyOf(fileSha, version, fontSignature(stored.fonts ?? [], cenv)) ? { ...stored, key, fonts: names, fontsRule: FONT_RULE_VERSION } : stored;
     // a failed file is tried again by every run until it has failed MAX_ATTEMPTS times (or is permanent); with `force` it starts again from none
     const reuse = known && !o.force && (known.status === 'ok' ? !!known.pdf && fs.existsSync(path.join(dir, known.pdf)) : settled(known) || !can) && (!can || known.key === key) ? known : undefined;
     const tried = known && known.status === 'failed' && known.key === key && !o.force ? known.attempts ?? 1 : 0;
@@ -134,7 +137,7 @@ export async function pdfCopyCorpus(corpus: CorpusConfig, cfg: LibrarianConfig, 
     const { rel, pdf, fe, fileSha, names, key, tried: tries } = pl; const now = new Date().toISOString(); const copyAbs = pdfCopyPathFor(corpus, store, f);
     let entry: PdfCopyEntry | undefined; let pagesText: string[] | undefined; const t1 = Date.now();
     if (pl.reuse) { entry = pl.reuse; sum.unchanged++; o.onProgress?.({ done: ++done, total: files.length, rel, status: entry.status === 'ok' ? 'unchanged' : 'failed', ms: 0, ...(entry.reason ? { reason: entry.reason } : {}) }); }
-    else if (pl.permanent) { drop(rel); entry = { sha: fileSha, key, status: 'failed', reason: pl.permanent, permanent: true, attempts: tries + 1, lastAttempt: now, mapped: 0, passages: fe.chunks.length, fonts: names }; o.onProgress?.({ done: ++done, total: files.length, rel, status: 'failed', ms: 0, reason: pl.permanent }); }
+    else if (pl.permanent) { drop(rel); entry = { sha: fileSha, key, status: 'failed', reason: pl.permanent, permanent: true, attempts: tries + 1, lastAttempt: now, mapped: 0, passages: fe.chunks.length, fonts: names, fontsRule: FONT_RULE_VERSION }; o.onProgress?.({ done: ++done, total: files.length, rel, status: 'failed', ms: 0, reason: pl.permanent }); }
     else if (!can) { drop(rel); done++; }   // no converter (or no PDF reader): no copy, and the passages keep the pages the Word file gave them
     else {
       const r = await ensure(f);
@@ -142,14 +145,14 @@ export async function pdfCopyCorpus(corpus: CorpusConfig, cfg: LibrarianConfig, 
       if (r.ok && r.pdf) { try { read2 = await readPdfPages(r.pdf, { timeoutSec: Math.max(60, rc.timeoutSec) }); } catch (e) { reason = `the converter wrote a PDF that could not be read (${String((e as Error)?.message ?? e).replace(/\s+/g, ' ').slice(0, 100)})`; } }
       if (r.ok && r.pdf && read2) {
         writePrivateBytes(copyAbs, r.pdf);
-        entry = { sha: fileSha, key, status: 'ok', pdf, pages: read2.total, mapped: 0, passages: 0, fonts: names, ...(read2.truncated ? { reason: `only the first ${read2.pages.length} of ${read2.total} pages were read for the page map` } : {}) }; pagesText = read2.pages; sum.converted++;
-      } else { drop(rel); entry = { sha: fileSha, key, status: 'failed', reason: reason ?? 'the conversion failed', attempts: tries + 1, lastAttempt: now, mapped: 0, passages: fe.chunks.length, fonts: names }; }
+        entry = { sha: fileSha, key, status: 'ok', pdf, pages: read2.total, mapped: 0, passages: 0, fonts: names, fontsRule: FONT_RULE_VERSION, ...(read2.truncated ? { reason: `only the first ${read2.pages.length} of ${read2.total} pages were read for the page map` } : {}) }; pagesText = read2.pages; sum.converted++;
+      } else { drop(rel); entry = { sha: fileSha, key, status: 'failed', reason: reason ?? 'the conversion failed', attempts: tries + 1, lastAttempt: now, mapped: 0, passages: fe.chunks.length, fonts: names, fontsRule: FONT_RULE_VERSION }; }
       o.onProgress?.({ done: ++done, total: files.length, rel, status: entry.status === 'ok' ? 'ok' : 'failed', ms: r.ms || Date.now() - t1, ...(entry.status === 'failed' && entry.reason ? { reason: entry.reason } : {}) });
     }
     if (entry && entry.status === 'ok') {
       const want = stampOf(entry, rc.pages);
       if (pagesText || fe.pdfStamp !== want) {
-        if (!pagesText) { try { pagesText = (await readPdfPages(new Uint8Array(fs.readFileSync(path.join(dir, entry.pdf!))), { timeoutSec: Math.max(60, rc.timeoutSec) })).pages; } catch (e) { entry = { sha: fileSha, key: entry.key, status: 'failed', reason: `the stored copy could not be read (${String((e as Error)?.message ?? e).replace(/\s+/g, ' ').slice(0, 100)}); it is made again by the next run`, attempts: tries + 1, lastAttempt: now, mapped: 0, passages: fe.chunks.length, fonts: names }; drop(rel); } }
+        if (!pagesText) { try { pagesText = (await readPdfPages(new Uint8Array(fs.readFileSync(path.join(dir, entry.pdf!))), { timeoutSec: Math.max(60, rc.timeoutSec) })).pages; } catch (e) { entry = { sha: fileSha, key: entry.key, status: 'failed', reason: `the stored copy could not be read (${String((e as Error)?.message ?? e).replace(/\s+/g, ' ').slice(0, 100)}); it is made again by the next run`, attempts: tries + 1, lastAttempt: now, mapped: 0, passages: fe.chunks.length, fonts: names, fontsRule: FONT_RULE_VERSION }; drop(rel); } }
         if (entry.status === 'ok' && pagesText) {
           const base = plainChunks(f, fe); const r = mapPassagesToPages(pagesText, base.map((c) => c.text));
           idx.files[f] = { ...fe, chunks: stampChunks(base, r, rc.pages), pdfStamp: want }; indexDirty = true;
@@ -181,9 +184,9 @@ export async function pdfCopyCorpus(corpus: CorpusConfig, cfg: LibrarianConfig, 
 export function formatPdfCopySummary(s: PdfCopySummary): string {
   const head = `${s.corpus}: pdf copies: ${s.rendered} of ${s.words} Word files rendered (${s.converted} made now, ${s.unchanged} unchanged, ${s.failed} failed${s.gaveUp ? ` (${s.gaveUp} gave up after ${MAX_ATTEMPTS} attempts or cannot be read)` : ''}, ${s.absent} absent converter)`;
   const tail = s.rendered ? `; ${s.mapped} of ${s.passages} passages located${s.approx ? `, ${s.approx} with an approximate page` : ''}` : '';
-  const fontLine = formatFontReport(s.fonts, { quiet: true });
+  const fontLines = formatFontReportLines(s.fonts, { quiet: true });
   const why = s.converter.state === 'absent' ? `\n  ${s.converter.reason ?? 'soffice not found'}: pdf copies are off for this library` : s.converter.reading === 'unsupported' ? `\n  this runtime cannot read PDF files (${s.converter.readingReason ?? 'Node.js 22 or newer is needed'}): nothing was converted` : '';
-  return head + tail + (s.pending ? `; ${s.pending} not rendered yet (run nexus-librarian index ${s.corpus} again)` : '') + why + (fontLine ? `\n  ${fontLine}` : '') + (s.problems?.length ? `\n${s.problems.map((p) => `  pdfCopy: ${p}`).join('\n')}` : '');
+  return head + tail + (s.pending ? `; ${s.pending} not rendered yet (run nexus-librarian index ${s.corpus} again)` : '') + why + fontLines.map((l) => `\n  ${l}`).join('') + (s.problems?.length ? `\n${s.problems.map((p) => `  pdfCopy: ${p}`).join('\n')}` : '');
 }
 
 // ---- what doctor and status say (nothing is converted, nothing is opened) ------------------------------------------------------------------------------------------------------------------------
@@ -218,7 +221,7 @@ export function formatPdfCopyReport(id: string, r: PdfCopyReport, o: { converter
   const why = [...(r.gaveUp ? [`${r.gaveUp} gave up after ${MAX_ATTEMPTS} attempts`] : []), ...(r.unreadable ? [`${r.unreadable} not retried: the Word file cannot be read`] : [])];
   const lines = [`pdf copies: ${r.rendered} of ${r.words} Word files rendered (${r.failed} failed${why.length ? ` (${why.join(', ')})` : ''}, ${r.absent} absent converter)${r.pending ? `; ${r.pending} not rendered yet: run nexus-librarian index ${id}` : ''}`];
   if (o.converter !== false) lines.push(r.converter.state === 'present' ? `soffice: ${r.converter.path}${r.converter.version ? ` (${r.converter.version})` : ''}` : `soffice not found: pdf copies are off for this library (${r.converter.reason ?? 'not installed'})`);
-  { const f = formatFontReport(r.fonts); if (f) lines.push(f); }
+  lines.push(...formatFontReportLines(r.fonts));
   for (const p of r.problems ?? []) lines.push(`pdfCopy: ${p}`);
   return lines;
 }

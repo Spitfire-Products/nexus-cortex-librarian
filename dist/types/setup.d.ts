@@ -3,9 +3,10 @@ import { type Scope } from './library.js';
 import { type ExtractPhaseSummary, type ExtractProgress } from './extractPhase.js';
 import { type PdfCopyProgress, type PdfCopySummary } from './pdfCopyPhase.js';
 import type { MetaSummary } from './metaTypes.js';
+import { type LockOptions } from './lock.js';
 import { DEFAULT_EXCLUDES, LEGACY_SETUP_EXTENSIONS, MAX_CANDIDATE_BYTES, MAX_CANDIDATE_FILES, MAX_FILE_BYTES, SETUP_DEFAULT_EXTENSIONS, type ScanSkipped } from './scan.js';
 export { DEFAULT_EXCLUDES, LEGACY_SETUP_EXTENSIONS, MAX_CANDIDATE_BYTES, MAX_CANDIDATE_FILES, MAX_FILE_BYTES, SETUP_DEFAULT_EXTENSIONS };
-export type SetupErrorCode = 'bad-path' | 'refused-path' | 'bad-argument' | 'id-in-use' | 'already-added' | 'too-large' | 'corrupt-registry' | 'read-only' | 'not-found' | 'builtin' | 'write-failed';
+export type SetupErrorCode = 'bad-path' | 'refused-path' | 'bad-argument' | 'id-in-use' | 'already-added' | 'too-large' | 'corrupt-registry' | 'read-only' | 'not-found' | 'builtin' | 'write-failed' | /** another process is indexing the library (the index lock, lock.ts): nothing was changed */ 'busy';
 /** Every failure of this module is one of these: a code to branch on and a message that is ready to show a person. */
 export declare class SetupError extends Error {
     readonly code: SetupErrorCode;
@@ -115,9 +116,10 @@ export interface RemoveCorpusOptions extends Common {
 export declare function removeCorpus(id: string, o?: RemoveCorpusOptions): Promise<RemoveSummary>;
 export interface RefreshCorpusOptions extends Common {
     force?: boolean; /** called after each Word file the PDF-copy step looked at (only with a `pdfCopy` block) */
-    onPdfCopyProgress?: (p: PdfCopyProgress) => void;
+    onPdfCopyProgress?: (p: PdfCopyProgress) => void; /** called once when another process holds the library's index lock and this call starts to wait for it */
+    onLockWait?: LockOptions['onWait'];
 }
-/** Incrementally re-index one corpus (or every corpus when no id is given): only files whose size/mtime changed are re-read. */
+/** Incrementally re-index one corpus (or every corpus when no id is given): only files whose size/mtime changed are re-read. A library another process is indexing is waited for (the index lock; `LIBRARIAN_LOCK_WAIT_SEC`, default 120 s): the second run then finds everything it would do already done. */
 export declare function refreshCorpus(id?: string, o?: RefreshCorpusOptions): Promise<RefreshSummary[]>;
 export interface ScopeDescription {
     cwd: string;

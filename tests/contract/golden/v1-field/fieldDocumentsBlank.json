@@ -1,0 +1,45 @@
+[
+  {
+    "corpus": "sops",
+    "file": "<TMP>/docs/sops/Blank Form.docx",
+    "rel": "Blank Form.docx",
+    "docKey": "Blank Form.docx",
+    "size": 2968,
+    "mtime": "<ISO>",
+    "extraction": "ok",
+    "meta": {
+      "revision": "A",
+      "provenance": {
+        "revision": "header"
+      },
+      "placeholders": [
+        "doc_id",
+        "effective_date",
+        "issued_date"
+      ],
+      "blank_template": true,
+      "revisionIsDefault": true
+    }
+  },
+  {
+    "corpus": "sops",
+    "file": "<TMP>/docs/sops/Procedure Template.docx",
+    "rel": "Procedure Template.docx",
+    "docKey": "Procedure Template.docx",
+    "size": 3035,
+    "mtime": "<ISO>",
+    "extraction": "ok",
+    "meta": {
+      "provenance": {},
+      "placeholders": [
+        "doc_id",
+        "revision",
+        "effective_date",
+        "issued_date",
+        "approved",
+        "owner"
+      ],
+      "blank_template": true
+    }
+  }
+]

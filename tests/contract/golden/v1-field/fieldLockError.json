@@ -1,0 +1,4 @@
+{
+  "code": "failed",
+  "message": "library \"policies\" is being indexed by pid <PID> (started <ISO>); waited <N> s (LIBRARIAN_LOCK_WAIT_SEC sets the wait). Run it again when that has finished."
+}

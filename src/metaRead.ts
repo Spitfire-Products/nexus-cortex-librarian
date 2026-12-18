@@ -48,22 +48,28 @@ export function normalizeRevision(raw: string): string | null { const m = REV.ex
 
 // ---- a value ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
-export type Accepted = { kind: 'ok'; value: string; raw: string } | { kind: 'placeholder' } | { kind: 'rejected'; raw: string };
+export type Accepted = { kind: 'ok'; value: string; raw: string; /** `patternMode: 'prefer'`: the text did not match the field's pattern and was kept */ miss?: true } | { kind: 'placeholder' } | { kind: 'rejected'; raw: string };
 const MAX_VALUE = 200; const MAX_TITLE = 300;
 /** Is this whole value template text that nobody filled in? */
 export function isPlaceholder(value: string, type: MetaFieldType, rm: ResolvedMetadata = defaultMetadata()): boolean { const v = collapse(value); return rm.placeholders.some((p) => p.test(v, type)); }
 
-/** One candidate text of a field, read into a value: a placeholder is recognised first, then the field's pattern, then the type (date, revision, status / class map, length). Null when the text is empty. */
+/** One candidate text of a field, read into a value: a placeholder is recognised first, then the field's pattern, then the type (date, revision, status / class map, length). Null when the text is empty. A text that does not match the pattern is `rejected` (the default, `require`), or kept and marked `miss` (`patternMode: 'prefer'`). */
 export function acceptValue(field: ResolvedField, text: string, rm: ResolvedMetadata): Accepted | null {
   const raw = collapse(text).replace(/^[\s|;,]+|[\s|;,]+$/g, ''); if (!raw) return null;
   if (isPlaceholder(raw, field.type, rm)) return { kind: 'placeholder' };
-  let v = raw;
-  if (field.pattern) { const m = field.pattern.exec(v); if (!m) return { kind: 'rejected', raw }; v = collapse(m[1] ?? m[0]); if (!v) return { kind: 'rejected', raw }; if (isPlaceholder(v, field.type, rm)) return { kind: 'placeholder' }; }
-  if (field.type === 'date') { const iso = normalizeDate(v, rm.dateOrder); return iso ? { kind: 'ok', value: iso, raw } : { kind: 'rejected', raw }; }
-  if (field.type === 'revision') { const r = normalizeRevision(v); return r ? { kind: 'ok', value: r, raw } : { kind: 'rejected', raw }; }
+  let v = raw; let miss = false;
+  if (field.pattern) {
+    const m = field.pattern.exec(v);
+    if (m) { v = collapse(m[1] ?? m[0]); if (!v) return { kind: 'rejected', raw }; if (isPlaceholder(v, field.type, rm)) return { kind: 'placeholder' }; }
+    else if (field.prefer) miss = true;
+    else return { kind: 'rejected', raw };
+  }
+  const flag = miss ? { miss: true as const } : {};
+  if (field.type === 'date') { const iso = normalizeDate(v, rm.dateOrder); return iso ? { kind: 'ok', value: iso, raw, ...flag } : { kind: 'rejected', raw }; }
+  if (field.type === 'revision') { const r = normalizeRevision(v); return r ? { kind: 'ok', value: r, raw, ...flag } : { kind: 'rejected', raw }; }
   if (v.length > (field.name === 'title' ? MAX_TITLE : MAX_VALUE)) return { kind: 'rejected', raw };
   const mapped = field.name === 'status' ? rm.statusMap.get(keyOf(v)) : field.name === 'class' ? rm.classMap.get(keyOf(v)) : undefined;
-  return { kind: 'ok', value: mapped ?? v, raw };
+  return { kind: 'ok', value: mapped ?? v, raw, ...flag };
 }
 
 /** A filter value or a stored value of `field`, brought to the form it is compared in: a date as YYYY-MM-DD, a revision upper case, a status / class through the maps, any other text lower case with its spaces collapsed. Null when it cannot be read. */
@@ -191,16 +197,16 @@ function groupCandidates(rows: string[][], rm: ResolvedMetadata, out: Pair[], se
 }
 
 /** What reading one source gave: accepted values (with the text as written), the fields whose only text was a placeholder, the fields whose text could not be read, and whether any label was seen at all. */
-export interface SourceRead { fields: Map<string, { value: string; raw: string }>; placeholders: string[]; rejected: Map<string, string>; found: boolean }
+export interface SourceRead { fields: Map<string, { value: string; raw: string; miss?: true }>; placeholders: string[]; rejected: Map<string, string>; found: boolean }
 
 function finish(cands: Pair[], labels: number, rm: ResolvedMetadata): SourceRead {
   const by = new Map<string, string[]>(); for (const c of cands) (by.get(c.field) ?? by.set(c.field, []).get(c.field)!).push(c.text);
-  const fields = new Map<string, { value: string; raw: string }>(); const placeholders: string[] = []; const rejected = new Map<string, string>();
+  const fields = new Map<string, { value: string; raw: string; miss?: true }>(); const placeholders: string[] = []; const rejected = new Map<string, string>();
   for (const f of rm.fields) {
     const texts = by.get(f.name); if (!texts) continue; let ph = false; let rej: string | undefined;
     for (const t of texts) {
       const a = acceptValue(f, t, rm); if (!a) continue;
-      if (a.kind === 'ok') { fields.set(f.name, { value: a.value, raw: a.raw }); ph = false; rej = undefined; break; }
+      if (a.kind === 'ok') { fields.set(f.name, { value: a.value, raw: a.raw, ...(a.miss ? { miss: true as const } : {}) }); ph = false; rej = undefined; break; }
       if (a.kind === 'placeholder') ph = true; else rej ??= a.raw;
     }
     if (!fields.has(f.name)) { if (ph) placeholders.push(f.name); else if (rej) rejected.set(f.name, rej); }
@@ -208,56 +214,122 @@ function finish(cands: Pair[], labels: number, rm: ResolvedMetadata): SourceRead
   return { fields, placeholders, rejected, found: labels > 0 };
 }
 
+const REV_SHAPE = /^(?:[A-Za-z]{1,2}|[A-Za-z]\d{1,3}|\d+(?:\.\d+){0,2}[A-Za-z]?)[,;]?$/;
+/** Where the text of an unlabelled first cell ends: the index of the first label in `text` that is really a label (it has a colon, or nothing after it where a date or revision belongs, or it is followed by a value of its own shape); -1 when none. */
+function labelBoundary(text: string, rm: ResolvedMetadata): number {
+  if (!rm.bare) return -1; const re = new RegExp(rm.bare.source, rm.bare.flags);
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    if (m[0] === '') { re.lastIndex++; continue; }
+    const field = fieldOfLabel(m[0], rm); const f = field ? rm.byName.get(field) : undefined; if (!f) continue;
+    const after = text.slice(m.index + m[0].length); const t = after.trimStart();
+    if (/^[:：]/.test(t)) return m.index;
+    if (f.type === 'string') { if (f.pattern) { const p = f.pattern.exec(t); if (p && p.index <= 1) return m.index; } continue; }   // (a word that is also a label, `Approved Supplier List`, stays in a title unless it has a colon)
+    if (!t) return m.index;   // a date or revision label at the very end: its value is in the next cell
+    if (f.type === 'date') { const d = findDate(t, rm.dateOrder); if (d && d.at <= 1) return m.index; }
+    else { const x = /^\S+/.exec(t); if (x && REV_SHAPE.test(x[0])) return m.index; }
+  }
+  return -1;
+}
+/** The first non-empty cell (or line) of a list of blocks. */
+function firstCellText(blocks: readonly MetaBlock[]): string | null {
+  for (const b of blocks) { if (typeof b === 'string') { if (b.trim()) return b; continue; } for (const row of b) for (const c of row) if (c.trim()) return c; }
+  return null;
+}
+/** `unlabelled: 'first-cell'`: the first cell of the block reads `<ID> <title> ...`. The id is picked from its START with the doc_id pattern; the title is what follows it up to the first label. A value a label already gave is kept. */
+function applyUnlabelled(blocks: readonly MetaBlock[], rm: ResolvedMetadata, r: SourceRead): void {
+  const u = rm.unlabelled; if (!u) return; const cell = firstCellText(blocks); if (!cell) return;
+  const lines = cell.split(/\r?\n/).map(collapse).filter(Boolean); const line = lines[0]; if (!line) return;
+  const raw = line.length > 200 ? line.slice(0, 200) : line; const idField = rm.byName.get('doc_id'); let idText: string | undefined; let rest = line;
+  if (idField?.pattern) {
+    const m = new RegExp('^\\s*(?:' + idField.pattern.source + ')', idField.pattern.flags.replace(/[gy]/g, '')).exec(line);
+    if (m && /^(?:$|[\s:|])/.test(line.slice(m[0].length))) { idText = collapse(m[1] ?? m[0]); rest = line.slice(m[0].length); }   // (the id ends where a word does: `QPP-075` of `QPP-075-1` is the pattern being too narrow, not an id)
+  }
+  const set = (f: ResolvedField, text: string | undefined): void => {
+    if (text === undefined || r.fields.has(f.name)) return; const a = acceptValue({ ...f, pattern: undefined as never }, text, rm); if (!a) return;
+    if (a.kind === 'ok') { r.fields.set(f.name, { value: a.value, raw }); r.rejected.delete(f.name); const i = r.placeholders.indexOf(f.name); if (i >= 0) r.placeholders.splice(i, 1); r.found = true; }
+    else if (a.kind === 'placeholder' && !r.placeholders.includes(f.name)) { r.placeholders.push(f.name); r.found = true; }
+  };
+  if (u.id) set(u.id, idText);
+  if (u.title) {
+    if (u.id && idText === undefined) return;   // (an id was expected first and this cell has none: it is not the "<ID> <title>" cell)
+    let t = rest.replace(/^[\s:|\-–—]+/, ''); if (!t && lines[1] && labelBoundary(lines[1], rm) !== 0) t = lines[1];
+    const b = labelBoundary(t, rm); if (b >= 0) t = t.slice(0, b);
+    set(u.title, t.replace(/[\s:|\-–—,;]+$/, ''));
+  }
+}
+
 /** Read blocks (text lines and tables) into fields. Without `rm` the built-in settings are used. */
 export function readBlocks(blocks: readonly MetaBlock[], rm: ResolvedMetadata = defaultMetadata()): SourceRead {
   const cands: Pair[] = []; const seen = { labels: 0 }; let lines: string[][] = [];
   const flush = (): void => { if (lines.length) groupCandidates(lines, rm, cands, seen); lines = []; };
   for (const b of blocks) { if (typeof b === 'string') { lines.push([b]); continue; } flush(); groupCandidates(b, rm, cands, seen); }
-  flush(); return finish(cands, seen.labels, rm);
+  flush(); const r = finish(cands, seen.labels, rm); applyUnlabelled(blocks, rm, r); return r;
 }
 
-/** What `readHeaderBlock` returns: the values as plain data. `fields` holds only values that are really there (a placeholder is NOT one); `raw` the text as written for a value that reading changed, or for a field whose text could not be read (then it is not in `fields`). */
-export interface HeaderRead { fields: Record<string, string>; raw: Record<string, string>; placeholders: string[]; found: boolean }
+/** Does this read say anything about effective_date (a value, template text, or text that could not be read)? Then the header HAS a label for it. */
+const sawEffective = (r: SourceRead): boolean => r.fields.has('effective_date') || r.placeholders.includes('effective_date') || r.rejected.has('effective_date');
+/** Forms write `Date:` where a controlled document writes `Effective Date:`: when a block has no label of effective_date at all, it is read again with `Date` as one. Only effective_date is taken from the second reading. */
+function addDateFallback(rm: ResolvedMetadata, reads: SourceRead[], again: (rm2: ResolvedMetadata, i: number) => SourceRead): void {
+  const fb = rm.dateFallback; if (!fb || reads.some(sawEffective)) return;
+  for (let i = 0; i < reads.length; i++) {
+    const r2 = again(fb, i); const v = r2.fields.get('effective_date'); const base = reads[i]!;
+    if (v) base.fields.set('effective_date', v); else if (r2.placeholders.includes('effective_date')) base.placeholders.push('effective_date'); else if (r2.rejected.has('effective_date')) base.rejected.set('effective_date', r2.rejected.get('effective_date')!); else continue;
+    base.found = true; return;
+  }
+}
+
+/** What `readHeaderBlock` returns: the values as plain data. `fields` holds only values that are really there (a placeholder is NOT one); `raw` the text as written for a value that reading changed, or for a field whose text could not be read (then it is not in `fields`). `patternMiss` only with `patternMode: 'prefer'`. */
+export interface HeaderRead { fields: Record<string, string>; raw: Record<string, string>; placeholders: string[]; found: boolean; patternMiss?: string[] }
 
 /** THE READER. `input` is the text of a header block (lines; a line with `|` is a table row) or structured blocks (a string is a line, an array a table of rows of cells). Finds `Label: value` and `label | value` pairs (two columns, four columns, a row of labels over a row of values,
  *  merged and multi-line cells), writes the values in their normal form and sets template text aside. `rm` = the settings (default: the built-in labels, placeholders and maps, `mdy` dates). */
 export function readHeaderBlock(input: string | readonly MetaBlock[], rm: ResolvedMetadata = defaultMetadata()): HeaderRead {
-  const r = readBlocks(typeof input === 'string' ? textToBlocks(input) : input, rm);
-  const fields: Record<string, string> = {}; const raw: Record<string, string> = {};
-  for (const f of rm.fields) { const v = r.fields.get(f.name); if (v) { fields[f.name] = v.value; if (v.raw !== v.value) raw[f.name] = v.raw; } else { const x = r.rejected.get(f.name); if (x) raw[f.name] = x; } }
-  return { fields, raw, placeholders: [...r.placeholders], found: r.found };
+  const blocks = typeof input === 'string' ? textToBlocks(input) : input; const r = readBlocks(blocks, rm); addDateFallback(rm, [r], (rm2) => readBlocks(blocks, rm2));
+  const fields: Record<string, string> = {}; const raw: Record<string, string> = {}; const miss: string[] = [];
+  for (const f of rm.fields) { const v = r.fields.get(f.name); if (v) { fields[f.name] = v.value; if (v.raw !== v.value) raw[f.name] = v.raw; if (v.miss) miss.push(f.name); } else { const x = r.rejected.get(f.name); if (x) raw[f.name] = x; } }
+  return { fields, raw, placeholders: [...r.placeholders], found: r.found, ...(miss.length ? { patternMiss: miss } : {}) };
 }
 
 /** A sidecar object read as a source: the keys that name a field (exact name, case-insensitive), the values as text or number, through the same rules as a header. */
 export function readSidecar(obj: Record<string, unknown>, rm: ResolvedMetadata): SourceRead {
-  const fields = new Map<string, { value: string; raw: string }>(); const placeholders: string[] = []; const rejected = new Map<string, string>(); let found = false;
+  const fields = new Map<string, { value: string; raw: string; miss?: true }>(); const placeholders: string[] = []; const rejected = new Map<string, string>(); let found = false;
   const byLower = new Map(rm.fields.map((f) => [f.name.toLowerCase(), f] as const));
   for (const f of rm.fields) {
     const key = Object.keys(obj).find((k) => byLower.get(k.toLowerCase()) === f); if (key === undefined) continue; const v = obj[key];
     if (typeof v !== 'string' && typeof v !== 'number') continue; found = true;
     const a = acceptValue(f, String(v), rm); if (!a) continue;
-    if (a.kind === 'ok') fields.set(f.name, { value: a.value, raw: a.raw }); else if (a.kind === 'placeholder') placeholders.push(f.name); else rejected.set(f.name, a.raw);
+    if (a.kind === 'ok') fields.set(f.name, { value: a.value, raw: a.raw, ...(a.miss ? { miss: true as const } : {}) }); else if (a.kind === 'placeholder') placeholders.push(f.name); else rejected.set(f.name, a.raw);
   }
   return { fields, placeholders, rejected, found };
 }
 
-/** The metadata of one document from its sources, in the order of `rm.sources`: for each field the first source with a value wins; a field whose every text was a placeholder is listed in `placeholders` and not set. `found` = at least one label or sidecar field was seen. */
+/** The values that stand for "nobody changed the template": a revision that is one of these, while the doc_id is a placeholder, is not a real revision. */
+const TEMPLATE_REVISIONS: ReadonlySet<string> = new Set(['0', '00', '1', '01', 'A']);
+
+/** The metadata of one document from its sources, in the order of `rm.sources`: for each field the first source with a value wins; a field whose every text was a placeholder is listed in `placeholders` and not set. `found` = at least one label or sidecar field was seen.
+ *  Also: `patternMiss` (a value kept although it did not match its pattern, `patternMode: 'prefer'`), `blank_template` (doc_id and every date field are placeholders or absent, and at least one placeholder was seen) and `revisionIsDefault` (the revision is a template default and the doc_id a placeholder). */
 export function interpretSources(rm: ResolvedMetadata, parts: { sidecar?: Record<string, unknown> | undefined; header?: readonly MetaBlock[] | undefined; page1?: readonly MetaBlock[] | undefined }): { meta: DocumentMeta; found: boolean } {
   const reads = new Map<MetaSourceName, SourceRead>();
   for (const s of rm.sources) {
     if (s === 'sidecar') { if (parts.sidecar) reads.set(s, readSidecar(parts.sidecar, rm)); }
     else { const b = parts[s]; if (b && b.length) reads.set(s, readBlocks(b, rm)); }
   }
-  const meta: Record<string, unknown> = {}; const provenance: Record<string, MetaSourceName> = {}; const raw: Record<string, string> = {}; const placeholders: string[] = []; let found = false;
+  if (rm.dateFallback) {   // (a source that is not a header or first page, the sidecar, has no `Date` label to find: it reads as nothing)
+    const keys = [...reads.keys()]; addDateFallback(rm, [...reads.values()], (rm2, i) => { const k = keys[i]!; return k === 'sidecar' ? { fields: new Map(), placeholders: [], rejected: new Map(), found: false } : readBlocks(parts[k]!, rm2); });
+  }
+  const meta: Record<string, unknown> = {}; const provenance: Record<string, MetaSourceName> = {}; const raw: Record<string, string> = {}; const placeholders: string[] = []; const patternMiss: string[] = []; let found = false;
   for (const r of reads.values()) found ||= r.found;
   for (const f of rm.fields) {
     let done = false;
-    for (const s of rm.sources) { const v = reads.get(s)?.fields.get(f.name); if (v) { meta[f.name] = v.value; provenance[f.name] = s; if (v.raw !== v.value) raw[f.name] = v.raw; done = true; break; } }
+    for (const s of rm.sources) { const v = reads.get(s)?.fields.get(f.name); if (v) { meta[f.name] = v.value; provenance[f.name] = s; if (v.raw !== v.value) raw[f.name] = v.raw; if (v.miss) patternMiss.push(f.name); done = true; break; } }
     if (done) continue;
     if ([...reads.values()].some((r) => r.placeholders.includes(f.name))) { placeholders.push(f.name); continue; }
     for (const r of reads.values()) { const x = r.rejected.get(f.name); if (x) { raw[f.name] = x; break; } }
   }
-  return { meta: { ...meta, provenance, placeholders, ...(Object.keys(raw).length ? { raw } : {}) } as DocumentMeta, found: found || Object.keys(provenance).length > 0 };
+  const dateFields = rm.fields.filter((f) => f.type === 'date').map((f) => f.name);
+  const blank = placeholders.length > 0 && meta['doc_id'] === undefined && dateFields.every((n) => meta[n] === undefined);
+  const defaultRevision = typeof meta['revision'] === 'string' && TEMPLATE_REVISIONS.has(meta['revision']) && placeholders.includes('doc_id');
+  return { meta: { ...meta, provenance, placeholders, ...(Object.keys(raw).length ? { raw } : {}), ...(patternMiss.length ? { patternMiss } : {}), ...(blank ? { blank_template: true as const } : {}), ...(defaultRevision ? { revisionIsDefault: true as const } : {}) } as DocumentMeta, found: found || Object.keys(provenance).length > 0 };
 }
 
 /** Does this stored metadata show that any header block (or sidecar field) was found? */

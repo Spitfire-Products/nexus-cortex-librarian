@@ -15,7 +15,8 @@ export declare function normalizeRevision(raw: string): string | null;
 export type Accepted = {
     kind: 'ok';
     value: string;
-    raw: string;
+    raw: string; /** `patternMode: 'prefer'`: the text did not match the field's pattern and was kept */
+    miss?: true;
 } | {
     kind: 'placeholder';
 } | {
@@ -24,7 +25,7 @@ export type Accepted = {
 };
 /** Is this whole value template text that nobody filled in? */
 export declare function isPlaceholder(value: string, type: MetaFieldType, rm?: ResolvedMetadata): boolean;
-/** One candidate text of a field, read into a value: a placeholder is recognised first, then the field's pattern, then the type (date, revision, status / class map, length). Null when the text is empty. */
+/** One candidate text of a field, read into a value: a placeholder is recognised first, then the field's pattern, then the type (date, revision, status / class map, length). Null when the text is empty. A text that does not match the pattern is `rejected` (the default, `require`), or kept and marked `miss` (`patternMode: 'prefer'`). */
 export declare function acceptValue(field: ResolvedField, text: string, rm: ResolvedMetadata): Accepted | null;
 /** A filter value or a stored value of `field`, brought to the form it is compared in: a date as YYYY-MM-DD, a revision upper case, a status / class through the maps, any other text lower case with its spaces collapsed. Null when it cannot be read. */
 export declare function comparable(field: ResolvedField, value: string, rm: ResolvedMetadata): string | null;
@@ -35,6 +36,7 @@ export interface SourceRead {
     fields: Map<string, {
         value: string;
         raw: string;
+        miss?: true;
     }>;
     placeholders: string[];
     rejected: Map<string, string>;
@@ -42,19 +44,21 @@ export interface SourceRead {
 }
 /** Read blocks (text lines and tables) into fields. Without `rm` the built-in settings are used. */
 export declare function readBlocks(blocks: readonly MetaBlock[], rm?: ResolvedMetadata): SourceRead;
-/** What `readHeaderBlock` returns: the values as plain data. `fields` holds only values that are really there (a placeholder is NOT one); `raw` the text as written for a value that reading changed, or for a field whose text could not be read (then it is not in `fields`). */
+/** What `readHeaderBlock` returns: the values as plain data. `fields` holds only values that are really there (a placeholder is NOT one); `raw` the text as written for a value that reading changed, or for a field whose text could not be read (then it is not in `fields`). `patternMiss` only with `patternMode: 'prefer'`. */
 export interface HeaderRead {
     fields: Record<string, string>;
     raw: Record<string, string>;
     placeholders: string[];
     found: boolean;
+    patternMiss?: string[];
 }
 /** THE READER. `input` is the text of a header block (lines; a line with `|` is a table row) or structured blocks (a string is a line, an array a table of rows of cells). Finds `Label: value` and `label | value` pairs (two columns, four columns, a row of labels over a row of values,
  *  merged and multi-line cells), writes the values in their normal form and sets template text aside. `rm` = the settings (default: the built-in labels, placeholders and maps, `mdy` dates). */
 export declare function readHeaderBlock(input: string | readonly MetaBlock[], rm?: ResolvedMetadata): HeaderRead;
 /** A sidecar object read as a source: the keys that name a field (exact name, case-insensitive), the values as text or number, through the same rules as a header. */
 export declare function readSidecar(obj: Record<string, unknown>, rm: ResolvedMetadata): SourceRead;
-/** The metadata of one document from its sources, in the order of `rm.sources`: for each field the first source with a value wins; a field whose every text was a placeholder is listed in `placeholders` and not set. `found` = at least one label or sidecar field was seen. */
+/** The metadata of one document from its sources, in the order of `rm.sources`: for each field the first source with a value wins; a field whose every text was a placeholder is listed in `placeholders` and not set. `found` = at least one label or sidecar field was seen.
+ *  Also: `patternMiss` (a value kept although it did not match its pattern, `patternMode: 'prefer'`), `blank_template` (doc_id and every date field are placeholders or absent, and at least one placeholder was seen) and `revisionIsDefault` (the revision is a template default and the doc_id a placeholder). */
 export declare function interpretSources(rm: ResolvedMetadata, parts: {
     sidecar?: Record<string, unknown> | undefined;
     header?: readonly MetaBlock[] | undefined;

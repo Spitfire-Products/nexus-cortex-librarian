@@ -19,6 +19,7 @@ import os from 'node:os';
 import { doctorReportAsync, type DoctorReport } from './doctor.js';
 import { LibrarianError } from './errors.js';
 import { isInside, openLibrary } from './library.js';
+import { poolFor, refineBy } from './perDocument.js';
 import type { Hit } from './retrieve.js';
 import type { Answer } from './answer.js';
 import { refreshCorpus, SetupError } from './setup.js';
@@ -232,7 +233,7 @@ export interface RefreshPdfCopy {
   /** passages located in their copy with confidence / passages of the rendered files / passages with a guessed page */ mapped: number; passages: number; approx: number;
   /** `present` or `absent` (no LibreOffice found) */ converter: 'present' | 'absent';
   /** soffice processes started for the conversions (one per chunk of at most 25 files) */ batches: number;
-  /** only when the Word files name fonts and a converter is present: how many distinct fonts, and the ones with no metric-compatible face on this server (with the number of documents that name each), so a person can tell whether the page numbers can differ from Word's */ fonts?: { state: 'ok' | 'unresolved' | 'unavailable'; checked: number; unresolved: Array<{ name: string; documents: number; resolvedTo?: string }>; reason?: string };
+  /** only when the Word files name fonts and a converter is present: how many distinct fonts, and the ones with no metric-compatible face on this server (with the number of documents that name each), so a person can tell whether the page numbers can differ from Word's. `unresolved` is all of them; `installable` (a known free face exists: `equivalent` names it, install it), `noFreeEquivalent` (none exists: Tahoma, Segoe UI ...: no server can fix these page numbers) and `notKnown` (no claim) split it, and are present when `state` is `unresolved` */ fonts?: { state: 'ok' | 'unresolved' | 'unavailable'; checked: number; unresolved: Array<{ name: string; documents: number; resolvedTo?: string }>; installable?: Array<{ name: string; documents: number; resolvedTo?: string; equivalent: string }>; noFreeEquivalent?: Array<{ name: string; documents: number; resolvedTo?: string }>; notKnown?: Array<{ name: string; documents: number; resolvedTo?: string }>; reason?: string };
   /** mistakes in the `pdfCopy` block */ problems?: string[];
 }
 /** What the metadata step of a refresh did to one library. */
@@ -256,6 +257,7 @@ export interface LibrarianSearchOptions {
   /** words only: skip the semantic search (faster, deterministic) */ lexical?: boolean;
   /** without an allow-list: search every registered library whatever the directory (the CLI's `--all`). With one it changes nothing: the allow-list already is the whole scope. */ all?: boolean;
   /** What to do with several passages of one document (or of twin files of one document). `none` (default): nothing, the result is the ranked passages as they are. `document`: keep only the best passage of each original file. `stem`: keep only the best passage of each file-name stem within a library, so `Manual.docx` and `Manual.pdf` count once; the siblings that were folded are named in the kept hit's `alsoIn`. Applied after ranking and before the cut to `k`, over a wider candidate list (up to three times `k`, at most 60 per library; the retrieval itself offers about 20 per library). */ dedupe?: 'none' | 'document' | 'stem';
+  /** How many passages of ONE document to keep (a whole number, 1 to 20). With `dedupe` set the default is 1 (the best passage of each document, as before); without `dedupe` and without `perDocument` nothing is limited. `perDocument: 3` keeps up to the 3 best passages of each original file, still best first and in score order across documents. With `dedupe: 'stem'` a document is the file-name stem within a library: `Manual.docx` and `Manual.pdf` count ONCE, the copy of the best passage is the one whose passages are kept (up to `perDocument` of them), the twin is folded away and named in `alsoIn` of each kept hit. Every hit carries `docKey`: hits with the same `corpus` and `docKey` are from one document. The candidate list is widened to `perDocument` times the usual (up to three times `k`, at most 60 per library; the retrieval itself offers about 20 per library, so a small `k` with a large `perDocument` may return fewer passages than asked). */ perDocument?: number;
   /** narrow the search; give `corpus` OR `filter.corpora`, not both. `corpora`: search only these libraries (each must be visible, else `unknown_corpus`); `[]` searches nothing. `meta`: only passages of documents whose metadata matches, for example `{ revision: 'B', status: ['effective', 'in_review'], effective_date: { from: '2025-01-01' } }` (a value is compared after the normalisation the stored value went through; a list means any of them; every field given must match; a library with no `metadata` block cannot match and is named in `note`; a field name that no visible library reads is `invalid_argument`). */ filter?: { corpora?: readonly string[]; meta?: MetaFilter };
 }
 
@@ -325,7 +327,7 @@ function checkQuery(q: unknown): string {
   if (q.length > MAX_QUERY) throw invalid(`query must be at most ${MAX_QUERY} characters.`);
   return q;
 }
-interface Parsed { k?: number; corpus?: string; lexical: boolean; all: boolean; corpora?: string[]; dedupe: 'none' | 'document' | 'stem'; meta?: unknown }
+interface Parsed { k?: number; corpus?: string; lexical: boolean; all: boolean; corpora?: string[]; dedupe: 'none' | 'document' | 'stem'; perDocument?: number; meta?: unknown }
 function parseOptions(o: unknown): Parsed {
   if (o === undefined) return { lexical: false, all: false, dedupe: 'none' };
   if (typeof o !== 'object' || o === null || Array.isArray(o)) throw invalid('options must be an object.');
@@ -335,6 +337,7 @@ function parseOptions(o: unknown): Parsed {
   if (r['lexical'] !== undefined) { if (typeof r['lexical'] !== 'boolean') throw invalid('lexical must be true or false.'); out.lexical = r['lexical']; }
   if (r['all'] !== undefined) { if (typeof r['all'] !== 'boolean') throw invalid('all must be true or false.'); out.all = r['all']; }
   if (r['dedupe'] !== undefined) { if (r['dedupe'] !== 'none' && r['dedupe'] !== 'document' && r['dedupe'] !== 'stem') throw invalid("dedupe must be 'none', 'document' or 'stem'."); out.dedupe = r['dedupe']; }
+  if (r['perDocument'] !== undefined) { if (typeof r['perDocument'] !== 'number' || !Number.isInteger(r['perDocument']) || r['perDocument'] < 1) throw invalid('perDocument must be a whole number of at least 1.'); out.perDocument = Math.min(r['perDocument'], 20); }
   if (r['filter'] !== undefined) {
     const f = r['filter']; if (typeof f !== 'object' || f === null || Array.isArray(f)) throw invalid('filter must be an object.');
     const c = (f as Record<string, unknown>)['corpora'];
@@ -352,19 +355,6 @@ const copyOpen = (o: NonNullable<Hit['open']>): HitOpen => ({ path: o.path, ...(
 const textCite = (rel: string, heading: string, start: number, end: number): string => (heading ? `${rel} › ${heading}` : `${rel}, lines ${start}-${end}`);
 const toHit = (h: Hit): LibrarianHit => ({ n: h.n, corpus: h.corpus, file: h.file, rel: h.rel, heading: h.heading, start: h.start, end: h.end, text: h.text, score: h.score, docKey: h.rel, via: [...h.via], cover: h.cover, ...(h.loc ? { loc: copyLoc(h.loc) } : {}), cite: h.cite ?? textCite(h.rel, h.heading, h.start, h.end), ...(h.open ? { open: copyOpen(h.open) } : {}), ...(h.alsoIn?.length ? { alsoIn: [...h.alsoIn] } : {}), ...(h.meta ? { meta: copyMeta(h.meta) } : {}) });
 
-/** The dedupe step handed to the search: the candidates arrive best first and the first hit of each group is the one kept (see `LibrarianSearchOptions.dedupe`). Not for `none`. */
-const stemOf = (rel: string): string => { const x = path.extname(rel); return x ? rel.slice(0, -x.length) : rel; };
-function dedupeBy(mode: 'document' | 'stem'): (hits: Hit[]) => Hit[] {
-  return (hits) => {
-    const first = new Map<string, Hit>(); const siblings = new Map<string, string[]>(); const order: string[] = [];
-    for (const h of hits) {
-      const key = `${h.corpus}\u0000${mode === 'document' ? h.rel : stemOf(h.rel)}`; const kept = first.get(key);
-      if (!kept) { first.set(key, h); order.push(key); continue; }
-      if (mode === 'stem' && h.rel !== kept.rel) { const l = siblings.get(key) ?? []; if (!l.includes(h.rel)) l.push(h.rel); siblings.set(key, l); }
-    }
-    return order.map((key) => { const h = first.get(key)!; const also = siblings.get(key); return also?.length ? { ...h, alsoIn: also } : h; });
-  };
-}
 const toSource = (s: Answer['sources'][number]): AnswerSource => ({ n: s.n, rel: s.rel, heading: s.heading, start: s.start, end: s.end, ...(s.loc ? { loc: copyLoc(s.loc) } : {}), cite: s.cite ?? textCite(s.rel, s.heading, s.start, s.end), ...(s.open ? { open: copyOpen(s.open) } : {}) });
 const toNotExtracted = (p: Array<{ corpus: string; pending: number; total: number }>): { notExtracted?: NotExtracted[] } => (p.length ? { notExtracted: p.map((x) => ({ corpus: x.corpus, pending: x.pending, total: x.total })) } : {});
 
@@ -411,7 +401,7 @@ export function createLibrarian(opts: LibrarianOptions = {}): Librarian {
   /** The configuration this caller may see, at this moment (THE choke point: allow.ts). */
   const current = (): LibrarianConfig => restrictConfig(base(), allowed);
   /** The options for the engine: scope, k, and (with `dedupe`) a wider candidate list and the dedupe step. */
-  const engine = (p: Parsed, scope: { all?: boolean; cwd?: string }, meta?: MetaFilter) => ({ ...scope, ...(p.k ? { k: p.k } : {}), ...(p.lexical ? { lexical: true } : {}), ...(meta ? { meta } : {}), ...(p.dedupe !== 'none' ? { pool: Math.min(Math.max(p.k ?? 6, 1) * 3, 60), refine: dedupeBy(p.dedupe) } : {}) });
+  const engine = (p: Parsed, scope: { all?: boolean; cwd?: string }, meta?: MetaFilter) => { const refine = refineBy(p.dedupe, p.perDocument); return { ...scope, ...(p.k ? { k: p.k } : {}), ...(p.lexical ? { lexical: true } : {}), ...(meta ? { meta } : {}), ...(refine ? { pool: poolFor(p.k ?? 6, p.perDocument), refine } : {}) }; };
 
   /** The libraries one call reads: everything visible by default (see the scope rule of the options), or the ones named by `corpus` / `filter.corpora`. A name that is not visible is `unknown_corpus`, denied or never registered alike. */
   const target = (cfg: LibrarianConfig, p: Parsed): LibrarianConfig => {
@@ -495,7 +485,7 @@ export function createLibrarian(opts: LibrarianOptions = {}): Librarian {
       const ex = r.extraction; const extracted = ex?.processed ?? 0;
       const noText = Object.entries(ex?.byStatus ?? {}).filter(([s]) => s !== 'ok' && s !== 'partial').reduce((n, [, v]) => n + v, 0);
       const m = r.metadata; const pc = r.pdfCopy;
-      return { id: r.id, files: r.files, extracted, unchanged: Math.max(0, r.reused - extracted), chunks: r.chunks, unreadable: noText + (r.skipped?.unreadable ?? 0), ms: r.ms, ...(m ? { metadata: { documents: m.documents, read: m.read, withPlaceholders: m.withPlaceholders, withoutBlock: m.withoutBlock, unchanged: m.unchanged, opened: m.opened, ...(m.problems?.length ? { problems: [...m.problems] } : {}) } } : {}), ...(pc ? { pdfCopy: { words: pc.words, rendered: pc.rendered, converted: pc.converted, unchanged: pc.unchanged, failed: pc.failed, gaveUp: pc.gaveUp, absent: pc.absent, pending: pc.pending, mapped: pc.mapped, passages: pc.passages, approx: pc.approx, converter: pc.converter.state, batches: pc.batches, ...(pc.fonts ? { fonts: { state: pc.fonts.state, checked: pc.fonts.checked, unresolved: pc.fonts.unresolved.map((u) => ({ ...u })), ...(pc.fonts.reason ? { reason: pc.fonts.reason } : {}) } } : {}), ...(pc.problems?.length ? { problems: [...pc.problems] } : {}) } } : {}) };
+      return { id: r.id, files: r.files, extracted, unchanged: Math.max(0, r.reused - extracted), chunks: r.chunks, unreadable: noText + (r.skipped?.unreadable ?? 0), ms: r.ms, ...(m ? { metadata: { documents: m.documents, read: m.read, withPlaceholders: m.withPlaceholders, withoutBlock: m.withoutBlock, unchanged: m.unchanged, opened: m.opened, ...(m.problems?.length ? { problems: [...m.problems] } : {}) } } : {}), ...(pc ? { pdfCopy: { words: pc.words, rendered: pc.rendered, converted: pc.converted, unchanged: pc.unchanged, failed: pc.failed, gaveUp: pc.gaveUp, absent: pc.absent, pending: pc.pending, mapped: pc.mapped, passages: pc.passages, approx: pc.approx, converter: pc.converter.state, batches: pc.batches, ...(pc.fonts ? { fonts: { state: pc.fonts.state, checked: pc.fonts.checked, unresolved: pc.fonts.unresolved.map((u) => ({ ...u })), ...(pc.fonts.installable ? { installable: pc.fonts.installable.map((u) => ({ ...u })) } : {}), ...(pc.fonts.noFreeEquivalent ? { noFreeEquivalent: pc.fonts.noFreeEquivalent.map((u) => ({ ...u })) } : {}), ...(pc.fonts.notKnown ? { notKnown: pc.fonts.notKnown.map((u) => ({ ...u })) } : {}), ...(pc.fonts.reason ? { reason: pc.fonts.reason } : {}) } } : {}), ...(pc.problems?.length ? { problems: [...pc.problems] } : {}) } } : {}) };
     }),
 
     doctor: (id) => guard(async () => {

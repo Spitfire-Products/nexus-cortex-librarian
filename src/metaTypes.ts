@@ -19,6 +19,11 @@ export interface MetaFieldConfig {
   pattern?: string;
   /** `string` (default), `date` (read and written as YYYY-MM-DD) or `revision` (an upper-case letter or number token). The fields effective_date, revised_date and issued_date are `date`, revision is `revision`. */
   type?: MetaFieldType;
+  /** what to do with a LABELLED value that does not match `pattern`. `require` (the default): the value is not used (its text is kept in `raw`). `prefer`: the value is KEPT and the field is listed in `meta.patternMiss`; the pattern still picks the value out of a longer text when it matches. For a pattern that may be too narrow. */
+  patternMode?: 'require' | 'prefer';
+  /** only `doc_id` and `title`: a value with no label of its own at the START of the header block. `first-cell`: the first cell (or first line) of the block reads `<ID> <title text> ...`; `doc_id` takes the id from the start of that text with its `pattern` (capture group 1, else the match; the pattern must match at the start and must not be anchored at the end),
+   *  `title` takes the text after the id up to the first known label (`Issued by:`, `Effective`, `Revision B` ...). A labelled value of the field wins. The provenance is the source the block came from; `raw` is the first line as written. */
+  unlabelled?: 'first-cell';
 }
 
 /** The `metadata` block: at the top level of a configuration (every library) or inside a library (its own, field by field over the top-level one; `false` there switches metadata off for that library). */
@@ -58,7 +63,10 @@ export interface DocumentMeta {
   /** which source gave each field */ provenance: Record<string, MetaSourceName>;
   /** the fields whose only value was template text (000, MM/DAY/YEAR ...): they are NOT set */ placeholders: string[];
   /** the text as written, for a field whose value was changed by reading it (a date, a revision, a mapped status) and for a field whose text could not be read (then the field itself is absent) */ raw?: Record<string, string>;
-  [field: string]: string | string[] | Record<string, string> | undefined;
+  /** only with `patternMode: 'prefer'`: the fields whose value did NOT match their pattern and was kept all the same */ patternMiss?: string[];
+  /** only when true: the document is a blank template: its doc_id and every date field are placeholders or absent, and at least one placeholder was seen */ blank_template?: true;
+  /** only when true: the only revision value is a template default (0, 00, 1, 01, A) while the doc_id is a placeholder: the revision is not a real one */ revisionIsDefault?: true;
+  [field: string]: string | string[] | Record<string, string> | boolean | undefined;
 }
 
 /** The first page of a document as the metadata reader sees it: a string is one line of text, an array is a table (rows of cells; a cell may hold several lines separated by a line break). */
@@ -66,8 +74,8 @@ export type MetaBlock = string | string[][];
 /** What is read from a document once (its content decides when it is read again). */
 export interface MetaSourceBlocks { header?: MetaBlock[]; page1?: MetaBlock[] }
 
-/** `filter.meta` of a search and of `documents()`: a field name to the value it must have (a list = any of them; `{ from, to }` = a range of dates, either end optional). All fields given must match. */
-export type MetaFilterValue = string | readonly string[] | { from?: string; to?: string };
+/** `filter.meta` of a search and of `documents()`: a field name to the value it must have (a list = any of them; `{ from, to }` = a range of dates, either end optional; `blank_template: true | false` = only blank templates / none). All fields given must match. */
+export type MetaFilterValue = string | readonly string[] | { from?: string; to?: string } | boolean;
 export type MetaFilter = Record<string, MetaFilterValue>;
 
 /** One document of a library, as `documents()` lists it. */

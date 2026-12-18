@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Spitfire-Commercial
 // Copyright (c) 2025-2026 Spitfire Products. See LICENSE and LICENSE-COMMERCIAL.md.
+// 0.6.1: the two `help` entries of the golden were updated, once, because `--help` did not list the `documents` verb and its flags (the `notes` of the golden file say so); nothing else in the golden was touched.
 // DARK IDENTITY. With no `embedding` block, every output of the package is byte-identical to 0.2.8 except the one new `level:` line per library in `status` and `doctor` (S0): the CLI verbs (help, list, status,
 // doctor, index, search, ask, eval, text and --json), and the MCP tools (the catalogue with every description and input schema, and one call of each read tool). The golden file was captured from the 0.2.8
 // sources BEFORE any embedding code existed; the capture (darkCapture.ts) runs the same commands on the current sources.

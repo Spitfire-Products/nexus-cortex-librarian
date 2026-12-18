@@ -36,7 +36,7 @@ import {
   writePdfCopyFile,
   writePrivateBytes,
   writePrivateJson
-} from "./chunk-PNFRBEQQ.js";
+} from "./chunk-JU3X4PI3.js";
 import {
   DEFAULT_EXTRACT_CONFIG
 } from "./chunk-UI43J6X4.js";
@@ -55,10 +55,12 @@ import {
   isSecretLike,
   resolveMetadata,
   scanDirectory
-} from "./chunk-5NNZE6JE.js";
+} from "./chunk-JKRRZYV7.js";
 import {
   bytesToText,
-  decodeEntities
+  decodeEntities,
+  makeParser,
+  parseXml
 } from "./chunk-7KO66BL4.js";
 import {
   isExtractExt,
@@ -69,7 +71,7 @@ import {
 } from "./chunk-APDOIVW2.js";
 
 // src/version.ts
-var VERSION = "0.6.0";
+var VERSION = "0.6.1";
 
 // src/extractPhase.ts
 import fs from "node:fs";
@@ -243,7 +245,7 @@ async function metaCorpus(corpus, cfg, store, o = {}) {
     }
     return null;
   }
-  const { SidecarReader, readSource } = await import("./metaSource-2UNGKAIJ.js");
+  const { SidecarReader, readSource } = await import("./metaSource-U4MTR6YW.js");
   const idx = readIndexFile(indexPath(store, corpus.id));
   const files = listFiles(corpus);
   const prev = readMetaFile(mfile, corpus.id);
@@ -435,22 +437,22 @@ function runProc(bin, args, seconds, env) {
     const add = (b) => {
       if (out.length < 4e3) out += b.toString("utf8");
     };
-    let child;
+    let child2;
     try {
-      child = spawn(bin, args, { detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"], env, windowsHide: true, shell: false });
+      child2 = spawn(bin, args, { detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"], env, windowsHide: true, shell: false });
     } catch (e) {
       resolve({ code: null, signal: null, timedOut: false, out, error: e.message });
       return;
     }
     const kill = () => {
-      const pid = child.pid;
+      const pid = child2.pid;
       if (!pid) return;
       try {
         if (process.platform === "win32") spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], { windowsHide: true });
         else process.kill(-pid, "SIGKILL");
       } catch {
         try {
-          child.kill("SIGKILL");
+          child2.kill("SIGKILL");
         } catch {
         }
       }
@@ -466,10 +468,10 @@ function runProc(bin, args, seconds, env) {
       kill();
       setTimeout(() => finish(null, "SIGKILL"), 3e3).unref?.();
     }, Math.max(1, seconds) * 1e3);
-    child.stdout?.on("data", add);
-    child.stderr?.on("data", add);
-    child.on("error", (e) => finish(null, null, e.message));
-    child.on("close", (code, signal) => finish(code, signal));
+    child2.stdout?.on("data", add);
+    child2.stderr?.on("data", add);
+    child2.on("error", (e) => finish(null, null, e.message));
+    child2.on("close", (code, signal) => finish(code, signal));
   });
 }
 async function runOnce(bin, files, o) {
@@ -551,12 +553,91 @@ var METRIC_COMPATIBLE = {
   "courier new": ["Liberation Mono", "Cousine"],
   "courier": ["Liberation Mono", "Cousine", "Nimbus Mono PS", "Nimbus Mono"],
   "calibri": ["Carlito"],
-  "cambria": ["Caladea"]
+  "calibri light": ["Carlito"],
+  "cambria": ["Caladea"],
+  "cambria math": ["Caladea"]
+  // (Carlito has the widths of Calibri but no Light weight; Caladea those of Cambria)
 };
+var NO_FREE_EQUIVALENT = ["tahoma", "segoe ui", "segoe ui light", "segoe ui semilight", "segoe ui semibold", "segoe ui black", "segoe ui symbol"];
 var IGNORED = /^(?:symbol|wingdings(?: \d)?|webdings|marlett|mt extra|zapfdingbats|opensymbol|\+m[nj]-[a-z]+)$/i;
 var normFont = (s) => s.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
 var MAX_NAMES = 64;
 var MAX_SCAN = 16 * 1024 * 1024;
+var FONT_RULE_VERSION = 2;
+var keyOf = (n) => {
+  for (const k in n) if (k !== ":@") return k;
+  return "";
+};
+var kidsOf = (n) => {
+  const k = keyOf(n);
+  return Array.isArray(n?.[k]) ? n[k] : [];
+};
+var attr = (n, name) => {
+  const v = n?.[":@"]?.["@_" + name];
+  return typeof v === "string" ? v : void 0;
+};
+var child = (n, name) => n ? kidsOf(n).find((c) => keyOf(c) === name) : void 0;
+function fontsOf(rPr) {
+  const rf = child(rPr, "rFonts");
+  if (!rf) return void 0;
+  const out = {};
+  for (const [slot, themeAttr] of [["ascii", "asciiTheme"], ["hAnsi", "hAnsiTheme"], ["eastAsia", "eastAsiaTheme"], ["cs", "cstheme"]]) {
+    const theme = attr(rf, themeAttr);
+    const name = attr(rf, slot);
+    if (theme) out[slot] = { theme };
+    else if (name) out[slot] = { name: decodeEntities(name).trim() };
+  }
+  return out;
+}
+var overlay = (base, over) => over ? { ...base, ...over } : base;
+function readTheme(xml) {
+  const slot = (tag) => {
+    const m = new RegExp(`<a:${tag}>([\\s\\S]*?)</a:${tag}>`).exec(xml);
+    if (!m) return void 0;
+    const body = m[1];
+    const face = (t) => {
+      const x = new RegExp(`<a:${t}\\s+[^>]*?typeface="([^"]*)"`).exec(body);
+      return x ? decodeEntities(x[1]).trim() : "";
+    };
+    const scripts = /* @__PURE__ */ new Map();
+    for (const x of body.matchAll(/<a:font\s+script="([^"]+)"\s+typeface="([^"]*)"/g)) if (x[2]) scripts.set(x[1], decodeEntities(x[2]).trim());
+    return { latin: face("latin"), ea: face("ea"), cs: face("cs"), scripts };
+  };
+  const major = slot("majorFont");
+  const minor = slot("minorFont");
+  return major && minor ? { major, minor } : void 0;
+}
+var EA_SCRIPTS = [[/[\u3040-\u30FF\u31F0-\u31FF\uFF66-\uFF9F]/, ["Jpan"]], [/[\u1100-\u11FF\u3130-\u318F\uAC00-\uD7FF]/, ["Hang"]], [/./su, ["Hans", "Hant", "Jpan"]]];
+var CS_SCRIPTS = [[/[\u0590-\u05FF\uFB1D-\uFB4F]/, ["Hebr"]], [/[\u0600-\u08FF\uFB50-\uFDFF\uFE70-\uFEFE]/, ["Arab"]], [/[\u0E00-\u0E7F]/, ["Thai"]], [/[\u0900-\u0DFF]/, ["Deva", "Beng", "Guru", "Gujr", "Orya", "Taml", "Telu", "Knda", "Mlym", "Sinh"]]];
+function themeFace(t, key, sample) {
+  if (!t) return void 0;
+  const s = key.startsWith("major") ? t.major : key.startsWith("minor") ? t.minor : void 0;
+  if (!s) return void 0;
+  if (/Ascii$|HAnsi$/.test(key)) return s.latin || void 0;
+  const ea = /EastAsia$/.test(key);
+  const direct = ea ? s.ea : s.cs;
+  if (direct) return direct;
+  for (const [re, tags] of ea ? EA_SCRIPTS : CS_SCRIPTS) if (re.test(sample)) for (const tag of tags) {
+    const f = s.scripts.get(tag);
+    if (f) return f;
+  }
+  return void 0;
+}
+var EA_CHARS = /[\u1100-\u11FF\u2E80-\u2FDF\u3000-\u33FF\u3400-\u4DBF\u4E00-\u9FFF\uA960-\uA97F\uAC00-\uD7FF\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFFEF]|[\u{20000}-\u{3134F}]/u;
+var CS_CHARS = /[\u0590-\u109F\u1780-\u17FF\uFB1D-\uFDFF\uFE70-\uFEFE]/;
+var OUTSIDE_LATIN = /[^\u0000-\u024F\u1E00-\u1EFF\u2000-\u206F\u20A0-\u20CF]/;
+function scriptsOf(text) {
+  if (!OUTSIDE_LATIN.test(text)) return { latin: true, ea: false, cs: false };
+  let ea = false;
+  let cs = false;
+  let latin = false;
+  for (const ch of text) {
+    if (EA_CHARS.test(ch)) ea = true;
+    else if (CS_CHARS.test(ch)) cs = true;
+    else if (/[\p{L}\p{N}]/u.test(ch)) latin = true;
+  }
+  return { latin: latin || !(ea || cs), ea, cs };
+}
 function fontNamesOfDocx(bytes) {
   const names = /* @__PURE__ */ new Set();
   try {
@@ -565,12 +646,94 @@ function fontNamesOfDocx(bytes) {
       const b = e.get(n);
       return b && b.length <= MAX_SCAN ? bytesToText(b) : "";
     };
-    for (const m of text("word/fontTable.xml").matchAll(/<w:font\b[^>]*?\bw:name="([^"]+)"/g)) names.add(decodeEntities(m[1]).trim());
-    for (const part of ["word/styles.xml", "word/document.xml"]) for (const m of text(part).matchAll(/<w:rFonts\b[^>]*>/g)) for (const a of m[0].matchAll(/\bw:(?:ascii|hAnsi)="([^"]+)"/g)) names.add(decodeEntities(a[1]).trim());
-    const theme = text("word/theme/theme1.xml");
-    for (const f of ["majorFont", "minorFont"]) {
-      const m = new RegExp(`<a:${f}>\\s*<a:latin\\s+typeface="([^"]*)"`).exec(theme);
-      if (m && m[1]) names.add(decodeEntities(m[1]).trim());
+    const parser = makeParser({ preserveOrder: true });
+    const body = text("word/document.xml");
+    if (!body) return [];
+    const styles = /* @__PURE__ */ new Map();
+    let defaults = {};
+    let defaultPara;
+    const stylesXml = text("word/styles.xml");
+    if (stylesXml) {
+      for (const r of parseXml(stylesXml, parser)) if (keyOf(r) === "styles") for (const s of kidsOf(r)) {
+        const k = keyOf(s);
+        if (k === "docDefaults") defaults = fontsOf(child(child(s, "rPrDefault"), "rPr")) ?? {};
+        else if (k === "style") {
+          const id = attr(s, "styleId");
+          if (!id) continue;
+          const type = attr(s, "type");
+          const f = fontsOf(child(s, "rPr"));
+          const basedOn = attr(child(s, "basedOn"), "val");
+          styles.set(id, { ...type ? { type } : {}, ...basedOn ? { basedOn } : {}, ...f ? { fonts: f } : {} });
+          if (type === "paragraph" && /^(?:1|true)$/i.test(attr(s, "default") ?? "")) defaultPara = id;
+        }
+      }
+    }
+    const chain = /* @__PURE__ */ new Map();
+    const styleFonts = (id) => {
+      if (!id) return {};
+      const got = chain.get(id);
+      if (got) return got;
+      const list = [];
+      const seen = /* @__PURE__ */ new Set();
+      for (let cur = id; cur && !seen.has(cur); cur = styles.get(cur)?.basedOn) {
+        seen.add(cur);
+        const f = styles.get(cur)?.fonts;
+        if (f) list.unshift(f);
+      }
+      const out = list.reduce(overlay, {});
+      chain.set(id, out);
+      return out;
+    };
+    const themeXml = text("word/theme/theme1.xml");
+    const theme = themeXml ? readTheme(themeXml) : void 0;
+    const add = (v, sample) => {
+      if (!v) return;
+      const n = v.name ?? (v.theme ? themeFace(theme, v.theme, sample) : void 0);
+      if (n) names.add(n);
+    };
+    const base = /* @__PURE__ */ new Map();
+    const baseOf = (tbl, para) => {
+      const k = `${tbl ?? ""}\0${para ?? ""}`;
+      let b = base.get(k);
+      if (!b) {
+        b = overlay(overlay(defaults, styleFonts(tbl)), styleFonts(para ?? defaultPara));
+        base.set(k, b);
+      }
+      return b;
+    };
+    const run = (r, tbl, para) => {
+      let t = "";
+      for (const c of kidsOf(r)) if (keyOf(c) === "t") {
+        for (const x of kidsOf(c)) if (typeof x["#text"] === "string") t += x["#text"];
+      }
+      if (!t) return;
+      t = decodeEntities(t);
+      const rPr = child(r, "rPr");
+      const f = overlay(overlay(baseOf(tbl, para), styleFonts(attr(child(rPr, "rStyle"), "val"))), fontsOf(rPr));
+      const sc = scriptsOf(t);
+      if (sc.latin) {
+        add(f.ascii, t);
+        add(f.hAnsi, t);
+      }
+      if (sc.ea) add(f.eastAsia, t);
+      if (sc.cs) add(f.cs, t);
+    };
+    const SKIP = /* @__PURE__ */ new Set(["pPr", "rPr", "sectPr", "tblPr", "trPr", "tcPr", "tblGrid"]);
+    const walk = (nodes, tbl, para) => {
+      for (const n of nodes) {
+        const k = keyOf(n);
+        if (!k || k === "#text" || SKIP.has(k)) continue;
+        const ks = kidsOf(n);
+        if (k === "p") walk(ks, tbl, attr(child(child(n, "pPr"), "pStyle"), "val"));
+        else if (k === "tbl") walk(ks, attr(child(child(n, "tblPr"), "tblStyle"), "val"), para);
+        else if (k === "r") {
+          run(n, tbl, para);
+          walk(ks, tbl, para);
+        } else walk(ks, tbl, para);
+      }
+    };
+    for (const r of parseXml(body, parser)) if (keyOf(r) === "document") {
+      for (const b of kidsOf(r)) if (keyOf(b) === "body") walk(kidsOf(b), void 0, void 0);
     }
   } catch {
     return [];
@@ -612,15 +775,38 @@ function fontReport(perDocument, env) {
     if (!isResolved(name, r.families)) unresolved.push({ name, documents, ...r.families[0] ? { resolvedTo: r.families[0] } : {} });
   }
   unresolved.sort((a, b) => b.documents - a.documents || (a.name < b.name ? -1 : 1));
-  return { state: unresolved.length ? "unresolved" : "ok", checked: counts.size, unresolved };
+  if (!unresolved.length) return { state: "ok", checked: counts.size, unresolved };
+  const equivalent = (n) => METRIC_COMPATIBLE[normFont(n)]?.[0];
+  const installable = unresolved.flatMap((u) => {
+    const e = equivalent(u.name);
+    return e ? [{ ...u, equivalent: e }] : [];
+  });
+  const noFreeEquivalent = unresolved.filter((u) => !equivalent(u.name) && NO_FREE_EQUIVALENT.includes(normFont(u.name)));
+  const notKnown = unresolved.filter((u) => !equivalent(u.name) && !NO_FREE_EQUIVALENT.includes(normFont(u.name)));
+  return { state: "unresolved", checked: counts.size, unresolved, installable, noFreeEquivalent, notKnown };
+}
+var fontList = (a) => a.slice(0, 8).map((u) => `${u.name} x${u.documents}`).join(", ") + (a.length > 8 ? `, and ${a.length - 8} more` : "");
+function formatFontReportLines(r, o = {}) {
+  if (!r) return [];
+  if (r.state === "unavailable") return [`pdf copies: font check not possible (${r.reason ?? "fc-match not found"})`];
+  if (r.state === "ok") return o.quiet ? [] : [`pdf copies: fonts: all ${r.checked} named font${r.checked === 1 ? "" : "s"} have a metric-compatible face here`];
+  const grouped = r.installable !== void 0 || r.noFreeEquivalent !== void 0 || r.notKnown !== void 0;
+  const out = [];
+  const inst = grouped ? r.installable ?? [] : r.unresolved;
+  const nofree = r.noFreeEquivalent ?? [];
+  const unknown = r.notKnown ?? [];
+  if (inst.length) {
+    const n = inst.length;
+    const faces = [...new Set(inst.flatMap((u) => u.equivalent ? [`${u.equivalent} for ${u.name}`] : []))].slice(0, 6);
+    out.push(`pdf copies: fonts: ${n} named font${n === 1 ? "" : "s"} ${n === 1 ? "has" : "have"} no metric-compatible face here (${fontList(inst)}): page numbers may differ from Word${faces.length ? `; install ${faces.join(", ")}` : ""}`);
+  }
+  if (nofree.length) out.push(`pdf copies: fonts: ${fontList(nofree)}: no free metric-compatible face exists: page numbers for these documents may differ from Word whatever fonts the server has`);
+  if (unknown.length) out.push(`pdf copies: fonts: ${fontList(unknown)}: not available here, and whether a free metric-compatible face exists is not known: page numbers may differ from Word`);
+  return out;
 }
 function formatFontReport(r, o = {}) {
-  if (!r) return void 0;
-  if (r.state === "unavailable") return `pdf copies: font check not possible (${r.reason ?? "fc-match not found"})`;
-  if (r.state === "ok") return o.quiet ? void 0 : `pdf copies: fonts: all ${r.checked} named font${r.checked === 1 ? "" : "s"} have a metric-compatible face here`;
-  const n = r.unresolved.length;
-  const list = r.unresolved.slice(0, 8).map((u) => `${u.name} x${u.documents}`).join(", ") + (n > 8 ? `, and ${n - 8} more` : "");
-  return `pdf copies: fonts: ${n} named font${n === 1 ? "" : "s"} ${n === 1 ? "has" : "have"} no metric-compatible face here (${list}): page numbers may differ from Word`;
+  const l = formatFontReportLines(r, o);
+  return l.length ? l.join("\n") : void 0;
 }
 function fontSignature(names, env) {
   if (!names.length || !fcMatchPath(env)) return "";
@@ -714,13 +900,13 @@ function stripRepeatedEdges(pages) {
   const n = pages.length;
   if (n < 3) return pages.map((p) => [...p]);
   const out = pages.map((p) => [...p]);
-  const keyOf2 = (t) => t.map((x) => /\d/.test(x) ? x.replace(/\d+/g, "#") : x).join(" ");
+  const keyOf3 = (t) => t.map((x) => /\d/.test(x) ? x.replace(/\d+/g, "#") : x).join(" ");
   for (const side of ["head", "tail"]) {
     for (let k = MAX_EDGE; k >= 1; k--) {
       const counts = /* @__PURE__ */ new Map();
       for (const p of out) {
         if (p.length < k + 5) continue;
-        const key = keyOf2(side === "head" ? p.slice(0, k) : p.slice(p.length - k));
+        const key = keyOf3(side === "head" ? p.slice(0, k) : p.slice(p.length - k));
         counts.set(key, (counts.get(key) ?? 0) + 1);
       }
       let best;
@@ -728,7 +914,7 @@ function stripRepeatedEdges(pages) {
       if (best === void 0) continue;
       for (const p of out) {
         if (p.length < k + 5) continue;
-        const key = keyOf2(side === "head" ? p.slice(0, k) : p.slice(p.length - k));
+        const key = keyOf3(side === "head" ? p.slice(0, k) : p.slice(p.length - k));
         if (key === best) {
           if (side === "head") p.splice(0, k);
           else p.splice(p.length - k, k);
@@ -920,7 +1106,7 @@ function wordFileProblem(bytes) {
   return void 0;
 }
 var stampOf = (e, pages) => sha2(`${e.key}|${pages}|${PDF_COPY_MAP_VERSION}`);
-var keyOf = (fileSha, version, fonts) => sha2(`${fileSha}\0libreoffice\0${version ?? ""}\0${PDF_COPY_FORMAT_VERSION}\0${fonts}`);
+var keyOf2 = (fileSha, version, fonts) => sha2(`${fileSha}\0libreoffice\0${version ?? ""}\0${PDF_COPY_FORMAT_VERSION}\0${fonts}`);
 function plainChunks(f, fe) {
   if (!fe.pdfStamp) return fe.chunks;
   if (fe.mirror) {
@@ -1042,11 +1228,13 @@ async function pdfCopyCorpus(corpus, cfg, store, o = {}) {
       continue;
     }
     const fileSha = fe.hash;
-    const known = old && old.sha === fileSha ? old : void 0;
+    const stored = old && old.sha === fileSha ? old : void 0;
     let bytes;
     const read1 = () => bytes ??= new Uint8Array(fs4.readFileSync(f));
-    const names = known?.fonts ?? (can ? readFonts(f) : []);
-    const key = keyOf(fileSha, version, can ? fontSignature(names, cenv) : "");
+    const oldRule = !!stored && stored.fontsRule !== FONT_RULE_VERSION && can;
+    const names = stored && !oldRule ? stored.fonts ?? (can ? readFonts(f) : []) : can ? readFonts(f) : stored?.fonts ?? [];
+    const key = keyOf2(fileSha, version, can ? fontSignature(names, cenv) : "");
+    const known = stored && oldRule && stored.key === keyOf2(fileSha, version, fontSignature(stored.fonts ?? [], cenv)) ? { ...stored, key, fonts: names, fontsRule: FONT_RULE_VERSION } : stored;
     const reuse = known && !o.force && (known.status === "ok" ? !!known.pdf && fs4.existsSync(path4.join(dir, known.pdf)) : settled(known) || !can) && (!can || known.key === key) ? known : void 0;
     const tried = known && known.status === "failed" && known.key === key && !o.force ? known.attempts ?? 1 : 0;
     let permanent;
@@ -1088,7 +1276,7 @@ async function pdfCopyCorpus(corpus, cfg, store, o = {}) {
       o.onProgress?.({ done: ++done, total: files.length, rel, status: entry.status === "ok" ? "unchanged" : "failed", ms: 0, ...entry.reason ? { reason: entry.reason } : {} });
     } else if (pl.permanent) {
       drop(rel);
-      entry = { sha: fileSha, key, status: "failed", reason: pl.permanent, permanent: true, attempts: tries + 1, lastAttempt: now, mapped: 0, passages: fe.chunks.length, fonts: names };
+      entry = { sha: fileSha, key, status: "failed", reason: pl.permanent, permanent: true, attempts: tries + 1, lastAttempt: now, mapped: 0, passages: fe.chunks.length, fonts: names, fontsRule: FONT_RULE_VERSION };
       o.onProgress?.({ done: ++done, total: files.length, rel, status: "failed", ms: 0, reason: pl.permanent });
     } else if (!can) {
       drop(rel);
@@ -1106,12 +1294,12 @@ async function pdfCopyCorpus(corpus, cfg, store, o = {}) {
       }
       if (r.ok && r.pdf && read2) {
         writePrivateBytes(copyAbs, r.pdf);
-        entry = { sha: fileSha, key, status: "ok", pdf, pages: read2.total, mapped: 0, passages: 0, fonts: names, ...read2.truncated ? { reason: `only the first ${read2.pages.length} of ${read2.total} pages were read for the page map` } : {} };
+        entry = { sha: fileSha, key, status: "ok", pdf, pages: read2.total, mapped: 0, passages: 0, fonts: names, fontsRule: FONT_RULE_VERSION, ...read2.truncated ? { reason: `only the first ${read2.pages.length} of ${read2.total} pages were read for the page map` } : {} };
         pagesText = read2.pages;
         sum.converted++;
       } else {
         drop(rel);
-        entry = { sha: fileSha, key, status: "failed", reason: reason ?? "the conversion failed", attempts: tries + 1, lastAttempt: now, mapped: 0, passages: fe.chunks.length, fonts: names };
+        entry = { sha: fileSha, key, status: "failed", reason: reason ?? "the conversion failed", attempts: tries + 1, lastAttempt: now, mapped: 0, passages: fe.chunks.length, fonts: names, fontsRule: FONT_RULE_VERSION };
       }
       o.onProgress?.({ done: ++done, total: files.length, rel, status: entry.status === "ok" ? "ok" : "failed", ms: r.ms || Date.now() - t1, ...entry.status === "failed" && entry.reason ? { reason: entry.reason } : {} });
     }
@@ -1122,7 +1310,7 @@ async function pdfCopyCorpus(corpus, cfg, store, o = {}) {
           try {
             pagesText = (await readPdfPages(new Uint8Array(fs4.readFileSync(path4.join(dir, entry.pdf))), { timeoutSec: Math.max(60, rc.timeoutSec) })).pages;
           } catch (e) {
-            entry = { sha: fileSha, key: entry.key, status: "failed", reason: `the stored copy could not be read (${String(e?.message ?? e).replace(/\s+/g, " ").slice(0, 100)}); it is made again by the next run`, attempts: tries + 1, lastAttempt: now, mapped: 0, passages: fe.chunks.length, fonts: names };
+            entry = { sha: fileSha, key: entry.key, status: "failed", reason: `the stored copy could not be read (${String(e?.message ?? e).replace(/\s+/g, " ").slice(0, 100)}); it is made again by the next run`, attempts: tries + 1, lastAttempt: now, mapped: 0, passages: fe.chunks.length, fonts: names, fontsRule: FONT_RULE_VERSION };
             drop(rel);
           }
         }
@@ -1194,12 +1382,12 @@ async function pdfCopyCorpus(corpus, cfg, store, o = {}) {
 function formatPdfCopySummary(s) {
   const head = `${s.corpus}: pdf copies: ${s.rendered} of ${s.words} Word files rendered (${s.converted} made now, ${s.unchanged} unchanged, ${s.failed} failed${s.gaveUp ? ` (${s.gaveUp} gave up after ${MAX_ATTEMPTS} attempts or cannot be read)` : ""}, ${s.absent} absent converter)`;
   const tail = s.rendered ? `; ${s.mapped} of ${s.passages} passages located${s.approx ? `, ${s.approx} with an approximate page` : ""}` : "";
-  const fontLine = formatFontReport(s.fonts, { quiet: true });
+  const fontLines = formatFontReportLines(s.fonts, { quiet: true });
   const why = s.converter.state === "absent" ? `
   ${s.converter.reason ?? "soffice not found"}: pdf copies are off for this library` : s.converter.reading === "unsupported" ? `
   this runtime cannot read PDF files (${s.converter.readingReason ?? "Node.js 22 or newer is needed"}): nothing was converted` : "";
-  return head + tail + (s.pending ? `; ${s.pending} not rendered yet (run nexus-librarian index ${s.corpus} again)` : "") + why + (fontLine ? `
-  ${fontLine}` : "") + (s.problems?.length ? `
+  return head + tail + (s.pending ? `; ${s.pending} not rendered yet (run nexus-librarian index ${s.corpus} again)` : "") + why + fontLines.map((l) => `
+  ${l}`).join("") + (s.problems?.length ? `
 ${s.problems.map((p) => `  pdfCopy: ${p}`).join("\n")}` : "");
 }
 function pdfCopyReport(cfg, corpus, store, env = process.env, probe2 = false) {
@@ -1231,18 +1419,203 @@ function formatPdfCopyReport(id, r, o = {}) {
   const why = [...r.gaveUp ? [`${r.gaveUp} gave up after ${MAX_ATTEMPTS} attempts`] : [], ...r.unreadable ? [`${r.unreadable} not retried: the Word file cannot be read`] : []];
   const lines = [`pdf copies: ${r.rendered} of ${r.words} Word files rendered (${r.failed} failed${why.length ? ` (${why.join(", ")})` : ""}, ${r.absent} absent converter)${r.pending ? `; ${r.pending} not rendered yet: run nexus-librarian index ${id}` : ""}`];
   if (o.converter !== false) lines.push(r.converter.state === "present" ? `soffice: ${r.converter.path}${r.converter.version ? ` (${r.converter.version})` : ""}` : `soffice not found: pdf copies are off for this library (${r.converter.reason ?? "not installed"})`);
-  {
-    const f = formatFontReport(r.fonts);
-    if (f) lines.push(f);
-  }
+  lines.push(...formatFontReportLines(r.fonts));
   for (const p of r.problems ?? []) lines.push(`pdfCopy: ${p}`);
   return lines;
 }
 
-// src/setup.ts
+// src/lock.ts
+import { randomBytes } from "node:crypto";
 import fs5 from "node:fs";
-import os2 from "node:os";
 import path5 from "node:path";
+var LOCK_FILE = ".lock";
+var STALE_MS = 12e4;
+var HEARTBEAT_MS = 1e4;
+var DEFAULT_LOCK_WAIT_SEC = 120;
+var lockPath = (storeDir, corpusId) => path5.join(path5.dirname(indexPath(storeDir, corpusId)), LOCK_FILE);
+var LibraryBusyError = class extends Error {
+  constructor(corpus, holder, waitedSec) {
+    super(`library "${corpus}" is being indexed by pid ${holder?.pid ?? "unknown"} (started ${holder?.started ?? "unknown"}); waited ${Math.round(waitedSec * 10) / 10} s (LIBRARIAN_LOCK_WAIT_SEC sets the wait). Run it again when that has finished.`);
+    this.corpus = corpus;
+    this.holder = holder;
+    this.waitedSec = waitedSec;
+    this.name = "LibraryBusyError";
+  }
+  code = "busy";
+};
+function lockWaitSec(env = process.env) {
+  const raw = env["LIBRARIAN_LOCK_WAIT_SEC"];
+  if (raw === void 0 || raw.trim() === "") return DEFAULT_LOCK_WAIT_SEC;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? n : DEFAULT_LOCK_WAIT_SEC;
+}
+var sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+var held = /* @__PURE__ */ new Map();
+function readLock(file) {
+  let st;
+  try {
+    st = fs5.statSync(file);
+  } catch {
+    return null;
+  }
+  try {
+    const j = JSON.parse(fs5.readFileSync(file, "utf8"));
+    if (j && typeof j.pid === "number" && typeof j.started === "string" && typeof j.token === "string") return { info: { pid: j.pid, started: j.started, token: j.token }, mtimeMs: st.mtimeMs };
+  } catch {
+  }
+  return { mtimeMs: st.mtimeMs };
+}
+function pidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e.code === "EPERM";
+  }
+}
+function isStale(r, now, staleMs) {
+  if (!r.info) return now - r.mtimeMs > 5e3;
+  if (r.info.pid === process.pid && !held.has(r.info.token)) return true;
+  if (!pidAlive(r.info.pid)) return true;
+  return now - r.mtimeMs > staleMs;
+}
+function takeOver(file, staleMs) {
+  const guard = file + ".takeover";
+  let fd;
+  try {
+    fd = fs5.openSync(guard, "wx", 384);
+  } catch (e) {
+    if (e.code === "EEXIST") {
+      try {
+        if (Date.now() - fs5.statSync(guard).mtimeMs > 15e3) fs5.unlinkSync(guard);
+      } catch {
+      }
+    }
+    return false;
+  }
+  try {
+    const r = readLock(file);
+    if (r && isStale(r, Date.now(), staleMs)) {
+      try {
+        fs5.unlinkSync(file);
+      } catch {
+      }
+    }
+    return true;
+  } finally {
+    try {
+      fs5.closeSync(fd);
+    } catch {
+    }
+    try {
+      fs5.unlinkSync(guard);
+    } catch {
+    }
+  }
+}
+function releaseSync(h) {
+  clearInterval(h.timer);
+  held.delete(h.token);
+  try {
+    const cur = readLock(h.file);
+    if (cur?.info?.token === h.token) fs5.unlinkSync(h.file);
+  } catch {
+  }
+  if (!held.size) uninstall();
+}
+var onSignal = (sig) => {
+  for (const h of [...held.values()]) releaseSync(h);
+  uninstall();
+  if (process.listenerCount(sig) === 0) process.kill(process.pid, sig);
+};
+var onInt = () => onSignal("SIGINT");
+var onTerm = () => onSignal("SIGTERM");
+var onExit = () => {
+  for (const h of [...held.values()]) releaseSync(h);
+};
+var installed = false;
+function install() {
+  if (installed) return;
+  installed = true;
+  process.on("SIGINT", onInt);
+  process.on("SIGTERM", onTerm);
+  process.on("exit", onExit);
+}
+function uninstall() {
+  if (!installed) return;
+  installed = false;
+  process.removeListener("SIGINT", onInt);
+  process.removeListener("SIGTERM", onTerm);
+  process.removeListener("exit", onExit);
+}
+async function acquireLibraryLock(storeDir, corpusId, o = {}) {
+  const file = lockPath(storeDir, corpusId);
+  const waitSec = o.waitSec ?? lockWaitSec(o.env ?? process.env);
+  const staleMs = o.staleMs ?? STALE_MS;
+  const poll = o.pollMs ?? 200;
+  try {
+    fs5.mkdirSync(path5.dirname(file), { recursive: true });
+  } catch {
+    return null;
+  }
+  const t0 = Date.now();
+  const deadline = t0 + waitSec * 1e3;
+  let told = false;
+  for (; ; ) {
+    const token = randomBytes(8).toString("hex");
+    const info = { pid: process.pid, started: (/* @__PURE__ */ new Date()).toISOString(), token };
+    try {
+      const fd = fs5.openSync(file, "wx", 384);
+      try {
+        fs5.writeFileSync(fd, JSON.stringify(info));
+      } finally {
+        fs5.closeSync(fd);
+      }
+    } catch (e) {
+      if (e.code !== "EEXIST") return null;
+      const r = readLock(file);
+      if (r) {
+        if (isStale(r, Date.now(), staleMs)) {
+          if (!takeOver(file, staleMs)) await sleep(Math.min(poll, 25));
+          continue;
+        }
+        if (Date.now() >= deadline) throw new LibraryBusyError(corpusId, r.info, (Date.now() - t0) / 1e3);
+        if (!told) {
+          told = true;
+          o.onWait?.(r.info, waitSec);
+        }
+        await sleep(Math.max(1, Math.min(poll, deadline - Date.now())));
+      }
+      continue;
+    }
+    const timer = setInterval(() => {
+      try {
+        const t = /* @__PURE__ */ new Date();
+        fs5.utimesSync(file, t, t);
+      } catch {
+      }
+    }, o.heartbeatMs ?? HEARTBEAT_MS);
+    timer.unref();
+    const h = { file, token, timer, release: () => releaseSync(h) };
+    held.set(token, h);
+    install();
+    return h;
+  }
+}
+async function withLibraryLock(storeDir, corpusId, fn, o = {}) {
+  const h = await acquireLibraryLock(storeDir, corpusId, o);
+  try {
+    return await fn();
+  } finally {
+    h?.release();
+  }
+}
+
+// src/setup.ts
+import fs6 from "node:fs";
+import os2 from "node:os";
+import path6 from "node:path";
 var SetupError = class extends Error {
   constructor(code, message) {
     super(message);
@@ -1261,9 +1634,9 @@ var needWritable = (env, what, limited = false) => {
 var homeDir = (env) => env.CORTEX_HOME || env.HOME || os2.homedir();
 var canon = (p) => {
   try {
-    return fs5.realpathSync(p);
+    return fs6.realpathSync(p);
   } catch {
-    return path5.resolve(p);
+    return path6.resolve(p);
   }
 };
 var foldCase = process.platform === "win32" || process.platform === "darwin";
@@ -1278,16 +1651,16 @@ var REFUSED_PATHS = [
 ];
 var POSIX_INSIDE = ["/etc", "/proc", "/sys", "/dev", "/boot", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/run", "/root", "/usr/bin", "/usr/sbin", "/usr/lib", "/usr/lib32", "/usr/lib64", "/usr/libexec", "/usr/local/bin", "/usr/local/sbin", "/var/run", "/var/lib", "/System", "/Library/Keychains", "/private/etc"];
 var POSIX_EXACT = ["/usr", "/var", "/opt", "/tmp", "/mnt", "/media", "/srv", "/home", "/Users", "/Volumes", "/Applications", "/Library", "/private", "/private/var", "/private/tmp", "/usr/local", "/usr/share", "/var/log"];
-var HOME_SENSITIVE = [".ssh", ".gnupg", ".aws", ".kube", ".docker", ".azure", ".password-store", path5.join(".config", "gcloud"), ".cortex"];
+var HOME_SENSITIVE = [".ssh", ".gnupg", ".aws", ".kube", ".docker", ".azure", ".password-store", path6.join(".config", "gcloud"), ".cortex"];
 function refusalFor(real, homes) {
-  if (path5.parse(real).root === real) return "that is the filesystem root: far too broad (it would index the whole machine). Pick the folder that holds the documents.";
+  if (path6.parse(real).root === real) return "that is the filesystem root: far too broad (it would index the whole machine). Pick the folder that holds the documents.";
   for (const h of homes) {
     if (same(h, real)) return "that is your home directory itself: too broad and full of private files. Pick a folder inside it, for example the one that holds the documents.";
     if (inside2(real, h)) return "that directory contains your home directory: too broad. Pick the folder that holds the documents.";
   }
   const underHome = homes.some((h) => inside2(h, real));
   for (const h of homes) for (const s of HOME_SENSITIVE) {
-    if (inside2(path5.join(h, s), real)) return `${path5.join("~", s)} holds credentials or the harness's own data; it is never indexed.`;
+    if (inside2(path6.join(h, s), real)) return `${path6.join("~", s)} holds credentials or the harness's own data; it is never indexed.`;
   }
   if (process.platform === "win32") {
     const win = [process.env.SystemRoot, process.env.ProgramFiles, process.env["ProgramFiles(x86)"], process.env.ProgramData].filter((x) => !!x);
@@ -1306,24 +1679,24 @@ function validateRoot(input, opts = {}) {
   if (typeof input !== "string" || !input.trim()) throw new SetupError("bad-path", "A directory path is required.");
   let p = input.trim();
   if (p.includes("\0") || p.length > 4096) throw new SetupError("bad-path", "That is not a usable path.");
-  if (p === "~" || p.startsWith("~/") || p.startsWith("~" + path5.sep)) p = path5.join(homeDir(env), p.slice(1));
-  const abs = path5.resolve(cwd, p);
+  if (p === "~" || p.startsWith("~/") || p.startsWith("~" + path6.sep)) p = path6.join(homeDir(env), p.slice(1));
+  const abs = path6.resolve(cwd, p);
   let real;
   try {
-    real = fs5.realpathSync(abs);
+    real = fs6.realpathSync(abs);
   } catch (e) {
     throw new SetupError("bad-path", e.code === "ENOENT" ? `${abs} does not exist.` : `${abs} cannot be read (${e.code ?? "error"}).`);
   }
   let st;
   try {
-    st = fs5.statSync(real);
+    st = fs6.statSync(real);
   } catch {
     throw new SetupError("bad-path", `${real} cannot be read.`);
   }
   if (!st.isDirectory()) throw new SetupError("bad-path", `${real} is not a directory. Give the folder that holds the documents.`);
   try {
-    fs5.accessSync(real, fs5.constants.R_OK | fs5.constants.X_OK);
-    fs5.readdirSync(real);
+    fs6.accessSync(real, fs6.constants.R_OK | fs6.constants.X_OK);
+    fs6.readdirSync(real);
   } catch {
     throw new SetupError("bad-path", `${real} is not readable by this user.`);
   }
@@ -1339,7 +1712,7 @@ function kebab(name) {
 function deriveId(root, taken) {
   const used = new Set([...taken].map((x) => x.toLowerCase()));
   used.add(BUILTIN_CORPUS_ID);
-  const base = kebab(path5.basename(root));
+  const base = kebab(path6.basename(root));
   if (!used.has(base)) return base;
   for (let n = 2; ; n++) {
     const c = `${base}-${n}`;
@@ -1367,12 +1740,12 @@ function normalizeExcludes(input) {
   return [...new Set(list)];
 }
 function registryPath(scope, root, env = process.env) {
-  return scope === "project" ? path5.join(root, ".cortex", "corpora.json") : path5.join(homeDir(env), ".cortex", "corpora.json");
+  return scope === "project" ? path6.join(root, ".cortex", "corpora.json") : path6.join(homeDir(env), ".cortex", "corpora.json");
 }
 function readRegistry(file) {
   let text;
   try {
-    text = fs5.readFileSync(file, "utf8");
+    text = fs6.readFileSync(file, "utf8");
   } catch (e) {
     if (e.code === "ENOENT") return {};
     throw new SetupError("corrupt-registry", `Cannot read ${file} (${e.code ?? "error"}); nothing was changed.`);
@@ -1388,39 +1761,47 @@ function readRegistry(file) {
   if (d.corpora !== void 0 && !Array.isArray(d.corpora)) throw new SetupError("corrupt-registry", `${file} has a "corpora" value that is not a list; it was left untouched.`);
   return d;
 }
-var sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function locked(store, id, o, fn) {
+  try {
+    return await withLibraryLock(store, id, fn, o);
+  } catch (e) {
+    if (e instanceof LibraryBusyError) throw new SetupError("busy", e.message);
+    throw e;
+  }
+}
+var sleep2 = (ms) => new Promise((r) => setTimeout(r, ms));
 async function withLock(file, fn) {
   const lock = file + ".lock";
-  fs5.mkdirSync(path5.dirname(file), { recursive: true });
+  fs6.mkdirSync(path6.dirname(file), { recursive: true });
   let fd = -1;
   const until = Date.now() + 5e3;
   for (; ; ) {
     try {
-      fd = fs5.openSync(lock, "wx");
+      fd = fs6.openSync(lock, "wx");
       break;
     } catch (e) {
       if (e.code !== "EEXIST") throw new SetupError("write-failed", `Cannot lock ${file} (${e.code ?? "error"}).`);
       try {
-        if (Date.now() - fs5.statSync(lock).mtimeMs > 3e4) {
-          fs5.unlinkSync(lock);
+        if (Date.now() - fs6.statSync(lock).mtimeMs > 3e4) {
+          fs6.unlinkSync(lock);
           continue;
         }
       } catch {
         continue;
       }
       if (Date.now() > until) throw new SetupError("write-failed", `${file} is being changed by another process (lock ${lock}); try again in a moment.`);
-      await sleep(25);
+      await sleep2(25);
     }
   }
   try {
     return await fn();
   } finally {
     try {
-      fs5.closeSync(fd);
+      fs6.closeSync(fd);
     } catch {
     }
     try {
-      fs5.unlinkSync(lock);
+      fs6.unlinkSync(lock);
     } catch {
     }
   }
@@ -1428,22 +1809,22 @@ async function withLock(file, fn) {
 function writeAtomic(file, doc) {
   let target = file;
   try {
-    if (fs5.lstatSync(file).isSymbolicLink()) target = fs5.realpathSync(file);
+    if (fs6.lstatSync(file).isSymbolicLink()) target = fs6.realpathSync(file);
   } catch {
   }
   const tmp = `${target}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
   try {
-    const fd = fs5.openSync(tmp, "w", 420);
+    const fd = fs6.openSync(tmp, "w", 420);
     try {
-      fs5.writeFileSync(fd, JSON.stringify(doc, null, 2) + "\n");
-      fs5.fsyncSync(fd);
+      fs6.writeFileSync(fd, JSON.stringify(doc, null, 2) + "\n");
+      fs6.fsyncSync(fd);
     } finally {
-      fs5.closeSync(fd);
+      fs6.closeSync(fd);
     }
-    fs5.renameSync(tmp, target);
+    fs6.renameSync(tmp, target);
   } catch (e) {
     try {
-      fs5.unlinkSync(tmp);
+      fs6.unlinkSync(tmp);
     } catch {
     }
     throw new SetupError("write-failed", `Could not write ${file} (${e.code ?? e.message}); nothing was changed.`);
@@ -1463,14 +1844,14 @@ async function countChunks(files) {
   let n = 0;
   let t = Date.now();
   for (const f of files) {
-    if (isExtractExt(path5.extname(f))) continue;
+    if (isExtractExt(path6.extname(f))) continue;
     let raw = "";
     try {
-      raw = fs5.readFileSync(f, "utf8");
+      raw = fs6.readFileSync(f, "utf8");
     } catch {
       continue;
     }
-    n += chunkText(f, raw, path5.extname(f).toLowerCase()).length;
+    n += chunkText(f, raw, path6.extname(f).toLowerCase()).length;
     if (Date.now() - t >= 20) {
       await new Promise((r) => setImmediate(r));
       t = Date.now();
@@ -1495,7 +1876,7 @@ async function addCorpus(o) {
     if (id === BUILTIN_CORPUS_ID) throw new SetupError("id-in-use", `"${BUILTIN_CORPUS_ID}" is the built-in nexus-cortex documentation; choose another id.`);
     if (taken.some((x) => x.toLowerCase() === id)) throw new SetupError("id-in-use", `The id "${id}" is already used by another corpus; choose another id.`);
   } else id = deriveId(root, taken);
-  const title = cleanText(o.title ?? "", 120) || path5.basename(root) || id;
+  const title = cleanText(o.title ?? "", 120) || path6.basename(root) || id;
   const extensions = normalizeExtensions(o.extensions);
   const userExclude = normalizeExcludes(o.exclude);
   const exclude = [.../* @__PURE__ */ new Set([...DEFAULT_EXCLUDES, ...userExclude])];
@@ -1516,19 +1897,22 @@ async function addCorpus(o) {
   readRegistry(registry);
   const entry = { id, title, paths: [root], root, ...o.everywhere ? { everywhere: true } : {}, extensions, exclude, addedAt: (/* @__PURE__ */ new Date()).toISOString() };
   const store = storeRoot(cfg, env);
-  const indexDir = path5.dirname(indexPath(store, id));
-  const hadIndex = fs5.existsSync(indexDir);
+  const indexDir = path6.dirname(indexPath(store, id));
+  const hadIndex = fs6.existsSync(indexDir);
   let idx;
   let extraction;
   let metadata = null;
   let pdfCopy = null;
   try {
-    if (scan.files.some((f) => isExtractExt(path5.extname(f)))) extraction = await extractCorpus(entry, store, o.onProgress ? { onProgress: o.onProgress } : {});
-    idx = await buildIndexAsync(entry, store);
-    metadata = await metaCorpus(entry, cfg, store);
-    pdfCopy = await pdfCopyCorpus(entry, cfg, store, { env, ...o.onPdfCopyProgress ? { onProgress: o.onPdfCopyProgress } : {} });
+    await locked(store, id, { env }, async () => {
+      if (scan.files.some((f) => isExtractExt(path6.extname(f)))) extraction = await extractCorpus(entry, store, o.onProgress ? { onProgress: o.onProgress } : {});
+      idx = await buildIndexAsync(entry, store);
+      metadata = await metaCorpus(entry, cfg, store);
+      pdfCopy = await pdfCopyCorpus(entry, cfg, store, { env, ...o.onPdfCopyProgress ? { onProgress: o.onPdfCopyProgress } : {} });
+    });
   } catch (e) {
-    if (!hadIndex) fs5.rmSync(indexDir, { recursive: true, force: true });
+    if (e instanceof SetupError && e.code === "busy") throw e;
+    if (!hadIndex) fs6.rmSync(indexDir, { recursive: true, force: true });
     throw new SetupError("write-failed", `Could not build the index (${e.message}); nothing was registered.`);
   }
   try {
@@ -1538,7 +1922,7 @@ async function addCorpus(o) {
       return { ...doc, corpora: [...list, entry] };
     });
   } catch (e) {
-    if (!hadIndex) fs5.rmSync(indexDir, { recursive: true, force: true });
+    if (!hadIndex) fs6.rmSync(indexDir, { recursive: true, force: true });
     resetCaches();
     throw e;
   }
@@ -1571,9 +1955,9 @@ async function removeCorpus(id, o = {}) {
   let indexDeleted = false;
   if (o.deleteIndex) {
     const store = storeRoot(cfgOf(o), env);
-    const dir = path5.dirname(indexPath(store, want));
-    if (path5.dirname(path5.resolve(dir)) === path5.resolve(store) && fs5.existsSync(dir)) {
-      fs5.rmSync(dir, { recursive: true, force: true });
+    const dir = path6.dirname(indexPath(store, want));
+    if (path6.dirname(path6.resolve(dir)) === path6.resolve(store) && fs6.existsSync(dir)) {
+      fs6.rmSync(dir, { recursive: true, force: true });
       indexDeleted = true;
     }
   }
@@ -1592,25 +1976,27 @@ async function refreshCorpus(id, o = {}) {
   for (const c of targets) {
     const t0 = Date.now();
     try {
-      let skipped;
-      let otherTypes;
-      if (c.root) {
-        let isDir = false;
-        try {
-          isDir = fs5.statSync(c.root).isDirectory();
-        } catch {
+      out.push(await locked(store, c.id, { env, ...o.onLockWait ? { onWait: o.onLockWait } : {} }, async () => {
+        let skipped;
+        let otherTypes;
+        if (c.root) {
+          let isDir = false;
+          try {
+            isDir = fs6.statSync(c.root).isDirectory();
+          } catch {
+          }
+          if (!isDir) throw new SetupError("bad-path", `${c.root} no longer exists or is not a directory.`);
+          const scan = scanDirectory(c.root, { extensions: c.extensions ?? LEGACY_SETUP_EXTENSIONS, exclude: c.exclude ?? [], enforceCaps: o.force !== true, ...c.extract ? { extract: c.extract } : {} });
+          if (scan.overCap) throw new SetupError("too-large", `${c.root} now holds ${scan.overCap} \u2014 over the limit of ${capText()}; confirm with force.`);
+          skipped = scan.skipped;
+          otherTypes = scan.otherTypes;
         }
-        if (!isDir) throw new SetupError("bad-path", `${c.root} no longer exists or is not a directory.`);
-        const scan = scanDirectory(c.root, { extensions: c.extensions ?? LEGACY_SETUP_EXTENSIONS, exclude: c.exclude ?? [], enforceCaps: o.force !== true, ...c.extract ? { extract: c.extract } : {} });
-        if (scan.overCap) throw new SetupError("too-large", `${c.root} now holds ${scan.overCap} \u2014 over the limit of ${capText()}; confirm with force.`);
-        skipped = scan.skipped;
-        otherTypes = scan.otherTypes;
-      }
-      const ex = await extractCorpus(c, store, o.force ? { force: true } : {});
-      const idx = await buildIndexAsync(c, store);
-      const mx = await metaCorpus(c, cfg, store, o.force ? { force: true } : {});
-      const pc = await pdfCopyCorpus(c, cfg, store, { env, ...o.force ? { force: true } : {}, ...o.onPdfCopyProgress ? { onProgress: o.onPdfCopyProgress } : {} });
-      out.push({ ...ex.total ? { extraction: ex } : {}, ...mx ? { metadata: mx } : {}, ...pc ? { pdfCopy: pc } : {}, id: c.id, ...c.root ? { root: c.root } : {}, files: idx.reused + idx.reparsed, chunks: idx.chunks.length, reparsed: idx.reparsed, reused: idx.reused, removed: idx.removed, ms: Date.now() - t0, ...skipped ? { skipped } : {}, ...otherTypes ? { otherTypes } : {} });
+        const ex = await extractCorpus(c, store, o.force ? { force: true } : {});
+        const idx = await buildIndexAsync(c, store);
+        const mx = await metaCorpus(c, cfg, store, o.force ? { force: true } : {});
+        const pc = await pdfCopyCorpus(c, cfg, store, { env, ...o.force ? { force: true } : {}, ...o.onPdfCopyProgress ? { onProgress: o.onPdfCopyProgress } : {} });
+        return { ...ex.total ? { extraction: ex } : {}, ...mx ? { metadata: mx } : {}, ...pc ? { pdfCopy: pc } : {}, id: c.id, ...c.root ? { root: c.root } : {}, files: idx.reused + idx.reparsed, chunks: idx.chunks.length, reparsed: idx.reparsed, reused: idx.reused, removed: idx.removed, ms: Date.now() - t0, ...skipped ? { skipped } : {}, ...otherTypes ? { otherTypes } : {} };
+      }));
     } catch (e) {
       if (want) throw e;
       out.push({ id: c.id, files: 0, chunks: 0, reparsed: 0, reused: 0, removed: 0, ms: Date.now() - t0, error: e.message });
@@ -1737,10 +2123,12 @@ export {
   convertToPdf,
   convertMany,
   METRIC_COMPATIBLE,
+  NO_FREE_EQUIVALENT,
   fontNamesOfDocx,
   resolveFont,
   isResolved,
   fontReport,
+  formatFontReportLines,
   formatFontReport,
   pdfFontNames,
   embeddedStandsFor,
@@ -1753,6 +2141,15 @@ export {
   formatPdfCopySummary,
   pdfCopyReport,
   formatPdfCopyReport,
+  LOCK_FILE,
+  STALE_MS,
+  HEARTBEAT_MS,
+  DEFAULT_LOCK_WAIT_SEC,
+  lockPath,
+  LibraryBusyError,
+  lockWaitSec,
+  acquireLibraryLock,
+  withLibraryLock,
   SetupError,
   isReadOnly,
   REFUSED_PATHS,
@@ -1771,4 +2168,4 @@ export {
   formatScope,
   formatScopeChange
 };
-//# sourceMappingURL=chunk-JBMKRRHE.js.map
+//# sourceMappingURL=chunk-3FXAFYK6.js.map

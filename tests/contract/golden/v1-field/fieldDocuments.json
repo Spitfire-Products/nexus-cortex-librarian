@@ -1,0 +1,279 @@
+[
+  {
+    "corpus": "sops",
+    "file": "<TMP>/docs/sops/Archive/Gauge Calibration Rev A.docx",
+    "rel": "Archive/Gauge Calibration Rev A.docx",
+    "docKey": "Archive/Gauge Calibration Rev A.docx",
+    "size": 3160,
+    "mtime": "<ISO>",
+    "extraction": "ok",
+    "meta": {
+      "doc_id": "QMS-1042",
+      "title": "Gauge Calibration",
+      "class": "SOP",
+      "department": "Quality",
+      "revision": "A",
+      "effective_date": "2023-01-10",
+      "issued_date": "2020-01-15",
+      "approved": "2023-01-10 - R. Lee",
+      "owner": "Quality Manager",
+      "status": "superseded",
+      "provenance": {
+        "doc_id": "header",
+        "title": "header",
+        "class": "header",
+        "department": "header",
+        "revision": "header",
+        "effective_date": "header",
+        "issued_date": "header",
+        "approved": "header",
+        "owner": "header",
+        "status": "header"
+      },
+      "placeholders": [],
+      "raw": {
+        "effective_date": "01/10/2023",
+        "issued_date": "01/15/2020",
+        "status": "Obsolete"
+      }
+    }
+  },
+  {
+    "corpus": "sops",
+    "file": "<TMP>/docs/sops/Blank Form.docx",
+    "rel": "Blank Form.docx",
+    "docKey": "Blank Form.docx",
+    "size": 2968,
+    "mtime": "<ISO>",
+    "extraction": "ok",
+    "meta": {
+      "revision": "A",
+      "provenance": {
+        "revision": "header"
+      },
+      "placeholders": [
+        "doc_id",
+        "effective_date",
+        "issued_date"
+      ],
+      "blank_template": true,
+      "revisionIsDefault": true
+    }
+  },
+  {
+    "corpus": "sops",
+    "file": "<TMP>/docs/sops/Gauge Calibration.docx",
+    "rel": "Gauge Calibration.docx",
+    "docKey": "Gauge Calibration.docx",
+    "size": 3168,
+    "mtime": "<ISO>",
+    "extraction": "ok",
+    "meta": {
+      "doc_id": "QMS-1042",
+      "title": "Gauge Calibration",
+      "class": "SOP",
+      "department": "Quality",
+      "revision": "B",
+      "effective_date": "2025-03-04",
+      "issued_date": "2020-01-15",
+      "approved": "2025-03-04 - J. Smith",
+      "owner": "Quality Manager",
+      "status": "effective",
+      "provenance": {
+        "doc_id": "header",
+        "title": "header",
+        "class": "header",
+        "department": "header",
+        "revision": "header",
+        "effective_date": "header",
+        "issued_date": "header",
+        "approved": "header",
+        "owner": "header",
+        "status": "header"
+      },
+      "placeholders": [],
+      "raw": {
+        "effective_date": "03/04/2025",
+        "issued_date": "01/15/2020",
+        "status": "Effective"
+      }
+    }
+  },
+  {
+    "corpus": "sops",
+    "file": "<TMP>/docs/sops/Layout.docx",
+    "rel": "Layout.docx",
+    "docKey": "Layout.docx",
+    "size": 2902,
+    "mtime": "<ISO>",
+    "extraction": "ok",
+    "meta": {
+      "doc_id": "QPP-075-1",
+      "title": "Control of Documents",
+      "revision": "B",
+      "effective_date": "2025-03-04",
+      "issued_by": "Example Co Quality",
+      "status": "draft",
+      "provenance": {
+        "doc_id": "header",
+        "title": "header",
+        "revision": "header",
+        "effective_date": "header",
+        "issued_by": "header",
+        "status": "header"
+      },
+      "placeholders": [],
+      "raw": {
+        "doc_id": "QPP-075-1 Control of Documents Issued by: Example Co Quality",
+        "title": "QPP-075-1 Control of Documents Issued by: Example Co Quality",
+        "effective_date": "03/04/2025",
+        "status": "Draft"
+      }
+    }
+  },
+  {
+    "corpus": "sops",
+    "file": "<TMP>/docs/sops/Odd Id.docx",
+    "rel": "Odd Id.docx",
+    "docKey": "Odd Id.docx",
+    "size": 2963,
+    "mtime": "<ISO>",
+    "extraction": "ok",
+    "meta": {
+      "doc_id": "12",
+      "revision": "C",
+      "effective_date": "2025-03-04",
+      "status": "draft",
+      "provenance": {
+        "doc_id": "header",
+        "revision": "header",
+        "effective_date": "header",
+        "status": "header"
+      },
+      "placeholders": [],
+      "raw": {
+        "effective_date": "03/04/2025",
+        "status": "Draft"
+      },
+      "patternMiss": [
+        "doc_id"
+      ]
+    }
+  },
+  {
+    "corpus": "sops",
+    "file": "<TMP>/docs/sops/Procedure Template.docx",
+    "rel": "Procedure Template.docx",
+    "docKey": "Procedure Template.docx",
+    "size": 3035,
+    "mtime": "<ISO>",
+    "extraction": "ok",
+    "meta": {
+      "provenance": {},
+      "placeholders": [
+        "doc_id",
+        "revision",
+        "effective_date",
+        "issued_date",
+        "approved",
+        "owner"
+      ],
+      "blank_template": true
+    }
+  },
+  {
+    "corpus": "sops",
+    "file": "<TMP>/docs/sops/readme.md",
+    "rel": "readme.md",
+    "docKey": "readme.md",
+    "size": 75,
+    "mtime": "<ISO>",
+    "meta": {
+      "provenance": {},
+      "placeholders": []
+    }
+  },
+  {
+    "corpus": "sops",
+    "file": "<TMP>/docs/sops/Stockroom Notes.md",
+    "rel": "Stockroom Notes.md",
+    "docKey": "Stockroom Notes.md",
+    "size": 87,
+    "mtime": "<ISO>",
+    "meta": {
+      "doc_id": "NOTE-100",
+      "department": "Stores",
+      "revision": "A",
+      "effective_date": "2024-12-31",
+      "status": "draft",
+      "provenance": {
+        "doc_id": "sidecar",
+        "department": "sidecar",
+        "revision": "sidecar",
+        "effective_date": "sidecar",
+        "status": "sidecar"
+      },
+      "placeholders": [],
+      "raw": {
+        "revision": "a",
+        "effective_date": "12/31/2024",
+        "status": "Draft"
+      }
+    }
+  },
+  {
+    "corpus": "sops",
+    "file": "<TMP>/docs/sops/Torque Wrench.docx",
+    "rel": "Torque Wrench.docx",
+    "docKey": "Torque Wrench.docx",
+    "size": 2514,
+    "mtime": "<ISO>",
+    "extraction": "ok",
+    "meta": {
+      "doc_id": "WI-0007",
+      "class": "work instruction",
+      "department": "Assembly",
+      "revision": "C",
+      "status": "effective",
+      "provenance": {
+        "doc_id": "page1",
+        "class": "page1",
+        "department": "page1",
+        "revision": "page1",
+        "status": "page1"
+      },
+      "placeholders": [],
+      "raw": {
+        "class": "Work Instruction",
+        "revision": "Rev. C",
+        "status": "Active"
+      }
+    }
+  },
+  {
+    "corpus": "sops",
+    "file": "<TMP>/docs/sops/Welding Spec.pdf",
+    "rel": "Welding Spec.pdf",
+    "docKey": "Welding Spec.pdf",
+    "size": 976,
+    "mtime": "<ISO>",
+    "extraction": "ok",
+    "meta": {
+      "doc_id": "SPEC-77",
+      "revision": "D",
+      "effective_date": "2025-04-05",
+      "status": "draft",
+      "provenance": {
+        "doc_id": "page1",
+        "revision": "page1",
+        "effective_date": "page1",
+        "status": "page1"
+      },
+      "placeholders": [],
+      "raw": {
+        "effective_date": "04/05/2025",
+        "status": "Draft"
+      }
+    }
+  }
+]

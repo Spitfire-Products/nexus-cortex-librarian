@@ -10,11 +10,16 @@ import { docxFixture, wp } from '../extract/helpers.js';
 import { installFakeFcMatch, installFakeSoffice, type FakeFc, type FakeOptions, type FakeSoffice } from './fakeSoffice.js';
 import { para } from './synth.js';
 
-export interface DocSpec { /** the font names the file asks for (written to its font table) */ fonts?: string[]; /** paragraphs (a heading is one of them) */ paras: string[]; /** indexes of paragraphs written as a Heading 1 */ headings?: number[]; /** indexes of paragraphs that carry a last-rendered-page-break mark (the page the Word file itself recorded) */ lr?: number[] }
+export interface DocSpec { /** the font names the file is set in: each is the font of at least one paragraph's run (and is listed in the font table) */ fonts?: string[]; /** font names that are ONLY listed in the font table (as Word lists the East Asian defaults): no run uses them */ unused?: string[]; /** raw WordprocessingML appended after the paragraphs (a run in another script, say) */ extraBody?: string; /** paragraphs (a heading is one of them) */ paras: string[]; /** indexes of paragraphs written as a Heading 1 */ headings?: number[]; /** indexes of paragraphs that carry a last-rendered-page-break mark (the page the Word file itself recorded) */ lr?: number[] }
 /** A paragraph that holds a word nobody else has, so a search finds exactly it. */
 export const marked = (tag: string, n: number, sentences = 2): string => `${para(n, sentences)} Marker zq${tag}${n}x.`;
 const fontTable = (names: string[]): string => `<?xml version="1.0" encoding="UTF-8"?><w:fonts xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">${names.map((n) => `<w:font w:name="${n}"/>`).join('')}</w:fonts>`;
-export const docxOf = (d: DocSpec): Uint8Array => docxFixture({ ...(d.fonts ? { extra: { 'word/fontTable.xml': fontTable(d.fonts) } } : {}), body: d.paras.map((t, i) => wp(t, { ...(d.headings?.includes(i) ? { style: 'Heading1' } : {}), ...(d.lr?.includes(i) ? { lr: true } : {}) })).join('') });
+const inFont = (xml: string, f: string): string => xml.replace('<w:r>', `<w:r><w:rPr><w:rFonts w:ascii="${f}" w:hAnsi="${f}"/></w:rPr>`);
+export const docxOf = (d: DocSpec): Uint8Array => {
+  if (d.fonts && d.fonts.length > d.paras.length) throw new Error('a DocSpec needs at least one paragraph per font');
+  const table = [...(d.fonts ?? []), ...(d.unused ?? [])];
+  return docxFixture({ ...(table.length ? { extra: { 'word/fontTable.xml': fontTable(table) } } : {}), body: d.paras.map((t, i) => { const p = wp(t, { ...(d.headings?.includes(i) ? { style: 'Heading1' } : {}), ...(d.lr?.includes(i) ? { lr: true } : {}) }); return d.fonts?.length ? inFont(p, d.fonts[i % d.fonts.length]!) : p; }).join('') + (d.extraBody ?? '') });
+};
 
 export interface PdfWorld {
   tmp: string; home: string; store: string; dir: string; fake: FakeSoffice; /** the fake fc-match (answers `Carlito` for Calibri ... unless a test says otherwise) */ fc: FakeFc | undefined; env: NodeJS.ProcessEnv; cfg: LibrarianConfig; corpus: CorpusConfig;

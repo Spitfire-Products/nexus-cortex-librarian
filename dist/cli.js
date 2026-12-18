@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import {
+  DOCUMENTS_HELP,
   HELP,
   NO_LIBRARY,
   doctorExitCode,
@@ -14,9 +15,12 @@ import {
   listDocuments,
   loadCases,
   metaFieldsOf,
-  metadataHelp
-} from "./chunk-FSNL5XDP.js";
+  metadataHelp,
+  poolFor,
+  refineBy
+} from "./chunk-KLFY2T55.js";
 import {
+  LibraryBusyError,
   SetupError,
   VERSION,
   addCorpus,
@@ -34,8 +38,9 @@ import {
   refreshCorpus,
   removeCorpus,
   scopeNote,
-  setCorpusScope
-} from "./chunk-JBMKRRHE.js";
+  setCorpusScope,
+  withLibraryLock
+} from "./chunk-3FXAFYK6.js";
 import {
   buildIndex,
   describePlan,
@@ -47,13 +52,13 @@ import {
   planJson,
   storeRoot,
   validateMetaFilter
-} from "./chunk-PNFRBEQQ.js";
+} from "./chunk-JU3X4PI3.js";
 import "./chunk-UI43J6X4.js";
 import "./chunk-JP2PHET5.js";
 import "./chunk-F662YI2N.js";
 import "./chunk-B3UDNYKL.js";
 import "./chunk-7B5DQEVH.js";
-import "./chunk-5NNZE6JE.js";
+import "./chunk-JKRRZYV7.js";
 import "./chunk-7KO66BL4.js";
 import "./chunk-5BM2ABLE.js";
 import "./chunk-APDOIVW2.js";
@@ -63,6 +68,10 @@ var args = process.argv.slice(2);
 var cmd = args[0];
 if (cmd === "--version" || cmd === "-v" || cmd === "version") {
   console.log(VERSION);
+  process.exit(0);
+}
+if (cmd === "documents" && (args.includes("--help") || args.includes("-h"))) {
+  console.log(DOCUMENTS_HELP);
   process.exit(0);
 }
 if (cmd === void 0 || args.includes("--help") || args.includes("-h") || cmd === "help") {
@@ -75,12 +84,22 @@ var flag = (n) => {
   return i >= 0 ? args[i + 1] : void 0;
 };
 var has = (n) => args.includes(n);
-var VALUE_FLAGS = ["--corpus", "-k", "--per-file", "--id", "--title", "--ext", "--exclude", "--meta", "--sort"];
+var VALUE_FLAGS = ["--corpus", "-k", "--per-file", "--per-document", "--dedupe", "--id", "--title", "--ext", "--exclude", "--meta", "--sort"];
 var positional = args.slice(1).filter((a, i, all2) => !a.startsWith("-") && !VALUE_FLAGS.includes(all2[i - 1] ?? ""));
 var lib = openLibrary();
-var corpus = flag("--corpus");
 var k = Number(flag("-k") ?? 6);
 var perFile = flag("--per-file") ? Number(flag("--per-file")) : void 0;
+if (cmd === "documents" && (positional.length > 1 || flag("--corpus") !== void 0 && positional[0] !== void 0 && positional[0] !== flag("--corpus"))) {
+  console.error("nexus-librarian: documents takes ONE library: documents <id>, or documents --corpus <id> (nexus-librarian documents --help)");
+  process.exit(2);
+}
+var corpus = flag("--corpus") ?? (cmd === "documents" ? positional[0] : void 0);
+var perDocument = flag("--per-document") !== void 0 ? Number(flag("--per-document")) : void 0;
+var dedupe = flag("--dedupe") ?? "none";
+if (perDocument !== void 0 && (!Number.isInteger(perDocument) || perDocument < 1) || !["none", "document", "stem"].includes(dedupe)) {
+  console.error("nexus-librarian: --per-document needs a whole number of at least 1, and --dedupe is none, document or stem");
+  process.exit(2);
+}
 var all = has("--all");
 var metaFlags = args.flatMap((a, i) => a === "--meta" && args[i + 1] !== void 0 ? [args[i + 1]] : []);
 var metaFilter = (ids) => {
@@ -94,7 +113,7 @@ var metaFilter = (ids) => {
   }
 };
 var usage = () => {
-  console.error("(nexus-librarian --help shows every command with an example)\nusage: nexus-librarian list | index [corpus] [--force] | search <query> | ask <query> | eval <cases.tsv> [-k N] [--corpus ID] [--all] [--json]\n       nexus-librarian doctor [--corpus ID] [--all] [--json]   (is semantic search answering? exit 0 = ok or off by choice, 1 = degraded: word matching only)\n       nexus-librarian add <dir> [--id x] [--title t] [--ext .md,.txt] [--exclude a,b] [--project] [--everywhere] [--dry-run] [--force] [--json] | remove <id> [--delete-index] | refresh [id] [--force] | scope | scope <id> --everywhere|--local\n       nexus-librarian status [--json]   (every registered library: root, in scope here, everywhere, files, last indexed)");
+  console.error("(nexus-librarian --help shows every command with an example)\nusage: nexus-librarian list | index [corpus] [--force] | search <query> | ask <query> | eval <cases.tsv> [-k N] [--corpus ID] [--all] [--json]\n       nexus-librarian documents [<id>] [--meta key=value] [--sort field] [--json | --csv]   (one row per document of a library)\n       nexus-librarian doctor [--corpus ID] [--all] [--json]   (is semantic search answering? exit 0 = ok or off by choice, 1 = degraded: word matching only)\n       nexus-librarian add <dir> [--id x] [--title t] [--ext .md,.txt] [--exclude a,b] [--project] [--everywhere] [--dry-run] [--force] [--json] | remove <id> [--delete-index] | refresh [id] [--force] | scope | scope <id> --everywhere|--local\n       nexus-librarian status [--json]   (every registered library: root, in scope here, everywhere, files, last indexed)");
   return process.exit(2);
 };
 async function setupCommand() {
@@ -118,7 +137,9 @@ async function setupCommand() {
         return true;
       }
       case "refresh": {
-        const r = await refreshCorpus(positional[0], { ...has("--force") ? { force: true } : {}, onPdfCopyProgress: (p) => {
+        const r = await refreshCorpus(positional[0], { ...has("--force") ? { force: true } : {}, onLockWait: (h, sec) => {
+          if (!json) console.error(`nexus-librarian: another process is indexing this library (pid ${h?.pid ?? "unknown"}, started ${h?.started ?? "unknown"}); waiting up to ${sec} s for it (LIBRARIAN_LOCK_WAIT_SEC)`);
+        }, onPdfCopyProgress: (p) => {
           if (!json && p.status !== "unchanged") console.error(`  [pdf ${p.done}/${p.total}] ${p.rel}: ${p.status}${p.reason ? " (" + p.reason + ")" : ""}`);
         } });
         say(r.map(formatRefresh).join("\n") || "Nothing to refresh.", r);
@@ -180,21 +201,30 @@ switch (cmd) {
     break;
   case "index":
     for (const c of lib.cfg.corpora.filter((x) => !positional[0] || x.id === positional[0])) {
-      const x = await extractCorpus(c, storeRoot(lib.cfg), { ...has("--force") ? { force: true } : {}, onProgress: (p) => {
-        if (p.total <= 200 || p.done % 10 === 0 || p.status !== "ok" && p.status !== "partial" || p.done === p.total) console.error(`  [${p.done}/${p.total}] ${p.rel}  ${p.status}${p.cached ? " (unchanged or cached)" : ` (${p.ms} ms)`}`);
-      } });
-      if (x.total) console.log(formatExtractSummary(x));
-      const r = buildIndex(c, storeRoot(lib.cfg));
-      console.log(`${c.id}: ${r.chunks.length} chunks (${r.reparsed} files parsed, ${r.reused} reused, ${r.removed} removed)`);
-      const mx = await metaCorpus(c, lib.cfg, storeRoot(lib.cfg), has("--force") ? { force: true } : {});
-      if (mx) console.log(formatMetaSummary(mx));
-      const px = await pdfCopyCorpus(c, lib.cfg, storeRoot(lib.cfg), { ...has("--force") ? { force: true } : {}, onProgress: (p) => {
-        if (p.status !== "unchanged") console.error(`  [pdf ${p.done}/${p.total}] ${p.rel}: ${p.status}${p.reason ? " (" + p.reason + ")" : ""}${p.ms ? ` (${p.ms} ms)` : ""}`);
-      } });
-      if (px) console.log(formatPdfCopySummary(px));
-      const e = await embedIndex(c, lib.cfg, storeRoot(lib.cfg), process.env, { ...has("--yes") ? { yes: true } : {}, ...has("--dry-run") ? { dryRun: true } : {}, ...has("--force") ? { force: true } : {}, onProgress: (p) => console.error(`  embedding [${p.done}/${p.total}] passages (${p.ms} ms)`) });
-      for (const l of e.lines) console.log(l);
-      if (e.exitCode) process.exitCode = Math.max(Number(process.exitCode ?? 0), e.exitCode);
+      try {
+        await withLibraryLock(storeRoot(lib.cfg), c.id, async () => {
+          const x = await extractCorpus(c, storeRoot(lib.cfg), { ...has("--force") ? { force: true } : {}, onProgress: (p) => {
+            if (p.total <= 200 || p.done % 10 === 0 || p.status !== "ok" && p.status !== "partial" || p.done === p.total) console.error(`  [${p.done}/${p.total}] ${p.rel}  ${p.status}${p.cached ? " (unchanged or cached)" : ` (${p.ms} ms)`}`);
+          } });
+          if (x.total) console.log(formatExtractSummary(x));
+          const r = buildIndex(c, storeRoot(lib.cfg));
+          console.log(`${c.id}: ${r.chunks.length} chunks (${r.reparsed} files parsed, ${r.reused} reused, ${r.removed} removed)`);
+          const mx = await metaCorpus(c, lib.cfg, storeRoot(lib.cfg), has("--force") ? { force: true } : {});
+          if (mx) console.log(formatMetaSummary(mx));
+          const px = await pdfCopyCorpus(c, lib.cfg, storeRoot(lib.cfg), { ...has("--force") ? { force: true } : {}, onProgress: (p) => {
+            if (p.status !== "unchanged") console.error(`  [pdf ${p.done}/${p.total}] ${p.rel}: ${p.status}${p.reason ? " (" + p.reason + ")" : ""}${p.ms ? ` (${p.ms} ms)` : ""}`);
+          } });
+          if (px) console.log(formatPdfCopySummary(px));
+          const e = await embedIndex(c, lib.cfg, storeRoot(lib.cfg), process.env, { ...has("--yes") ? { yes: true } : {}, ...has("--dry-run") ? { dryRun: true } : {}, ...has("--force") ? { force: true } : {}, onProgress: (p) => console.error(`  embedding [${p.done}/${p.total}] passages (${p.ms} ms)`) });
+          for (const l of e.lines) console.log(l);
+          if (e.exitCode) process.exitCode = Math.max(Number(process.exitCode ?? 0), e.exitCode);
+        }, { onWait: (h, sec) => console.error(`nexus-librarian: library "${c.id}" is being indexed by pid ${h?.pid ?? "unknown"} (started ${h?.started ?? "unknown"}); waiting up to ${sec} s for it (LIBRARIAN_LOCK_WAIT_SEC)`) });
+      } catch (err) {
+        if (err instanceof LibraryBusyError) {
+          console.error(`nexus-librarian: ${err.message}`);
+          process.exitCode = 3;
+        } else throw err;
+      }
     }
     break;
   case "search": {
@@ -203,11 +233,12 @@ switch (cmd) {
     unknownCorpus();
     const plan = lib.plan({ ...corpus ? { corpus } : {}, ...all ? { all } : {} });
     const meta = metaFilter(plan.searched.map((e) => e.id));
-    const found = await lib.searchAsync(q, { ...corpus ? { corpus } : {}, k, ...perFile ? { perFile } : {}, ...all ? { all } : {}, ...meta ? { meta } : {} });
+    const refine = refineBy(dedupe, perDocument);
+    const found = await lib.searchAsync(q, { ...corpus ? { corpus } : {}, k, ...perFile ? { perFile } : {}, ...all ? { all } : {}, ...meta ? { meta } : {}, ...refine ? { pool: poolFor(k, perDocument), refine } : {} });
     const hits = found.hits;
     const better = lib.better(q, hits, plan);
     const pend = lib.pending(plan);
-    console.log(has("--json") ? JSON.stringify({ hits, ...planJson(plan), ...pend.length ? { notExtracted: pend } : {}, ...better ? { better: { corpus: better.corpus, file: better.rel } } : {}, ...found.note ? { note: found.note } : {} }, null, 2) : `${hits.map((h) => `[${h.n}] ${h.cite ?? `${h.rel}${h.heading ? " \u203A " + h.heading : ""}:${h.start}-${h.end}`}  (${h.score}, ${h.via.join("+")})
+    console.log(has("--json") ? JSON.stringify({ hits: refine ? hits.map((h) => ({ ...h, docKey: h.rel })) : hits, ...planJson(plan), ...pend.length ? { notExtracted: pend } : {}, ...better ? { better: { corpus: better.corpus, file: better.rel } } : {}, ...found.note ? { note: found.note } : {} }, null, 2) : `${hits.map((h) => `[${h.n}] ${h.cite ?? `${h.rel}${h.heading ? " \u203A " + h.heading : ""}:${h.start}-${h.end}`}  (${h.score}, ${h.via.join("+")})
     ${h.text.replace(/\s+/g, " ").slice(0, 200)}`).join("\n") || "No matches."}
 
 ${describePlan(plan, "cli", better, pend).join("\n")}${found.note ? `

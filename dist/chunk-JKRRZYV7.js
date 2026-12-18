@@ -8,9 +8,10 @@ import {
 // src/metaConfig.ts
 import { createHash } from "node:crypto";
 var READER_VERSION = 1;
+var INTERPRET_VERSION = 2;
 var DEFAULT_SOURCES = ["sidecar", "header", "page1"];
 var SOURCE_NAMES = ["sidecar", "header", "page1"];
-var RESERVED = /* @__PURE__ */ new Set(["provenance", "placeholders", "raw"]);
+var RESERVED = /* @__PURE__ */ new Set(["provenance", "placeholders", "raw", "patternMiss", "blank_template", "revisionIsDefault"]);
 var DEFAULT_FIELDS = [
   { name: "doc_id", type: "string", labels: ["Process No", "Document No", "Doc No", "Doc ID", "Document ID", "Process ID", "Procedure No", "SOP No", "Form No", "Control No", "Record No", "Document Control No"] },
   { name: "title", type: "string", labels: ["Title", "Document Title", "Process Title", "Procedure Title", "Document Name", "Subject"] },
@@ -103,7 +104,7 @@ function cleanMetadataBlock(raw) {
       const fields = {};
       for (const [name, v] of Object.entries(raw["fields"])) {
         if (!FIELD_NAME.test(name) || RESERVED.has(name)) {
-          problems.push(`field name "${name.slice(0, 40)}" is not allowed (letters, digits and _, starting with a letter; not provenance, placeholders or raw)`);
+          problems.push(`field name "${name.slice(0, 40)}" is not allowed (letters, digits and _, starting with a letter; not provenance, placeholders, raw, patternMiss, blank_template or revisionIsDefault)`);
           continue;
         }
         if (v === false) {
@@ -125,6 +126,15 @@ function cleanMetadataBlock(raw) {
         if (v["type"] !== void 0) {
           if (v["type"] === "string" || v["type"] === "date" || v["type"] === "revision") f.type = v["type"];
           else problems.push(`field "${name}": type must be string, date or revision (ignored)`);
+        }
+        if (v["patternMode"] !== void 0) {
+          if (v["patternMode"] === "require" || v["patternMode"] === "prefer") f.patternMode = v["patternMode"];
+          else problems.push(`field "${name}": patternMode must be require or prefer (ignored)`);
+        }
+        if (v["unlabelled"] !== void 0) {
+          if (v["unlabelled"] !== "first-cell") problems.push(`field "${name}": unlabelled must be "first-cell" (ignored)`);
+          else if (name !== "doc_id" && name !== "title") problems.push(`field "${name}": unlabelled is only for doc_id and title (ignored)`);
+          else f.unlabelled = "first-cell";
         }
         fields[name] = f;
       }
@@ -205,11 +215,17 @@ function resolveMetadata(cfg, corpus) {
 var resolved = /* @__PURE__ */ new Map();
 function resolveBlocks(top, own) {
   const problems = [...top?._problems ?? [], ...own?._problems ?? []];
+  const { rm, dateEligible } = resolveCore(top, own, false, problems);
+  if (dateEligible) rm.dateFallback = resolveCore(top, own, true, []).rm;
+  return rm;
+}
+function resolveCore(top, own, withDate, problems) {
   const sources = own?.sources ?? top?.sources ?? [...DEFAULT_SOURCES];
   const dateOrder = own?.dateOrder ?? top?.dateOrder ?? "mdy";
   const names = [...DEFAULT_FIELD_NAMES];
   for (const src of [top?.fields, own?.fields]) for (const n of Object.keys(src ?? {})) if (!names.includes(n)) names.push(n);
   const fields = [];
+  let dateEligible = false;
   for (const name of names) {
     const t = top?.fields?.[name];
     const o = own?.fields?.[name];
@@ -219,6 +235,11 @@ function resolveBlocks(top, own) {
     const oo = typeof o === "object" ? o : void 0;
     const given = oo?.labels ?? tt?.labels;
     const labels = [...given ?? [...def?.labels ?? [], name.replace(/_/g, " ")], ...tt?.addLabels ?? [], ...oo?.addLabels ?? []];
+    const type = oo?.type ?? tt?.type ?? def?.type ?? "string";
+    if (name === "effective_date" && given === void 0 && type === "date") {
+      dateEligible = true;
+      if (withDate) labels.push("Date");
+    }
     const patternSource = oo?.pattern ?? tt?.pattern;
     let pattern;
     if (patternSource) {
@@ -228,7 +249,14 @@ function resolveBlocks(top, own) {
         problems.push(`field "${name}": the pattern is not a valid regular expression (the field is read without it)`);
       }
     }
-    fields.push({ name, type: oo?.type ?? tt?.type ?? def?.type ?? "string", labels: [...new Set(labels.map((l) => collapse(l)).filter(Boolean))], ...pattern ? { pattern, patternSource } : {} });
+    const mode = oo?.patternMode ?? tt?.patternMode;
+    if (mode === "prefer" && !pattern && patternSource === void 0) problems.push(`field "${name}": patternMode "prefer" has no effect without a pattern`);
+    let unlabelled = oo?.unlabelled ?? tt?.unlabelled;
+    if (unlabelled && name === "doc_id" && !pattern) {
+      problems.push('field "doc_id": unlabelled needs a pattern (the id is picked from the start of the first cell with it); it is not read without one');
+      unlabelled = void 0;
+    }
+    fields.push({ name, type, labels: [...new Set(labels.map((l) => collapse(l)).filter(Boolean))], ...pattern ? { pattern, patternSource } : {}, ...pattern && mode === "prefer" ? { prefer: true } : {}, ...unlabelled ? { unlabelled } : {} });
   }
   const byName = new Map(fields.map((f) => [f.name, f]));
   const labelToField = /* @__PURE__ */ new Map();
@@ -242,10 +270,12 @@ function resolveBlocks(top, own) {
   const sorted = [...labelNorms].sort((a, b) => b.length - a.length || (a < b ? -1 : 1));
   let scan = null;
   let head = null;
+  let bare = null;
   const labelRes = [];
   if (sorted.length) {
     scan = new RegExp("(?<![\\p{L}\\p{N}])(?:" + sorted.map(labelSource).join("|") + ")(?=\\s*[:\uFF1A])", "giu");
     head = new RegExp("^(?:" + sorted.map(labelSource).join("|") + ")(?=\\s+\\S)", "iu");
+    bare = new RegExp("(?<![\\p{L}\\p{N}])(?:" + sorted.map(labelSource).join("|") + ")(?![\\p{L}\\p{N}])", "giu");
     for (const n of sorted) labelRes.push({ field: labelToField.get(n), re: new RegExp("^(?:" + labelSource(n) + ")$", "iu") });
   }
   const useDefaults = own?.defaultPlaceholders ?? top?.defaultPlaceholders ?? true;
@@ -261,8 +291,13 @@ function resolveBlocks(top, own) {
   for (const src of [top?.statusMap, own?.statusMap]) for (const [k, v] of Object.entries(src ?? {})) statusMap.set(keyOf(k), v);
   for (const [k, v] of Object.entries(DEFAULT_CLASS_MAP)) classMap.set(keyOf(k), v);
   for (const src of [top?.classMap, own?.classMap]) for (const [k, v] of Object.entries(src ?? {})) classMap.set(keyOf(k), v);
-  const sig = createHash("sha256").update(JSON.stringify({ v: READER_VERSION, sources, dateOrder, fields: fields.map((f) => [f.name, f.type, f.labels, f.patternSource ?? null]), ph: [useDefaults, userTexts], s: [...statusMap], c: [...classMap] })).digest("hex").slice(0, 24);
-  return { sources, dateOrder, fields, byName, labelToField, scan, head, labelRes, placeholders, statusMap, classMap, sig, problems };
+  const idF = byName.get("doc_id");
+  const titleF = byName.get("title");
+  const uid = idF?.unlabelled ? idF : void 0;
+  const utitle = titleF?.unlabelled ? titleF : void 0;
+  const unlabelledFields = uid || utitle ? { ...uid ? { id: uid } : {}, ...utitle ? { title: utitle } : {} } : null;
+  const sig = createHash("sha256").update(JSON.stringify({ v: READER_VERSION, i: INTERPRET_VERSION, sources, dateOrder, fields: fields.map((f) => [f.name, f.type, f.labels, f.patternSource ?? null, ...f.prefer || f.unlabelled ? [{ ...f.prefer ? { prefer: 1 } : {}, ...f.unlabelled ? { unlabelled: f.unlabelled } : {} }] : []]), ph: [useDefaults, userTexts], s: [...statusMap], c: [...classMap] })).digest("hex").slice(0, 24);
+  return { rm: { sources, dateOrder, fields, byName, labelToField, scan, head, bare, labelRes, unlabelled: unlabelledFields, placeholders, statusMap, classMap, sig, problems }, dateEligible };
 }
 function mergeMetadataBlocks(base, over) {
   if (!base) return over;
@@ -655,24 +690,28 @@ function acceptValue(field, text, rm) {
   if (!raw) return null;
   if (isPlaceholder(raw, field.type, rm)) return { kind: "placeholder" };
   let v = raw;
+  let miss = false;
   if (field.pattern) {
     const m = field.pattern.exec(v);
-    if (!m) return { kind: "rejected", raw };
-    v = collapse2(m[1] ?? m[0]);
-    if (!v) return { kind: "rejected", raw };
-    if (isPlaceholder(v, field.type, rm)) return { kind: "placeholder" };
+    if (m) {
+      v = collapse2(m[1] ?? m[0]);
+      if (!v) return { kind: "rejected", raw };
+      if (isPlaceholder(v, field.type, rm)) return { kind: "placeholder" };
+    } else if (field.prefer) miss = true;
+    else return { kind: "rejected", raw };
   }
+  const flag = miss ? { miss: true } : {};
   if (field.type === "date") {
     const iso = normalizeDate(v, rm.dateOrder);
-    return iso ? { kind: "ok", value: iso, raw } : { kind: "rejected", raw };
+    return iso ? { kind: "ok", value: iso, raw, ...flag } : { kind: "rejected", raw };
   }
   if (field.type === "revision") {
     const r = normalizeRevision(v);
-    return r ? { kind: "ok", value: r, raw } : { kind: "rejected", raw };
+    return r ? { kind: "ok", value: r, raw, ...flag } : { kind: "rejected", raw };
   }
   if (v.length > (field.name === "title" ? MAX_TITLE : MAX_VALUE)) return { kind: "rejected", raw };
   const mapped = field.name === "status" ? rm.statusMap.get(keyOf(v)) : field.name === "class" ? rm.classMap.get(keyOf(v)) : void 0;
-  return { kind: "ok", value: mapped ?? v, raw };
+  return { kind: "ok", value: mapped ?? v, raw, ...flag };
 }
 function comparable(field, value, rm) {
   const t = collapse2(value);
@@ -891,7 +930,7 @@ function finish(cands, labels, rm) {
       const a = acceptValue(f, t, rm);
       if (!a) continue;
       if (a.kind === "ok") {
-        fields.set(f.name, { value: a.value, raw: a.raw });
+        fields.set(f.name, { value: a.value, raw: a.raw, ...a.miss ? { miss: true } : {} });
         ph = false;
         rej = void 0;
         break;
@@ -905,6 +944,93 @@ function finish(cands, labels, rm) {
     }
   }
   return { fields, placeholders, rejected, found: labels > 0 };
+}
+var REV_SHAPE = /^(?:[A-Za-z]{1,2}|[A-Za-z]\d{1,3}|\d+(?:\.\d+){0,2}[A-Za-z]?)[,;]?$/;
+function labelBoundary(text, rm) {
+  if (!rm.bare) return -1;
+  const re = new RegExp(rm.bare.source, rm.bare.flags);
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    if (m[0] === "") {
+      re.lastIndex++;
+      continue;
+    }
+    const field = fieldOfLabel(m[0], rm);
+    const f = field ? rm.byName.get(field) : void 0;
+    if (!f) continue;
+    const after = text.slice(m.index + m[0].length);
+    const t = after.trimStart();
+    if (/^[:：]/.test(t)) return m.index;
+    if (f.type === "string") {
+      if (f.pattern) {
+        const p = f.pattern.exec(t);
+        if (p && p.index <= 1) return m.index;
+      }
+      continue;
+    }
+    if (!t) return m.index;
+    if (f.type === "date") {
+      const d = findDate(t, rm.dateOrder);
+      if (d && d.at <= 1) return m.index;
+    } else {
+      const x = /^\S+/.exec(t);
+      if (x && REV_SHAPE.test(x[0])) return m.index;
+    }
+  }
+  return -1;
+}
+function firstCellText(blocks) {
+  for (const b of blocks) {
+    if (typeof b === "string") {
+      if (b.trim()) return b;
+      continue;
+    }
+    for (const row of b) for (const c of row) if (c.trim()) return c;
+  }
+  return null;
+}
+function applyUnlabelled(blocks, rm, r) {
+  const u = rm.unlabelled;
+  if (!u) return;
+  const cell = firstCellText(blocks);
+  if (!cell) return;
+  const lines = cell.split(/\r?\n/).map(collapse2).filter(Boolean);
+  const line = lines[0];
+  if (!line) return;
+  const raw = line.length > 200 ? line.slice(0, 200) : line;
+  const idField = rm.byName.get("doc_id");
+  let idText;
+  let rest = line;
+  if (idField?.pattern) {
+    const m = new RegExp("^\\s*(?:" + idField.pattern.source + ")", idField.pattern.flags.replace(/[gy]/g, "")).exec(line);
+    if (m && /^(?:$|[\s:|])/.test(line.slice(m[0].length))) {
+      idText = collapse2(m[1] ?? m[0]);
+      rest = line.slice(m[0].length);
+    }
+  }
+  const set = (f, text) => {
+    if (text === void 0 || r.fields.has(f.name)) return;
+    const a = acceptValue({ ...f, pattern: void 0 }, text, rm);
+    if (!a) return;
+    if (a.kind === "ok") {
+      r.fields.set(f.name, { value: a.value, raw });
+      r.rejected.delete(f.name);
+      const i = r.placeholders.indexOf(f.name);
+      if (i >= 0) r.placeholders.splice(i, 1);
+      r.found = true;
+    } else if (a.kind === "placeholder" && !r.placeholders.includes(f.name)) {
+      r.placeholders.push(f.name);
+      r.found = true;
+    }
+  };
+  if (u.id) set(u.id, idText);
+  if (u.title) {
+    if (u.id && idText === void 0) return;
+    let t = rest.replace(/^[\s:|\-–—]+/, "");
+    if (!t && lines[1] && labelBoundary(lines[1], rm) !== 0) t = lines[1];
+    const b = labelBoundary(t, rm);
+    if (b >= 0) t = t.slice(0, b);
+    set(u.title, t.replace(/[\s:|\-–—,;]+$/, ""));
+  }
 }
 function readBlocks(blocks, rm = defaultMetadata()) {
   const cands = [];
@@ -923,23 +1049,45 @@ function readBlocks(blocks, rm = defaultMetadata()) {
     groupCandidates(b, rm, cands, seen);
   }
   flush();
-  return finish(cands, seen.labels, rm);
+  const r = finish(cands, seen.labels, rm);
+  applyUnlabelled(blocks, rm, r);
+  return r;
+}
+var sawEffective = (r) => r.fields.has("effective_date") || r.placeholders.includes("effective_date") || r.rejected.has("effective_date");
+function addDateFallback(rm, reads, again) {
+  const fb = rm.dateFallback;
+  if (!fb || reads.some(sawEffective)) return;
+  for (let i = 0; i < reads.length; i++) {
+    const r2 = again(fb, i);
+    const v = r2.fields.get("effective_date");
+    const base = reads[i];
+    if (v) base.fields.set("effective_date", v);
+    else if (r2.placeholders.includes("effective_date")) base.placeholders.push("effective_date");
+    else if (r2.rejected.has("effective_date")) base.rejected.set("effective_date", r2.rejected.get("effective_date"));
+    else continue;
+    base.found = true;
+    return;
+  }
 }
 function readHeaderBlock(input, rm = defaultMetadata()) {
-  const r = readBlocks(typeof input === "string" ? textToBlocks(input) : input, rm);
+  const blocks = typeof input === "string" ? textToBlocks(input) : input;
+  const r = readBlocks(blocks, rm);
+  addDateFallback(rm, [r], (rm2) => readBlocks(blocks, rm2));
   const fields = {};
   const raw = {};
+  const miss = [];
   for (const f of rm.fields) {
     const v = r.fields.get(f.name);
     if (v) {
       fields[f.name] = v.value;
       if (v.raw !== v.value) raw[f.name] = v.raw;
+      if (v.miss) miss.push(f.name);
     } else {
       const x = r.rejected.get(f.name);
       if (x) raw[f.name] = x;
     }
   }
-  return { fields, raw, placeholders: [...r.placeholders], found: r.found };
+  return { fields, raw, placeholders: [...r.placeholders], found: r.found, ...miss.length ? { patternMiss: miss } : {} };
 }
 function readSidecar(obj, rm) {
   const fields = /* @__PURE__ */ new Map();
@@ -955,12 +1103,13 @@ function readSidecar(obj, rm) {
     found = true;
     const a = acceptValue(f, String(v), rm);
     if (!a) continue;
-    if (a.kind === "ok") fields.set(f.name, { value: a.value, raw: a.raw });
+    if (a.kind === "ok") fields.set(f.name, { value: a.value, raw: a.raw, ...a.miss ? { miss: true } : {} });
     else if (a.kind === "placeholder") placeholders.push(f.name);
     else rejected.set(f.name, a.raw);
   }
   return { fields, placeholders, rejected, found };
 }
+var TEMPLATE_REVISIONS = /* @__PURE__ */ new Set(["0", "00", "1", "01", "A"]);
 function interpretSources(rm, parts) {
   const reads = /* @__PURE__ */ new Map();
   for (const s of rm.sources) {
@@ -971,10 +1120,18 @@ function interpretSources(rm, parts) {
       if (b && b.length) reads.set(s, readBlocks(b, rm));
     }
   }
+  if (rm.dateFallback) {
+    const keys = [...reads.keys()];
+    addDateFallback(rm, [...reads.values()], (rm2, i) => {
+      const k = keys[i];
+      return k === "sidecar" ? { fields: /* @__PURE__ */ new Map(), placeholders: [], rejected: /* @__PURE__ */ new Map(), found: false } : readBlocks(parts[k], rm2);
+    });
+  }
   const meta = {};
   const provenance = {};
   const raw = {};
   const placeholders = [];
+  const patternMiss = [];
   let found = false;
   for (const r of reads.values()) found ||= r.found;
   for (const f of rm.fields) {
@@ -985,6 +1142,7 @@ function interpretSources(rm, parts) {
         meta[f.name] = v.value;
         provenance[f.name] = s;
         if (v.raw !== v.value) raw[f.name] = v.raw;
+        if (v.miss) patternMiss.push(f.name);
         done = true;
         break;
       }
@@ -1002,7 +1160,10 @@ function interpretSources(rm, parts) {
       }
     }
   }
-  return { meta: { ...meta, provenance, placeholders, ...Object.keys(raw).length ? { raw } : {} }, found: found || Object.keys(provenance).length > 0 };
+  const dateFields = rm.fields.filter((f) => f.type === "date").map((f) => f.name);
+  const blank = placeholders.length > 0 && meta["doc_id"] === void 0 && dateFields.every((n) => meta[n] === void 0);
+  const defaultRevision = typeof meta["revision"] === "string" && TEMPLATE_REVISIONS.has(meta["revision"]) && placeholders.includes("doc_id");
+  return { meta: { ...meta, provenance, placeholders, ...Object.keys(raw).length ? { raw } : {}, ...patternMiss.length ? { patternMiss } : {}, ...blank ? { blank_template: true } : {}, ...defaultRevision ? { revisionIsDefault: true } : {} }, found: found || Object.keys(provenance).length > 0 };
 }
 var metaFound = (m) => Object.keys(m.provenance).length > 0 || m.placeholders.length > 0 || m.raw !== void 0 && Object.keys(m.raw).length > 0;
 
@@ -1042,4 +1203,4 @@ export {
   interpretSources,
   metaFound
 };
-//# sourceMappingURL=chunk-5NNZE6JE.js.map
+//# sourceMappingURL=chunk-JKRRZYV7.js.map

@@ -21,11 +21,13 @@ export interface ListDocumentsOptions {
   /** the order: a field name (`'effective_date'`, `'rel'`, `'size'`, `'mtime'`, `'corpus'` or any metadata field) or `{ by, dir }`; `'-revised_date'` is descending. Rows with no value come last. Default: library, then path. */ sort?: string | { by: string; dir?: 'asc' | 'desc' };
 }
 const BASE_SORT = ['corpus', 'rel', 'file', 'size', 'mtime'];
+/** The flags of a reading (not fields of the header): `--json` and the API carry them; the CSV and the text table keep the columns they always had. */
+const FLAGS = ['blank_template', 'revisionIsDefault', 'patternMiss'];
 
 /** The metadata of a hit or a row copied with only what the contract names (nothing shared with the stored data). */
 export function copyMeta(m: DocumentMeta): DocumentMeta {
   const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(m)) { if (k === 'provenance' || k === 'raw') out[k] = { ...(v as Record<string, string>) }; else if (k === 'placeholders') out[k] = [...(v as string[])]; else if (typeof v === 'string') out[k] = v; }
+  for (const [k, v] of Object.entries(m)) { if (k === 'provenance' || k === 'raw') out[k] = { ...(v as Record<string, string>) }; else if (k === 'placeholders' || k === 'patternMiss') out[k] = [...(v as string[])]; else if (typeof v === 'string') out[k] = v; else if (v === true) out[k] = true; }
   return out as DocumentMeta;
 }
 
@@ -86,9 +88,9 @@ export function sortDocuments(rows: DocumentInfo[], sort: string | { by: string;
   }).map((x) => x.r);
 }
 
-/** The rows as CSV (RFC 4180 quoting, `\n` line ends): library, path, size, time, extraction, then every metadata field (the built-in ones first, then yours), then `placeholders` (names joined by `;`). */
+/** The rows as CSV (RFC 4180 quoting, `\n` line ends): library, path, size, time, extraction, then every metadata field (the built-in ones first, then yours), then `placeholders` (names joined by `;`). The flags of a reading (`blank_template`, `revisionIsDefault`, `patternMiss`) are in `--json` and the API only. */
 export function documentsCsv(rows: readonly DocumentInfo[]): string {
-  const extra = new Set<string>(); for (const r of rows) for (const k of Object.keys(r.meta ?? {})) if (!DEFAULT_FIELD_NAMES.includes(k) && !['provenance', 'placeholders', 'raw'].includes(k)) extra.add(k);
+  const extra = new Set<string>(); for (const r of rows) for (const k of Object.keys(r.meta ?? {})) if (!DEFAULT_FIELD_NAMES.includes(k) && !['provenance', 'placeholders', 'raw', ...FLAGS].includes(k)) extra.add(k);
   const fields = [...DEFAULT_FIELD_NAMES, ...[...extra].sort()]; const q = (s: string): string => (/[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
   const lines = [['corpus', 'rel', 'size', 'mtime', 'extraction', ...fields, 'placeholders'].join(',')];
   for (const r of rows) lines.push([r.corpus, r.rel, String(r.size), r.mtime, r.extraction ?? '', ...fields.map((f) => (typeof r.meta?.[f] === 'string' ? (r.meta![f] as string) : '')), (r.meta?.placeholders ?? []).join(';')].map(q).join(','));

@@ -1,16 +1,18 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Spitfire-Commercial
 // Copyright (c) 2025-2026 Spitfire Products. See LICENSE and LICENSE-COMMERCIAL.md.
-/** nexus-librarian list | index [corpus] [--force] | search <q> | ask <q> | eval <cases.tsv> [-k N] | doctor  (--corpus ID, --all, --json)
+/** nexus-librarian list | index [corpus] [--force] | search <q> | ask <q> | eval <cases.tsv> [-k N] | doctor | documents [id]  (--corpus ID, --all, --json)
  *  doctor: is the semantic leg answering? Indexes each corpus in scope, runs one probe search per folder; exit 0 = ok or off by choice, 1 = a leg is degraded (word matching only)
  *  status [--json]: every registered library (root, in scope here, everywhere, files, last indexed)
  *  set up:  add <dir> [--id x] [--title t] [--ext .md,.txt] [--exclude a,b] [--project] [--everywhere] [--dry-run] [--force] [--json] | remove <id> [--delete-index] | refresh [id] [--force] | scope | scope <id> --everywhere|--local
  *  exit codes: 0 ok · 1 unexpected error · 2 usage · 3 refused or failed precondition (nothing configured, bad path, over the size cap, corrupt registry, read-only) */
 import { evaluateAsync, loadCases } from './eval.js';
-import { embeddingHelp, HELP, metadataHelp, NO_LIBRARY } from './help.js';
+import { DOCUMENTS_HELP, embeddingHelp, HELP, metadataHelp, NO_LIBRARY } from './help.js';
+import { poolFor, refineBy, type DedupeMode } from './perDocument.js';
 import { VERSION } from './version.js';
 import { describePlan, formatAnswer, openLibrary, planJson } from './library.js';
 import { buildIndex } from './store.js';
+import { LibraryBusyError, withLibraryLock } from './lock.js';
 import { extractCorpus, formatExtractSummary } from './extractPhase.js';
 import { doctorExitCode, doctorReportAsync, formatDoctor } from './doctor.js';
 import { embedIndex } from './neural.js';
@@ -25,12 +27,19 @@ import type { MetaFilter } from './metaTypes.js';
 
 const args = process.argv.slice(2); const cmd = args[0];
 if (cmd === '--version' || cmd === '-v' || cmd === 'version') { console.log(VERSION); process.exit(0); }
+if (cmd === 'documents' && (args.includes('--help') || args.includes('-h'))) { console.log(DOCUMENTS_HELP); process.exit(0); }
 if (cmd === undefined || args.includes('--help') || args.includes('-h') || cmd === 'help') { const hc = loadConfig(); console.log(HELP + embeddingHelp(hc) + metadataHelp(hc)); process.exit(0); }
 const flag = (n: string): string | undefined => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : undefined; };
 const has = (n: string): boolean => args.includes(n);
-const VALUE_FLAGS = ['--corpus', '-k', '--per-file', '--id', '--title', '--ext', '--exclude', '--meta', '--sort'];
+const VALUE_FLAGS = ['--corpus', '-k', '--per-file', '--per-document', '--dedupe', '--id', '--title', '--ext', '--exclude', '--meta', '--sort'];
 const positional = args.slice(1).filter((a, i, all) => !a.startsWith('-') && !VALUE_FLAGS.includes(all[i - 1] ?? ''));
-const lib = openLibrary(); const corpus = flag('--corpus'); const k = Number(flag('-k') ?? 6); const perFile = flag('--per-file') ? Number(flag('--per-file')) : undefined;
+const lib = openLibrary(); const k = Number(flag('-k') ?? 6); const perFile = flag('--per-file') ? Number(flag('--per-file')) : undefined;
+// `documents <id>`: the library may be given as the first word after the verb (the same as --corpus <id>); both, or two words, is a mistake
+if (cmd === 'documents' && (positional.length > 1 || (flag('--corpus') !== undefined && positional[0] !== undefined && positional[0] !== flag('--corpus')))) { console.error('nexus-librarian: documents takes ONE library: documents <id>, or documents --corpus <id> (nexus-librarian documents --help)'); process.exit(2); }
+const corpus = flag('--corpus') ?? (cmd === 'documents' ? positional[0] : undefined);
+// search --per-document <n> [--dedupe none|document|stem]: up to n passages of each document (twin copies of one document, with stem, count once)
+const perDocument = flag('--per-document') !== undefined ? Number(flag('--per-document')) : undefined; const dedupe = (flag('--dedupe') ?? 'none') as DedupeMode;
+if ((perDocument !== undefined && (!Number.isInteger(perDocument) || perDocument < 1)) || !['none', 'document', 'stem'].includes(dedupe)) { console.error('nexus-librarian: --per-document needs a whole number of at least 1, and --dedupe is none, document or stem'); process.exit(2); }
 const all = has('--all'); const metaFlags = args.flatMap((a, i) => (a === '--meta' && args[i + 1] !== undefined ? [args[i + 1]!] : []));
 /** `--meta key=value` as a checked filter for the libraries a command reads; a mistake ends the command with exit code 2. */
 const metaFilter = (ids: readonly string[]): MetaFilter | undefined => {
@@ -38,7 +47,7 @@ const metaFilter = (ids: readonly string[]): MetaFilter | undefined => {
   try { const f = metaFieldsOf(lib.cfg, lib.cfg.corpora.filter((c) => ids.includes(c.id))); return validateMetaFilter(parseMetaFlags(metaFlags), f.names, '--meta', f.dates); }
   catch (e) { console.error(`nexus-librarian: ${(e as Error).message}${/unknown metadata field/.test((e as Error).message) ? ' (--meta needs a "metadata" block in the configuration of the library it searches)' : ''}`); return process.exit(2); }
 };
-const usage = (): never => { console.error('(nexus-librarian --help shows every command with an example)\nusage: nexus-librarian list | index [corpus] [--force] | search <query> | ask <query> | eval <cases.tsv> [-k N] [--corpus ID] [--all] [--json]\n       nexus-librarian doctor [--corpus ID] [--all] [--json]   (is semantic search answering? exit 0 = ok or off by choice, 1 = degraded: word matching only)\n       nexus-librarian add <dir> [--id x] [--title t] [--ext .md,.txt] [--exclude a,b] [--project] [--everywhere] [--dry-run] [--force] [--json] | remove <id> [--delete-index] | refresh [id] [--force] | scope | scope <id> --everywhere|--local\n       nexus-librarian status [--json]   (every registered library: root, in scope here, everywhere, files, last indexed)'); return process.exit(2); };
+const usage = (): never => { console.error('(nexus-librarian --help shows every command with an example)\nusage: nexus-librarian list | index [corpus] [--force] | search <query> | ask <query> | eval <cases.tsv> [-k N] [--corpus ID] [--all] [--json]\n       nexus-librarian documents [<id>] [--meta key=value] [--sort field] [--json | --csv]   (one row per document of a library)\n       nexus-librarian doctor [--corpus ID] [--all] [--json]   (is semantic search answering? exit 0 = ok or off by choice, 1 = degraded: word matching only)\n       nexus-librarian add <dir> [--id x] [--title t] [--ext .md,.txt] [--exclude a,b] [--project] [--everywhere] [--dry-run] [--force] [--json] | remove <id> [--delete-index] | refresh [id] [--force] | scope | scope <id> --everywhere|--local\n       nexus-librarian status [--json]   (every registered library: root, in scope here, everywhere, files, last indexed)'); return process.exit(2); };
 
 /** The set-up commands: they work with nothing configured yet (that is what they are for). */
 async function setupCommand(): Promise<boolean> {
@@ -52,7 +61,7 @@ async function setupCommand(): Promise<boolean> {
         say(formatSetupSummary(s), { ...s, scopeNote: scopeNote(s).map((l) => l.trim()) }); if (s.overCap || (s.dryRun && s.files === 0 && !has('--force'))) process.exitCode = 3; return true;
       }
       case 'remove': { const id = positional[0]; if (!id) usage(); const r = await removeCorpus(id!, has('--delete-index') ? { deleteIndex: true } : {}); say(`Removed corpus "${r.id}" from ${r.removedFrom.join(', ')}${r.indexDeleted ? '; its index was deleted' : ''}. Your documents were not touched.`, r); return true; }
-      case 'refresh': { const r = await refreshCorpus(positional[0], { ...(has('--force') ? { force: true } : {}), onPdfCopyProgress: (p) => { if (!json && p.status !== 'unchanged') console.error(`  [pdf ${p.done}/${p.total}] ${p.rel}: ${p.status}${p.reason ? ' (' + p.reason + ')' : ''}`); } }); say(r.map(formatRefresh).join('\n') || 'Nothing to refresh.', r); if (r.some((x) => x.error)) process.exitCode = 3; return true; }
+      case 'refresh': { const r = await refreshCorpus(positional[0], { ...(has('--force') ? { force: true } : {}), onLockWait: (h, sec) => { if (!json) console.error(`nexus-librarian: another process is indexing this library (pid ${h?.pid ?? 'unknown'}, started ${h?.started ?? 'unknown'}); waiting up to ${sec} s for it (LIBRARIAN_LOCK_WAIT_SEC)`); }, onPdfCopyProgress: (p) => { if (!json && p.status !== 'unchanged') console.error(`  [pdf ${p.done}/${p.total}] ${p.rel}: ${p.status}${p.reason ? ' (' + p.reason + ')' : ''}`); } }); say(r.map(formatRefresh).join('\n') || 'Nothing to refresh.', r); if (r.some((x) => x.error)) process.exitCode = 3; return true; }
       case 'scope': {
         const id = positional[0];
         if (id) {   // scope <id> --everywhere | --local: change where an existing library is searched from
@@ -77,6 +86,8 @@ const unknownCorpus = (): void => { if (corpus && !lib.cfg.corpora.some((c) => c
 switch (cmd) {
   case 'list': console.log(JSON.stringify(lib.list(), null, 2)); break;
   case 'index': for (const c of lib.cfg.corpora.filter((x) => !positional[0] || x.id === positional[0])) {
+    // one process indexes a library at a time (the index lock, lock.ts): a second `index` of the same library waits (LIBRARIAN_LOCK_WAIT_SEC, default 120 s) and then finds everything done; still busy when the wait ends = exit code 3, nothing changed
+    try { await withLibraryLock(storeRoot(lib.cfg), c.id, async () => {
     // the extraction phase: Word / Excel / PDF / CSV files are read HERE (with progress on stderr), never during a search; text files are read by the index build as before
     const x = await extractCorpus(c, storeRoot(lib.cfg), { ...(has('--force') ? { force: true } : {}), onProgress: (p) => { if (p.total <= 200 || p.done % 10 === 0 || (p.status !== 'ok' && p.status !== 'partial') || p.done === p.total) console.error(`  [${p.done}/${p.total}] ${p.rel}  ${p.status}${p.cached ? ' (unchanged or cached)' : ` (${p.ms} ms)`}`); } });
     if (x.total) console.log(formatExtractSummary(x));
@@ -89,10 +100,12 @@ switch (cmd) {
     const e = await embedIndex(c, lib.cfg, storeRoot(lib.cfg), process.env, { ...(has('--yes') ? { yes: true } : {}), ...(has('--dry-run') ? { dryRun: true } : {}), ...(has('--force') ? { force: true } : {}), onProgress: (p) => console.error(`  embedding [${p.done}/${p.total}] passages (${p.ms} ms)`) });
     for (const l of e.lines) console.log(l);
     if (e.exitCode) process.exitCode = Math.max(Number(process.exitCode ?? 0), e.exitCode);
+    }, { onWait: (h, sec) => console.error(`nexus-librarian: library "${c.id}" is being indexed by pid ${h?.pid ?? 'unknown'} (started ${h?.started ?? 'unknown'}); waiting up to ${sec} s for it (LIBRARIAN_LOCK_WAIT_SEC)`) }); }
+    catch (err) { if (err instanceof LibraryBusyError) { console.error(`nexus-librarian: ${err.message}`); process.exitCode = 3; } else throw err; }
   } break;
-  case 'search': { const q = positional.join(' '); if (!q) usage(); unknownCorpus(); const plan = lib.plan({ ...(corpus ? { corpus } : {}), ...(all ? { all } : {}) }); const meta = metaFilter(plan.searched.map((e) => e.id)); const found = await lib.searchAsync(q, { ...(corpus ? { corpus } : {}), k, ...(perFile ? { perFile } : {}), ...(all ? { all } : {}), ...(meta ? { meta } : {}) }); const hits = found.hits; const better = lib.better(q, hits, plan); const pend = lib.pending(plan);
+  case 'search': { const q = positional.join(' '); if (!q) usage(); unknownCorpus(); const plan = lib.plan({ ...(corpus ? { corpus } : {}), ...(all ? { all } : {}) }); const meta = metaFilter(plan.searched.map((e) => e.id)); const refine = refineBy(dedupe, perDocument); const found = await lib.searchAsync(q, { ...(corpus ? { corpus } : {}), k, ...(perFile ? { perFile } : {}), ...(all ? { all } : {}), ...(meta ? { meta } : {}), ...(refine ? { pool: poolFor(k, perDocument), refine } : {}) }); const hits = found.hits; const better = lib.better(q, hits, plan); const pend = lib.pending(plan);
     // --json: ONE object (0.1.2; 0.1.0/0.1.1 printed a bare array of hits): the passages plus which libraries were and were not read, the same keys `ask --json` and the corpus_search tool carry
-    console.log(has('--json') ? JSON.stringify({ hits, ...planJson(plan), ...(pend.length ? { notExtracted: pend } : {}), ...(better ? { better: { corpus: better.corpus, file: better.rel } } : {}), ...(found.note ? { note: found.note } : {}) }, null, 2) : `${hits.map((h) => `[${h.n}] ${h.cite ?? `${h.rel}${h.heading ? ' › ' + h.heading : ''}:${h.start}-${h.end}`}  (${h.score}, ${h.via.join('+')})\n    ${h.text.replace(/\s+/g, ' ').slice(0, 200)}`).join('\n') || 'No matches.'}\n\n${describePlan(plan, 'cli', better, pend).join('\n')}${found.note ? `\n${found.note}` : ''}`); break; }
+    console.log(has('--json') ? JSON.stringify({ hits: refine ? hits.map((h) => ({ ...h, docKey: h.rel })) : hits, ...planJson(plan), ...(pend.length ? { notExtracted: pend } : {}), ...(better ? { better: { corpus: better.corpus, file: better.rel } } : {}), ...(found.note ? { note: found.note } : {}) }, null, 2) : `${hits.map((h) => `[${h.n}] ${h.cite ?? `${h.rel}${h.heading ? ' › ' + h.heading : ''}:${h.start}-${h.end}`}  (${h.score}, ${h.via.join('+')})\n    ${h.text.replace(/\s+/g, ' ').slice(0, 200)}`).join('\n') || 'No matches.'}\n\n${describePlan(plan, 'cli', better, pend).join('\n')}${found.note ? `\n${found.note}` : ''}`); break; }
   case 'ask': { const q = positional.join(' '); if (!q) usage(); unknownCorpus(); const r = await lib.ask(q, { ...(corpus ? { corpus } : {}), k, ...(all ? { all } : {}) }); console.log(has('--json') ? JSON.stringify({ answer: r.answer, sources: r.answer.sources, hits: r.hits, ...planJson(r.plan), ...(lib.pending(r.plan).length ? { notExtracted: lib.pending(r.plan) } : {}), ...(r.better ? { better: { corpus: r.better.corpus, file: r.better.rel } } : {}), ...(r.note ? { note: r.note } : {}) }, null, 2) : `${formatAnswer(r.answer)}\n\n${describePlan(r.plan, 'cli', r.better, lib.pending(r.plan)).join('\n')}${r.note ? `\n${r.note}` : ''}`); break; }
   case 'eval': { const f = positional[0]; if (!f) usage(); const r = await evaluateAsync(loadCases(f!), async (q) => (await lib.searchAsync(q, { ...(corpus ? { corpus } : {}), k, ...(perFile ? { perFile } : {}) })).hits, k);
     console.log(`cases=${r.cases} positives=${r.positives} hit@1=${r.hitAt1}/${r.positives} hit@${k}=${r.hitAtK}/${r.positives} negatives-that-fired=${r.negFire}/${r.negatives}`); for (const m of r.misses) console.log('MISS', m.query.slice(0, 70), '| want', m.expected.join('|'), '| got', m.got.join(', ')); break; }

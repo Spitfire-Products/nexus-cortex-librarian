@@ -16,12 +16,13 @@ import { formatMetaSummary, metaCorpus } from './metaPhase.js';
 import { formatPdfCopySummary, pdfCopyCorpus, type PdfCopyProgress, type PdfCopySummary } from './pdfCopyPhase.js';
 import type { MetaSummary } from './metaTypes.js';
 import { isExtractExt } from './extractFormats.js';
+import { LibraryBusyError, withLibraryLock, type LockOptions } from './lock.js';
 import { DEFAULT_EXCLUDES, LEGACY_SETUP_EXTENSIONS, MAX_CANDIDATE_BYTES, MAX_CANDIDATE_FILES, MAX_FILE_BYTES, SETUP_DEFAULT_EXTENSIONS, scanDirectory, type ScanResult, type ScanSkipped } from './scan.js';
 import { buildIndexAsync, indexPath, resetCaches } from './store.js';
 
 export { DEFAULT_EXCLUDES, LEGACY_SETUP_EXTENSIONS, MAX_CANDIDATE_BYTES, MAX_CANDIDATE_FILES, MAX_FILE_BYTES, SETUP_DEFAULT_EXTENSIONS };
 
-export type SetupErrorCode = 'bad-path' | 'refused-path' | 'bad-argument' | 'id-in-use' | 'already-added' | 'too-large' | 'corrupt-registry' | 'read-only' | 'not-found' | 'builtin' | 'write-failed';
+export type SetupErrorCode = 'bad-path' | 'refused-path' | 'bad-argument' | 'id-in-use' | 'already-added' | 'too-large' | 'corrupt-registry' | 'read-only' | 'not-found' | 'builtin' | 'write-failed' | /** another process is indexing the library (the index lock, lock.ts): nothing was changed */ 'busy';
 /** Every failure of this module is one of these: a code to branch on and a message that is ready to show a person. */
 export class SetupError extends Error {
   constructor(readonly code: SetupErrorCode, message: string) { super(message); this.name = 'SetupError'; }
@@ -143,6 +144,10 @@ function readRegistry(file: string): RegistryDoc {
   if (!doc || typeof doc !== 'object' || Array.isArray(doc)) throw new SetupError('corrupt-registry', `${file} is not a JSON object; it was left untouched.`);
   const d = doc as RegistryDoc; if (d.corpora !== undefined && !Array.isArray(d.corpora)) throw new SetupError('corrupt-registry', `${file} has a "corpora" value that is not a list; it was left untouched.`);
   return d;
+}
+/** Run `fn` holding the library's index lock (lock.ts); a library another process is indexing, still busy when the wait ends, is a `busy` SetupError (exit code 3, a `failed` error of the API, an error result of the MCP tool) and nothing was changed. */
+async function locked<T>(store: string, id: string, o: LockOptions, fn: () => Promise<T>): Promise<T> {
+  try { return await withLibraryLock(store, id, fn, o); } catch (e) { if (e instanceof LibraryBusyError) throw new SetupError('busy', e.message); throw e; }
 }
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 /** A small cross-process lock (an exclusive lock file next to the registry; a lock older than 30 s is treated as abandoned). */
@@ -275,7 +280,12 @@ export async function addCorpus(o: AddCorpusOptions): Promise<SetupSummary> {
   let idx;
   let extraction: ExtractPhaseSummary | undefined;
   let metadata: MetaSummary | null = null; let pdfCopy: PdfCopySummary | null = null;
-  try { if (scan.files.some((f) => isExtractExt(path.extname(f)))) extraction = await extractCorpus(entry, store, o.onProgress ? { onProgress: o.onProgress } : {}); idx = await buildIndexAsync(entry, store); metadata = await metaCorpus(entry, cfg, store); pdfCopy = await pdfCopyCorpus(entry, cfg, store, { env, ...(o.onPdfCopyProgress ? { onProgress: o.onPdfCopyProgress } : {}) }); } catch (e) { if (!hadIndex) fs.rmSync(indexDir, { recursive: true, force: true }); throw new SetupError('write-failed', `Could not build the index (${(e as Error).message}); nothing was registered.`); }
+  try {
+    await locked(store, id, { env }, async () => { if (scan.files.some((f) => isExtractExt(path.extname(f)))) extraction = await extractCorpus(entry, store, o.onProgress ? { onProgress: o.onProgress } : {}); idx = await buildIndexAsync(entry, store); metadata = await metaCorpus(entry, cfg, store); pdfCopy = await pdfCopyCorpus(entry, cfg, store, { env, ...(o.onPdfCopyProgress ? { onProgress: o.onPdfCopyProgress } : {}) }); });
+  } catch (e) {
+    if (e instanceof SetupError && e.code === 'busy') throw e;   // (another process is indexing a library of this id: its files are not ours to remove)
+    if (!hadIndex) fs.rmSync(indexDir, { recursive: true, force: true }); throw new SetupError('write-failed', `Could not build the index (${(e as Error).message}); nothing was registered.`);
+  }
   try {
     await updateRegistry(registry, (doc) => {
       const list = (doc.corpora ?? []) as unknown[];
@@ -283,7 +293,7 @@ export async function addCorpus(o: AddCorpusOptions): Promise<SetupSummary> {
       return { ...doc, corpora: [...list, entry] };
     });
   } catch (e) { if (!hadIndex) fs.rmSync(indexDir, { recursive: true, force: true }); resetCaches(); throw e; }
-  return { ...base, dryRun: false, files: scan.files.length, chunks: idx.chunks.length, bytes: scan.bytes, ms: Date.now() - t0, ...(extraction && extraction.total ? { extraction } : {}), ...(metadata ? { metadata } : {}), ...(pdfCopy ? { pdfCopy } : {}) };
+  return { ...base, dryRun: false, files: scan.files.length, chunks: idx!.chunks.length, bytes: scan.bytes, ms: Date.now() - t0, ...(extraction && extraction.total ? { extraction } : {}), ...(metadata ? { metadata } : {}), ...(pdfCopy ? { pdfCopy } : {}) };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -318,9 +328,9 @@ export async function removeCorpus(id: string, o: RemoveCorpusOptions = {}): Pro
   return { id: want, removedFrom, indexDeleted };
 }
 
-export interface RefreshCorpusOptions extends Common { force?: boolean; /** called after each Word file the PDF-copy step looked at (only with a `pdfCopy` block) */ onPdfCopyProgress?: (p: PdfCopyProgress) => void }
+export interface RefreshCorpusOptions extends Common { force?: boolean; /** called after each Word file the PDF-copy step looked at (only with a `pdfCopy` block) */ onPdfCopyProgress?: (p: PdfCopyProgress) => void; /** called once when another process holds the library's index lock and this call starts to wait for it */ onLockWait?: LockOptions['onWait'] }
 
-/** Incrementally re-index one corpus (or every corpus when no id is given): only files whose size/mtime changed are re-read. */
+/** Incrementally re-index one corpus (or every corpus when no id is given): only files whose size/mtime changed are re-read. A library another process is indexing is waited for (the index lock; `LIBRARIAN_LOCK_WAIT_SEC`, default 120 s): the second run then finds everything it would do already done. */
 export async function refreshCorpus(id?: string, o: RefreshCorpusOptions = {}): Promise<RefreshSummary[]> {
   const env = o.env ?? process.env;
   needWritable(env, 'refresh an index');
@@ -331,19 +341,21 @@ export async function refreshCorpus(id?: string, o: RefreshCorpusOptions = {}): 
   for (const c of targets) {
     const t0 = Date.now();
     try {
-      let skipped: ScanSkipped | undefined; let otherTypes: Record<string, number> | undefined;
-      if (c.root) {
-        let isDir = false; try { isDir = fs.statSync(c.root).isDirectory(); } catch { /* gone */ }
-        if (!isDir) throw new SetupError('bad-path', `${c.root} no longer exists or is not a directory.`);
-        const scan = scanDirectory(c.root, { extensions: c.extensions ?? LEGACY_SETUP_EXTENSIONS, exclude: c.exclude ?? [], enforceCaps: o.force !== true, ...(c.extract ? { extract: c.extract } : {}) });
-        if (scan.overCap) throw new SetupError('too-large', `${c.root} now holds ${scan.overCap} — over the limit of ${capText()}; confirm with force.`);
-        skipped = scan.skipped; otherTypes = scan.otherTypes;
-      }
-      const ex = await extractCorpus(c, store, o.force ? { force: true } : {});   // the extraction phase (docx, xlsx, pdf, csv); a search never does this
-      const idx = await buildIndexAsync(c, store);
-      const mx = await metaCorpus(c, cfg, store, o.force ? { force: true } : {});   // the metadata step (only for a library with a `metadata` block): headers and first pages are read here, never by a search
-      const pc = await pdfCopyCorpus(c, cfg, store, { env, ...(o.force ? { force: true } : {}), ...(o.onPdfCopyProgress ? { onProgress: o.onPdfCopyProgress } : {}) });   // the PDF-copy step (only for a library with a `pdfCopy` block): Word files are rendered here, never by a search
-      out.push({ ...(ex.total ? { extraction: ex } : {}), ...(mx ? { metadata: mx } : {}), ...(pc ? { pdfCopy: pc } : {}), id: c.id, ...(c.root ? { root: c.root } : {}), files: idx.reused + idx.reparsed, chunks: idx.chunks.length, reparsed: idx.reparsed, reused: idx.reused, removed: idx.removed, ms: Date.now() - t0, ...(skipped ? { skipped } : {}), ...(otherTypes ? { otherTypes } : {}) });
+      out.push(await locked(store, c.id, { env, ...(o.onLockWait ? { onWait: o.onLockWait } : {}) }, async (): Promise<RefreshSummary> => {
+        let skipped: ScanSkipped | undefined; let otherTypes: Record<string, number> | undefined;
+        if (c.root) {
+          let isDir = false; try { isDir = fs.statSync(c.root).isDirectory(); } catch { /* gone */ }
+          if (!isDir) throw new SetupError('bad-path', `${c.root} no longer exists or is not a directory.`);
+          const scan = scanDirectory(c.root, { extensions: c.extensions ?? LEGACY_SETUP_EXTENSIONS, exclude: c.exclude ?? [], enforceCaps: o.force !== true, ...(c.extract ? { extract: c.extract } : {}) });
+          if (scan.overCap) throw new SetupError('too-large', `${c.root} now holds ${scan.overCap} — over the limit of ${capText()}; confirm with force.`);
+          skipped = scan.skipped; otherTypes = scan.otherTypes;
+        }
+        const ex = await extractCorpus(c, store, o.force ? { force: true } : {});   // the extraction phase (docx, xlsx, pdf, csv); a search never does this
+        const idx = await buildIndexAsync(c, store);
+        const mx = await metaCorpus(c, cfg, store, o.force ? { force: true } : {});   // the metadata step (only for a library with a `metadata` block): headers and first pages are read here, never by a search
+        const pc = await pdfCopyCorpus(c, cfg, store, { env, ...(o.force ? { force: true } : {}), ...(o.onPdfCopyProgress ? { onProgress: o.onPdfCopyProgress } : {}) });   // the PDF-copy step (only for a library with a `pdfCopy` block): Word files are rendered here, never by a search
+        return { ...(ex.total ? { extraction: ex } : {}), ...(mx ? { metadata: mx } : {}), ...(pc ? { pdfCopy: pc } : {}), id: c.id, ...(c.root ? { root: c.root } : {}), files: idx.reused + idx.reparsed, chunks: idx.chunks.length, reparsed: idx.reparsed, reused: idx.reused, removed: idx.removed, ms: Date.now() - t0, ...(skipped ? { skipped } : {}), ...(otherTypes ? { otherTypes } : {}) };
+      }));
     } catch (e) {
       if (want) throw e;   // a single named corpus: the caller gets the real error
       out.push({ id: c.id, files: 0, chunks: 0, reparsed: 0, reused: 0, removed: 0, ms: Date.now() - t0, error: (e as Error).message });

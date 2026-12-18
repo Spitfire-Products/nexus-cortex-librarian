@@ -11,7 +11,7 @@ import {
   mergeMetadataBlocks,
   resolveMetadata,
   scanDirectory
-} from "./chunk-5NNZE6JE.js";
+} from "./chunk-JKRRZYV7.js";
 import {
   cleanExtractSettings,
   formatSwitchedOff,
@@ -474,6 +474,7 @@ var Bm25 = class {
 };
 
 // src/store.ts
+import { randomBytes } from "node:crypto";
 import fs2 from "node:fs";
 import path3 from "node:path";
 var LOC_RULE_VERSION = 2;
@@ -534,9 +535,17 @@ function readIndexFile(file) {
 }
 function writeIndexFile(file, corpus, files) {
   fs2.mkdirSync(path3.dirname(file), { recursive: true });
-  const tmp = file + ".tmp";
-  fs2.writeFileSync(tmp, JSON.stringify({ version: INDEX_VERSION, corpus: corpus.id, builtAt: Date.now(), files, ...corpus.indexKey ? { key: corpus.indexKey } : {} }), { mode: 384 });
-  fs2.renameSync(tmp, file);
+  const tmp = `${file}.${process.pid}.${randomBytes(3).toString("hex")}.tmp`;
+  try {
+    fs2.writeFileSync(tmp, JSON.stringify({ version: INDEX_VERSION, corpus: corpus.id, builtAt: Date.now(), files, ...corpus.indexKey ? { key: corpus.indexKey } : {} }), { mode: 384 });
+    fs2.renameSync(tmp, file);
+  } catch (e) {
+    try {
+      fs2.unlinkSync(tmp);
+    } catch {
+    }
+    throw e;
+  }
 }
 function* buildSteps(corpus, storeDir) {
   const file = indexPath(storeDir, corpus.id);
@@ -1776,10 +1785,17 @@ var validIso = (s) => {
   return d.getUTCFullYear() === +m[1] && d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3];
 };
 var bad = (m) => new LibrarianError("invalid_argument", m);
+var BLANK_TEMPLATE = "blank_template";
 function validateMetaFilter(raw, known, where = "filter.meta", dateFields) {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw bad(`${where} must be an object that maps a metadata field to the value it must have.`);
   const out = {};
   for (const [name, v] of Object.entries(raw)) {
+    if (name === BLANK_TEMPLATE && known.length) {
+      const b = typeof v === "boolean" ? v : typeof v === "string" && /^(?:true|false)$/i.test(v.trim()) ? v.trim().toLowerCase() === "true" : void 0;
+      if (b === void 0) throw bad(`${where}.${name} must be true or false.`);
+      out[name] = b;
+      continue;
+    }
     if (!known.includes(name)) throw bad(`${where}: unknown metadata field "${name.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").slice(0, 60)}". Known: ${known.length ? known.join(", ") : "(none: no library has a metadata block)"}.`);
     if (typeof v === "string") {
       if (!v.trim()) throw bad(`${where}.${name} must not be empty.`);
@@ -1807,6 +1823,10 @@ function validateMetaFilter(raw, known, where = "filter.meta", dateFields) {
 function compileMetaFilter(filter, rm) {
   const rules = [];
   for (const [name, v] of Object.entries(filter)) {
+    if (name === BLANK_TEMPLATE && typeof v === "boolean") {
+      rules.push({ name, flag: v });
+      continue;
+    }
     const f = rm.byName.get(name);
     if (!f) return () => false;
     if (typeof v === "string" || Array.isArray(v)) {
@@ -1817,7 +1837,7 @@ function compileMetaFilter(filter, rm) {
       }
       rules.push({ name, any: set });
     } else {
-      if (f.type !== "date") return () => false;
+      if (f.type !== "date" || typeof v === "boolean") return () => false;
       const r = v;
       rules.push({ name, ...r.from !== void 0 ? { from: r.from } : {}, ...r.to !== void 0 ? { to: r.to } : {} });
     }
@@ -1825,6 +1845,10 @@ function compileMetaFilter(filter, rm) {
   return (m) => {
     if (!m) return false;
     for (const r of rules) {
+      if (r.flag !== void 0) {
+        if (m[r.name] === true !== r.flag) return false;
+        continue;
+      }
       const raw = m[r.name];
       if (typeof raw !== "string") return false;
       if (r.any) {
@@ -2121,4 +2145,4 @@ export {
   openLibrary,
   formatAnswer
 };
-//# sourceMappingURL=chunk-PNFRBEQQ.js.map
+//# sourceMappingURL=chunk-JU3X4PI3.js.map

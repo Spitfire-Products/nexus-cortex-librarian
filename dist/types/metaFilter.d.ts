@@ -1,5 +1,7 @@
 import type { ResolvedMetadata } from './metaConfig.js';
 import type { DocumentMeta, MetaFilter } from './metaTypes.js';
+/** The flag `meta.blank_template` (true only for a blank template): `filter.meta.blank_template` is `true` or `false`. */
+export declare const BLANK_TEMPLATE = "blank_template";
 /** A filter as a caller gave it, checked: only `known` field names (a range only for `dateFields`), every value a text, a non-empty list of texts or a `{ from, to }` range of YYYY-MM-DD dates. Returns a copy. `known` = the fields of the libraries this call may see. */
 export declare function validateMetaFilter(raw: unknown, known: readonly string[], where?: string, dateFields?: readonly string[]): MetaFilter;
 /** Is `name` a date field in these settings? (A range filter is only for those.) */

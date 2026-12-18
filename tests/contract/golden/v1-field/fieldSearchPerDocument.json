@@ -1,0 +1,80 @@
+{
+  "query": "zqpd torque wrench calibration interval",
+  "hits": [
+    {
+      "n": 1,
+      "corpus": "shop",
+      "file": "<TMP>/docs/shop/Short.md",
+      "rel": "Short.md",
+      "heading": "Short",
+      "start": 1,
+      "end": 3,
+      "text": "# Short\n\nThe torque wrench calibration interval of the zqpd routine is one line long.",
+      "score": 0.03279,
+      "docKey": "Short.md",
+      "via": [
+        "bm25"
+      ],
+      "cover": 1,
+      "cite": "Short.md › Short"
+    },
+    {
+      "n": 2,
+      "corpus": "shop",
+      "file": "<TMP>/docs/shop/Manual.txt",
+      "rel": "Manual.txt",
+      "heading": "",
+      "start": 1,
+      "end": 1,
+      "text": "Manual, plain text copy. The torque wrench calibration interval is checked in every step of the zqpd routine, and the result is written into the log.",
+      "score": 0.03226,
+      "docKey": "Manual.txt",
+      "via": [
+        "bm25"
+      ],
+      "cover": 1,
+      "cite": "Manual.txt, lines 1-1",
+      "alsoIn": [
+        "Manual.md"
+      ]
+    },
+    {
+      "n": 3,
+      "corpus": "shop",
+      "file": "<TMP>/docs/shop/Other.md",
+      "rel": "Other.md",
+      "heading": "Other › other section 1",
+      "start": 3,
+      "end": 4,
+      "text": "## other section 1\nThe other says the torque wrench calibration interval is checked in step 1 of the zqpd routine, and the result is written into the log.",
+      "score": 0.02985,
+      "docKey": "Other.md",
+      "via": [
+        "bm25"
+      ],
+      "cover": 1,
+      "cite": "Other.md › Other › other section 1"
+    },
+    {
+      "n": 4,
+      "corpus": "shop",
+      "file": "<TMP>/docs/shop/Other.md",
+      "rel": "Other.md",
+      "heading": "Other › other section 2",
+      "start": 6,
+      "end": 7,
+      "text": "## other section 2\nThe other says the torque wrench calibration interval is checked in step 2 of the zqpd routine, and the result is written into the log.",
+      "score": 0.02941,
+      "docKey": "Other.md",
+      "via": [
+        "bm25"
+      ],
+      "cover": 1,
+      "cite": "Other.md › Other › other section 2"
+    }
+  ],
+  "searched": [
+    "shop"
+  ],
+  "notSearched": []
+}

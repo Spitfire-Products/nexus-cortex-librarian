@@ -1,0 +1,140 @@
+{
+  "refresh": {
+    "words": 2,
+    "rendered": 2,
+    "converted": 2,
+    "unchanged": 0,
+    "failed": 0,
+    "gaveUp": 0,
+    "absent": 0,
+    "pending": 0,
+    "mapped": 2,
+    "passages": 2,
+    "approx": 0,
+    "converter": "present",
+    "batches": 1,
+    "fonts": {
+      "state": "unresolved",
+      "checked": 4,
+      "unresolved": [
+        {
+          "name": "Tahoma",
+          "documents": 2,
+          "resolvedTo": "DejaVu Sans"
+        },
+        {
+          "name": "Aptos",
+          "documents": 1,
+          "resolvedTo": "DejaVu Sans"
+        },
+        {
+          "name": "Arial Narrow",
+          "documents": 1,
+          "resolvedTo": "DejaVu Sans Condensed"
+        },
+        {
+          "name": "Calibri Light",
+          "documents": 1,
+          "resolvedTo": "DejaVu Sans"
+        }
+      ],
+      "installable": [
+        {
+          "name": "Arial Narrow",
+          "documents": 1,
+          "resolvedTo": "DejaVu Sans Condensed",
+          "equivalent": "Liberation Sans Narrow"
+        },
+        {
+          "name": "Calibri Light",
+          "documents": 1,
+          "resolvedTo": "DejaVu Sans",
+          "equivalent": "Carlito"
+        }
+      ],
+      "noFreeEquivalent": [
+        {
+          "name": "Tahoma",
+          "documents": 2,
+          "resolvedTo": "DejaVu Sans"
+        }
+      ],
+      "notKnown": [
+        {
+          "name": "Aptos",
+          "documents": 1,
+          "resolvedTo": "DejaVu Sans"
+        }
+      ]
+    }
+  },
+  "doctor": {
+    "converter": {
+      "state": "present",
+      "path": "<TMP>/tools/soffice",
+      "version": "LibreOffice 24.2.0.0 FAKE"
+    },
+    "words": 2,
+    "rendered": 2,
+    "failed": 0,
+    "gaveUp": 0,
+    "unreadable": 0,
+    "absent": 0,
+    "pending": 0,
+    "pages": "prefer",
+    "fonts": {
+      "state": "unresolved",
+      "checked": 4,
+      "unresolved": [
+        {
+          "name": "Tahoma",
+          "documents": 2,
+          "resolvedTo": "DejaVu Sans"
+        },
+        {
+          "name": "Aptos",
+          "documents": 1,
+          "resolvedTo": "DejaVu Sans"
+        },
+        {
+          "name": "Arial Narrow",
+          "documents": 1,
+          "resolvedTo": "DejaVu Sans Condensed"
+        },
+        {
+          "name": "Calibri Light",
+          "documents": 1,
+          "resolvedTo": "DejaVu Sans"
+        }
+      ],
+      "installable": [
+        {
+          "name": "Arial Narrow",
+          "documents": 1,
+          "resolvedTo": "DejaVu Sans Condensed",
+          "equivalent": "Liberation Sans Narrow"
+        },
+        {
+          "name": "Calibri Light",
+          "documents": 1,
+          "resolvedTo": "DejaVu Sans",
+          "equivalent": "Carlito"
+        }
+      ],
+      "noFreeEquivalent": [
+        {
+          "name": "Tahoma",
+          "documents": 2,
+          "resolvedTo": "DejaVu Sans"
+        }
+      ],
+      "notKnown": [
+        {
+          "name": "Aptos",
+          "documents": 1,
+          "resolvedTo": "DejaVu Sans"
+        }
+      ]
+    }
+  }
+}

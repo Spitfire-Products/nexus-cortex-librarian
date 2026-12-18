@@ -13,7 +13,8 @@ export interface PdfCopyEntry {
     /** pages of the copy (ok only) */ pages?: number;
     /** passages located in the copy with confidence */ mapped: number;
     /** passages of the Word file */ passages: number;
-    /** the font names the Word file asks for (read when it was rendered; the font report counts them, and what they resolve to is part of `key`) */ fonts?: string[];
+    /** the font names the Word file is set in (read when it was rendered; the font report counts them, and what they resolve to is part of `key`) */ fonts?: string[];
+    /** which rule `fonts` was read under (pdfCopyFonts.ts FONT_RULE_VERSION): an entry without it, or with another one, has its names read again by the next `index` */ fontsRule?: number;
     /** failed only: how many times in a row the conversion of this file (with this key) has failed; every `index` tries again until it has failed 3 times, then the entry is left alone until the file changes or `index --force` */ attempts?: number;
     /** failed only: ISO time of the last attempt */ lastAttempt?: string;
     /** failed only: true = the reason is certain to be permanent (the Word file is not a readable zip package: found before the converter was started), so it is never tried again */ permanent?: true;

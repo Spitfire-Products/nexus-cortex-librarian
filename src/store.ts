@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Spitfire-Commercial
 // Copyright (c) 2025-2026 Spitfire Products. See LICENSE and LICENSE-COMMERCIAL.md.
 /** Incremental corpus index: files are re-chunked only when (mtime,size) changed (or, for a corpus with an indexKey, when that key changed). Stored as JSON under <store>/<corpus-id>/index.json (nothing leaves the machine). */
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { chunkText, type Chunk } from './chunk.js';
@@ -61,7 +62,8 @@ export function readIndexFile(file: string): IndexFile | null {
 }
 export function writeIndexFile(file: string, corpus: CorpusConfig, files: Record<string, FileEntry>): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = file + '.tmp'; fs.writeFileSync(tmp, JSON.stringify({ version: INDEX_VERSION, corpus: corpus.id, builtAt: Date.now(), files, ...(corpus.indexKey ? { key: corpus.indexKey } : {}) } satisfies IndexFile), { mode: 0o600 }); fs.renameSync(tmp, file);
+  const tmp = `${file}.${process.pid}.${randomBytes(3).toString('hex')}.tmp`;   // (a name of its own: a search that re-chunks a text file and an `index` run may write the index at the same moment)
+  try { fs.writeFileSync(tmp, JSON.stringify({ version: INDEX_VERSION, corpus: corpus.id, builtAt: Date.now(), files, ...(corpus.indexKey ? { key: corpus.indexKey } : {}) } satisfies IndexFile), { mode: 0o600 }); fs.renameSync(tmp, file); } catch (e) { try { fs.unlinkSync(tmp); } catch { /* nothing to clean */ } throw e; }
 }
 
 function* buildSteps(corpus: CorpusConfig, storeDir: string): Generator<void, CorpusIndex, void> {

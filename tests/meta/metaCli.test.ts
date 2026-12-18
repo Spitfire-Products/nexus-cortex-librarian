@@ -90,8 +90,8 @@ describe('doctor and help', () => {
     const j = json<{ corpora: Array<{ id: string; metadata?: { documents: number; read: number; withPlaceholders: number; withoutBlock: number } }> }>(run(w, ['doctor', '--all', '--json']).out);
     expect(j.corpora.find((c) => c.id === 'sops')!.metadata).toEqual({ documents: 7, read: 6, withPlaceholders: 1, withoutBlock: 1 }); expect(j.corpora.find((c) => c.id === 'legal')).not.toHaveProperty('metadata');
   });
-  it('--help mentions documents and --meta only when a block is configured', () => {
+  it('--help lists the documents verb and its flags always (0.6.1: it was missing); the section on the metadata block only when a block is configured', () => {
     const on = run(world(BLOCK), ['--help']).out; expect(on).toContain('Document metadata (a "metadata" block is configured)'); expect(on).toContain('documents [--corpus id]'); expect(on).toContain('--meta revision=B');
-    const off = run(world(), ['--help']).out; expect(off).not.toMatch(/metadata/i); expect(off).not.toContain('documents [');
+    const off = run(world(), ['--help']).out; expect(off).not.toContain('Document metadata (a "metadata" block is configured)'); expect(off).toContain('documents [<id>] [--meta key=value ...] [--sort field] [--json | --csv]'); expect(off).toContain('--meta key=value'); expect(off).toContain('--per-document <n>');
   });
 });
