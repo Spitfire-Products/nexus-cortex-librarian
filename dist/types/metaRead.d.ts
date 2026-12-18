@@ -45,7 +45,9 @@ export interface SourceRead {
 /** `Quality ManualEffective 9/1/2026` as `Quality Manual Effective 9/1/2026`: a space where a known label is glued to the text before it. */
 export declare function unglue(text: string, rm: ResolvedMetadata): string;
 /** Read blocks (text lines and tables) into fields. Without `rm` the built-in settings are used. */
-export declare function readBlocks(blocks0: readonly MetaBlock[], rm?: ResolvedMetadata): SourceRead;
+export declare function readBlocks(blocks0: readonly MetaBlock[], rm?: ResolvedMetadata, o?: {
+    implicitRevision?: boolean;
+}): SourceRead;
 /** What `readHeaderBlock` returns: the values as plain data. `fields` holds only values that are really there (a placeholder is NOT one); `raw` the text as written for a value that reading changed, or for a field whose text could not be read (then it is not in `fields`). `patternMiss` only with `patternMode: 'prefer'`. */
 export interface HeaderRead {
     fields: Record<string, string>;

@@ -3,7 +3,7 @@ import type { DateOrder, MetadataConfig, MetaFieldType, MetaSourceName } from '.
 /** Bump when the way a document's header / first page is READ (the stored source) or read into fields changes: every stored reading is then made again. */
 export declare const READER_VERSION = 2;
 /** Bump when the way the stored text is read INTO fields changes (a new default label, a new flag): every stored reading is made again from the stored text (`meta.src.json`), without opening the files. 2 = the `Date` label of forms, `blank_template`, `revisionIsDefault`, `patternMiss`, the unlabelled first cell. */
-export declare const INTERPRET_VERSION = 3;
+export declare const INTERPRET_VERSION = 4;
 export declare const DEFAULT_SOURCES: readonly MetaSourceName[];
 export interface FieldDef {
     name: string;

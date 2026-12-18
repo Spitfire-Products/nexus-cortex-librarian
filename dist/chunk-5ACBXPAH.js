@@ -8,7 +8,7 @@ import {
 // src/metaConfig.ts
 import { createHash } from "node:crypto";
 var READER_VERSION = 2;
-var INTERPRET_VERSION = 3;
+var INTERPRET_VERSION = 4;
 var DEFAULT_SOURCES = ["sidecar", "header", "page1"];
 var SOURCE_NAMES = ["sidecar", "header", "page1"];
 var RESERVED = /* @__PURE__ */ new Set(["provenance", "placeholders", "raw", "patternMiss", "blank_template", "revisionIsDefault"]);
@@ -1009,6 +1009,7 @@ function unglue(text, rm) {
   return re ? text.replace(re, " $1") : text;
 }
 var ungluedBlocks = (blocks, rm) => blocks.map((b) => typeof b === "string" ? unglue(b, rm) : b.map((row) => row.map((c) => unglue(c, rm))));
+var idAnywhere = (f) => new RegExp("(?<![A-Za-z0-9-])(?:" + f.pattern.source + ")(?=$|[\\s:|,;)])", f.pattern.flags.replace(/[gy]/g, ""));
 function applyUnlabelled(blocks, rm, r) {
   const u = rm.unlabelled;
   if (!u) return;
@@ -1023,14 +1024,25 @@ function applyUnlabelled(blocks, rm, r) {
   let idText;
   let rest = line;
   let mid;
+  let elsewhere;
   if (idField?.pattern) {
     const m = new RegExp("^\\s*(?:" + idField.pattern.source + ")", idField.pattern.flags.replace(/[gy]/g, "")).exec(line);
     if (m && /^(?:$|[\s:|])/.test(line.slice(m[0].length))) {
       idText = collapse2(m[1] ?? m[0]);
       rest = line.slice(m[0].length);
     } else if (u.id) {
-      const any = new RegExp("(?<![A-Za-z0-9-])(?:" + idField.pattern.source + ")(?=$|[\\s:|,;)])", idField.pattern.flags.replace(/[gy]/g, "")).exec(collapse2(cell.replace(/\r?\n/g, " ")));
+      const any = idAnywhere(idField).exec(collapse2(cell.replace(/\r?\n/g, " ")));
       if (any) mid = collapse2(any[1] ?? any[0]);
+      else {
+        const table = blocks.find((b) => typeof b !== "string");
+        scan: for (const row of table ?? []) for (const c of row) {
+          const x = idAnywhere(idField).exec(collapse2(c.replace(/\r?\n/g, " ")));
+          if (x) {
+            elsewhere = collapse2(x[1] ?? x[0]);
+            break scan;
+          }
+        }
+      }
     }
   }
   const set = (f, text) => {
@@ -1048,9 +1060,18 @@ function applyUnlabelled(blocks, rm, r) {
       r.found = true;
     }
   };
-  if (u.id) set(u.id, mid ?? idText);
+  if (u.id) set(u.id, mid ?? elsewhere ?? idText);
   if (u.title) {
-    if (mid !== void 0 || u.id && idText === void 0) return;
+    if (mid !== void 0) return;
+    if (u.id && idText === void 0) {
+      if (elsewhere === void 0) return;
+      if (analyseCell(cell, rm).k === "text") {
+        const t2 = lines[0];
+        const b2 = labelBoundary(t2, rm);
+        set(u.title, (b2 >= 0 ? t2.slice(0, b2) : t2).replace(/[\s:|\-–—,;]+$/, ""));
+      }
+      return;
+    }
     let t = rest.replace(/^[\s:|\-–—]+/, "");
     if (!t && lines[1] && labelBoundary(lines[1], rm) !== 0) t = lines[1];
     if (!t && first.next) {
@@ -1064,7 +1085,23 @@ function applyUnlabelled(blocks, rm, r) {
     set(u.title, t.replace(/[\s:|\-–—,;]+$/, ""));
   }
 }
-function readBlocks(blocks0, rm = defaultMetadata()) {
+var IMPLICIT_REV = /(?<![A-Za-z0-9])(?:Rev|REV|rev)\.?\s+([A-Za-z]|\d{1,3}(?:\.\d{1,2})?)(?=$|[\s,;|)])/;
+function applyImplicitRevision(blocks, rm, r) {
+  const f = rm.byName.get("revision");
+  if (!f || r.fields.has("revision") || r.placeholders.includes("revision") || r.rejected.has("revision")) return;
+  const texts = blocks.flatMap((b) => typeof b === "string" ? [b] : b.flatMap((row) => row));
+  for (const t of texts) for (const line of t.split(/\r?\n/)) {
+    if (colonPairs(line, rm).length) continue;
+    const m = IMPLICIT_REV.exec(line);
+    if (!m) continue;
+    const a = acceptValue(f, m[1], rm);
+    if (!a || a.kind !== "ok") continue;
+    r.fields.set("revision", { value: a.value, raw: collapse2(m[0]) });
+    r.found = true;
+    return;
+  }
+}
+function readBlocks(blocks0, rm = defaultMetadata(), o = {}) {
   const blocks = ungluedBlocks(blocks0, rm);
   const cands = [];
   const seen = { labels: 0 };
@@ -1084,6 +1121,7 @@ function readBlocks(blocks0, rm = defaultMetadata()) {
   flush();
   const r = finish(cands, seen.labels, rm);
   applyUnlabelled(blocks, rm, r);
+  if (o.implicitRevision) applyImplicitRevision(blocks, rm, r);
   return r;
 }
 var sawEffective = (r) => r.fields.has("effective_date") || r.placeholders.includes("effective_date") || r.rejected.has("effective_date");
@@ -1104,7 +1142,7 @@ function addDateFallback(rm, reads, again) {
 }
 function readHeaderBlock(input, rm = defaultMetadata()) {
   const blocks = typeof input === "string" ? textToBlocks(input) : input;
-  const r = readBlocks(blocks, rm);
+  const r = readBlocks(blocks, rm, { implicitRevision: true });
   addDateFallback(rm, [r], (rm2) => readBlocks(blocks, rm2));
   const fields = {};
   const raw = {};
@@ -1150,7 +1188,7 @@ function interpretSources(rm, parts) {
       if (parts.sidecar) reads.set(s, readSidecar(parts.sidecar, rm));
     } else {
       const b = parts[s];
-      if (b && b.length) reads.set(s, readBlocks(b, rm));
+      if (b && b.length) reads.set(s, readBlocks(b, rm, s === "header" ? { implicitRevision: true } : {}));
     }
   }
   if (rm.dateFallback) {
@@ -1236,4 +1274,4 @@ export {
   interpretSources,
   metaFound
 };
-//# sourceMappingURL=chunk-RV7IJCOG.js.map
+//# sourceMappingURL=chunk-5ACBXPAH.js.map

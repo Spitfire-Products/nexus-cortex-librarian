@@ -36,7 +36,7 @@ import {
   writePdfCopyFile,
   writePrivateBytes,
   writePrivateJson
-} from "./chunk-ADDDKW4U.js";
+} from "./chunk-S6EOPVCB.js";
 import {
   DEFAULT_EXTRACT_CONFIG
 } from "./chunk-OKIXWBGA.js";
@@ -55,7 +55,7 @@ import {
   isSecretLike,
   resolveMetadata,
   scanDirectory
-} from "./chunk-RV7IJCOG.js";
+} from "./chunk-5ACBXPAH.js";
 import {
   bytesToText,
   decodeEntities,
@@ -71,7 +71,7 @@ import {
 } from "./chunk-XWAT7PTQ.js";
 
 // src/version.ts
-var VERSION = "0.6.3";
+var VERSION = "0.6.4";
 
 // src/extractPhase.ts
 import fs from "node:fs";
@@ -245,7 +245,7 @@ async function metaCorpus(corpus, cfg, store, o = {}) {
     }
     return null;
   }
-  const { SidecarReader, readSource } = await import("./metaSource-MSRC333M.js");
+  const { SidecarReader, readSource } = await import("./metaSource-FUADK2JZ.js");
   const idx = readIndexFile(indexPath(store, corpus.id));
   const files = listFiles(corpus);
   const prev = readMetaFile(mfile, corpus.id);
@@ -2358,4 +2358,4 @@ export {
   formatScope,
   formatScopeChange
 };
-//# sourceMappingURL=chunk-YLTHSPJG.js.map
+//# sourceMappingURL=chunk-J5AMHWZD.js.map

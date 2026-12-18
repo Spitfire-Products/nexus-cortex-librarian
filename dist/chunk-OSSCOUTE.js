@@ -5,7 +5,7 @@ import {
   openAt,
   openLibrary,
   planJson
-} from "./chunk-ADDDKW4U.js";
+} from "./chunk-S6EOPVCB.js";
 
 // src/ops.ts
 async function runReadOp(lib, op, a) {
@@ -35,4 +35,4 @@ export {
   runReadOp,
   runConfigured
 };
-//# sourceMappingURL=chunk-6URU7HDA.js.map
+//# sourceMappingURL=chunk-OSSCOUTE.js.map

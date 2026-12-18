@@ -11,7 +11,7 @@ import {
   mergeMetadataBlocks,
   resolveMetadata,
   scanDirectory
-} from "./chunk-RV7IJCOG.js";
+} from "./chunk-5ACBXPAH.js";
 import {
   cleanExtractSettings,
   formatSwitchedOff,
@@ -2145,4 +2145,4 @@ export {
   openLibrary,
   formatAnswer
 };
-//# sourceMappingURL=chunk-ADDDKW4U.js.map
+//# sourceMappingURL=chunk-S6EOPVCB.js.map
