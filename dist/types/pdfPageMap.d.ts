@@ -34,7 +34,7 @@ export declare const joinHyphenation: (s: string) => string;
 /** The words of a text, normalised (letters and digits; an apostrophe inside a word stays). */
 export declare const tokenize: (s: string) => string[];
 /** Text that opens or closes most pages (a running header, `Page 3 of 12`) is not content of any passage: it is removed from the PDF side. The page's own number is masked when pages are compared (`page # of #`), so a page number does not hide a footer; any other number counts as itself (0.6.2: the row ids of a table were taken for a header when every number was masked, and rows at the edge of a page were cut).
- *  Needs at least 3 pages; only a repeated group of 2 or more words, or one with a number in it, counts, so a word that happens to start many pages is left alone. */
+ *  Needs at least 2 pages; only a repeated group of 2 or more words, or one with a number in it, counts, so a word that happens to start many pages is left alone. */
 export declare function stripRepeatedEdges(pages: readonly string[][]): string[][];
 /** mw[i] = the position in T of the word W[i], or -1. Monotone: i < i' and both matched imply mw[i] < mw[i']. */
 export declare function alignWords(W: readonly string[], T: readonly string[]): Int32Array;

@@ -252,11 +252,23 @@ function glueRe(rm: ResolvedMetadata): RegExp | null {
 /** `Quality ManualEffective 9/1/2026` as `Quality Manual Effective 9/1/2026`: a space where a known label is glued to the text before it. */
 export function unglue(text: string, rm: ResolvedMetadata): string { const re = glueRe(rm); return re ? text.replace(re, ' $1') : text; }
 const ungluedBlocks = (blocks: readonly MetaBlock[], rm: ResolvedMetadata): MetaBlock[] => blocks.map((b) => (typeof b === 'string' ? unglue(b, rm) : b.map((row) => row.map((c) => unglue(c, rm)))));
-/** The doc_id pattern as a search for the id anywhere in a text, on word edges (not glued to a letter, a digit or a dash before it, and ending where a word does). */
-const idAnywhere = (f: ResolvedField): RegExp => new RegExp('(?<![A-Za-z0-9-])(?:' + f.pattern!.source + ')(?=$|[\\s:|,;)])', f.pattern!.flags.replace(/[gy]/g, ''));
+/** The doc_id pattern as a search for the id ANYWHERE in a text (first match in reading order), on word edges: not glued to a letter, a digit or a dash before it, ending where a word does. A match of digits and punctuation only (what a broad pattern such as `[0-9]{1,4}`
+ *  finds in `Plotter 1:1 scale` or `Section 2.3`) is taken when it is the ENTIRE text of the cell, or a whole standalone token (spaces, brackets, bars or commas on both sides), never when it is joined to other characters (`1:1`, `2.3`, `3/4`, `A1`). */
+function findIdIn(f: ResolvedField, text: string): string | undefined {
+  const re = new RegExp('(?<![A-Za-z0-9-])(?:' + f.pattern!.source + ')(?=$|[\\s:|,;)])', f.pattern!.flags.replace(/[gy]/g, '') + 'g'); const whole = text.trim();
+  for (const m of text.matchAll(re)) {
+    const hit = m[0].trim(); const at = m.index ?? 0; const id = collapse(m[1] ?? m[0]);
+    if (!id) continue;
+    if (/[A-Za-z]/.test(hit)) return id;   // an id with letters in it (QPP-083-1): word edges are enough
+    if (hit === whole) return id;   // a number that is the whole cell
+    const before = at === 0 ? '' : text[at - 1]!; const after = text[at + m[0].length] ?? '';
+    if ((before === '' || /[\s(|,;]/.test(before)) && (after === '' || /[\s)|,;]/.test(after)) && !/[:/.]/.test(m[0])) return id;   // a standalone number
+  }
+  return undefined;
+}
 /** `unlabelled: 'first-cell'`: the first cell of the block reads `<ID> <title> ...`. The id is picked from its START with the doc_id pattern; the title is what follows it up to the first label. Where the id is not at the start, the same pattern is looked for (0.6.3) anywhere in that
  *  cell, and (0.6.4) in the cells of the FIRST TABLE of the block in reading order (the id alone in the last cell of a row, or the second run of a cell); an id found in another cell leaves the first cell as the title when it is plain text. A value a label already gave is kept. */
-function applyUnlabelled(blocks: readonly MetaBlock[], rm: ResolvedMetadata, r: SourceRead): void {
+function applyUnlabelled(blocks: readonly MetaBlock[], rm: ResolvedMetadata, r: SourceRead, anywhere: boolean): void {
   const u = rm.unlabelled; if (!u) return; const first = firstCell(blocks); if (!first) return; const cell = first.cell;
   const lines = cell.split(/\r?\n/).map(collapse).filter(Boolean); const line = lines[0]; if (!line) return;
   const raw = line.length > 200 ? line.slice(0, 200) : line; const idField = rm.byName.get('doc_id'); let idText: string | undefined; let rest = line; let mid: string | undefined; let elsewhere: string | undefined;
@@ -264,10 +276,10 @@ function applyUnlabelled(blocks: readonly MetaBlock[], rm: ResolvedMetadata, r: 
     const m = new RegExp('^\\s*(?:' + idField.pattern.source + ')', idField.pattern.flags.replace(/[gy]/g, '')).exec(line);
     if (m && /^(?:$|[\s:|])/.test(line.slice(m[0].length))) { idText = collapse(m[1] ?? m[0]); rest = line.slice(m[0].length); }   // (the id ends where a word does: `QPP-075` of `QPP-075-1` is the pattern being too narrow, not an id)
     else if (u.id) {
-      const any = idAnywhere(idField).exec(collapse(cell.replace(/\r?\n/g, ' '))); if (any) mid = collapse(any[1] ?? any[0]);   // in the MIDDLE of the first cell (`Issued by: QA QPP-083-1-F1 Revision: A`): no title is taken from such a cell
+      const any = anywhere ? findIdIn(idField, collapse(cell.replace(/\r?\n/g, ' '))) : undefined; if (any) mid = any;   // in the MIDDLE of the first cell (`Issued by: QA QPP-083-1-F1 Revision: A`): no title is taken from such a cell
       else {
         const table = blocks.find((b): b is string[][] => typeof b !== 'string');   // in another cell of the first table, first match in reading order
-        scan: for (const row of table ?? []) for (const c of row) { const x = idAnywhere(idField).exec(collapse(c.replace(/\r?\n/g, ' '))); if (x) { elsewhere = collapse(x[1] ?? x[0]); break scan; } }
+        scan: for (const row of anywhere ? table ?? [] : []) for (const c of row) { const x = findIdIn(idField, collapse(c.replace(/\r?\n/g, ' '))); if (x) { elsewhere = x; break scan; } }
       }
     }
   }
@@ -304,11 +316,11 @@ function applyImplicitRevision(blocks: readonly MetaBlock[], rm: ResolvedMetadat
 }
 
 /** Read blocks (text lines and tables) into fields. Without `rm` the built-in settings are used. */
-export function readBlocks(blocks0: readonly MetaBlock[], rm: ResolvedMetadata = defaultMetadata(), o: { implicitRevision?: boolean } = {}): SourceRead {
+export function readBlocks(blocks0: readonly MetaBlock[], rm: ResolvedMetadata = defaultMetadata(), o: { implicitRevision?: boolean; /** look for the id anywhere in the first cell and in the cells of the first table (only the header of a Word file: never page 1 of a PDF or the beginning of a body) */ anywhere?: boolean } = {}): SourceRead {
   const blocks = ungluedBlocks(blocks0, rm); const cands: Pair[] = []; const seen = { labels: 0 }; let lines: string[][] = [];
   const flush = (): void => { if (lines.length) groupCandidates(lines, rm, cands, seen); lines = []; };
   for (const b of blocks) { if (typeof b === 'string') { lines.push([b]); continue; } flush(); groupCandidates(b, rm, cands, seen); }
-  flush(); const r = finish(cands, seen.labels, rm); applyUnlabelled(blocks, rm, r); if (o.implicitRevision) applyImplicitRevision(blocks, rm, r); return r;
+  flush(); const r = finish(cands, seen.labels, rm); applyUnlabelled(blocks, rm, r, o.anywhere === true); if (o.implicitRevision) applyImplicitRevision(blocks, rm, r); return r;
 }
 
 /** Does this read say anything about effective_date (a value, template text, or text that could not be read)? Then the header HAS a label for it. */
@@ -329,7 +341,7 @@ export interface HeaderRead { fields: Record<string, string>; raw: Record<string
 /** THE READER. `input` is the text of a header block (lines; a line with `|` is a table row) or structured blocks (a string is a line, an array a table of rows of cells). Finds `Label: value` and `label | value` pairs (two columns, four columns, a row of labels over a row of values,
  *  merged and multi-line cells), writes the values in their normal form and sets template text aside. `rm` = the settings (default: the built-in labels, placeholders and maps, `mdy` dates). */
 export function readHeaderBlock(input: string | readonly MetaBlock[], rm: ResolvedMetadata = defaultMetadata()): HeaderRead {
-  const blocks = typeof input === 'string' ? textToBlocks(input) : input; const r = readBlocks(blocks, rm, { implicitRevision: true }); addDateFallback(rm, [r], (rm2) => readBlocks(blocks, rm2));
+  const blocks = typeof input === 'string' ? textToBlocks(input) : input; const r = readBlocks(blocks, rm, { implicitRevision: true, anywhere: true }); addDateFallback(rm, [r], (rm2) => readBlocks(blocks, rm2));
   const fields: Record<string, string> = {}; const raw: Record<string, string> = {}; const miss: string[] = [];
   for (const f of rm.fields) { const v = r.fields.get(f.name); if (v) { fields[f.name] = v.value; if (v.raw !== v.value) raw[f.name] = v.raw; if (v.miss) miss.push(f.name); } else { const x = r.rejected.get(f.name); if (x) raw[f.name] = x; } }
   return { fields, raw, placeholders: [...r.placeholders], found: r.found, ...(miss.length ? { patternMiss: miss } : {}) };
@@ -357,7 +369,7 @@ export function interpretSources(rm: ResolvedMetadata, parts: { sidecar?: Record
   const reads = new Map<MetaSourceName, SourceRead>();
   for (const s of rm.sources) {
     if (s === 'sidecar') { if (parts.sidecar) reads.set(s, readSidecar(parts.sidecar, rm)); }
-    else { const b = parts[s]; if (b && b.length) reads.set(s, readBlocks(b, rm, s === 'header' ? { implicitRevision: true } : {})); }
+    else { const b = parts[s]; if (b && b.length) reads.set(s, readBlocks(b, rm, s === 'header' ? { implicitRevision: true, anywhere: true } : {})); }
   }
   if (rm.dateFallback) {   // (a source that is not a header or first page, the sidecar, has no `Date` label to find: it reads as nothing)
     const keys = [...reads.keys()]; addDateFallback(rm, [...reads.values()], (rm2, i) => { const k = keys[i]!; return k === 'sidecar' ? { fields: new Map(), placeholders: [], rejected: new Map(), found: false } : readBlocks(parts[k]!, rm2); });

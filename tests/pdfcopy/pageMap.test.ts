@@ -22,7 +22,7 @@ describe('normalising', () => {
     expect(out[2]).toEqual(body(3));
     const the = (k: number): string[] => ['the', ...tokenize(`${['pump', 'valve', 'motor', 'belt'][k - 1]} ${para(k + 20)}`)];
     expect(stripRepeatedEdges([1, 2, 3, 4].map(the))[0]![0]).toBe('the');
-    expect(stripRepeatedEdges([page(1), page(2)])[0]).toEqual(page(1));   // fewer than 3 pages: nothing is removed
+    expect(stripRepeatedEdges([page(1)])[0]).toEqual(page(1)); expect(stripRepeatedEdges([page(1), page(2)])[0]).toEqual(body(1));   // one page: nothing is removed; two pages: a header and a footer on both are
   });
 });
 
@@ -79,7 +79,9 @@ describe('mapping passages to pages', () => {
     const paras = Array.from({ length: 8 }, (_, i) => para(i)); const lay = paginate(paras, 4);
     const r = mapPassagesToPages(lay.pages, [paras.slice(0, 4).join('\n\n'), paras.slice(4).join('\n\n'), 'Header: Zorblax Quillion Ministry of Tessellation', 'Text box: Frumious Bandersnatch']);
     expect(r.passages[0]).toMatchObject({ page: 1, approx: false, located: true }); expect(r.passages[0]).not.toHaveProperty('pageEnd'); expect(r.passages[1]).toMatchObject({ page: 2, approx: false });
-    expect(r.passages[2]).toMatchObject({ page: 2, approx: true, located: false }); expect(r.passages[3]).toMatchObject({ page: 2, approx: true }); expect(r.approx).toBe(2); expect(r.mapped).toBe(2); expect(r.none).toBe(0);
+    expect(r.passages[2]).toMatchObject({ page: 2, approx: false }); expect(r.passages[3]).toMatchObject({ page: 2, approx: false }); expect(r.approx).toBe(0); expect(r.none).toBe(0);   // 0.6.5: both bounds are page 2 (the passage before ends there, the copy ends there): exact
+    const three = paginate(Array.from({ length: 12 }, (_, i) => para(i)), 4); const mid = mapPassagesToPages(three.pages, [Array.from({ length: 4 }, (_, i) => para(i)).join('\n\n'), 'Zorblax Quillion Tessellation', Array.from({ length: 4 }, (_, i) => para(i + 8)).join('\n\n')]);
+    expect(mid.passages[1]).toMatchObject({ page: 1, pageEnd: 3, approx: true, located: false });   // between page 1 and page 3: the range, approximate
   });
   it('a passage with few of its words in the copy is located but approximate', () => {
     const paras = Array.from({ length: 4 }, (_, i) => para(i)); const lay = paginate(paras, 2);
@@ -87,8 +89,8 @@ describe('mapping passages to pages', () => {
     const r = mapPassagesToPages(lay.pages, [paras[0]!, noisy]); expect(r.passages[1]).toMatchObject({ page: 2, located: true, approx: true });
   });
   it('nothing in common, no pages, no passages: no page at all, no crash', () => {
-    expect(mapPassagesToPages(['lorem ipsum dolor sit amet consectetur'], ['entirely different words about welding rods']).passages[0]).toMatchObject({ located: false, approx: true });
-    expect(mapPassagesToPages(['lorem ipsum dolor sit amet consectetur'], ['entirely different words about welding rods']).none).toBe(1);
+    expect(mapPassagesToPages(['lorem ipsum dolor sit amet consectetur'], ['entirely different words about welding rods']).passages[0]).toMatchObject({ page: 1, approx: false });   // a copy of one page: every passage is on it
+    expect(mapPassagesToPages(['lorem ipsum dolor sit amet', 'consectetur adipiscing elit sed do', 'eiusmod tempor incididunt'], ['entirely different words about welding rods']).passages[0]).toMatchObject({ page: 1, pageEnd: 3, located: false, approx: true });
     expect(mapPassagesToPages([], ['some passage text here']).none).toBe(1); expect(mapPassagesToPages(['page text'], []).passages).toEqual([]);
   });
   it('measured on noisy copies: 3 % of the words dropped and 2 % replaced in the PDF text, a header and a footer, repeated boilerplate every fifth paragraph', () => {
@@ -129,12 +131,30 @@ describe('mapping passages to pages', () => {
     const rows = rowsOf(20); const pageTexts = [0, 1].map((p) => (p ? '' : 'Part Name Size Material\n') + rows.slice(p * 10, p * 10 + 10).map((r) => r.join(' ')).join('\n'));
     const gone = pageTexts.map((t) => t.replace('PN-5010', '').replace('PN-5019 ', '').replace('PN-5003', ''));
     const r = mapPassagesToPages(gone, [md(rows.slice(5, 20))]); expect(r.passages[0]).toMatchObject({ page: 1, pageEnd: 2, located: true });
-    const edge = mapPassagesToPages(pageTexts.map((t) => t.replace('PN-5010', 'zzz')), [md(rows.slice(0, 10)), md(rows.slice(10, 20))]); expect(edge.passages[1]).toMatchObject({ page: 2, approx: true });   // its first cell is not there; the next is
+    const edge = mapPassagesToPages(pageTexts.map((t) => t.split('\n').filter((l) => !l.startsWith('PN-5010')).join('\n')), [md(rows.slice(0, 10)), md(rows.slice(10, 20))]); expect(edge.passages[1]).toMatchObject({ page: 2 });   // its first ROW is not there: the page is that of the cells that are (a row's other cells may be found elsewhere in the stretch: not approximate then)
     expect(mapPassagesToPages(pageTexts, [md(rows.slice(2, 8))]).passages[0]).toMatchObject({ page: 1, approx: false });
   });
   it('a passage of a paragraph and a table: the page of the paragraph, the last page of the table', () => {
     const rows = rowsOf(12); const intro = para(7); const pageTexts = ['Parts\n' + intro + '\nPart Name Size Material\n' + rows.slice(0, 4).map((r) => r.join(' ')).join('\n'), rows.slice(4, 8).map((r) => r.join(' ')).join('\n'), rows.slice(8).map((r) => r.join(' ')).join('\n')];
     const r = mapPassagesToPages(pageTexts, [`# Parts\n\n${intro}\n\n${md(rows)}`]); expect(r.passages[0]).toMatchObject({ page: 1, pageEnd: 3, approx: false });
+  });
+  it('0.6.5 B: the last passage of a short document that cannot be aligned lies between the page the one before ends on and the last page; one page between is exact', () => {
+    const paras = Array.from({ length: 6 }, (_, i) => para(i)); const lay = paginate(paras, 3); const notes = '\n\n> Footer: Page 1 of 1\n\n> Header: PROCESS NO QPP-0831 Control of Documents Rev C';
+    const fragment = 'Zorblax quillion tessellation frumious bandersnatch ministry today';
+    const two = mapPassagesToPages(lay.pages, [paras.slice(0, 3).join('\n\n'), paras.slice(3).join('\n\n'), fragment + notes]);
+    expect(two.passages[2]).toMatchObject({ page: 2, approx: false, located: true }); expect(two.passages[2]).not.toHaveProperty('pageEnd');   // the one before ends on page 2, the copy ends on page 2
+    const three = paginate(Array.from({ length: 9 }, (_, i) => para(i)), 3); const spans = mapPassagesToPages(three.pages, [Array.from({ length: 3 }, (_, i) => para(i)).join('\n\n'), fragment + notes]);
+    expect(spans.passages[1]).toMatchObject({ page: 1, pageEnd: 3, approx: true });   // the one before ends on page 1, the copy has 3 pages: the range, approximate
+    const first = mapPassagesToPages(lay.pages, [fragment, paras.slice(0, 3).join('\n\n'), paras.slice(3).join('\n\n')]); expect(first.passages[0]).toMatchObject({ page: 1, approx: false });   // before the first: page 1, up to where the next starts: page 1
+    const weak = mapPassagesToPages(lay.pages, [paras.slice(0, 3).join('\n\n'), paras.slice(3).join('\n\n'), 'the of ' + Array.from({ length: 14 }, (_, i) => `qzx${i}`).join(' ') + ' the operator records' + notes]); expect(weak.passages[2]).toMatchObject({ page: 2, approx: false });   // a weak match inside a one-page range is exact
+    expect(mapPassagesToPages([lay.pages[0]!], [fragment, paras[0]!]).passages.every((p) => p.page === 1 && !p.approx)).toBe(true);   // a copy of one page
+  });
+  it('0.6.5 C: a header table of 30 words on pages 2 and later is stripped whole; what is left of it is not found as a cell of a body table on the wrong page', () => {
+    const hdr = 'Quality System Procedure Alpha Beta Doc QSP-100 Rev B Issued by: Example Co Quality Effective Date: 9/1/2026 Controlled copy Printed copies are not controlled Pg. {p} of 4';
+    const pages = [0, 1, 2, 3].map((p) => (p ? hdr.replace('{p}', String(p + 1)) + '\n' : '') + para(p + 20) + (p === 2 ? '\nItem Owner Issued by: Example Co Quality Effective Date: 9/1/2026 Controlled copy\nfirst row aa0 aa1 aa2 aa3 aa4 owner ab0 ab1 ab2 ab3 due ac0 ac1 ac2 ac3' : ''));
+    const table = '| Item | Owner | Notes |\n| --- | --- | --- |\n| first row aa0 aa1 aa2 aa3 aa4 | owner ab0 ab1 ab2 ab3 | due ac0 ac1 ac2 ac3 |';
+    const cell = '| Item | Owner | Issued by: Example Co Quality Effective Date: 9/1/2026 Controlled copy |\n| --- | --- | --- |\n| first row aa0 aa1 aa2 aa3 aa4 | owner ab0 ab1 ab2 ab3 | due ac0 ac1 ac2 ac3 |';
+    for (const t of [table, cell]) { const r = mapPassagesToPages(pages, [para(20), para(21), para(22) + '\n\n' + t, para(23)]); expect(r.passages[2], t).toMatchObject({ page: 3, approx: false }); expect(r.passages[2]).not.toHaveProperty('pageEnd'); }
   });
   it('a 300-page document with 3000 passages is mapped in well under ten seconds', () => {
     const paras = Array.from({ length: 1500 }, (_, i) => para(i)); const lay = paginate(paras, 5, (b, p, n) => `ACME Controlled Copy\n${b}\nPage ${p} of ${n}`); const ps = groupPassages(paras, lay, 1, 3);

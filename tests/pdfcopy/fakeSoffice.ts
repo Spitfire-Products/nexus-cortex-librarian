@@ -17,6 +17,9 @@ export interface FakeOptions {
   hyphen?: boolean; reverseRows?: boolean; failWhen?: string;
   /** a batch (more than one input) fails as a whole with exit 1 while single files work */ batchFail?: boolean;
   /** wait this long before converting (a test that needs two runs to overlap) */ delayMs?: number;
+  /** print the `header` line only from this page on (a header that is different on the first page) */ headerFromPage?: number;
+  /** a cell merged over several rows (vMerge) is printed beside its middle row, not its first */ vMergeMiddle?: boolean;
+  /** a text box is printed at the foot of its page, out of reading order (a floating box) */ floatBoxes?: boolean;
   /** font names the PDF names (embedded faces), for the font check */ fonts?: string[];
   /** the `--version` line */ version?: string;
 }
@@ -41,20 +44,24 @@ const run = () => {
     if (cfg.mode === 'nofile') continue;
     if (cfg.mode === 'corrupt') { fs.writeFileSync(target, '%PDF-1.4\\n1 0 obj\\n<< /Type /Broken\\nthis is not a real pdf\\n'); continue; }
     if (cfg.mode === 'notpdf') { fs.writeFileSync(target, 'hello, this is not a pdf at all'); continue; }
-    const xml = Buffer.from(unzipSync(fs.readFileSync(input))['word/document.xml']).toString('utf8');
+    const xml = Buffer.from(unzipSync(fs.readFileSync(input))['word/document.xml']).toString('utf8').replace(/<mc:Fallback>[\\s\\S]*?<\\/mc:Fallback>/g, '');   // (a converter prints the Choice, not the old-reader copy)
     const dec = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
     const textOf = (x) => dec([...x.matchAll(/<w:t(?: [^>]*)?>([^<]*)<\\/w:t>/g)].map((m) => m[1]).join(''));
-    const units = [];
+    const units = []; const boxes = new Set();
     for (const m of xml.matchAll(/<w:tbl>[\\s\\S]*?<\\/w:tbl>|<w:p[ >][\\s\\S]*?<\\/w:p>/g)) {
-      if (m[0].startsWith('<w:tbl>')) { for (const r of m[0].matchAll(/<w:tr>[\\s\\S]*?<\\/w:tr>/g)) { const cells = [...r[0].matchAll(/<w:tc>[\\s\\S]*?<\\/w:tc>/g)].map((c) => textOf(c[0])); if (cfg.reverseRows) cells.reverse(); units.push(cells.join(' ')); } }
-      else { const t = textOf(m[0]); if (t.trim()) units.push(t); }
+      if (m[0].startsWith('<w:tbl>')) {
+        const rows = [...m[0].matchAll(/<w:tr>[\\s\\S]*?<\\/w:tr>/g)].map((r) => [...r[0].matchAll(/<w:tc>[\\s\\S]*?<\\/w:tc>/g)].map((c) => ({ t: textOf(c[0]), vm: /<w:vMerge w:val="restart"/.test(c[0]) ? 'r' : /<w:vMerge\\/>/.test(c[0]) ? 'c' : '', first: false })));
+        if (cfg.vMergeMiddle) rows.forEach((row, i) => row.forEach((c, j) => { if (c.vm !== 'r') return; let k = 0; while (rows[i + 1 + k] && rows[i + 1 + k][j] && rows[i + 1 + k][j].vm === 'c') k++; const to = i + Math.floor(k / 2); if (to > i) { rows[to].unshift({ t: c.t, vm: '', first: true }); c.t = ''; } }));   // (a cell merged over several rows is printed beside its middle row)
+        for (const cells of rows) { const ts = cells.map((c) => c.t); if (cfg.reverseRows) ts.reverse(); units.push(ts.join(' ')); }
+      }
+      else { const t = textOf(m[0]); if (t.trim()) { if (cfg.floatBoxes && m[0].includes('<w:txbxContent')) boxes.add(units.length); units.push(t); } }
     }
     if (cfg.failWhen && units.some((u) => u.includes(cfg.failWhen))) { console.error('Error: refusing this document'); if (inputs.length === 1) process.exit(1); continue; }   // (a real batch goes on to the next file; alone it fails)
-    fs.writeFileSync(target, Buffer.from(pdfOf(units), 'latin1'));
+    fs.writeFileSync(target, Buffer.from(pdfOf(units, boxes), 'latin1'));
   }
 };
-const pdfOf = (units) => {
-  const per = cfg.perPage || 4; const pages = []; for (let i = 0; i < units.length; i += per) pages.push(units.slice(i, i + per));
+const pdfOf = (units, boxes) => {
+  const per = cfg.perPage || 4; const pages = []; for (let i = 0; i < units.length; i += per) { const idx = units.slice(i, i + per).map((u, k) => i + k); pages.push([...idx.filter((x) => !boxes.has(x)), ...idx.filter((x) => boxes.has(x))].map((x) => units[x])); }
   if (!pages.length) pages.push([]);
   const wrap = (text) => {
     const words = text.split(/\\s+/); const lines = []; let cur = '';
@@ -67,7 +74,7 @@ const pdfOf = (units) => {
   };
   const esc = (s) => s.replace(/\\\\/g, '\\\\\\\\').replace(/\\(/g, '\\\\(').replace(/\\)/g, '\\\\)');
   const contents = pages.map((units, p) => {
-    const ops = []; if (cfg.header) ops.push('BT /F1 10 Tf 72 770 Td (' + esc(cfg.header) + ') Tj ET');
+    const ops = []; if (cfg.header && p + 1 >= (cfg.headerFromPage || 1)) ops.push('BT /F1 10 Tf 72 770 Td (' + esc(cfg.header) + ') Tj ET');
     let y = 720; for (const u of units) for (const line of wrap(u)) { ops.push('BT /F1 12 Tf 72 ' + y + ' Td (' + esc(line) + ') Tj ET'); y -= 14; }
     if (cfg.footer) ops.push('BT /F1 10 Tf 72 40 Td (' + esc('Page ' + (p + 1) + ' of ' + pages.length) + ') Tj ET');
     return ops.join('\\n');

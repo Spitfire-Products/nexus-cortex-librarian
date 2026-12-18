@@ -77,3 +77,21 @@ describe('the implicit revision: Rev. C with no colon', () => {
     expect(m('header')).toMatchObject({ revision: 'C', provenance: { revision: 'header' } }); expect(m('page1')).not.toHaveProperty('revision');
   });
 });
+
+describe('0.6.5 A: the "anywhere" search is for header cells only, and a number-looking match must be standalone', () => {
+  const BROAD: MetadataConfig = { fields: { doc_id: { pattern: '([0-9]{1,4})', unlabelled: 'first-cell' }, title: { unlabelled: 'first-cell' } } };
+  const brm = resolveBlocks(BROAD, undefined);
+  const ids = (blocks: Parameters<typeof readHeaderBlock>[0]): string | undefined => readHeaderBlock(blocks, brm).fields.doc_id;
+  it('a title line with digits joined to other characters gives no id: 1:1, 2.3, A1, 3/4, 10x20', () => {
+    for (const t of ['Plotter 1:1 scale drawings', 'Section 2.3 of the manual', 'Sheet A1 layout', 'Ratio 3/4 for the plotter', 'Frame 10x20 mm', 'Scale 1:1']) expect(ids([[['', t]]]), t).toBeUndefined();
+  });
+  it('the whole cell, or a whole standalone token, is taken: an id alone in the last cell, `Doc 0831 Rev B`', () => {
+    expect(ids([[['', 'Plotter 1:1 scale drawings'], ['Issued by: X', 'Date: 9/1/2026', '0831']]])).toBe('0831'); expect(ids([[['Plotter 1:1', 'Doc 0831 Rev B']]])).toBe('0831'); expect(ids([[['Plotter 1:1 and 4721 more']]])).toBe('4721');
+  });
+  it('only a header source looks anywhere: a body / PDF first page (source page1) never does, a number at the very start still reads as before', () => {
+    const text: Parameters<typeof readHeaderBlock>[0] = [[['Quality Manual', 'Doc 0831 Rev B']]];
+    expect(interpretSources(brm, { header: text }).meta).toMatchObject({ doc_id: '0831' }); expect(interpretSources(brm, { page1: text }).meta).not.toHaveProperty('doc_id');
+    expect(interpretSources(brm, { page1: [[['Issued by: QA 0831 Revision: A']]] }).meta).not.toHaveProperty('doc_id'); expect(interpretSources(brm, { header: [[['Issued by: QA 0831 Revision: A']]] }).meta).toMatchObject({ doc_id: '0831' });
+    expect(interpretSources(brm, { page1: ['0831 Quality Manual'] }).meta).toMatchObject({ doc_id: '0831', title: 'Quality Manual' });
+  });
+});

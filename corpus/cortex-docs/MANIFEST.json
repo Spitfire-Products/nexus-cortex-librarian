@@ -13,14 +13,14 @@
     {
       "path": "packages/cli/bin/cortex.js",
       "as": "commands.md",
-      "sha256": "0b9f413e8d96a4d382746be900b81228cdf744f35b96f22d22c19a0be2453164",
-      "bytes": 47160
+      "sha256": "3af2f4da0ab44112a1cf773b1f028d2a8d0bd5a3871dbc15ed1bf595b1b22cf3",
+      "bytes": 47171
     },
     {
       "path": "packages/cli/src/index.ts",
       "as": "commands.md",
-      "sha256": "162428cdd126a7f83e8cf274ea2360ed6a9e37c485f3db556b28f43bc3905d81",
-      "bytes": 82611
+      "sha256": "ac8d6cc14aaff767ad1dd803b16cd45161761a4e7fce420d9cf111a280680dd6",
+      "bytes": 83346
     },
     {
       "path": "packages/core/src/commands/SlashCommandRegistry.ts",
@@ -79,8 +79,8 @@
     {
       "path": "docs/library-and-data.md",
       "as": "docs/library-and-data.md",
-      "sha256": "69f697273b171b88f38f3ee42645e3c7eb7b85a014b1acf952964be6e1fbc88f",
-      "bytes": 49205
+      "sha256": "201d96b40312110b8ec2d9ca45358aac5b909a8bdf6c171c64f651f2b47b531c",
+      "bytes": 49600
     },
     {
       "path": "docs/REPRODUCING_BENCH_RESULTS.md",
@@ -176,8 +176,8 @@
   "files": [
     {
       "path": "commands.md",
-      "sha256": "fe328b88be09b4d878e6a637db09bcf91458efda1220b97a4cf8fc4c65705335",
-      "bytes": 67967
+      "sha256": "2dbd52bed74e636602e73abe75a3e5f7c03656a49d3d38f966517fe266d37028",
+      "bytes": 68126
     },
     {
       "path": "docs/architecture.md",
@@ -221,8 +221,8 @@
     },
     {
       "path": "docs/library-and-data.md",
-      "sha256": "69f697273b171b88f38f3ee42645e3c7eb7b85a014b1acf952964be6e1fbc88f",
-      "bytes": 49205
+      "sha256": "201d96b40312110b8ec2d9ca45358aac5b909a8bdf6c171c64f651f2b47b531c",
+      "bytes": 49600
     },
     {
       "path": "docs/REPRODUCING_BENCH_RESULTS.md",

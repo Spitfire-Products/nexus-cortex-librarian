@@ -36,7 +36,7 @@ import {
   writePdfCopyFile,
   writePrivateBytes,
   writePrivateJson
-} from "./chunk-S6EOPVCB.js";
+} from "./chunk-FTGUBPK4.js";
 import {
   DEFAULT_EXTRACT_CONFIG
 } from "./chunk-OKIXWBGA.js";
@@ -55,7 +55,7 @@ import {
   isSecretLike,
   resolveMetadata,
   scanDirectory
-} from "./chunk-5ACBXPAH.js";
+} from "./chunk-GPHGVSG7.js";
 import {
   bytesToText,
   decodeEntities,
@@ -71,7 +71,7 @@ import {
 } from "./chunk-XWAT7PTQ.js";
 
 // src/version.ts
-var VERSION = "0.6.4";
+var VERSION = "0.6.5";
 
 // src/extractPhase.ts
 import fs from "node:fs";
@@ -245,7 +245,7 @@ async function metaCorpus(corpus, cfg, store, o = {}) {
     }
     return null;
   }
-  const { SidecarReader, readSource } = await import("./metaSource-FUADK2JZ.js");
+  const { SidecarReader, readSource } = await import("./metaSource-C5JMMART.js");
   const idx = readIndexFile(indexPath(store, corpus.id));
   const files = listFiles(corpus);
   const prev = readMetaFile(mfile, corpus.id);
@@ -903,12 +903,12 @@ function normalizeForMatch(s) {
 var joinHyphenation = (s) => s.replace(new RegExp("(\\p{L})-\\s+(\\p{Ll})", "gu"), "$1$2");
 var WORD = /[\p{L}\p{N}]+(?:'[\p{L}\p{N}]+)*/gu;
 var tokenize = (s) => normalizeForMatch(s).match(WORD) ?? [];
-var MAX_EDGE = 14;
+var MAX_EDGE = 60;
 function stripRepeatedEdges(pages) {
   const n = pages.length;
-  if (n < 3) return pages.map((p) => [...p]);
+  if (n < 2) return pages.map((p) => [...p]);
   const out = pages.map((p) => [...p]);
-  const keyOf3 = (t, page) => t.map((x) => /^\d+$/.test(x) && (Number(x) === page || Number(x) === page - 1) ? "#" : x).join(" ");
+  const keyOf3 = (t, page) => t.map((x) => /^\d+$/.test(x) && (Number(x) === page || Number(x) === page - 1 || Number(x) === n) ? "#" : x).join(" ");
   const edge = (p, i, side, k) => keyOf3(side === "head" ? p.slice(0, k) : p.slice(p.length - k), i + 1);
   const best = (side, k) => {
     const counts = /* @__PURE__ */ new Map();
@@ -1052,6 +1052,7 @@ function alignWords(W, T) {
   return mw;
 }
 var HF_LINE = /^\s*>\s*(?:header|footer):/i;
+var BOX_LINE = /^\s*>\s*text box:/i;
 var isRule = (cells) => cells.length > 0 && cells.every((c) => /^\s*:?-{2,}:?\s*$/.test(c));
 var cellsOf = (line) => {
   const t = line.trim().replace(/^\|/, "").replace(/\|$/, "");
@@ -1059,15 +1060,18 @@ var cellsOf = (line) => {
 };
 function prepare(text, at) {
   const lines = text.split(/\r?\n/);
-  const body = lines.filter((l) => !HF_LINE.test(l));
-  const hadNote = body.length !== lines.length;
-  if (hadNote && body.every((l) => !l.trim())) return { tokens: [], header: true };
+  const noHf = lines.filter((l) => !HF_LINE.test(l));
+  const hadNote = noHf.length !== lines.length;
+  if (hadNote && noHf.every((l) => !l.trim())) return { tokens: [], header: true };
+  const noBox = noHf.filter((l) => !BOX_LINE.test(l));
+  const body = noBox.some((l) => l.trim()) ? noBox : noHf.map((l) => l.replace(BOX_LINE, "> "));
   const tokens = [];
   const units = [];
   let table = false;
   let hasTable = false;
   let headKey;
   let firstRowOfTable = false;
+  let rowNo = 0;
   for (const line of body) {
     if (/^\s*\|/.test(line)) {
       const cells = cellsOf(line);
@@ -1078,23 +1082,25 @@ function prepare(text, at) {
       }
       hasTable = true;
       const rowTokens = [];
+      const row = rowNo;
       for (const c of cells) {
         const t = tokenize(c);
         if (!t.length) continue;
         const wa = at + tokens.length;
         tokens.push(...t);
         rowTokens.push(...t);
-        units.push({ tokens: t, wa, wb: at + tokens.length, ...firstRowOfTable ? { headerRow: true } : {} });
+        units.push({ row, tokens: t, wa, wb: at + tokens.length, ...firstRowOfTable ? { headerRow: true } : {} });
       }
       if (firstRowOfTable && headKey === void 0) headKey = rowTokens.join(" ");
       firstRowOfTable = false;
+      rowNo++;
     } else {
       table = false;
       const t = tokenize(line);
       if (!t.length) continue;
       const wa = at + tokens.length;
       tokens.push(...t);
-      units.push({ tokens: t, wa, wb: at + tokens.length });
+      units.push({ row: rowNo++, tokens: t, wa, wb: at + tokens.length });
     }
   }
   return { tokens, header: false, ...hasTable ? { units, ...headKey !== void 0 ? { headKey } : {} } : {} };
@@ -1171,22 +1177,38 @@ function mapPassagesToPages(pages, passages, opts = {}) {
     cursor = Math.max(cursor, mw[last] + 1);
     return { page, ...end > page ? { pageEnd: end } : {}, approx: weak, located: true, coverage: Math.round(coverage * 1e3) / 1e3 };
   });
-  const have = res.map((r) => r.located);
-  res.forEach((r, k) => {
-    if (r.located) return;
-    let p = -1;
-    for (let x = k - 1; x >= 0; x--) if (have[x]) {
-      p = x;
-      break;
-    }
-    let q = -1;
-    for (let x = k + 1; x < res.length; x++) if (have[x]) {
-      q = x;
-      break;
-    }
-    const nb = p >= 0 ? res[p].pageEnd ?? res[p].page : q >= 0 ? res[q].page : void 0;
-    if (nb !== void 0) res[k] = { page: nb, approx: true, located: false, coverage: 0 };
+  const N = pages.length;
+  const body = (r) => r.kind !== "header";
+  if (N === 1) res.forEach((r, k) => {
+    if (body(r)) res[k] = { page: 1, approx: false, located: true, coverage: r.coverage };
   });
+  else if (N > 1) {
+    const conf = res.map((r) => r.located && !r.approx && body(r));
+    const before2 = [];
+    const after2 = [];
+    let cur = 1;
+    res.forEach((r, k) => {
+      before2[k] = cur;
+      if (conf[k]) cur = r.pageEnd ?? r.page;
+    });
+    cur = N;
+    for (let k = res.length - 1; k >= 0; k--) {
+      after2[k] = cur;
+      if (conf[k]) cur = res[k].page;
+    }
+    res.forEach((r, k) => {
+      if (conf[k] || !body(r)) return;
+      const L = before2[k];
+      const U = Math.max(L, after2[k]);
+      if (L === U) res[k] = { page: L, approx: false, located: true, coverage: r.coverage };
+      else if (!r.located || r.page === void 0) res[k] = { page: L, pageEnd: U, approx: true, located: false, coverage: 0 };
+      else {
+        const page = Math.min(U, Math.max(L, r.page));
+        const end = Math.min(U, Math.max(page, r.pageEnd ?? page));
+        res[k] = { page, ...end > page ? { pageEnd: end } : {}, approx: true, located: true, coverage: r.coverage };
+      }
+    });
+  }
   const mapped = res.filter((r) => r.located && !r.approx).length;
   const approx = res.filter((r) => r.page !== void 0 && r.approx).length;
   const none = res.filter((r) => r.page === void 0).length;
@@ -1238,28 +1260,26 @@ function tablePassage(pr, pageOfT, T, mw, from, to0, prevHead) {
     for (let i = u.wb - 1; i >= u.wa; i--) if (mw[i] >= 0) return mw[i];
     return -1;
   };
-  let s = -1, e = -1, skipped = 0;
+  const rows = [...new Set(units.map((u) => u.row))];
+  let s = -1, e = -1;
   let approx = false;
-  for (const u of units) {
-    const x = startOf(u);
-    if (x >= 0) {
-      s = x;
+  for (const r of rows) {
+    const xs = units.filter((u) => u.row === r).map(startOf).filter((x) => x >= 0);
+    if (xs.length) {
+      s = Math.min(...xs);
       break;
     }
-    skipped++;
+    approx = true;
   }
   if (s < 0) return { approx: true, coverage: 0, end: -1 };
-  if (skipped) approx = true;
-  skipped = 0;
-  for (let i = units.length - 1; i >= 0; i--) {
-    const x = endOf(units[i]);
-    if (x >= 0) {
-      e = x;
+  for (const r of [...rows].reverse()) {
+    const xs = units.filter((u) => u.row === r).map(endOf).filter((x) => x >= 0);
+    if (xs.length) {
+      e = Math.max(...xs);
       break;
     }
-    skipped++;
+    approx = true;
   }
-  if (skipped) approx = true;
   if (e < 0) {
     e = s;
     approx = true;
@@ -2358,4 +2378,4 @@ export {
   formatScope,
   formatScopeChange
 };
-//# sourceMappingURL=chunk-J5AMHWZD.js.map
+//# sourceMappingURL=chunk-G2NWIPE5.js.map

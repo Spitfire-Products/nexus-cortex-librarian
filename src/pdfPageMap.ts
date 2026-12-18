@@ -48,14 +48,14 @@ const WORD = /[\p{L}\p{N}]+(?:'[\p{L}\p{N}]+)*/gu;
 /** The words of a text, normalised (letters and digits; an apostrophe inside a word stays). */
 export const tokenize = (s: string): string[] => normalizeForMatch(s).match(WORD) ?? [];
 
-const MAX_EDGE = 14;
+const MAX_EDGE = 60;   // (a header TABLE can run to 30 words: what is left of it at the top of every page would be found as a cell of a body passage)
 /** Text that opens or closes most pages (a running header, `Page 3 of 12`) is not content of any passage: it is removed from the PDF side. The page's own number is masked when pages are compared (`page # of #`), so a page number does not hide a footer; any other number counts as itself (0.6.2: the row ids of a table were taken for a header when every number was masked, and rows at the edge of a page were cut).
- *  Needs at least 3 pages; only a repeated group of 2 or more words, or one with a number in it, counts, so a word that happens to start many pages is left alone. */
+ *  Needs at least 2 pages; only a repeated group of 2 or more words, or one with a number in it, counts, so a word that happens to start many pages is left alone. */
 export function stripRepeatedEdges(pages: readonly string[][]): string[][] {
-  const n = pages.length; if (n < 3) return pages.map((p) => [...p]);
+  const n = pages.length; if (n < 2) return pages.map((p) => [...p]);   // (two pages: a group must be on both)
   const out = pages.map((p) => [...p]);
-  // a number that is the page's own number (or one less: a cover page that is not counted) is the same on every page once it is masked; any other number is itself (the ids of the rows of a table are not a header)
-  const keyOf = (t: readonly string[], page: number): string => t.map((x) => (/^\d+$/.test(x) && (Number(x) === page || Number(x) === page - 1) ? '#' : x)).join(' ');
+  // a number that is the page's own number (or one less: a cover page that is not counted) or the number of pages (`Page 2 of 2`) is the same on every page once it is masked; any other number is itself (the ids of the rows of a table are not a header)
+  const keyOf = (t: readonly string[], page: number): string => t.map((x) => (/^\d+$/.test(x) && (Number(x) === page || Number(x) === page - 1 || Number(x) === n) ? '#' : x)).join(' ');
   const edge = (p: string[], i: number, side: 'head' | 'tail', k: number): string => keyOf(side === 'head' ? p.slice(0, k) : p.slice(p.length - k), i + 1);
   const best = (side: 'head' | 'tail', k: number): { key: string; count: number } | undefined => {
     const counts = new Map<string, number>(); out.forEach((p, i) => { if (p.length < k + 5) return; const key = edge(p, i, side, k); counts.set(key, (counts.get(key) ?? 0) + 1); });
@@ -150,30 +150,32 @@ export interface PageMapOptions {
 }
 
 const HF_LINE = /^\s*>\s*(?:header|footer):/i;
+const BOX_LINE = /^\s*>\s*text box:/i;   // a text box's words are in the body text already (the converter's reading order of a floating box is its own): the note is not matched
 const isRule = (cells: string[]): boolean => cells.length > 0 && cells.every((c) => /^\s*:?-{2,}:?\s*$/.test(c));
 /** The cells of a Markdown table row (`| a | b |`), split on a bar that is not escaped. */
 const cellsOf = (line: string): string[] => { const t = line.trim().replace(/^\|/, '').replace(/\|$/, ''); return t.split(/(?<!\\)\|/).map((c) => c.trim()); };
 
 /** A piece of a passage that has a place of its own in the copy: a cell of a table, or a line of text next to a table. */
-interface Unit { tokens: string[]; /** where its words sit in the list of all passages' words */ wa: number; wb: number; headerRow?: boolean }
+interface Unit { /** the table row (or line) it belongs to, in the passage */ row: number; tokens: string[]; /** where its words sit in the list of all passages' words */ wa: number; wb: number; headerRow?: boolean }
 interface Prep { tokens: string[]; /** only header / footer text */ header: boolean; /** the units, only when the passage holds a table */ units?: Unit[]; /** the words of the first row of its first table (to tell a continued table) */ headKey?: string }
 
 /** Cut a passage into what is matched. Header / footer note lines are not part of any body; table rows become cells. `at` is the index its first word will have in the list of all words. */
 function prepare(text: string, at: number): Prep {
-  const lines = text.split(/\r?\n/); const body = lines.filter((l) => !HF_LINE.test(l)); const hadNote = body.length !== lines.length;
-  if (hadNote && body.every((l) => !l.trim())) return { tokens: [], header: true };
-  const tokens: string[] = []; const units: Unit[] = []; let table = false; let hasTable = false; let headKey: string | undefined; let firstRowOfTable = false;
+  const lines = text.split(/\r?\n/); const noHf = lines.filter((l) => !HF_LINE.test(l)); const hadNote = noHf.length !== lines.length;
+  if (hadNote && noHf.every((l) => !l.trim())) return { tokens: [], header: true };
+  const noBox = noHf.filter((l) => !BOX_LINE.test(l)); const body = noBox.some((l) => l.trim()) ? noBox : noHf.map((l) => l.replace(BOX_LINE, '> '));   // (a passage that is ONLY a text box note keeps its words)
+  const tokens: string[] = []; const units: Unit[] = []; let table = false; let hasTable = false; let headKey: string | undefined; let firstRowOfTable = false; let rowNo = 0;
   for (const line of body) {
     if (/^\s*\|/.test(line)) {
       const cells = cellsOf(line); if (isRule(cells)) continue;
       if (!table) { table = true; firstRowOfTable = true; } hasTable = true;
-      const rowTokens: string[] = [];
-      for (const c of cells) { const t = tokenize(c); if (!t.length) continue; const wa = at + tokens.length; tokens.push(...t); rowTokens.push(...t); units.push({ tokens: t, wa, wb: at + tokens.length, ...(firstRowOfTable ? { headerRow: true } : {}) }); }
+      const rowTokens: string[] = []; const row = rowNo;
+      for (const c of cells) { const t = tokenize(c); if (!t.length) continue; const wa = at + tokens.length; tokens.push(...t); rowTokens.push(...t); units.push({ row, tokens: t, wa, wb: at + tokens.length, ...(firstRowOfTable ? { headerRow: true } : {}) }); }
       if (firstRowOfTable && headKey === undefined) headKey = rowTokens.join(' ');
-      firstRowOfTable = false;
+      firstRowOfTable = false; rowNo++;
     } else {
       table = false; const t = tokenize(line); if (!t.length) continue;
-      const wa = at + tokens.length; tokens.push(...t); units.push({ tokens: t, wa, wb: at + tokens.length });
+      const wa = at + tokens.length; tokens.push(...t); units.push({ row: rowNo++, tokens: t, wa, wb: at + tokens.length });
     }
   }
   return { tokens, header: false, ...(hasTable ? { units, ...(headKey !== undefined ? { headKey } : {}) } : {}) };
@@ -222,15 +224,24 @@ export function mapPassagesToPages(pages: readonly string[], passages: readonly 
     cursor = Math.max(cursor, mw[last]! + 1);
     return { page, ...(end > page ? { pageEnd: end } : {}), approx: weak, located: true, coverage: Math.round(coverage * 1000) / 1000 };
   });
-  // a passage no word of which was found takes the page of its nearest located neighbour (the one before it first)
-  const have = res.map((r) => r.located);
-  res.forEach((r, k) => {
-    if (r.located) return;
-    let p = -1; for (let x = k - 1; x >= 0; x--) if (have[x]) { p = x; break; }
-    let q = -1; for (let x = k + 1; x < res.length; x++) if (have[x]) { q = x; break; }
-    const nb = p >= 0 ? res[p]!.pageEnd ?? res[p]!.page : q >= 0 ? res[q]!.page : undefined;
-    if (nb !== undefined) res[k] = { page: nb, approx: true, located: false, coverage: 0 };
-  });
+  // BOUNDS. A passage that was not aligned with confidence (no word found, or too few) lies between what its neighbours say: it starts no earlier than the page the nearest confident passage before it ends on (page 1 for the first), and ends no later than the page the
+  // nearest confident passage after it starts on (the last page of the copy for the last). When those two are the same page the passage is on it, EXACT; a copy of one page makes every passage exact. Otherwise a passage with no words found is that range, approximate,
+  // and one with a weak alignment keeps its own estimate, held inside the range. Header / footer text (`kind: header`) is not a neighbour: it says nothing about where the body is.
+  const N = pages.length; const body = (r: PassagePage): boolean => r.kind !== 'header';
+  if (N === 1) res.forEach((r, k) => { if (body(r)) res[k] = { page: 1, approx: false, located: true, coverage: r.coverage }; });
+  else if (N > 1) {
+    const conf = res.map((r) => r.located && !r.approx && body(r));
+    const before: number[] = []; const after: number[] = []; let cur = 1;
+    res.forEach((r, k) => { before[k] = cur; if (conf[k]) cur = r.pageEnd ?? r.page!; });
+    cur = N; for (let k = res.length - 1; k >= 0; k--) { after[k] = cur; if (conf[k]) cur = res[k]!.page!; }
+    res.forEach((r, k) => {
+      if (conf[k] || !body(r)) return;
+      const L = before[k]!; const U = Math.max(L, after[k]!);
+      if (L === U) res[k] = { page: L, approx: false, located: true, coverage: r.coverage };
+      else if (!r.located || r.page === undefined) res[k] = { page: L, pageEnd: U, approx: true, located: false, coverage: 0 };
+      else { const page = Math.min(U, Math.max(L, r.page)); const end = Math.min(U, Math.max(page, r.pageEnd ?? page)); res[k] = { page, ...(end > page ? { pageEnd: end } : {}), approx: true, located: true, coverage: r.coverage }; }
+    });
+  }
   const mapped = res.filter((r) => r.located && !r.approx).length; const approx = res.filter((r) => r.page !== undefined && r.approx).length; const none = res.filter((r) => r.page === undefined).length;
   return { passages: res, mapped, approx, none, pages: pages.length };
 }
@@ -258,12 +269,12 @@ function tablePassage(pr: Prep, pageOfT: readonly number[], T: readonly string[]
     for (let i = u.wb - 1; i >= u.wa; i--) if (mw[i]! >= 0) return mw[i]!;
     return -1;
   };
-  let s = -1, e = -1, skipped = 0; let approx = false;
-  for (const u of units) { const x = startOf(u); if (x >= 0) { s = x; break; } skipped++; }
+  // The first row's cells decide the start and the last row's cells the end: a cell merged over several rows is printed beside the MIDDLE of its rows, so the first cell of the first row can sit on a later page than the rest of that row.
+  // A row that has no cell found at all is passed over (and the page is marked approximate).
+  const rows = [...new Set(units.map((u) => u.row))]; let s = -1, e = -1; let approx = false;
+  for (const r of rows) { const xs = units.filter((u) => u.row === r).map(startOf).filter((x) => x >= 0); if (xs.length) { s = Math.min(...xs); break; } approx = true; }
   if (s < 0) return { approx: true, coverage: 0, end: -1 };
-  if (skipped) approx = true;
-  skipped = 0; for (let i = units.length - 1; i >= 0; i--) { const x = endOf(units[i]!); if (x >= 0) { e = x; break; } skipped++; }
-  if (skipped) approx = true;
+  for (const r of [...rows].reverse()) { const xs = units.filter((u) => u.row === r).map(endOf).filter((x) => x >= 0); if (xs.length) { e = Math.max(...xs); break; } approx = true; }
   if (e < 0) { e = s; approx = true; }
   const p1 = pageOfT[s]!, p2 = pageOfT[e]!; let found = 0; for (const u of units) if (mw[u.wa]! >= 0 || mw[u.wb - 1]! >= 0) found++;
   return { page: Math.min(p1, p2), pageEnd: Math.max(p1, p2), approx, coverage: Math.round((found / Math.max(1, units.length)) * 1000) / 1000, end: Math.max(s, e) };

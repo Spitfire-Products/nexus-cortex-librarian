@@ -46,7 +46,8 @@ export interface SourceRead {
 export declare function unglue(text: string, rm: ResolvedMetadata): string;
 /** Read blocks (text lines and tables) into fields. Without `rm` the built-in settings are used. */
 export declare function readBlocks(blocks0: readonly MetaBlock[], rm?: ResolvedMetadata, o?: {
-    implicitRevision?: boolean;
+    implicitRevision?: boolean; /** look for the id anywhere in the first cell and in the cells of the first table (only the header of a Word file: never page 1 of a PDF or the beginning of a body) */
+    anywhere?: boolean;
 }): SourceRead;
 /** What `readHeaderBlock` returns: the values as plain data. `fields` holds only values that are really there (a placeholder is NOT one); `raw` the text as written for a value that reading changed, or for a field whose text could not be read (then it is not in `fields`). `patternMiss` only with `patternMode: 'prefer'`. */
 export interface HeaderRead {

@@ -8,7 +8,7 @@ import {
 // src/metaConfig.ts
 import { createHash } from "node:crypto";
 var READER_VERSION = 2;
-var INTERPRET_VERSION = 4;
+var INTERPRET_VERSION = 5;
 var DEFAULT_SOURCES = ["sidecar", "header", "page1"];
 var SOURCE_NAMES = ["sidecar", "header", "page1"];
 var RESERVED = /* @__PURE__ */ new Set(["provenance", "placeholders", "raw", "patternMiss", "blank_template", "revisionIsDefault"]);
@@ -1009,8 +1009,23 @@ function unglue(text, rm) {
   return re ? text.replace(re, " $1") : text;
 }
 var ungluedBlocks = (blocks, rm) => blocks.map((b) => typeof b === "string" ? unglue(b, rm) : b.map((row) => row.map((c) => unglue(c, rm))));
-var idAnywhere = (f) => new RegExp("(?<![A-Za-z0-9-])(?:" + f.pattern.source + ")(?=$|[\\s:|,;)])", f.pattern.flags.replace(/[gy]/g, ""));
-function applyUnlabelled(blocks, rm, r) {
+function findIdIn(f, text) {
+  const re = new RegExp("(?<![A-Za-z0-9-])(?:" + f.pattern.source + ")(?=$|[\\s:|,;)])", f.pattern.flags.replace(/[gy]/g, "") + "g");
+  const whole = text.trim();
+  for (const m of text.matchAll(re)) {
+    const hit = m[0].trim();
+    const at = m.index ?? 0;
+    const id = collapse2(m[1] ?? m[0]);
+    if (!id) continue;
+    if (/[A-Za-z]/.test(hit)) return id;
+    if (hit === whole) return id;
+    const before = at === 0 ? "" : text[at - 1];
+    const after = text[at + m[0].length] ?? "";
+    if ((before === "" || /[\s(|,;]/.test(before)) && (after === "" || /[\s)|,;]/.test(after)) && !/[:/.]/.test(m[0])) return id;
+  }
+  return void 0;
+}
+function applyUnlabelled(blocks, rm, r, anywhere) {
   const u = rm.unlabelled;
   if (!u) return;
   const first = firstCell(blocks);
@@ -1031,14 +1046,14 @@ function applyUnlabelled(blocks, rm, r) {
       idText = collapse2(m[1] ?? m[0]);
       rest = line.slice(m[0].length);
     } else if (u.id) {
-      const any = idAnywhere(idField).exec(collapse2(cell.replace(/\r?\n/g, " ")));
-      if (any) mid = collapse2(any[1] ?? any[0]);
+      const any = anywhere ? findIdIn(idField, collapse2(cell.replace(/\r?\n/g, " "))) : void 0;
+      if (any) mid = any;
       else {
         const table = blocks.find((b) => typeof b !== "string");
-        scan: for (const row of table ?? []) for (const c of row) {
-          const x = idAnywhere(idField).exec(collapse2(c.replace(/\r?\n/g, " ")));
+        scan: for (const row of anywhere ? table ?? [] : []) for (const c of row) {
+          const x = findIdIn(idField, collapse2(c.replace(/\r?\n/g, " ")));
           if (x) {
-            elsewhere = collapse2(x[1] ?? x[0]);
+            elsewhere = x;
             break scan;
           }
         }
@@ -1120,7 +1135,7 @@ function readBlocks(blocks0, rm = defaultMetadata(), o = {}) {
   }
   flush();
   const r = finish(cands, seen.labels, rm);
-  applyUnlabelled(blocks, rm, r);
+  applyUnlabelled(blocks, rm, r, o.anywhere === true);
   if (o.implicitRevision) applyImplicitRevision(blocks, rm, r);
   return r;
 }
@@ -1142,7 +1157,7 @@ function addDateFallback(rm, reads, again) {
 }
 function readHeaderBlock(input, rm = defaultMetadata()) {
   const blocks = typeof input === "string" ? textToBlocks(input) : input;
-  const r = readBlocks(blocks, rm, { implicitRevision: true });
+  const r = readBlocks(blocks, rm, { implicitRevision: true, anywhere: true });
   addDateFallback(rm, [r], (rm2) => readBlocks(blocks, rm2));
   const fields = {};
   const raw = {};
@@ -1188,7 +1203,7 @@ function interpretSources(rm, parts) {
       if (parts.sidecar) reads.set(s, readSidecar(parts.sidecar, rm));
     } else {
       const b = parts[s];
-      if (b && b.length) reads.set(s, readBlocks(b, rm, s === "header" ? { implicitRevision: true } : {}));
+      if (b && b.length) reads.set(s, readBlocks(b, rm, s === "header" ? { implicitRevision: true, anywhere: true } : {}));
     }
   }
   if (rm.dateFallback) {
@@ -1274,4 +1289,4 @@ export {
   interpretSources,
   metaFound
 };
-//# sourceMappingURL=chunk-5ACBXPAH.js.map
+//# sourceMappingURL=chunk-GPHGVSG7.js.map

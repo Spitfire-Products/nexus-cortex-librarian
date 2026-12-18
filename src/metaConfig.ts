@@ -9,7 +9,7 @@ import type { DateOrder, MetadataConfig, MetaFieldConfig, MetaFieldType, MetaSou
 /** Bump when the way a document's header / first page is READ (the stored source) or read into fields changes: every stored reading is then made again. */
 export const READER_VERSION = 2;   // 2 (0.6.3): an absolute-position tab is a tab stop and adjacent content controls are separate texts in a Word header: the stored source text is read again from the files
 /** Bump when the way the stored text is read INTO fields changes (a new default label, a new flag): every stored reading is made again from the stored text (`meta.src.json`), without opening the files. 2 = the `Date` label of forms, `blank_template`, `revisionIsDefault`, `patternMiss`, the unlabelled first cell. */
-export const INTERPRET_VERSION = 4;   // 3 (0.6.3): the id in the middle of the first cell, the title from the next cell, glued labels; 4 (0.6.4): the id in any cell of the first table, the title of a header whose id is in a later cell, `Rev. C` with no colon
+export const INTERPRET_VERSION = 5;   // 5 (0.6.5): the id search anywhere is for header cells only, number-looking matches must stand alone;   // 3 (0.6.3): the id in the middle of the first cell, the title from the next cell, glued labels; 4 (0.6.4): the id in any cell of the first table, the title of a header whose id is in a later cell, `Rev. C` with no colon
 export const DEFAULT_SOURCES: readonly MetaSourceName[] = ['sidecar', 'header', 'page1'];
 const SOURCE_NAMES: readonly string[] = ['sidecar', 'header', 'page1'];
 const RESERVED = new Set(['provenance', 'placeholders', 'raw', 'patternMiss', 'blank_template', 'revisionIsDefault']);

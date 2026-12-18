@@ -624,7 +624,7 @@ EXAMPLES:
 LIBRARY & DATA (optional packages: cortex librarian install / cortex ontology install, then enable):
   cortex ask "<question>"                Cited answer from your document libraries (--all = every library, --corpus <id> = one)
   cortex data "<question>"               Plain-language question over a connected database (read-only)
-  cortex librarian add <folder>          Set up a library on a folder of documents; also: status, list, scope, refresh, remove
+  cortex librarian add <folder>          Set up a library on a folder of documents; also: status, list, scope, refresh, remove, documents
   cortex ontology connect --sqlite <f>   Connect a database read-only; also: status, detect, approve <name>, sources, remove
   cortex ontology proposals <source>     Changes the agent or usage proposed; then: review <source> <id> --accept|--reject, certify <source> <kind>.<id>, learn <source>, replay <source> last
   In the terminal UI: /ask and /data. After enable, restart the session so the agent gets the tools.
@@ -1089,7 +1089,7 @@ Options:
 
 ### cortex librarian
 
-Your document libraries and the agent tools for them (corpus_list, corpus_search, corpus_answer, corpus_add, …): status | list | install | enable [--auto] | disable | forget [dir]; set a library up from a folder: add <dir> [--dry-run] [--everywhere] [--id x] [--title t] [--ext .md,.txt] [--exclude a,b] [--project] [--force] | scope [<id> --everywhere|--local] | refresh [id] | remove <id> [--delete-index] — needs the optional @nexus-cortex/librarian package
+Your document libraries and the agent tools for them (corpus_list, corpus_search, corpus_answer, corpus_add, …): status | list | install | enable [--auto] | disable | forget [dir]; set a library up from a folder: add <dir> [--dry-run] [--everywhere] [--id x] [--title t] [--ext .md,.txt] [--exclude a,b] [--project] [--force] | scope [<id> --everywhere|--local] | refresh [id] | remove <id> [--delete-index]; the register of the documents of a library (id, title, revision, dates): documents [<id>] [--all] [--meta key=value] [--sort field] [--csv|--json] — needs the optional @nexus-cortex/librarian package
 
 Usage: `cortex librarian [action] [args...] [options]`
 
