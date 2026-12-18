@@ -23,10 +23,10 @@ import {
   poolFor,
   refineBy,
   sortDocuments
-} from "./chunk-QSTGAWZD.js";
+} from "./chunk-TQ6VCZKC.js";
 import {
   createLibrarianMCP
-} from "./chunk-5B7NGHUX.js";
+} from "./chunk-5S54O73Y.js";
 import {
   BATCH_MAX,
   DEFAULT_LOCK_WAIT_SEC,
@@ -83,8 +83,8 @@ import {
   tokenize as tokenize2,
   validateRoot,
   withLibraryLock
-} from "./chunk-QOJQKK7K.js";
-import "./chunk-PBTSFAXI.js";
+} from "./chunk-Z2VN74UP.js";
+import "./chunk-OMDGX44S.js";
 import {
   BUILTIN_CORPUS_ID,
   Bm25,
@@ -161,7 +161,7 @@ import {
   validateMetaFilter,
   vectorCompat,
   writeVectors
-} from "./chunk-G7O6UIEG.js";
+} from "./chunk-MGK3SXJZ.js";
 import "./chunk-OKIXWBGA.js";
 import "./chunk-JP2PHET5.js";
 import "./chunk-F662YI2N.js";

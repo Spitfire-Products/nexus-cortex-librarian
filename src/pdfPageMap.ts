@@ -13,7 +13,8 @@
  *  (`pageEnd` when they differ). A passage with too few matched words is marked approximate; a passage with none takes the page of its nearest located neighbour and is marked approximate.
  *  Two kinds of passage are not read that way (0.6.2): the Word file's header / footer note (`> Header: ...`, `> Footer: ...`, which the extraction appends after the body) belongs to page 1 of the copy and is exact (`kind: 'header'`); its words are also left out of any other passage they were packed into.
  *  A passage with a TABLE in it is aligned cell by cell: each non-empty cell is looked up in the stretch of the copy between what the passages before and after it matched (a converter may print the cells of a row in another order, or interleave a cell of several lines with its neighbours),
- *  the page is that of the first row with a cell that can place the table and the last page that of the last such row (0.6.6: see `tablePassage`); the repeated header row of a table continued from the passage before is not a cell of its own. It is approximate when the cells of its first (last) row do not agree on one page, when no cell that can place it is found, or when only a merged cell or a spanning title row was. */
+ *  the page is that of the first row with a cell that can place the table and the last page that of the last such row (0.6.6: see `tablePassage`); the repeated header row of a table continued from the passage before is not a cell of its own. It is approximate when the cells of its first (last) row do not agree on one page, when no cell that can place it is found, or when only a merged cell or a spanning title row was;
+ *  0.6.7: before such a passage is left approximate, the cells of its first row with content and of its last row are looked up INSIDE the stretch between the neighbours (even a cell of 2 words): found on one page only, they place it exactly (see `tablePassage`). */
 
 export interface PassagePage {
   /** the page of the copy the passage starts on; absent only when no passage of the document could be located at all */ page?: number;
@@ -258,6 +259,55 @@ export const distinctive = (t: readonly string[]): boolean => t.filter((x) => /[
 function tablePassage(pr: Prep, pageOfT: readonly number[], T: readonly string[], mw: Int32Array, from: number, to0: number, prevHead: string | undefined): { page?: number; pageEnd?: number; approx: boolean; coverage: number; end: number } {
   const to = to0 > from ? to0 : T.length; let units = pr.units!;
   if (pr.headKey !== undefined && pr.headKey === prevHead) units = units.filter((u) => !u.headerRow);   // the header row a continued table repeats is not a cell of this passage
+  const base = tableByCells(units, pageOfT, T, mw, from, to);
+  if (!base.approx) return base;
+  const size = units.reduce((n, u) => n + (u.span ? 0 : u.tokens.length), 0);
+  if (to - from < 0.5 * size || to - from > 2.5 * size + 40) return base;   // (the stretch between the neighbours is about as long as the table itself, or it is not the table's stretch)
+  const w = tableByWindow(units, pageOfT, T, from, to); if (!w) return base;
+  for (const u of units) if (!u.span) for (let i = u.wa; i < u.wb; i++) { const m = mw[i]!; if (m >= 0 && (pageOfT[m]! < w.page || pageOfT[m]! > w.pageEnd)) return base; }   // (a word of the table that the alignment put on a page outside the window's pages: the two disagree, nothing is claimed; a title row that spans the table may stand on a page of its own)
+  return { page: w.page, ...(w.pageEnd > w.page ? { pageEnd: w.pageEnd } : {}), approx: false, coverage: base.coverage, end: w.end };
+}
+
+/** 0.6.7, THE WINDOW. A table that no distinctive cell placed is looked up once more, only INSIDE the stretch `[from, to)` between what the confident neighbours matched: the page of the first row with content comes from the cells of that row, the last page from the cells of the last row,
+ *  and the passage is exact when (a) each of the two rows has a cell of 2 words or more (with a word of letters in it: a date, `Yes`, `9 2 2026` are not) found on ONE page of the stretch, even a cell that is common or short (a cell found on two pages of the stretch is ignored, not guessed),
+ *  (b) the cells of one row that are found agree on that page, and the next row that is found is not on an earlier page (a later one, for the end), (c) the first row with content is the one that decided (only a header row of the table, with no cell of 2 words or more merged over the rows below it, may be passed over; a title row that spans the table never decides) and the same for the last, and (d) the last page is not before the first.
+ *  Anything else gives `null`: the passage keeps the flagged range of `tableByCells`. */
+function tableByWindow(units: readonly Unit[], pageOfT: readonly number[], T: readonly string[], from: number, to: number): { page: number; pageEnd: number; end: number } | null {
+  const all = (seq: readonly string[]): number[] => { const out: number[] = []; for (let i = from; ;) { const x = find(T, seq, i, to, false); if (x < 0) break; out.push(x); i = x + seq.length; } return out; };
+  const eligible = (t: readonly string[]): boolean => t.length >= 2 && t.some((x) => /[a-z]/.test(x) && x.length >= 2);
+  /** the one page of the stretch a cell stands on (the words of its start, of its end for the last row; the whole cell up to 8 words, then 3); no place, or more than one page: null */
+  const cellPage = (u: Unit, last: boolean): { page: number; pos: number } | null => {
+    const t = u.tokens; const seqs = [last ? t.slice(Math.max(0, t.length - 8)) : t.slice(0, 8), ...(t.length > 3 ? [last ? t.slice(t.length - 3) : t.slice(0, 3)] : [])];
+    for (const seq of seqs) {
+      const at = all(seq); if (!at.length) continue; const pos = at.map((i) => (last ? i + seq.length - 1 : i)); const ps = [...new Set(pos.map((i) => pageOfT[i]!))];
+      return ps.length === 1 ? { page: ps[0]!, pos: last ? Math.max(...pos) : Math.min(...pos) } : null;
+    }
+    return null;
+  };
+  const rowOf = (row: number, last: boolean): { page: number; pos: number } | 'conflict' | null => {
+    const hits = units.filter((u) => u.row === row && !u.span && !u.merged && eligible(u.tokens)).map((u) => cellPage(u, last)).filter((x): x is { page: number; pos: number } => x !== null);
+    if (!hits.length) return null; if (new Set(hits.map((h) => h.page)).size > 1) return 'conflict';
+    return { page: hits[0]!.page, pos: last ? Math.max(...hits.map((h) => h.pos)) : Math.min(...hits.map((h) => h.pos)) };
+  };
+  const rows = [...new Set(units.map((u) => u.row))].filter((r) => units.some((u) => u.row === r && !u.span));   // (a title row that spans the table is not a row of content)
+  const side = (order: number[], last: boolean): { page: number; pos: number } | null => {
+    for (let i = 0; i < order.length; i++) {
+      const r = rowOf(order[i]!, last);
+      if (r === 'conflict') return null;
+      if (r === null) { if (units.some((u) => u.row === order[i] && u.headerRow) && !units.some((u) => u.row === order[i] && u.merged && eligible(u.tokens))) continue; return null; }   // (the first row with content decides; a header row may be passed over, unless a cell of 2 words or more in it is merged over the rows below: that is a row of content)
+      for (let k = i + 1, seen = 0; k < order.length && seen < 3; k++) { const nx = rowOf(order[k]!, last); if (nx === null) continue; if (nx === 'conflict') return null; seen++; if (last ? nx.page > r.page : nx.page < r.page) return null; break; }
+      return r;
+    }
+    return null;
+  };
+  if (!rows.length) return null;
+  const a = side(rows, false); if (!a) return null; const b = side([...rows].reverse(), true); if (!b || b.page < a.page) return null;
+  return { page: a.page, pageEnd: b.page, end: Math.max(a.pos, b.pos) };
+}
+
+/** The 0.6.6 lookup: see `tablePassage`. */
+function tableByCells(units0: readonly Unit[], pageOfT: readonly number[], T: readonly string[], mw: Int32Array, from: number, to: number): { page?: number; pageEnd?: number; approx: boolean; coverage: number; end: number } {
+  const units = units0;
   const head = (t: readonly string[]): string[][] => { const c: string[][] = [t.slice(0, Math.min(t.length, 8))]; if (t.length > 3) c.push(t.slice(0, 3)); return c; };
   const tail = (t: readonly string[]): string[][] => { const c: string[][] = [t.slice(Math.max(0, t.length - 8))]; if (t.length > 3) c.push(t.slice(t.length - 3)); return c; };
   const all = (seq: readonly string[], lo: number, hi: number): number[] => { const out: number[] = []; for (let i = lo; ;) { const x = find(T, seq, i, hi, false); if (x < 0) break; out.push(x); i = x + seq.length; } return out; };

@@ -14,7 +14,7 @@ export const PDF_COPY_DEFAULT_TIMEOUT_SEC = 180;
 /** Bump when what a copy IS changes (the way the converter is called): every stored copy is then made again. */
 export const PDF_COPY_FORMAT_VERSION = 1;
 /** Bump when the page mapping changes in a way that can change a page: every stored mapping is then made again (from the stored copy, no conversion). */
-export const PDF_COPY_MAP_VERSION = 4;   // 4 (0.6.6): a table's page is earned: only distinctive cells place it, a doubtful first / last row is flagged approximate, merged cells and a repeated spanning title row do not place it; 3 (0.6.5): bounds from the neighbours, text-box notes not matched, rows of merged tables, a longer header stripped, two-page copies   // 2 (0.6.2): header / footer text is page 1 and table passages are aligned cell by cell; every stored mapping is made again from the stored copy (no conversion)
+export const PDF_COPY_MAP_VERSION = 5;   // 5 (0.6.7): a table that no distinctive cell places is looked up inside the stretch between its neighbours with the cells of its first and last row (even 2 words), found on one page it is exact, not flagged; 4 (0.6.6): a table's page is earned: only distinctive cells place it, a doubtful first / last row is flagged approximate, merged cells and a repeated spanning title row do not place it; 3 (0.6.5): bounds from the neighbours, text-box notes not matched, rows of merged tables, a longer header stripped, two-page copies   // 2 (0.6.2): header / footer text is page 1 and table passages are aligned cell by cell; every stored mapping is made again from the stored copy (no conversion)
 
 export interface PdfCopyConfig {
   /** the only value is `libreoffice` */ converter?: 'libreoffice';

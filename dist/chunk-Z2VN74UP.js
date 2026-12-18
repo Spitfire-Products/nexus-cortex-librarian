@@ -36,7 +36,7 @@ import {
   writePdfCopyFile,
   writePrivateBytes,
   writePrivateJson
-} from "./chunk-G7O6UIEG.js";
+} from "./chunk-MGK3SXJZ.js";
 import {
   DEFAULT_EXTRACT_CONFIG
 } from "./chunk-OKIXWBGA.js";
@@ -71,7 +71,7 @@ import {
 } from "./chunk-XWAT7PTQ.js";
 
 // src/version.ts
-var VERSION = "0.6.6";
+var VERSION = "0.6.7";
 
 // src/extractPhase.ts
 import fs from "node:fs";
@@ -1230,6 +1230,78 @@ function tablePassage(pr, pageOfT, T, mw, from, to0, prevHead) {
   const to = to0 > from ? to0 : T.length;
   let units = pr.units;
   if (pr.headKey !== void 0 && pr.headKey === prevHead) units = units.filter((u) => !u.headerRow);
+  const base = tableByCells(units, pageOfT, T, mw, from, to);
+  if (!base.approx) return base;
+  const size = units.reduce((n, u) => n + (u.span ? 0 : u.tokens.length), 0);
+  if (to - from < 0.5 * size || to - from > 2.5 * size + 40) return base;
+  const w = tableByWindow(units, pageOfT, T, from, to);
+  if (!w) return base;
+  for (const u of units) if (!u.span) for (let i = u.wa; i < u.wb; i++) {
+    const m = mw[i];
+    if (m >= 0 && (pageOfT[m] < w.page || pageOfT[m] > w.pageEnd)) return base;
+  }
+  return { page: w.page, ...w.pageEnd > w.page ? { pageEnd: w.pageEnd } : {}, approx: false, coverage: base.coverage, end: w.end };
+}
+function tableByWindow(units, pageOfT, T, from, to) {
+  const all = (seq) => {
+    const out = [];
+    for (let i = from; ; ) {
+      const x = find(T, seq, i, to, false);
+      if (x < 0) break;
+      out.push(x);
+      i = x + seq.length;
+    }
+    return out;
+  };
+  const eligible = (t) => t.length >= 2 && t.some((x) => /[a-z]/.test(x) && x.length >= 2);
+  const cellPage = (u, last) => {
+    const t = u.tokens;
+    const seqs = [last ? t.slice(Math.max(0, t.length - 8)) : t.slice(0, 8), ...t.length > 3 ? [last ? t.slice(t.length - 3) : t.slice(0, 3)] : []];
+    for (const seq of seqs) {
+      const at = all(seq);
+      if (!at.length) continue;
+      const pos = at.map((i) => last ? i + seq.length - 1 : i);
+      const ps = [...new Set(pos.map((i) => pageOfT[i]))];
+      return ps.length === 1 ? { page: ps[0], pos: last ? Math.max(...pos) : Math.min(...pos) } : null;
+    }
+    return null;
+  };
+  const rowOf = (row, last) => {
+    const hits = units.filter((u) => u.row === row && !u.span && !u.merged && eligible(u.tokens)).map((u) => cellPage(u, last)).filter((x) => x !== null);
+    if (!hits.length) return null;
+    if (new Set(hits.map((h) => h.page)).size > 1) return "conflict";
+    return { page: hits[0].page, pos: last ? Math.max(...hits.map((h) => h.pos)) : Math.min(...hits.map((h) => h.pos)) };
+  };
+  const rows = [...new Set(units.map((u) => u.row))].filter((r) => units.some((u) => u.row === r && !u.span));
+  const side = (order, last) => {
+    for (let i = 0; i < order.length; i++) {
+      const r = rowOf(order[i], last);
+      if (r === "conflict") return null;
+      if (r === null) {
+        if (units.some((u) => u.row === order[i] && u.headerRow) && !units.some((u) => u.row === order[i] && u.merged && eligible(u.tokens))) continue;
+        return null;
+      }
+      for (let k = i + 1, seen = 0; k < order.length && seen < 3; k++) {
+        const nx = rowOf(order[k], last);
+        if (nx === null) continue;
+        if (nx === "conflict") return null;
+        seen++;
+        if (last ? nx.page > r.page : nx.page < r.page) return null;
+        break;
+      }
+      return r;
+    }
+    return null;
+  };
+  if (!rows.length) return null;
+  const a = side(rows, false);
+  if (!a) return null;
+  const b = side([...rows].reverse(), true);
+  if (!b || b.page < a.page) return null;
+  return { page: a.page, pageEnd: b.page, end: Math.max(a.pos, b.pos) };
+}
+function tableByCells(units0, pageOfT, T, mw, from, to) {
+  const units = units0;
   const head = (t) => {
     const c = [t.slice(0, Math.min(t.length, 8))];
     if (t.length > 3) c.push(t.slice(0, 3));
@@ -2441,4 +2513,4 @@ export {
   formatScope,
   formatScopeChange
 };
-//# sourceMappingURL=chunk-QOJQKK7K.js.map
+//# sourceMappingURL=chunk-Z2VN74UP.js.map
