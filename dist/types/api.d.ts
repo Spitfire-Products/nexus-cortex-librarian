@@ -8,6 +8,7 @@ export interface HitLocation {
     /** the page (PDF: exact; Word: approximate, from the last saved layout, or exact for the PDF copy when `pageSource` is `pdf-copy`); absent when the file records none */ page?: number;
     /** the last page when the passage runs across a page break */ pageEnd?: number;
     /** only a Word passage of a library with a `pdfCopy` block that `refresh` has rendered: where `page` comes from. `pdf-copy` = the page of the PDF copy LibreOffice made of the file (which can differ from the page Word itself shows); `word` = the page the Word file itself recorded (with `pages: 'fallback'`) */ pageSource?: 'pdf-copy' | 'word';
+    /** only a Word passage that is the file's header / footer text, with `pageSource: 'pdf-copy'`: `header`. Its page is page 1 of the PDF copy and is exact (no passage of the body holds it) */ kind?: 'header';
     /** only with `pageSource: 'pdf-copy'`: true = the page is a guess (too few of the passage's own words were found in the copy, or none: the page of its neighbour was taken) */ pageApprox?: boolean;
     /** the headings above the passage, outermost first (Word) */ headingPath?: string[];
     /** the sheet name (Excel; CSV: the file name) */ sheet?: string;
@@ -207,7 +208,7 @@ export interface RefreshPdfCopy {
     approx: number;
     /** `present` or `absent` (no LibreOffice found) */ converter: 'present' | 'absent';
     /** soffice processes started for the conversions (one per chunk of at most 25 files) */ batches: number;
-    /** only when the Word files name fonts and a converter is present: how many distinct fonts, and the ones with no metric-compatible face on this server (with the number of documents that name each), so a person can tell whether the page numbers can differ from Word's. `unresolved` is all of them; `installable` (a known free face exists: `equivalent` names it, install it), `noFreeEquivalent` (none exists: Tahoma, Segoe UI ...: no server can fix these page numbers) and `notKnown` (no claim) split it, and are present when `state` is `unresolved` */ fonts?: {
+    /** only when the Word files name fonts and a converter is present: how many distinct fonts, and the ones with no metric-compatible face on this server (with the number of documents that name each), so a person can tell whether the page numbers can differ from Word's. `unresolved` is all of them; `installable` (a known free face exists: `equivalent` names it, install it), `needsAlias` (0.6.3: that face is already installed but fontconfig does not map this name to it: an alias in the fonts.conf fixes it), `noFreeEquivalent` (none exists: Tahoma, Segoe UI ...: no server can fix these page numbers) and `notKnown` (no claim) split it, and are present when `state` is `unresolved` */ fonts?: {
         state: 'ok' | 'unresolved' | 'unavailable';
         checked: number;
         unresolved: Array<{
@@ -216,6 +217,12 @@ export interface RefreshPdfCopy {
             resolvedTo?: string;
         }>;
         installable?: Array<{
+            name: string;
+            documents: number;
+            resolvedTo?: string;
+            equivalent: string;
+        }>;
+        needsAlias?: Array<{
             name: string;
             documents: number;
             resolvedTo?: string;

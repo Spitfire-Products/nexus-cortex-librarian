@@ -63,15 +63,15 @@ const keyOf = (fileSha: string, version: string | undefined, fonts: string): str
 function plainChunks(f: string, fe: FileEntry): Chunk[] {
   if (!fe.pdfStamp) return fe.chunks;
   if (fe.mirror) { try { return chunkText(fe.mirror, fs.readFileSync(fe.mirror, 'utf8'), '.md', undefined, { src: f }); } catch { /* fall through */ } }
-  return fe.chunks.map((c) => { if (!c.loc) return c; const { pageSource: _s, pageApprox: _a, ...loc } = c.loc; void _s; void _a; return { ...c, loc }; });
+  return fe.chunks.map((c) => { if (!c.loc) return c; const { pageSource: _s, pageApprox: _a, kind: _k, ...loc } = c.loc; void _s; void _a; void _k; return { ...c, loc }; });
 }
 /** The passages with the page of the copy written into them. `prefer`: the copy's page wins; `fallback`: only a passage that has no page of its own takes the copy's. A passage with no page from the copy is left as it is. */
 function stampChunks(base: Chunk[], r: PageMapResult, mode: ResolvedPdfCopy['pages']): Chunk[] {
   return base.map((c, i) => {
     const p = r.passages[i]; if (!c.loc || !p || p.page === undefined) return c;
     if (mode === 'fallback' && c.loc.page !== undefined) return { ...c, loc: { ...c.loc, pageSource: 'word' as const } };
-    const { page: _p, pageEnd: _e, pageSource: _s, pageApprox: _a, ...rest } = c.loc; void _p; void _e; void _s; void _a;
-    return { ...c, loc: { ...rest, page: p.page, ...(p.pageEnd !== undefined ? { pageEnd: p.pageEnd } : {}), pageSource: 'pdf-copy' as const, ...(p.approx ? { pageApprox: true as const } : {}) } };
+    const { page: _p, pageEnd: _e, pageSource: _s, pageApprox: _a, kind: _k, ...rest } = c.loc; void _p; void _e; void _s; void _a; void _k;
+    return { ...c, loc: { ...rest, page: p.page, ...(p.pageEnd !== undefined ? { pageEnd: p.pageEnd } : {}), pageSource: 'pdf-copy' as const, ...(p.approx ? { pageApprox: true as const } : {}), ...(p.kind ? { kind: p.kind } : {}) } };
   });
 }
 

@@ -23,10 +23,10 @@ import {
   poolFor,
   refineBy,
   sortDocuments
-} from "./chunk-KLFY2T55.js";
+} from "./chunk-4JYBB3PX.js";
 import {
   createLibrarianMCP
-} from "./chunk-5GX4HLUG.js";
+} from "./chunk-EZO7PFW2.js";
 import {
   BATCH_MAX,
   DEFAULT_LOCK_WAIT_SEC,
@@ -83,8 +83,8 @@ import {
   tokenize as tokenize2,
   validateRoot,
   withLibraryLock
-} from "./chunk-3FXAFYK6.js";
-import "./chunk-3MERQNZW.js";
+} from "./chunk-YLTHSPJG.js";
+import "./chunk-6URU7HDA.js";
 import {
   BUILTIN_CORPUS_ID,
   Bm25,
@@ -161,8 +161,8 @@ import {
   validateMetaFilter,
   vectorCompat,
   writeVectors
-} from "./chunk-JU3X4PI3.js";
-import "./chunk-UI43J6X4.js";
+} from "./chunk-ADDDKW4U.js";
+import "./chunk-OKIXWBGA.js";
 import "./chunk-JP2PHET5.js";
 import "./chunk-F662YI2N.js";
 import "./chunk-B3UDNYKL.js";
@@ -201,10 +201,10 @@ import {
   resolveMetadata,
   scanDirectory,
   textToBlocks
-} from "./chunk-JKRRZYV7.js";
+} from "./chunk-RV7IJCOG.js";
 import "./chunk-7KO66BL4.js";
 import "./chunk-5BM2ABLE.js";
-import "./chunk-APDOIVW2.js";
+import "./chunk-XWAT7PTQ.js";
 
 // src/api.ts
 import fs from "node:fs";
@@ -283,7 +283,7 @@ function parseOptions(o) {
   if (out.corpus !== void 0 && out.corpora !== void 0) throw invalid("give corpus or filter.corpora, not both.");
   return out;
 }
-var copyLoc = (l) => ({ ...l.page !== void 0 ? { page: l.page } : {}, ...l.pageEnd !== void 0 ? { pageEnd: l.pageEnd } : {}, ...l.headingPath ? { headingPath: [...l.headingPath] } : {}, ...l.sheet !== void 0 ? { sheet: l.sheet } : {}, ...l.range !== void 0 ? { range: l.range } : {}, ...l.ocr ? { ocr: true } : {}, ...l.pageSource ? { pageSource: l.pageSource } : {}, ...l.pageApprox ? { pageApprox: true } : {}, src: l.src });
+var copyLoc = (l) => ({ ...l.page !== void 0 ? { page: l.page } : {}, ...l.pageEnd !== void 0 ? { pageEnd: l.pageEnd } : {}, ...l.headingPath ? { headingPath: [...l.headingPath] } : {}, ...l.sheet !== void 0 ? { sheet: l.sheet } : {}, ...l.range !== void 0 ? { range: l.range } : {}, ...l.ocr ? { ocr: true } : {}, ...l.pageSource ? { pageSource: l.pageSource } : {}, ...l.pageApprox ? { pageApprox: true } : {}, ...l.kind ? { kind: l.kind } : {}, src: l.src });
 var copyOpen = (o) => ({ path: o.path, ...o.page !== void 0 ? { page: o.page } : {}, ...o.sheet !== void 0 ? { sheet: o.sheet } : {}, ...o.range !== void 0 ? { range: o.range } : {}, hint: o.hint, ...o.kind ? { kind: o.kind } : {}, ...o.original !== void 0 ? { original: o.original } : {} });
 var textCite = (rel, heading, start, end) => heading ? `${rel} \u203A ${heading}` : `${rel}, lines ${start}-${end}`;
 var toHit = (h) => ({ n: h.n, corpus: h.corpus, file: h.file, rel: h.rel, heading: h.heading, start: h.start, end: h.end, text: h.text, score: h.score, docKey: h.rel, via: [...h.via], cover: h.cover, ...h.loc ? { loc: copyLoc(h.loc) } : {}, cite: h.cite ?? textCite(h.rel, h.heading, h.start, h.end), ...h.open ? { open: copyOpen(h.open) } : {}, ...h.alsoIn?.length ? { alsoIn: [...h.alsoIn] } : {}, ...h.meta ? { meta: copyMeta(h.meta) } : {} });
@@ -460,7 +460,7 @@ function createLibrarian(opts = {}) {
       const noText = Object.entries(ex?.byStatus ?? {}).filter(([s]) => s !== "ok" && s !== "partial").reduce((n, [, v]) => n + v, 0);
       const m = r.metadata;
       const pc = r.pdfCopy;
-      return { id: r.id, files: r.files, extracted, unchanged: Math.max(0, r.reused - extracted), chunks: r.chunks, unreadable: noText + (r.skipped?.unreadable ?? 0), ms: r.ms, ...m ? { metadata: { documents: m.documents, read: m.read, withPlaceholders: m.withPlaceholders, withoutBlock: m.withoutBlock, unchanged: m.unchanged, opened: m.opened, ...m.problems?.length ? { problems: [...m.problems] } : {} } } : {}, ...pc ? { pdfCopy: { words: pc.words, rendered: pc.rendered, converted: pc.converted, unchanged: pc.unchanged, failed: pc.failed, gaveUp: pc.gaveUp, absent: pc.absent, pending: pc.pending, mapped: pc.mapped, passages: pc.passages, approx: pc.approx, converter: pc.converter.state, batches: pc.batches, ...pc.fonts ? { fonts: { state: pc.fonts.state, checked: pc.fonts.checked, unresolved: pc.fonts.unresolved.map((u) => ({ ...u })), ...pc.fonts.installable ? { installable: pc.fonts.installable.map((u) => ({ ...u })) } : {}, ...pc.fonts.noFreeEquivalent ? { noFreeEquivalent: pc.fonts.noFreeEquivalent.map((u) => ({ ...u })) } : {}, ...pc.fonts.notKnown ? { notKnown: pc.fonts.notKnown.map((u) => ({ ...u })) } : {}, ...pc.fonts.reason ? { reason: pc.fonts.reason } : {} } } : {}, ...pc.problems?.length ? { problems: [...pc.problems] } : {} } } : {} };
+      return { id: r.id, files: r.files, extracted, unchanged: Math.max(0, r.reused - extracted), chunks: r.chunks, unreadable: noText + (r.skipped?.unreadable ?? 0), ms: r.ms, ...m ? { metadata: { documents: m.documents, read: m.read, withPlaceholders: m.withPlaceholders, withoutBlock: m.withoutBlock, unchanged: m.unchanged, opened: m.opened, ...m.problems?.length ? { problems: [...m.problems] } : {} } } : {}, ...pc ? { pdfCopy: { words: pc.words, rendered: pc.rendered, converted: pc.converted, unchanged: pc.unchanged, failed: pc.failed, gaveUp: pc.gaveUp, absent: pc.absent, pending: pc.pending, mapped: pc.mapped, passages: pc.passages, approx: pc.approx, converter: pc.converter.state, batches: pc.batches, ...pc.fonts ? { fonts: { state: pc.fonts.state, checked: pc.fonts.checked, unresolved: pc.fonts.unresolved.map((u) => ({ ...u })), ...pc.fonts.installable ? { installable: pc.fonts.installable.map((u) => ({ ...u })) } : {}, ...pc.fonts.needsAlias ? { needsAlias: pc.fonts.needsAlias.map((u) => ({ ...u })) } : {}, ...pc.fonts.noFreeEquivalent ? { noFreeEquivalent: pc.fonts.noFreeEquivalent.map((u) => ({ ...u })) } : {}, ...pc.fonts.notKnown ? { notKnown: pc.fonts.notKnown.map((u) => ({ ...u })) } : {}, ...pc.fonts.reason ? { reason: pc.fonts.reason } : {} } } : {}, ...pc.problems?.length ? { problems: [...pc.problems] } : {} } } : {} };
     }),
     doctor: (id) => guard(async () => {
       if (id !== void 0 && (typeof id !== "string" || id === "")) throw invalid("doctor() takes a library id (a non-empty string) or nothing.");

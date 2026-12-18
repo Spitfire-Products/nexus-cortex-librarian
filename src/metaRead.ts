@@ -230,37 +230,59 @@ function labelBoundary(text: string, rm: ResolvedMetadata): number {
   }
   return -1;
 }
-/** The first non-empty cell (or line) of a list of blocks. */
-function firstCellText(blocks: readonly MetaBlock[]): string | null {
-  for (const b of blocks) { if (typeof b === 'string') { if (b.trim()) return b; continue; } for (const row of b) for (const c of row) if (c.trim()) return c; }
+/** The first non-empty cell (or line) of a list of blocks, and the next non-empty cell of the same row (a Word header that puts the id and the title in two cells, or in two tab stops of one line). */
+function firstCell(blocks: readonly MetaBlock[]): { cell: string; next?: string } | null {
+  for (const b of blocks) {
+    if (typeof b === 'string') { if (b.trim()) return { cell: b }; continue; }
+    for (const row of b) for (let i = 0; i < row.length; i++) if (row[i]!.trim()) { const n = row.slice(i + 1).find((c) => c.trim()); return { cell: row[i]!, ...(n !== undefined ? { next: n } : {}) }; }
+  }
   return null;
 }
+const unglueCache = new WeakMap<ResolvedMetadata, RegExp | null>();
+/** The pattern that finds a known label GLUED to the text before it (`Quality ManualEffective 9/1/2026`: two runs or cells joined with no separator): a label that starts with a capital right after a lower-case letter, a digit or a closing bracket, and that is a label for what follows it (a colon, a number, a single letter). */
+function glueRe(rm: ResolvedMetadata): RegExp | null {
+  if (unglueCache.has(rm)) return unglueCache.get(rm)!;
+  const ci = (c: string): string => (/[a-z]/.test(c) ? `[${c}${c.toUpperCase()}]` : c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const labels = [...rm.labelToField.keys()].filter((l) => l.length >= 3 && /^[a-z]/.test(l)).sort((a, b) => b.length - a.length);
+  // only the first letter of the first word must be a capital: that is what shows the text before it ended
+  const alt = labels.map((l) => { const w = l.split(' ').map((x, i) => (i === 0 ? x[0]!.toUpperCase() + [...x.slice(1)].map(ci).join('') : [...x].map(ci).join(''))); return w.join('\\s+'); });
+  const re = alt.length ? new RegExp(`(?<=[a-z0-9)\\]])(${alt.join('|')})(?=\\s*[:：]|\\.?\\s+\\d|\\.?\\s+[A-Z]\\.?(?:\\s|$))`, 'g') : null;
+  unglueCache.set(rm, re); return re;
+}
+/** `Quality ManualEffective 9/1/2026` as `Quality Manual Effective 9/1/2026`: a space where a known label is glued to the text before it. */
+export function unglue(text: string, rm: ResolvedMetadata): string { const re = glueRe(rm); return re ? text.replace(re, ' $1') : text; }
+const ungluedBlocks = (blocks: readonly MetaBlock[], rm: ResolvedMetadata): MetaBlock[] => blocks.map((b) => (typeof b === 'string' ? unglue(b, rm) : b.map((row) => row.map((c) => unglue(c, rm)))));
 /** `unlabelled: 'first-cell'`: the first cell of the block reads `<ID> <title> ...`. The id is picked from its START with the doc_id pattern; the title is what follows it up to the first label. A value a label already gave is kept. */
 function applyUnlabelled(blocks: readonly MetaBlock[], rm: ResolvedMetadata, r: SourceRead): void {
-  const u = rm.unlabelled; if (!u) return; const cell = firstCellText(blocks); if (!cell) return;
+  const u = rm.unlabelled; if (!u) return; const first = firstCell(blocks); if (!first) return; const cell = first.cell;
   const lines = cell.split(/\r?\n/).map(collapse).filter(Boolean); const line = lines[0]; if (!line) return;
-  const raw = line.length > 200 ? line.slice(0, 200) : line; const idField = rm.byName.get('doc_id'); let idText: string | undefined; let rest = line;
+  const raw = line.length > 200 ? line.slice(0, 200) : line; const idField = rm.byName.get('doc_id'); let idText: string | undefined; let rest = line; let mid: string | undefined;
   if (idField?.pattern) {
     const m = new RegExp('^\\s*(?:' + idField.pattern.source + ')', idField.pattern.flags.replace(/[gy]/g, '')).exec(line);
     if (m && /^(?:$|[\s:|])/.test(line.slice(m[0].length))) { idText = collapse(m[1] ?? m[0]); rest = line.slice(m[0].length); }   // (the id ends where a word does: `QPP-075` of `QPP-075-1` is the pattern being too narrow, not an id)
+    else if (u.id) {   // not at the start: the id is in the MIDDLE of the header text (`Issued by: QA QPP-083-1-F1 Revision: A`). The field's own pattern, anywhere in the cell, on word edges; no title is taken from such a cell (where it would start is not known).
+      const any = new RegExp('(?<![A-Za-z0-9-])(?:' + idField.pattern.source + ')(?=$|[\\s:|,;)])', idField.pattern.flags.replace(/[gy]/g, '')).exec(collapse(cell.replace(/\r?\n/g, ' ')));
+      if (any) mid = collapse(any[1] ?? any[0]);
+    }
   }
   const set = (f: ResolvedField, text: string | undefined): void => {
     if (text === undefined || r.fields.has(f.name)) return; const a = acceptValue({ ...f, pattern: undefined as never }, text, rm); if (!a) return;
     if (a.kind === 'ok') { r.fields.set(f.name, { value: a.value, raw }); r.rejected.delete(f.name); const i = r.placeholders.indexOf(f.name); if (i >= 0) r.placeholders.splice(i, 1); r.found = true; }
     else if (a.kind === 'placeholder' && !r.placeholders.includes(f.name)) { r.placeholders.push(f.name); r.found = true; }
   };
-  if (u.id) set(u.id, idText);
+  if (u.id) set(u.id, mid ?? idText);
   if (u.title) {
-    if (u.id && idText === undefined) return;   // (an id was expected first and this cell has none: it is not the "<ID> <title>" cell)
+    if (mid !== undefined || (u.id && idText === undefined)) return;   // (an id was expected first and this cell has none: it is not the "<ID> <title>" cell)
     let t = rest.replace(/^[\s:|\-–—]+/, ''); if (!t && lines[1] && labelBoundary(lines[1], rm) !== 0) t = lines[1];
+    if (!t && first.next) { const nl = collapse(first.next.split(/\r?\n/).find((x) => x.trim()) ?? ''); const b0 = nl ? labelBoundary(nl, rm) : 0; const nx = analyseCell(first.next, rm); if (nl && (b0 > 0 || (b0 < 0 && nx.k === 'text'))) t = nl;   /* the title is the next cell of the row (the id and the title in two cells, or two tab stops) */ }
     const b = labelBoundary(t, rm); if (b >= 0) t = t.slice(0, b);
     set(u.title, t.replace(/[\s:|\-–—,;]+$/, ''));
   }
 }
 
 /** Read blocks (text lines and tables) into fields. Without `rm` the built-in settings are used. */
-export function readBlocks(blocks: readonly MetaBlock[], rm: ResolvedMetadata = defaultMetadata()): SourceRead {
-  const cands: Pair[] = []; const seen = { labels: 0 }; let lines: string[][] = [];
+export function readBlocks(blocks0: readonly MetaBlock[], rm: ResolvedMetadata = defaultMetadata()): SourceRead {
+  const blocks = ungluedBlocks(blocks0, rm); const cands: Pair[] = []; const seen = { labels: 0 }; let lines: string[][] = [];
   const flush = (): void => { if (lines.length) groupCandidates(lines, rm, cands, seen); lines = []; };
   for (const b of blocks) { if (typeof b === 'string') { lines.push([b]); continue; } flush(); groupCandidates(b, rm, cands, seen); }
   flush(); const r = finish(cands, seen.labels, rm); applyUnlabelled(blocks, rm, r); return r;

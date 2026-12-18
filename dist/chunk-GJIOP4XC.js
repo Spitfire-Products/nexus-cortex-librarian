@@ -10,7 +10,7 @@ import {
 } from "./chunk-B3UDNYKL.js";
 import {
   pdfExtractor
-} from "./chunk-OX4473AW.js";
+} from "./chunk-FAO6QJC6.js";
 import {
   basename,
   extname,
@@ -32,7 +32,7 @@ import {
   ExtractError,
   oneLine,
   readZipSafe
-} from "./chunk-APDOIVW2.js";
+} from "./chunk-XWAT7PTQ.js";
 
 // src/extract/csv.ts
 function parseDelimited(text2, delim, maxRows = Infinity) {
@@ -1330,4 +1330,4 @@ export {
   extractorForExtension,
   resolveExtractor
 };
-//# sourceMappingURL=chunk-AESABQWI.js.map
+//# sourceMappingURL=chunk-GJIOP4XC.js.map

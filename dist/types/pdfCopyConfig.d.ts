@@ -5,7 +5,7 @@ export declare const PDF_COPY_DEFAULT_TIMEOUT_SEC = 180;
 /** Bump when what a copy IS changes (the way the converter is called): every stored copy is then made again. */
 export declare const PDF_COPY_FORMAT_VERSION = 1;
 /** Bump when the page mapping changes in a way that can change a page: every stored mapping is then made again (from the stored copy, no conversion). */
-export declare const PDF_COPY_MAP_VERSION = 1;
+export declare const PDF_COPY_MAP_VERSION = 2;
 export interface PdfCopyConfig {
     /** the only value is `libreoffice` */ converter?: 'libreoffice';
     /** the converter binary: a path (relative to the configuration file, `~/` = home) or a command name; default: `soffice`, then `libreoffice` on PATH, then the usual install places */ soffice?: string;

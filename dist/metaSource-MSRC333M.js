@@ -1,7 +1,7 @@
 import {
   isSecretLike,
   textToBlocks
-} from "./chunk-JKRRZYV7.js";
+} from "./chunk-RV7IJCOG.js";
 import {
   bytesToText,
   decodeEntities,
@@ -11,7 +11,7 @@ import {
 import "./chunk-5BM2ABLE.js";
 import {
   readZipSafe
-} from "./chunk-APDOIVW2.js";
+} from "./chunk-XWAT7PTQ.js";
 
 // src/metaSource.ts
 import { createHash } from "node:crypto";
@@ -52,13 +52,18 @@ function paraText(kids, boxes) {
         out += decodeEntities(ks.map((x) => typeof x["#text"] === "string" ? x["#text"] : "").join(""));
         break;
       case "tab":
+      case "ptab":
         out += TAB;
         break;
-      // (a tab stop between two texts is a column of a header written without a table: `blocksOf` splits there)
+      // (`ptab`: an absolute-position tab, how a header with a left and a right part is made)   // (a tab stop between two texts is a column of a header written without a table: `blocksOf` splits there)
       case "br":
       case "cr":
         out += " ";
         break;
+      case "sdt":
+        out += " " + paraText(ks, boxes) + " ";
+        break;
+      // (a content control: two of them side by side are two values, not one word)
       case "noBreakHyphen":
         out += "-";
         break;
@@ -229,7 +234,7 @@ function pdfRows(items) {
   return out;
 }
 async function readPdfPage1(bytes) {
-  const { pdfHasEncrypt } = await import("./pdf-OEDMR4R7.js");
+  const { pdfHasEncrypt } = await import("./pdf-YLNJO6T6.js");
   if (pdfHasEncrypt(bytes)) return null;
   const { getDocumentProxy } = await import("unpdf");
   let timer;
@@ -380,4 +385,4 @@ export {
   readSource,
   readTextBlocks
 };
-//# sourceMappingURL=metaSource-U4MTR6YW.js.map
+//# sourceMappingURL=metaSource-MSRC333M.js.map

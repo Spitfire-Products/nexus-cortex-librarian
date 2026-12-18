@@ -18,7 +18,7 @@ import {
   metadataHelp,
   poolFor,
   refineBy
-} from "./chunk-KLFY2T55.js";
+} from "./chunk-4JYBB3PX.js";
 import {
   LibraryBusyError,
   SetupError,
@@ -40,7 +40,7 @@ import {
   scopeNote,
   setCorpusScope,
   withLibraryLock
-} from "./chunk-3FXAFYK6.js";
+} from "./chunk-YLTHSPJG.js";
 import {
   buildIndex,
   describePlan,
@@ -52,16 +52,16 @@ import {
   planJson,
   storeRoot,
   validateMetaFilter
-} from "./chunk-JU3X4PI3.js";
-import "./chunk-UI43J6X4.js";
+} from "./chunk-ADDDKW4U.js";
+import "./chunk-OKIXWBGA.js";
 import "./chunk-JP2PHET5.js";
 import "./chunk-F662YI2N.js";
 import "./chunk-B3UDNYKL.js";
 import "./chunk-7B5DQEVH.js";
-import "./chunk-JKRRZYV7.js";
+import "./chunk-RV7IJCOG.js";
 import "./chunk-7KO66BL4.js";
 import "./chunk-5BM2ABLE.js";
-import "./chunk-APDOIVW2.js";
+import "./chunk-XWAT7PTQ.js";
 
 // src/cli.ts
 var args = process.argv.slice(2);

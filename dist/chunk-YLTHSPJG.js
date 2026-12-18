@@ -36,10 +36,10 @@ import {
   writePdfCopyFile,
   writePrivateBytes,
   writePrivateJson
-} from "./chunk-JU3X4PI3.js";
+} from "./chunk-ADDDKW4U.js";
 import {
   DEFAULT_EXTRACT_CONFIG
-} from "./chunk-UI43J6X4.js";
+} from "./chunk-OKIXWBGA.js";
 import {
   sha256Hex
 } from "./chunk-7B5DQEVH.js";
@@ -55,7 +55,7 @@ import {
   isSecretLike,
   resolveMetadata,
   scanDirectory
-} from "./chunk-JKRRZYV7.js";
+} from "./chunk-RV7IJCOG.js";
 import {
   bytesToText,
   decodeEntities,
@@ -68,10 +68,10 @@ import {
 } from "./chunk-5BM2ABLE.js";
 import {
   readZipSafe
-} from "./chunk-APDOIVW2.js";
+} from "./chunk-XWAT7PTQ.js";
 
 // src/version.ts
-var VERSION = "0.6.1";
+var VERSION = "0.6.3";
 
 // src/extractPhase.ts
 import fs from "node:fs";
@@ -127,8 +127,8 @@ async function extractCorpus(corpus, storeDir, o = {}) {
     const e = prev?.files[f];
     if (e) files[f] = e;
   }
-  const reg = await import("./registry-IPOGXEQ4.js");
-  const { extractFile } = await import("./extract-3L6RQYBH.js");
+  const reg = await import("./registry-WPPKRHCQ.js");
+  const { extractFile } = await import("./extract-CQ7MXGES.js");
   let textBytes = Object.entries(files).reduce((n, [, e]) => n + entryBytes(e), 0);
   const summary = { ...empty };
   const flushEvery = Math.max(1, o.flushEvery ?? 20);
@@ -245,7 +245,7 @@ async function metaCorpus(corpus, cfg, store, o = {}) {
     }
     return null;
   }
-  const { SidecarReader, readSource } = await import("./metaSource-U4MTR6YW.js");
+  const { SidecarReader, readSource } = await import("./metaSource-MSRC333M.js");
   const idx = readIndexFile(indexPath(store, corpus.id));
   const files = listFiles(corpus);
   const prev = readMetaFile(mfile, corpus.id);
@@ -777,13 +777,16 @@ function fontReport(perDocument, env) {
   unresolved.sort((a, b) => b.documents - a.documents || (a.name < b.name ? -1 : 1));
   if (!unresolved.length) return { state: "ok", checked: counts.size, unresolved };
   const equivalent = (n) => METRIC_COMPATIBLE[normFont(n)]?.[0];
-  const installable = unresolved.flatMap((u) => {
+  const have = (face) => resolveFont(face, env).families.some((f) => normFont(f) === normFont(face));
+  const withFace = unresolved.flatMap((u) => {
     const e = equivalent(u.name);
     return e ? [{ ...u, equivalent: e }] : [];
   });
+  const needsAlias = withFace.filter((u) => have(u.equivalent));
+  const installable = withFace.filter((u) => !have(u.equivalent));
   const noFreeEquivalent = unresolved.filter((u) => !equivalent(u.name) && NO_FREE_EQUIVALENT.includes(normFont(u.name)));
   const notKnown = unresolved.filter((u) => !equivalent(u.name) && !NO_FREE_EQUIVALENT.includes(normFont(u.name)));
-  return { state: "unresolved", checked: counts.size, unresolved, installable, noFreeEquivalent, notKnown };
+  return { state: "unresolved", checked: counts.size, unresolved, installable, ...needsAlias.length ? { needsAlias } : {}, noFreeEquivalent, notKnown };
 }
 var fontList = (a) => a.slice(0, 8).map((u) => `${u.name} x${u.documents}`).join(", ") + (a.length > 8 ? `, and ${a.length - 8} more` : "");
 function formatFontReportLines(r, o = {}) {
@@ -792,6 +795,7 @@ function formatFontReportLines(r, o = {}) {
   if (r.state === "ok") return o.quiet ? [] : [`pdf copies: fonts: all ${r.checked} named font${r.checked === 1 ? "" : "s"} have a metric-compatible face here`];
   const grouped = r.installable !== void 0 || r.noFreeEquivalent !== void 0 || r.notKnown !== void 0;
   const out = [];
+  const alias = r.needsAlias ?? [];
   const inst = grouped ? r.installable ?? [] : r.unresolved;
   const nofree = r.noFreeEquivalent ?? [];
   const unknown = r.notKnown ?? [];
@@ -799,6 +803,10 @@ function formatFontReportLines(r, o = {}) {
     const n = inst.length;
     const faces = [...new Set(inst.flatMap((u) => u.equivalent ? [`${u.equivalent} for ${u.name}`] : []))].slice(0, 6);
     out.push(`pdf copies: fonts: ${n} named font${n === 1 ? "" : "s"} ${n === 1 ? "has" : "have"} no metric-compatible face here (${fontList(inst)}): page numbers may differ from Word${faces.length ? `; install ${faces.join(", ")}` : ""}`);
+  }
+  if (alias.length) {
+    const faces = [...new Set(alias.map((u) => u.equivalent))].join(", ");
+    out.push(`pdf copies: fonts: ${fontList(alias)}: ${faces} ${new Set(alias.map((u) => u.equivalent)).size === 1 ? "is" : "are"} installed, but fontconfig has no alias from ${alias.length === 1 ? "this name" : "these names"} to ${alias.length === 1 ? "it" : "them"}: add an alias to the fonts.conf (pdfCopy.fontconfig), see the README; installing nothing more helps`);
   }
   if (nofree.length) out.push(`pdf copies: fonts: ${fontList(nofree)}: no free metric-compatible face exists: page numbers for these documents may differ from Word whatever fonts the server has`);
   if (unknown.length) out.push(`pdf copies: fonts: ${fontList(unknown)}: not available here, and whether a free metric-compatible face exists is not known: page numbers may differ from Word`);
@@ -837,12 +845,12 @@ function embeddedStandsFor(asked, embedded) {
 // src/pdfCopyRead.ts
 var COPY_MAX_PAGES = 5e3;
 async function readPdfPages(bytes, o = {}) {
-  const { pdfExtractor } = await import("./pdf-OEDMR4R7.js");
+  const { pdfExtractor } = await import("./pdf-YLNJO6T6.js");
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), Math.max(1, o.timeoutSec ?? 300) * 1e3);
   timer.unref?.();
   try {
-    const doc = await pdfExtractor.extract({ file: "copy.pdf", size: bytes.length, sha256: await sha256Hex(bytes), bytes, config: { ...DEFAULT_EXTRACT_CONFIG, maxPages: o.maxPages ?? COPY_MAX_PAGES, timeoutSec: o.timeoutSec ?? 300 }, signal: ac.signal, tools: {}, log: () => void 0 });
+    const doc = await pdfExtractor.extract({ file: "copy.pdf", size: bytes.length, sha256: await sha256Hex(bytes), bytes, config: { ...DEFAULT_EXTRACT_CONFIG, maxPages: o.maxPages ?? COPY_MAX_PAGES, timeoutSec: o.timeoutSec ?? 300, keepRepeatedLines: true }, signal: ac.signal, tools: {}, log: () => void 0 });
     const total = doc.meta.pages ?? doc.pageStatus?.length ?? 0;
     const parts = Array.from({ length: Math.max(total, doc.pageStatus?.length ?? 0) }, () => []);
     for (const b of doc.blocks) {
@@ -900,28 +908,47 @@ function stripRepeatedEdges(pages) {
   const n = pages.length;
   if (n < 3) return pages.map((p) => [...p]);
   const out = pages.map((p) => [...p]);
-  const keyOf3 = (t) => t.map((x) => /\d/.test(x) ? x.replace(/\d+/g, "#") : x).join(" ");
+  const keyOf3 = (t, page) => t.map((x) => /^\d+$/.test(x) && (Number(x) === page || Number(x) === page - 1) ? "#" : x).join(" ");
+  const edge = (p, i, side, k) => keyOf3(side === "head" ? p.slice(0, k) : p.slice(p.length - k), i + 1);
+  const best = (side, k) => {
+    const counts = /* @__PURE__ */ new Map();
+    out.forEach((p, i) => {
+      if (p.length < k + 5) return;
+      const key = edge(p, i, side, k);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    });
+    let top;
+    for (const [key, count] of counts) if (!top || count > top.count) top = { key, count };
+    return top;
+  };
   for (const side of ["head", "tail"]) {
-    for (let k = MAX_EDGE; k >= 1; k--) {
-      const counts = /* @__PURE__ */ new Map();
-      for (const p of out) {
-        if (p.length < k + 5) continue;
-        const key = keyOf3(side === "head" ? p.slice(0, k) : p.slice(p.length - k));
-        counts.set(key, (counts.get(key) ?? 0) + 1);
-      }
-      let best;
-      for (const [key, c] of counts) if (c > n / 2 && (k >= 2 || key.includes("#")) && key.split(" ").filter((w) => w.includes("#")).length <= 2 && (best === void 0 || c > counts.get(best))) best = key;
-      if (best === void 0) continue;
-      for (const p of out) {
-        if (p.length < k + 5) continue;
-        const key = keyOf3(side === "head" ? p.slice(0, k) : p.slice(p.length - k));
-        if (key === best) {
-          if (side === "head") p.splice(0, k);
-          else p.splice(p.length - k, k);
+    let k = 0;
+    let base = 0;
+    let chosen;
+    for (let j = 1; j <= MAX_EDGE; j++) {
+      const t = best(side, j);
+      if (!t || t.count <= n / 2) continue;
+      if (chosen === void 0) {
+        if (j >= 2 || t.key.includes("#")) {
+          chosen = t.key;
+          k = j;
+          base = t.count;
         }
+        continue;
       }
-      break;
+      if (t.count >= 0.9 * base && (side === "head" ? t.key.startsWith(chosen + " ") : t.key.endsWith(" " + chosen))) {
+        chosen = t.key;
+        k = j;
+      } else break;
     }
+    if (chosen === void 0 || chosen.split(" ").filter((w) => w === "#").length > 2) continue;
+    out.forEach((p, i) => {
+      if (p.length < k + 5) return;
+      if (edge(p, i, side, k) === chosen) {
+        if (side === "head") p.splice(0, k);
+        else p.splice(p.length - k, k);
+      }
+    });
   }
   return out;
 }
@@ -1024,6 +1051,69 @@ function alignWords(W, T) {
   }
   return mw;
 }
+var HF_LINE = /^\s*>\s*(?:header|footer):/i;
+var isRule = (cells) => cells.length > 0 && cells.every((c) => /^\s*:?-{2,}:?\s*$/.test(c));
+var cellsOf = (line) => {
+  const t = line.trim().replace(/^\|/, "").replace(/\|$/, "");
+  return t.split(/(?<!\\)\|/).map((c) => c.trim());
+};
+function prepare(text, at) {
+  const lines = text.split(/\r?\n/);
+  const body = lines.filter((l) => !HF_LINE.test(l));
+  const hadNote = body.length !== lines.length;
+  if (hadNote && body.every((l) => !l.trim())) return { tokens: [], header: true };
+  const tokens = [];
+  const units = [];
+  let table = false;
+  let hasTable = false;
+  let headKey;
+  let firstRowOfTable = false;
+  for (const line of body) {
+    if (/^\s*\|/.test(line)) {
+      const cells = cellsOf(line);
+      if (isRule(cells)) continue;
+      if (!table) {
+        table = true;
+        firstRowOfTable = true;
+      }
+      hasTable = true;
+      const rowTokens = [];
+      for (const c of cells) {
+        const t = tokenize(c);
+        if (!t.length) continue;
+        const wa = at + tokens.length;
+        tokens.push(...t);
+        rowTokens.push(...t);
+        units.push({ tokens: t, wa, wb: at + tokens.length, ...firstRowOfTable ? { headerRow: true } : {} });
+      }
+      if (firstRowOfTable && headKey === void 0) headKey = rowTokens.join(" ");
+      firstRowOfTable = false;
+    } else {
+      table = false;
+      const t = tokenize(line);
+      if (!t.length) continue;
+      const wa = at + tokens.length;
+      tokens.push(...t);
+      units.push({ tokens: t, wa, wb: at + tokens.length });
+    }
+  }
+  return { tokens, header: false, ...hasTable ? { units, ...headKey !== void 0 ? { headKey } : {} } : {} };
+}
+function find(T, seq, from, to, last) {
+  const n = seq.length;
+  if (!n) return -1;
+  const end = Math.min(to, T.length) - n;
+  const at = (i) => {
+    for (let k = 0; k < n; k++) if (T[i + k] !== seq[k]) return false;
+    return true;
+  };
+  if (last) {
+    for (let i = end; i >= from; i--) if (at(i)) return i;
+  } else {
+    for (let i = Math.max(0, from); i <= end; i++) if (at(i)) return i;
+  }
+  return -1;
+}
 function mapPassagesToPages(pages, passages, opts = {}) {
   const minCoverage = opts.minCoverage ?? 0.5;
   const pageTokens = stripRepeatedEdges(pages.map((p) => tokenize(joinHyphenation(p))));
@@ -1037,13 +1127,33 @@ function mapPassagesToPages(pages, passages, opts = {}) {
   });
   const W = [];
   const spans = [];
+  const preps = [];
   for (const p of passages) {
     const a = W.length;
-    for (const t of tokenize(p)) W.push(t);
+    const pr = prepare(p, a);
+    preps.push(pr);
+    for (const t of pr.tokens) W.push(t);
     spans.push([a, W.length]);
   }
   const mw = W.length && T.length ? alignWords(W, T) : new Int32Array(W.length).fill(-1);
-  const res = spans.map(([a, b]) => {
+  const before = new Int32Array(W.length + 1).fill(-1);
+  for (let i = 0; i < W.length; i++) before[i + 1] = mw[i] >= 0 ? mw[i] : before[i];
+  const after = new Int32Array(W.length + 1).fill(T.length);
+  for (let i = W.length - 1; i >= 0; i--) after[i] = mw[i] >= 0 ? mw[i] : after[i + 1];
+  let cursor = 0;
+  let prevHead;
+  const res = spans.map(([a, b], k) => {
+    const pr = preps[k];
+    if (pr.header) {
+      prevHead = void 0;
+      return pages.length ? { page: 1, approx: false, located: true, coverage: 1, kind: "header" } : { approx: true, located: false, coverage: 0 };
+    }
+    if (pr.units) {
+      const t = tablePassage(pr, pageOfT, T, mw, Math.max(before[a] + 1, cursor), after[b], prevHead);
+      prevHead = pr.headKey;
+      if (t.end >= 0) cursor = t.end + 1;
+      if (t.page !== void 0) return { page: t.page, ...t.pageEnd !== void 0 && t.pageEnd > t.page ? { pageEnd: t.pageEnd } : {}, approx: t.approx, located: true, coverage: t.coverage };
+    } else prevHead = void 0;
     const total = b - a;
     const hit = [];
     for (let i = a; i < b; i++) if (mw[i] >= 0) hit.push(i);
@@ -1058,6 +1168,7 @@ function mapPassagesToPages(pages, passages, opts = {}) {
     const coverage = (hi - lo + 1) / Math.max(1, total);
     const slack = Math.max(6, Math.ceil(0.25 * total));
     const weak = coverage < minCoverage || first - a > slack || b - 1 - last > slack;
+    cursor = Math.max(cursor, mw[last] + 1);
     return { page, ...end > page ? { pageEnd: end } : {}, approx: weak, located: true, coverage: Math.round(coverage * 1e3) / 1e3 };
   });
   const have = res.map((r) => r.located);
@@ -1080,6 +1191,83 @@ function mapPassagesToPages(pages, passages, opts = {}) {
   const approx = res.filter((r) => r.page !== void 0 && r.approx).length;
   const none = res.filter((r) => r.page === void 0).length;
   return { passages: res, mapped, approx, none, pages: pages.length };
+}
+function tablePassage(pr, pageOfT, T, mw, from, to0, prevHead) {
+  const to = to0 > from ? to0 : T.length;
+  let units = pr.units;
+  if (pr.headKey !== void 0 && pr.headKey === prevHead) units = units.filter((u) => !u.headerRow);
+  const head = (t) => {
+    const n = t.length;
+    const c = [t.slice(0, Math.min(n, 8))];
+    if (n > 3) c.push(t.slice(0, 3));
+    if (n > 2) c.push(t.slice(0, 2));
+    return c;
+  };
+  const tail = (t) => {
+    const n = t.length;
+    const c = [t.slice(Math.max(0, n - 8))];
+    if (n > 3) c.push(t.slice(n - 3));
+    if (n > 2) c.push(t.slice(n - 2));
+    return c;
+  };
+  const startOf = (u) => {
+    const c = [];
+    if (mw[u.wa] >= 0) c.push(mw[u.wa]);
+    for (const seq of head(u.tokens)) {
+      const i = find(T, seq, from, to, false);
+      if (i >= 0) {
+        c.push(i);
+        break;
+      }
+    }
+    if (c.length) return Math.min(...c);
+    for (let i = u.wa; i < u.wb; i++) if (mw[i] >= 0) return mw[i];
+    return -1;
+  };
+  const endOf = (u) => {
+    const c = [];
+    if (mw[u.wb - 1] >= 0) c.push(mw[u.wb - 1]);
+    for (const seq of tail(u.tokens)) {
+      const i = find(T, seq, from, to, true);
+      if (i >= 0) {
+        c.push(i + seq.length - 1);
+        break;
+      }
+    }
+    if (c.length) return Math.max(...c);
+    for (let i = u.wb - 1; i >= u.wa; i--) if (mw[i] >= 0) return mw[i];
+    return -1;
+  };
+  let s = -1, e = -1, skipped = 0;
+  let approx = false;
+  for (const u of units) {
+    const x = startOf(u);
+    if (x >= 0) {
+      s = x;
+      break;
+    }
+    skipped++;
+  }
+  if (s < 0) return { approx: true, coverage: 0, end: -1 };
+  if (skipped) approx = true;
+  skipped = 0;
+  for (let i = units.length - 1; i >= 0; i--) {
+    const x = endOf(units[i]);
+    if (x >= 0) {
+      e = x;
+      break;
+    }
+    skipped++;
+  }
+  if (skipped) approx = true;
+  if (e < 0) {
+    e = s;
+    approx = true;
+  }
+  const p1 = pageOfT[s], p2 = pageOfT[e];
+  let found = 0;
+  for (const u of units) if (mw[u.wa] >= 0 || mw[u.wb - 1] >= 0) found++;
+  return { page: Math.min(p1, p2), pageEnd: Math.max(p1, p2), approx, coverage: Math.round(found / Math.max(1, units.length) * 1e3) / 1e3, end: Math.max(s, e) };
 }
 
 // src/pdfCopyPhase.ts
@@ -1117,9 +1305,10 @@ function plainChunks(f, fe) {
   }
   return fe.chunks.map((c) => {
     if (!c.loc) return c;
-    const { pageSource: _s, pageApprox: _a, ...loc } = c.loc;
+    const { pageSource: _s, pageApprox: _a, kind: _k, ...loc } = c.loc;
     void _s;
     void _a;
+    void _k;
     return { ...c, loc };
   });
 }
@@ -1128,12 +1317,13 @@ function stampChunks(base, r, mode) {
     const p = r.passages[i];
     if (!c.loc || !p || p.page === void 0) return c;
     if (mode === "fallback" && c.loc.page !== void 0) return { ...c, loc: { ...c.loc, pageSource: "word" } };
-    const { page: _p, pageEnd: _e, pageSource: _s, pageApprox: _a, ...rest } = c.loc;
+    const { page: _p, pageEnd: _e, pageSource: _s, pageApprox: _a, kind: _k, ...rest } = c.loc;
     void _p;
     void _e;
     void _s;
     void _a;
-    return { ...c, loc: { ...rest, page: p.page, ...p.pageEnd !== void 0 ? { pageEnd: p.pageEnd } : {}, pageSource: "pdf-copy", ...p.approx ? { pageApprox: true } : {} } };
+    void _k;
+    return { ...c, loc: { ...rest, page: p.page, ...p.pageEnd !== void 0 ? { pageEnd: p.pageEnd } : {}, pageSource: "pdf-copy", ...p.approx ? { pageApprox: true } : {}, ...p.kind ? { kind: p.kind } : {} } };
   });
 }
 function dropPdfCopies(corpus, store) {
@@ -2168,4 +2358,4 @@ export {
   formatScope,
   formatScopeChange
 };
-//# sourceMappingURL=chunk-3FXAFYK6.js.map
+//# sourceMappingURL=chunk-YLTHSPJG.js.map

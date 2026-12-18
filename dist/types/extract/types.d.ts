@@ -14,6 +14,8 @@ export interface ExtractConfig {
     maxRows: number;
     /** Normalizer: largest rendered table group (characters) before a table is split by row groups. */
     maxGroupChars: number;
+    /** PDF: do not take lines that repeat at the top or foot of most pages out of the text as one header / footer note (the PDF copies of Word files read the pages this way: a table whose rows look alike would lose its edge rows). Default off; not part of the cache key because no file in a library is read with it. */
+    keepRepeatedLines?: boolean;
     /** Per-format switches (the design's `extract: { docx, xlsx, pdf }`). Absent means on. */
     docx?: boolean;
     xlsx?: boolean;

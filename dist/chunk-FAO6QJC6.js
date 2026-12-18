@@ -7,7 +7,7 @@ import {
   DEFAULT_MAX_IMAGE_BYTES,
   ExtractError,
   oneLine
-} from "./chunk-APDOIVW2.js";
+} from "./chunk-XWAT7PTQ.js";
 
 // src/extract/pdf.ts
 import { extractImages, getDocumentProxy } from "unpdf";
@@ -165,7 +165,7 @@ var pdfExtractor = {
       const done = pageLines.length;
       const demote = /* @__PURE__ */ new Set();
       const firstSeen = /* @__PURE__ */ new Map();
-      if (done >= 2) {
+      if (done >= 2 && ctx.config.keepRepeatedLines !== true) {
         const counts = /* @__PURE__ */ new Map();
         pageLines.forEach((ls, i) => {
           const edge = /* @__PURE__ */ new Set();
@@ -260,4 +260,4 @@ export {
   PDF_MIN_IMAGE_SIDE,
   pdfExtractor
 };
-//# sourceMappingURL=chunk-OX4473AW.js.map
+//# sourceMappingURL=chunk-FAO6QJC6.js.map

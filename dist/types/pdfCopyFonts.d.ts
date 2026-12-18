@@ -31,6 +31,9 @@ export interface FontReport {
     /** `unresolved` only: the ones with a known free metric-compatible face (Calibri -> Carlito): installing `equivalent` fixes them */ installable?: Array<FontFinding & {
         equivalent: string;
     }>;
+    /** `unresolved` only: the ones whose free metric-compatible face (`equivalent`) IS installed here but fontconfig has no alias from this name to it (`Cambria Math` with Caladea installed): installing nothing helps, an alias in the fonts.conf does */ needsAlias?: Array<FontFinding & {
+        equivalent: string;
+    }>;
     /** `unresolved` only: the ones for which no free metric-compatible face exists (Tahoma, Segoe UI ...): the page numbers of these documents may differ from Word's whatever fonts the server has */ noFreeEquivalent?: FontFinding[];
     /** `unresolved` only: the ones the report knows nothing about (Aptos, Open Sans ...): they are not available here, and whether a metric-compatible face exists is not known: no claim either way */ notKnown?: FontFinding[];
     /** `unavailable` only */ reason?: string;

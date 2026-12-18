@@ -1,13 +1,13 @@
 import {
   runConfigured
-} from "./chunk-3MERQNZW.js";
+} from "./chunk-6URU7HDA.js";
 import {
   normalizeAllowList,
   resetCaches
-} from "./chunk-JU3X4PI3.js";
+} from "./chunk-ADDDKW4U.js";
 import "./chunk-JP2PHET5.js";
 import "./chunk-B3UDNYKL.js";
-import "./chunk-JKRRZYV7.js";
+import "./chunk-RV7IJCOG.js";
 import "./chunk-5BM2ABLE.js";
 
 // src/searchWorker.ts

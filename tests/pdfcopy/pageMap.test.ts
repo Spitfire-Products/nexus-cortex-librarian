@@ -102,6 +102,40 @@ describe('mapping passages to pages', () => {
     console.log(`[pdfcopy mapping, noisy] ${exact} of ${total} passages on the right page (${Math.round((1000 * exact) / total) / 10} %), ${approx} approximate (${Math.round((1000 * approx) / total) / 10} %)`);
     expect(exact / total).toBeGreaterThanOrEqual(0.95);
   });
+  it('header / footer text is page 1, exact, kind header; a header note packed into a body passage is left out of its words', () => {
+    const paras = Array.from({ length: 12 }, (_, i) => para(i)); const lay = paginate(paras, 4);
+    const note = '> Footer: Controlled copy QM-001\n\n> Header: Quality Manual rev B';
+    const r = mapPassagesToPages(lay.pages, [paras.slice(0, 4).join('\n\n'), paras.slice(8).join('\n\n') + '\n\n' + note, note, '> Header: x']);
+    expect(r.passages[2]).toEqual({ page: 1, approx: false, located: true, coverage: 1, kind: 'header' }); expect(r.passages[3]).toMatchObject({ page: 1, kind: 'header', approx: false });
+    expect(r.passages[1]).toMatchObject({ page: 3, approx: false, located: true }); expect(r.passages[1]).not.toHaveProperty('kind'); expect(r.approx).toBe(0); expect(r.mapped).toBe(4);
+    expect(mapPassagesToPages([], [note]).passages[0]).toMatchObject({ located: false, approx: true });   // no page to put it on
+  });
+  const rowsOf = (n: number): string[][] => Array.from({ length: n }, (_, i) => [`PN-${5000 + i}`, `Bracket ${i % 7} ${sentence(i).split(' ')[1]}`, `${10 + i} mm`, i % 2 ? 'steel' : 'brass']);
+  const md = (rows: string[][], head = ['Part', 'Name', 'Size', 'Material']): string => [head, ...rows].map((r, i) => `| ${r.join(' | ')} |` + (i === 0 ? '\n| --- | --- | --- | --- |' : '')).join('\n');
+  it('a table is aligned cell by cell: cells in another order, or a cell of two lines interleaved with its neighbours, still give the exact first and last page, and no approximate mark', () => {
+    const rows = rowsOf(60); const perPage = 15; const pageOf = (i: number): number => Math.floor(i / perPage) + 1;
+    const pageTexts = (mk: (r: string[]) => string): string[] => Array.from({ length: 4 }, (_, p) => 'Parts list\n' + (p ? '' : mk(['Part', 'Name', 'Size', 'Material']) + '\n') + rows.slice(p * perPage, (p + 1) * perPage).map(mk).join('\n'));
+    const groups = [[0, 9], [9, 22], [22, 31], [31, 47], [47, 60]]; const want = groups.map(([a, b]) => ({ page: pageOf(a!), ...(pageOf(b! - 1) > pageOf(a!) ? { pageEnd: pageOf(b! - 1) } : {}) }));
+    const passages = groups.map(([a, b]) => md(rows.slice(a, b)));
+    const reversed = mapPassagesToPages(pageTexts((r) => [...r].reverse().join(' ')), passages); expect(accuracy(reversed.passages, want)).toMatchObject({ pctExact: 100, approx: 0 });
+    const interleaved = mapPassagesToPages(pageTexts((r) => `${r[0]} ${r[1].split(' ')[0]} ${r[2]} ${r[3]}\n${r[1].split(' ').slice(1).join(' ')}`), passages); expect(accuracy(interleaved.passages, want)).toMatchObject({ pctExact: 100, approx: 0 });
+    expect(reversed.mapped).toBe(5);
+  });
+  it('the header row a continued table repeats is not a cell of its own; the first group\'s header row is (the table starts on its page)', () => {
+    const rows = rowsOf(20); const pageTexts = [0, 1].map((p) => (p ? '' : 'Part Name Size Material\n') + rows.slice(p * 10, p * 10 + 10).map((r) => r.join(' ')).join('\n'));   // the converter prints the header row once, on page 1
+    const r = mapPassagesToPages(pageTexts, [md(rows.slice(0, 10)), md(rows.slice(10, 20))]); expect(r.passages.map((p) => [p.page, p.pageEnd ?? null, p.approx])).toEqual([[1, null, false], [2, null, false]]);
+  });
+  it('a cell that cannot be found: passed over, the page comes from the next one and is marked approximate; cells in the middle that are missing do not matter', () => {
+    const rows = rowsOf(20); const pageTexts = [0, 1].map((p) => (p ? '' : 'Part Name Size Material\n') + rows.slice(p * 10, p * 10 + 10).map((r) => r.join(' ')).join('\n'));
+    const gone = pageTexts.map((t) => t.replace('PN-5010', '').replace('PN-5019 ', '').replace('PN-5003', ''));
+    const r = mapPassagesToPages(gone, [md(rows.slice(5, 20))]); expect(r.passages[0]).toMatchObject({ page: 1, pageEnd: 2, located: true });
+    const edge = mapPassagesToPages(pageTexts.map((t) => t.replace('PN-5010', 'zzz')), [md(rows.slice(0, 10)), md(rows.slice(10, 20))]); expect(edge.passages[1]).toMatchObject({ page: 2, approx: true });   // its first cell is not there; the next is
+    expect(mapPassagesToPages(pageTexts, [md(rows.slice(2, 8))]).passages[0]).toMatchObject({ page: 1, approx: false });
+  });
+  it('a passage of a paragraph and a table: the page of the paragraph, the last page of the table', () => {
+    const rows = rowsOf(12); const intro = para(7); const pageTexts = ['Parts\n' + intro + '\nPart Name Size Material\n' + rows.slice(0, 4).map((r) => r.join(' ')).join('\n'), rows.slice(4, 8).map((r) => r.join(' ')).join('\n'), rows.slice(8).map((r) => r.join(' ')).join('\n')];
+    const r = mapPassagesToPages(pageTexts, [`# Parts\n\n${intro}\n\n${md(rows)}`]); expect(r.passages[0]).toMatchObject({ page: 1, pageEnd: 3, approx: false });
+  });
   it('a 300-page document with 3000 passages is mapped in well under ten seconds', () => {
     const paras = Array.from({ length: 1500 }, (_, i) => para(i)); const lay = paginate(paras, 5, (b, p, n) => `ACME Controlled Copy\n${b}\nPage ${p} of ${n}`); const ps = groupPassages(paras, lay, 1, 3);
     const t0 = Date.now(); const r = mapPassagesToPages(lay.pages, ps.map((p) => p.text)); const ms = Date.now() - t0;

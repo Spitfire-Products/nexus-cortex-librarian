@@ -17,7 +17,7 @@ export async function readPdfPages(bytes: Uint8Array, o: { timeoutSec?: number; 
   const { pdfExtractor } = await import('./extract/pdf.js');
   const ac = new AbortController(); const timer = setTimeout(() => ac.abort(), Math.max(1, o.timeoutSec ?? 300) * 1000); (timer as { unref?: () => void }).unref?.();
   try {
-    const doc = await pdfExtractor.extract({ file: 'copy.pdf', size: bytes.length, sha256: await sha256Hex(bytes), bytes, config: { ...DEFAULT_EXTRACT_CONFIG, maxPages: o.maxPages ?? COPY_MAX_PAGES, timeoutSec: o.timeoutSec ?? 300 }, signal: ac.signal, tools: {}, log: () => undefined });
+    const doc = await pdfExtractor.extract({ file: 'copy.pdf', size: bytes.length, sha256: await sha256Hex(bytes), bytes, config: { ...DEFAULT_EXTRACT_CONFIG, maxPages: o.maxPages ?? COPY_MAX_PAGES, timeoutSec: o.timeoutSec ?? 300, keepRepeatedLines: true }, signal: ac.signal, tools: {}, log: () => undefined });
     const total = doc.meta.pages ?? doc.pageStatus?.length ?? 0; const parts: string[][] = Array.from({ length: Math.max(total, doc.pageStatus?.length ?? 0) }, () => []);
     for (const b of doc.blocks) {
       if ((b.kind !== 'para' && b.kind !== 'heading') || b.anchor.page === undefined) continue;   // (the repeated header / footer lines come as `note` blocks: they are not text of any passage)

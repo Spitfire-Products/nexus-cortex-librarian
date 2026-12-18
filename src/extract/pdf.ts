@@ -126,7 +126,7 @@ export const pdfExtractor: Extractor = {
 
       // repeated header / footer lines: the first or last two lines of a page that recur (digits ignored) on more than half the pages
       const done = pageLines.length; const demote = new Set<string>(); const firstSeen = new Map<string, { text: string; first: number; last: number }>();
-      if (done >= 2) {
+      if (done >= 2 && ctx.config.keepRepeatedLines !== true) {
         const counts = new Map<string, number>();
         pageLines.forEach((ls, i) => {
           const edge = new Set<string>();

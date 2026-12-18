@@ -113,10 +113,14 @@ describe('a failure is per file and never stops the run', () => {
     expect(fs.existsSync(path.join(w.store, 'policies', 'pdfcopy', 'One.docx.pdf'))).toBe(false); expect((await lib(w).search('zqone2x')).hits[0]!.cite).toBe('One.docx');   // the Word file is found as before
   });
   it('the temporary folders of a conversion are removed, and the library folder is never written to', async () => {
+    // a private TMPDIR for this test: other test files running in parallel (the release script runs the whole suite at once) make librarian-pdf-* folders of their own in the shared one
+    const priv = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'phase-tmp-')); const oldTmp = process.env.TMPDIR; process.env.TMPDIR = priv;
+    try {
     const w = world({ docs: { 'One.docx': docOf('tmp', 5) } }); const before = fs.readdirSync(path.dirname(w.dir)); const ls = (): string[] => fs.readdirSync(w.dir).sort();
     const tmpNow = (): string[] => fs.readdirSync(path.dirname(fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'x-')))).filter((n) => n.startsWith('librarian-pdf-') || n.startsWith('librarian-ver-'));
     const x0 = tmpNow().length; const files0 = ls(); await lib(w).refresh('policies'); expect(ls()).toEqual(files0); expect(tmpNow().length).toBeLessThanOrEqual(x0); void before;
     for (const c of w.fake.calls()) { expect(c.args).toEqual(expect.arrayContaining(['--headless', '--norestore', '--nologo', '--nodefault', '--nofirststartwizard', '--convert-to', 'pdf', '--outdir'])); expect(c.args.find((a) => a.startsWith('-env:UserInstallation=file://'))).toBeTruthy(); expect(c.args.at(-1)).toMatch(/document-1\.docx$/); expect(c.args.at(-1)).not.toContain(w.dir); }
+    } finally { if (oldTmp === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = oldTmp; }
   });
 });
 

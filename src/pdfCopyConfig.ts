@@ -14,7 +14,7 @@ export const PDF_COPY_DEFAULT_TIMEOUT_SEC = 180;
 /** Bump when what a copy IS changes (the way the converter is called): every stored copy is then made again. */
 export const PDF_COPY_FORMAT_VERSION = 1;
 /** Bump when the page mapping changes in a way that can change a page: every stored mapping is then made again (from the stored copy, no conversion). */
-export const PDF_COPY_MAP_VERSION = 1;
+export const PDF_COPY_MAP_VERSION = 2;   // 2 (0.6.2): header / footer text is page 1 and table passages are aligned cell by cell; every stored mapping is made again from the stored copy (no conversion)
 
 export interface PdfCopyConfig {
   /** the only value is `libreoffice` */ converter?: 'libreoffice';

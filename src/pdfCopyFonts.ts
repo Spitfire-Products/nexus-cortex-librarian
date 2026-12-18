@@ -164,6 +164,7 @@ export interface FontReport {
   /** distinct font names the Word files ask for (fonts only a font table lists are not asked for: see fontNamesOfDocx) */ checked: number;
   /** ALL the names with no metric-compatible face here, with the number of documents that name each (most documents first) and the face fontconfig uses instead; the three lists below split it */ unresolved: FontFinding[];
   /** `unresolved` only: the ones with a known free metric-compatible face (Calibri -> Carlito): installing `equivalent` fixes them */ installable?: Array<FontFinding & { equivalent: string }>;
+  /** `unresolved` only: the ones whose free metric-compatible face (`equivalent`) IS installed here but fontconfig has no alias from this name to it (`Cambria Math` with Caladea installed): installing nothing helps, an alias in the fonts.conf does */ needsAlias?: Array<FontFinding & { equivalent: string }>;
   /** `unresolved` only: the ones for which no free metric-compatible face exists (Tahoma, Segoe UI ...): the page numbers of these documents may differ from Word's whatever fonts the server has */ noFreeEquivalent?: FontFinding[];
   /** `unresolved` only: the ones the report knows nothing about (Aptos, Open Sans ...): they are not available here, and whether a metric-compatible face exists is not known: no claim either way */ notKnown?: FontFinding[];
   /** `unavailable` only */ reason?: string;
@@ -178,10 +179,12 @@ export function fontReport(perDocument: ReadonlyArray<readonly string[]>, env: N
   unresolved.sort((a, b) => b.documents - a.documents || (a.name < b.name ? -1 : 1));
   if (!unresolved.length) return { state: 'ok', checked: counts.size, unresolved };
   const equivalent = (n: string): string | undefined => METRIC_COMPATIBLE[normFont(n)]?.[0];
-  const installable = unresolved.flatMap((u) => { const e = equivalent(u.name); return e ? [{ ...u, equivalent: e }] : []; });
+  const have = (face: string): boolean => resolveFont(face, env).families.some((f) => normFont(f) === normFont(face));   // is the face itself installed here?
+  const withFace = unresolved.flatMap((u) => { const e = equivalent(u.name); return e ? [{ ...u, equivalent: e }] : []; });
+  const needsAlias = withFace.filter((u) => have(u.equivalent)); const installable = withFace.filter((u) => !have(u.equivalent));
   const noFreeEquivalent = unresolved.filter((u) => !equivalent(u.name) && NO_FREE_EQUIVALENT.includes(normFont(u.name)));
   const notKnown = unresolved.filter((u) => !equivalent(u.name) && !NO_FREE_EQUIVALENT.includes(normFont(u.name)));
-  return { state: 'unresolved', checked: counts.size, unresolved, installable, noFreeEquivalent, notKnown };
+  return { state: 'unresolved', checked: counts.size, unresolved, installable, ...(needsAlias.length ? { needsAlias } : {}), noFreeEquivalent, notKnown };
 }
 const fontList = (a: readonly FontFinding[]): string => a.slice(0, 8).map((u) => `${u.name} x${u.documents}`).join(', ') + (a.length > 8 ? `, and ${a.length - 8} more` : '');
 /** The lines `doctor` and the `index` summary print (none when there is nothing to say: no names recorded, or all resolved and `quiet`). Fonts that can be fixed by installing a face say which face; fonts that no free face fixes say so plainly; the rest make no claim. */
@@ -190,8 +193,10 @@ export function formatFontReportLines(r: FontReport | undefined, o: { quiet?: bo
   if (r.state === 'unavailable') return [`pdf copies: font check not possible (${r.reason ?? 'fc-match not found'})`];
   if (r.state === 'ok') return o.quiet ? [] : [`pdf copies: fonts: all ${r.checked} named font${r.checked === 1 ? '' : 's'} have a metric-compatible face here`];
   const grouped = r.installable !== undefined || r.noFreeEquivalent !== undefined || r.notKnown !== undefined; const out: string[] = [];
+  const alias = r.needsAlias ?? [];
   const inst: Array<FontFinding & { equivalent?: string }> = grouped ? r.installable ?? [] : r.unresolved; const nofree = r.noFreeEquivalent ?? []; const unknown = r.notKnown ?? [];
   if (inst.length) { const n = inst.length; const faces = [...new Set(inst.flatMap((u) => (u.equivalent ? [`${u.equivalent} for ${u.name}`] : [])))].slice(0, 6); out.push(`pdf copies: fonts: ${n} named font${n === 1 ? '' : 's'} ${n === 1 ? 'has' : 'have'} no metric-compatible face here (${fontList(inst)}): page numbers may differ from Word${faces.length ? `; install ${faces.join(', ')}` : ''}`); }
+  if (alias.length) { const faces = [...new Set(alias.map((u) => u.equivalent))].join(', '); out.push(`pdf copies: fonts: ${fontList(alias)}: ${faces} ${new Set(alias.map((u) => u.equivalent)).size === 1 ? 'is' : 'are'} installed, but fontconfig has no alias from ${alias.length === 1 ? 'this name' : 'these names'} to ${alias.length === 1 ? 'it' : 'them'}: add an alias to the fonts.conf (pdfCopy.fontconfig), see the README; installing nothing more helps`); }
   if (nofree.length) out.push(`pdf copies: fonts: ${fontList(nofree)}: no free metric-compatible face exists: page numbers for these documents may differ from Word whatever fonts the server has`);
   if (unknown.length) out.push(`pdf copies: fonts: ${fontList(unknown)}: not available here, and whether a free metric-compatible face exists is not known: page numbers may differ from Word`);
   return out;

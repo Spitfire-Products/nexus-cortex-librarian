@@ -7,9 +7,9 @@ import type { CorpusConfig, LibrarianConfig } from './config.js';
 import type { DateOrder, MetadataConfig, MetaFieldConfig, MetaFieldType, MetaSourceName } from './metaTypes.js';
 
 /** Bump when the way a document's header / first page is READ (the stored source) or read into fields changes: every stored reading is then made again. */
-export const READER_VERSION = 1;
+export const READER_VERSION = 2;   // 2 (0.6.3): an absolute-position tab is a tab stop and adjacent content controls are separate texts in a Word header: the stored source text is read again from the files
 /** Bump when the way the stored text is read INTO fields changes (a new default label, a new flag): every stored reading is made again from the stored text (`meta.src.json`), without opening the files. 2 = the `Date` label of forms, `blank_template`, `revisionIsDefault`, `patternMiss`, the unlabelled first cell. */
-export const INTERPRET_VERSION = 2;
+export const INTERPRET_VERSION = 3;   // 3 (0.6.3): the id in the middle of the first cell, the title from the next cell, glued labels
 export const DEFAULT_SOURCES: readonly MetaSourceName[] = ['sidecar', 'header', 'page1'];
 const SOURCE_NAMES: readonly string[] = ['sidecar', 'header', 'page1'];
 const RESERVED = new Set(['provenance', 'placeholders', 'raw', 'patternMiss', 'blank_template', 'revisionIsDefault']);

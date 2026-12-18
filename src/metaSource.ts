@@ -30,8 +30,9 @@ function paraText(kids: any[], boxes: string[]): string {
     const k = keyOf(n); const ks = kidsOf(n);
     switch (k) {
       case 't': out += decodeEntities(ks.map((x) => (typeof x['#text'] === 'string' ? x['#text'] : '')).join('')); break;
-      case 'tab': out += TAB; break;   // (a tab stop between two texts is a column of a header written without a table: `blocksOf` splits there)
+      case 'tab': case 'ptab': out += TAB; break;   // (`ptab`: an absolute-position tab, how a header with a left and a right part is made)   // (a tab stop between two texts is a column of a header written without a table: `blocksOf` splits there)
       case 'br': case 'cr': out += ' '; break;
+      case 'sdt': out += ' ' + paraText(ks, boxes) + ' '; break;   // (a content control: two of them side by side are two values, not one word)
       case 'noBreakHyphen': out += '-'; break;
       case 'pPr': case 'rPr': case 'instrText': case 'delText': case 'Fallback': break;
       case 'txbxContent': for (const p of ks) if (keyOf(p) === 'p') { const inner: string[] = []; const t = paraText(kidsOf(p), inner).trim(); if (t) boxes.push(t); boxes.push(...inner); } break;

@@ -7,8 +7,8 @@ import {
 
 // src/metaConfig.ts
 import { createHash } from "node:crypto";
-var READER_VERSION = 1;
-var INTERPRET_VERSION = 2;
+var READER_VERSION = 2;
+var INTERPRET_VERSION = 3;
 var DEFAULT_SOURCES = ["sidecar", "header", "page1"];
 var SOURCE_NAMES = ["sidecar", "header", "page1"];
 var RESERVED = /* @__PURE__ */ new Set(["provenance", "placeholders", "raw", "patternMiss", "blank_template", "revisionIsDefault"]);
@@ -978,21 +978,43 @@ function labelBoundary(text, rm) {
   }
   return -1;
 }
-function firstCellText(blocks) {
+function firstCell(blocks) {
   for (const b of blocks) {
     if (typeof b === "string") {
-      if (b.trim()) return b;
+      if (b.trim()) return { cell: b };
       continue;
     }
-    for (const row of b) for (const c of row) if (c.trim()) return c;
+    for (const row of b) for (let i = 0; i < row.length; i++) if (row[i].trim()) {
+      const n = row.slice(i + 1).find((c) => c.trim());
+      return { cell: row[i], ...n !== void 0 ? { next: n } : {} };
+    }
   }
   return null;
 }
+var unglueCache = /* @__PURE__ */ new WeakMap();
+function glueRe(rm) {
+  if (unglueCache.has(rm)) return unglueCache.get(rm);
+  const ci = (c) => /[a-z]/.test(c) ? `[${c}${c.toUpperCase()}]` : c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const labels = [...rm.labelToField.keys()].filter((l) => l.length >= 3 && /^[a-z]/.test(l)).sort((a, b) => b.length - a.length);
+  const alt = labels.map((l) => {
+    const w = l.split(" ").map((x, i) => i === 0 ? x[0].toUpperCase() + [...x.slice(1)].map(ci).join("") : [...x].map(ci).join(""));
+    return w.join("\\s+");
+  });
+  const re = alt.length ? new RegExp(`(?<=[a-z0-9)\\]])(${alt.join("|")})(?=\\s*[:\uFF1A]|\\.?\\s+\\d|\\.?\\s+[A-Z]\\.?(?:\\s|$))`, "g") : null;
+  unglueCache.set(rm, re);
+  return re;
+}
+function unglue(text, rm) {
+  const re = glueRe(rm);
+  return re ? text.replace(re, " $1") : text;
+}
+var ungluedBlocks = (blocks, rm) => blocks.map((b) => typeof b === "string" ? unglue(b, rm) : b.map((row) => row.map((c) => unglue(c, rm))));
 function applyUnlabelled(blocks, rm, r) {
   const u = rm.unlabelled;
   if (!u) return;
-  const cell = firstCellText(blocks);
-  if (!cell) return;
+  const first = firstCell(blocks);
+  if (!first) return;
+  const cell = first.cell;
   const lines = cell.split(/\r?\n/).map(collapse2).filter(Boolean);
   const line = lines[0];
   if (!line) return;
@@ -1000,11 +1022,15 @@ function applyUnlabelled(blocks, rm, r) {
   const idField = rm.byName.get("doc_id");
   let idText;
   let rest = line;
+  let mid;
   if (idField?.pattern) {
     const m = new RegExp("^\\s*(?:" + idField.pattern.source + ")", idField.pattern.flags.replace(/[gy]/g, "")).exec(line);
     if (m && /^(?:$|[\s:|])/.test(line.slice(m[0].length))) {
       idText = collapse2(m[1] ?? m[0]);
       rest = line.slice(m[0].length);
+    } else if (u.id) {
+      const any = new RegExp("(?<![A-Za-z0-9-])(?:" + idField.pattern.source + ")(?=$|[\\s:|,;)])", idField.pattern.flags.replace(/[gy]/g, "")).exec(collapse2(cell.replace(/\r?\n/g, " ")));
+      if (any) mid = collapse2(any[1] ?? any[0]);
     }
   }
   const set = (f, text) => {
@@ -1022,17 +1048,24 @@ function applyUnlabelled(blocks, rm, r) {
       r.found = true;
     }
   };
-  if (u.id) set(u.id, idText);
+  if (u.id) set(u.id, mid ?? idText);
   if (u.title) {
-    if (u.id && idText === void 0) return;
+    if (mid !== void 0 || u.id && idText === void 0) return;
     let t = rest.replace(/^[\s:|\-–—]+/, "");
     if (!t && lines[1] && labelBoundary(lines[1], rm) !== 0) t = lines[1];
+    if (!t && first.next) {
+      const nl = collapse2(first.next.split(/\r?\n/).find((x) => x.trim()) ?? "");
+      const b0 = nl ? labelBoundary(nl, rm) : 0;
+      const nx = analyseCell(first.next, rm);
+      if (nl && (b0 > 0 || b0 < 0 && nx.k === "text")) t = nl;
+    }
     const b = labelBoundary(t, rm);
     if (b >= 0) t = t.slice(0, b);
     set(u.title, t.replace(/[\s:|\-–—,;]+$/, ""));
   }
 }
-function readBlocks(blocks, rm = defaultMetadata()) {
+function readBlocks(blocks0, rm = defaultMetadata()) {
+  const blocks = ungluedBlocks(blocks0, rm);
   const cands = [];
   const seen = { labels: 0 };
   let lines = [];
@@ -1203,4 +1236,4 @@ export {
   interpretSources,
   metaFound
 };
-//# sourceMappingURL=chunk-JKRRZYV7.js.map
+//# sourceMappingURL=chunk-RV7IJCOG.js.map

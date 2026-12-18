@@ -8,7 +8,8 @@ export interface ChunkLoc {
     ocr?: boolean;
     src: string; /** only a Word passage of a library with a `pdfCopy` block, once `index` rendered the file: where `page` / `pageEnd` come from. `pdf-copy` = the pages of the PDF copy of the file; `word` = the page the Word file itself recorded (kept by `pages: "fallback"`) */
     pageSource?: 'pdf-copy' | 'word'; /** only with `pageSource: 'pdf-copy'`: true = the page is a guess (too few of the passage's own words were found in the copy, or none) */
-    pageApprox?: boolean;
+    pageApprox?: boolean; /** only a Word passage that is the file's header / footer text, in a library with a `pdfCopy` block: `header` (its page is page 1 of the PDF copy, exact: no body page holds it) */
+    kind?: 'header';
 }
 export interface Chunk {
     id: string;
