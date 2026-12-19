@@ -81,6 +81,11 @@ describe('a refused or invalid block, doctor, status and --help', () => {
     const rf = await run(['refresh', 'scans']); expect(rf.status).toBe(3);
   });
 
+  it('index with a reader that does not answer exits 0 (the index itself succeeded; the pages wait) and says "got no answer"', async () => {
+    const { w, write, run } = await world(); write({ enabled: true, endpoint: 'http://127.0.0.1:9/v1', model: 'm' });
+    const r = await run(['index', 'scans']); expect(r.status).toBe(0); expect(r.stdout).toMatch(/scans: \d+ chunks/); expect(r.stdout).toContain('(1 request to 127.0.0.1 got no answer,'); expect(r.stdout).toContain('the reader did not answer; no page was counted as an attempt'); expect(r.stdout).not.toContain('tried'); expect(w.server.requests).toHaveLength(0);
+  });
+
   it('status and doctor print the page-reading lines; status never asks the endpoint, doctor asks the model list', async () => {
     const { w, write, run } = await world(); write({ enabled: true, endpoint: w.server.url, model: 'fake-ocr' }); await run(['index', 'scans']);
     const st = await run(['status']); expect(st.stdout).toContain('page reading: on, endpoint 127.0.0.1 (this machine or a private network), model fake-ocr'); expect(st.stdout).toContain('scanned pages: 3 with no text layer in 1 PDF file; 3 read from the page image'); expect(w.server.modelCalls()).toBe(0);

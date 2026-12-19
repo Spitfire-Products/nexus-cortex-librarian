@@ -1,6 +1,6 @@
 import type { CorpusConfig, LibrarianConfig } from './config.js';
-/** What the run says when the reader did not answer at all (a connection-level failure): no page is counted as tried. */
-export declare const NO_REPLY = "the reader did not answer; no page was counted as tried";
+/** What the run says when the reader did not answer at all (a connection-level failure): no page is counted as an attempt. */
+export declare const NO_REPLY = "the reader did not answer; no page was counted as an attempt";
 /** What a model returned for one page, made safe to store: line ends unified, control characters out, an enclosing code fence taken off, trimmed, cut at 60 000 characters. */
 export declare function cleanPageText(raw: string): string;
 /** The lines one read page adds to the extracted text: its marker `<!-- p:N ocr -->`, the text (through the package's own normaliser: a line that looks like a heading or a marker is escaped), and a blank line. Empty when the page holds no text. */
@@ -39,7 +39,7 @@ export interface PageReadSummary {
     /** PDF files with pages that have no text layer */ files: number;
     /** pages with no text layer in them */ pagesNoText: number;
     /** pages sent to the endpoint in this run (requests made) */ sent: number;
-    /** of those, the ones the reader ACCEPTED (it answered, with a text or an error): 0 with `sent` above 0 means the reader did not answer at all, and no page was counted as tried */ accepted: number;
+    /** of those, the ones the reader ACCEPTED (it answered, with a text or an error): 0 with `sent` above 0 means the reader did not answer at all, and no page was counted as an attempt */ accepted: number;
     /** of those, answered */ read: number;
     /** pages already read earlier: not sent again */ cached: number;
     /** of the sent pages, failed now (tried again by the next run, up to 3 attempts in all) */ failed: number;

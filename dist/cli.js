@@ -19,7 +19,7 @@ import {
   poolFor,
   refineBy,
   visionHelp
-} from "./chunk-AV6OMSEY.js";
+} from "./chunk-VUNSRWVU.js";
 import {
   LibraryBusyError,
   SetupError,
@@ -45,7 +45,7 @@ import {
   scopeNote,
   setCorpusScope,
   withLibraryLock
-} from "./chunk-Y5M6MGAV.js";
+} from "./chunk-G7DMNSX2.js";
 import {
   buildIndex,
   describePlan,

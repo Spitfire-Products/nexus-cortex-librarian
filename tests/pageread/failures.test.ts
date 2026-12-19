@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pageReadDir, readPageFile } from '../../src/pageReadStore.js';
-import { NO_REPLY } from '../../src/pageReadPhase.js';
+import { NO_REPLY, formatPageReadSummary } from '../../src/pageReadPhase.js';
 import { formatRefresh, refreshCorpus } from '../../src/setup.js';
 import { indexPath, readIndexFile, resetCaches } from '../../src/store.js';
 import { makeScanWorld, type ScanWorld } from './world.js';
@@ -65,7 +65,7 @@ describe('a page that fails', () => {
   it('an endpoint that is not there (a dead port) is NOT a try: the run stops after the first page, three runs in a row leave every page waiting with 0 attempts, and the first run with a reader reads them all', async () => {
     const w = await world({ pdfs: { 'M.pdf': ['scan', 'scan', 'scan'] } }); const dead = w.config(w.vision({ endpoint: 'http://127.0.0.1:9/v1' }));
     for (let i = 0; i < 3; i++) {
-      const r = (await w.lib(dead).refresh('scans')).pageRead!; expect(r).toMatchObject({ sent: 1, accepted: 0, read: 0, failed: 0, gaveUp: 0, deferred: 3 }); expect(r.stopped).toBe('the reader did not answer; no page was counted as tried');
+      const r = (await w.lib(dead).refresh('scans')).pageRead!; expect(r).toMatchObject({ sent: 1, accepted: 0, read: 0, failed: 0, gaveUp: 0, deferred: 3 }); expect(r.stopped).toBe('the reader did not answer; no page was counted as an attempt');
       const pf = readPageFile(pageReadDir(w.store, w.id), entryOf(w, 'M.pdf').hash!)!; expect(Object.values(pf.pages).filter((e) => (e.attempts ?? 0) > 0)).toEqual([]);
     }
     const ok = (await w.lib().refresh('scans')).pageRead!; expect(ok).toMatchObject({ sent: 3, accepted: 3, read: 3, failed: 0, gaveUp: 0 }); expect(entryOf(w, 'M.pdf').status).toBe('ok');
@@ -105,11 +105,12 @@ describe('a page that fails', () => {
     const r = (await pageReadCorpus(dead.corpora[0]!, dead, w.store, { env: w.env, fetchFn: spy }))!; expect(r).toMatchObject({ sent: 1, accepted: 0, deferred: 2 }); expect(r.stopped).toBe(NO_REPLY); expect(urls).toEqual(['http://127.0.0.1:9/v1/chat/completions']); expect(w.server.modelCalls()).toBe(0);
   });
 
-  it('the summary says "tried" and not "sent" when nothing was accepted; and "sent" when the reader answered', async () => {
+  it('the summary says "got no answer" and not "sent" when nothing was accepted; and "sent" when the reader answered; "tried" is not used in two senses', async () => {
     const w = await world({ pdfs: { 'M.pdf': ['scan', 'scan'] } }); const dead = w.config(w.vision({ endpoint: 'http://127.0.0.1:9/v1' }));
     const bad = (await refreshCorpus('scans', { env: w.env, config: dead }))[0]!; const t = formatRefresh(bad);
-    expect(t).toContain('(1 tried at 127.0.0.1, none was accepted,'); expect(t).not.toContain('sent to'); expect(t).toContain('  the reader did not answer; no page was counted as tried'); expect(t).toContain('2 wait for the next run');
-    const good = formatRefresh((await refreshCorpus('scans', { env: w.env, config: w.cfg }))[0]!); expect(good).toContain('(2 sent to 127.0.0.1,'); expect(good).not.toContain('tried at');
+    expect(t).toContain('(1 request to 127.0.0.1 got no answer,'); expect(t).not.toContain('sent to'); expect(t).not.toContain('tried'); expect(t).not.toContain('none was accepted'); expect(t).toContain('  the reader did not answer; no page was counted as an attempt'); expect(t).toContain('2 wait for the next run');
+    expect(formatPageReadSummary({ ...bad.pageRead!, sent: 3 })).toContain('(3 requests to 127.0.0.1 got no answer,');
+    const good = formatRefresh((await refreshCorpus('scans', { env: w.env, config: w.cfg }))[0]!); expect(good).toContain('(2 sent to 127.0.0.1,'); expect(good).not.toContain('got no answer');
   });
 
   it('a reply-level failure still counts: an HTTP 500 is a try (attempts 1, 2, 3 and then it gives up); a refused key still stops the run', async () => {

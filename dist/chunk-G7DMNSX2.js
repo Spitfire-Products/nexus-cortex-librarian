@@ -76,7 +76,7 @@ import {
 } from "./chunk-XWAT7PTQ.js";
 
 // src/version.ts
-var VERSION = "0.7.1";
+var VERSION = "0.7.2";
 
 // src/extractPhase.ts
 import fs from "node:fs";
@@ -2081,7 +2081,7 @@ import path7 from "node:path";
 var sha16 = (s) => createHash5("sha256").update(s).digest("hex").slice(0, 16);
 var MAX_PAGE_CHARS = 6e4;
 var STOP_AFTER_FAILURES = 3;
-var NO_REPLY = "the reader did not answer; no page was counted as tried";
+var NO_REPLY = "the reader did not answer; no page was counted as an attempt";
 function cleanPageText(raw) {
   let t = raw.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "").trim();
   const fence = /^```[A-Za-z0-9_-]*\n([\s\S]*?)\n?```$/.exec(t);
@@ -2408,7 +2408,7 @@ function formatPageReadSummary(s) {
   if (s.state === "invalid") return `${s.corpus}: page reading: the vision settings are invalid (${s.reason}). Nothing was sent.`;
   if (!s.files) return `${s.corpus}: page reading: no PDF with pages that have no text layer`;
   const bits = [`${s.read} read now`, `${s.cached} already read`, ...s.failed ? [`${s.failed} failed`] : [], ...s.gaveUp ? [`${s.gaveUp} gave up after ${PAGE_MAX_ATTEMPTS} attempts`] : [], ...s.skipped ? [`${s.skipped} over the page limit`] : [], ...s.deferred ? [`${s.deferred} wait for the next run`] : []];
-  const head = `${s.corpus}: page reading: ${s.pagesNoText} pages without a text layer in ${s.files} ${s.files === 1 ? "file" : "files"}: ${bits.join(", ")} (${s.sent > 0 && s.accepted === 0 ? `${s.sent} tried at ${s.host}${s.private ? "" : " (a PUBLIC host)"}, none was accepted` : `${s.sent} sent to ${s.host}${s.private ? "" : " (a PUBLIC host)"}`}, ${s.seconds} s)`;
+  const head = `${s.corpus}: page reading: ${s.pagesNoText} pages without a text layer in ${s.files} ${s.files === 1 ? "file" : "files"}: ${bits.join(", ")} (${s.sent > 0 && s.accepted === 0 ? `${s.sent} ${s.sent === 1 ? "request" : "requests"} to ${s.host}${s.private ? "" : " (a PUBLIC host)"} got no answer` : `${s.sent} sent to ${s.host}${s.private ? "" : " (a PUBLIC host)"}`}, ${s.seconds} s)`;
   const tail = [...s.read - s.blank > 0 ? [`  read by a model (${s.model}): about 5 percent of words can be wrong${s.unsure ? `; ${s.unsure} pages have [?] marks` : ""}; check the pages cited (OCR)`] : [], ...s.reason ? [`  ${s.reason}`] : [], ...s.stopped ? [`  ${s.stopped}`] : [], ...s.unreadable ? [`  ${s.unreadable} file(s) could not be looked at (unreadable PDF)`] : []];
   return [head, ...tail].join("\n");
 }
@@ -3308,4 +3308,4 @@ export {
   formatScope,
   formatScopeChange
 };
-//# sourceMappingURL=chunk-Y5M6MGAV.js.map
+//# sourceMappingURL=chunk-G7DMNSX2.js.map

@@ -2,7 +2,7 @@
  *  `probeEndpoint` is a GET of `<endpoint>/models` and never carries a page. The key is read from the environment variable the block NAMES, sent as a bearer header, and never written to a message, a file or a log. Redirects are refused (a redirect
  *  must not carry a page to another host). Every failure is a PageReadError with a one-line reason that holds no key and no body of the reply. */
 import type { VisionSettings } from './pageReadConfig.js';
-/** CONNECTION-LEVEL (the reader did not answer at all; the page is NOT counted as tried): `noreply` = refused, reset, unknown host, or no reply byte at all within the time limit.
+/** CONNECTION-LEVEL (the reader did not answer at all; the page is NOT counted as an attempt): `noreply` = refused, reset, unknown host, or no reply byte at all within the time limit.
  *  ONE EXCEPTION, decided by the caller (pageReadPhase.ts), not here: a `noreply` that is a plain TIMEOUT (`timedOut`, no byte before `timeoutSec`) is ambiguous (a dead reader, or a live one that is still working: a non-streamed reply sends no byte until the page is done), so the caller asks the
  *  endpoint's model list once; when ANY HTTP reply arrives the page counts as a try (`no answer within N s while the reader is running ... raise timeoutSec`), when none does it stays connection-level and the page is not counted.
  *  REPLY-LEVEL (the request was accepted; the page IS counted): `timeout` = the reply started and did not finish in time; `http` = an HTTP error status; `auth` = 401 / 403 (the run stops: every page would fail the same way); `cut` / `format` = the reply could not be used. */

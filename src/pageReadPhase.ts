@@ -25,8 +25,8 @@ import { forgetIndex, indexPath, readIndexFile, writeIndexFile, type FileEntry }
 const sha16 = (s: string): string => createHash('sha256').update(s).digest('hex').slice(0, 16);
 const MAX_PAGE_CHARS = 60_000;
 const STOP_AFTER_FAILURES = 3;
-/** What the run says when the reader did not answer at all (a connection-level failure): no page is counted as tried. */
-export const NO_REPLY = 'the reader did not answer; no page was counted as tried';
+/** What the run says when the reader did not answer at all (a connection-level failure): no page is counted as an attempt. */
+export const NO_REPLY = 'the reader did not answer; no page was counted as an attempt';
 
 // ---- the text of a read page, and where it goes in the extracted text -------------------------------------------------------------------------------------------------------------------------------
 
@@ -79,7 +79,7 @@ export interface PageReadSummary {
   /** PDF files with pages that have no text layer */ files: number;
   /** pages with no text layer in them */ pagesNoText: number;
   /** pages sent to the endpoint in this run (requests made) */ sent: number;
-  /** of those, the ones the reader ACCEPTED (it answered, with a text or an error): 0 with `sent` above 0 means the reader did not answer at all, and no page was counted as tried */ accepted: number;
+  /** of those, the ones the reader ACCEPTED (it answered, with a text or an error): 0 with `sent` above 0 means the reader did not answer at all, and no page was counted as an attempt */ accepted: number;
   /** of those, answered */ read: number;
   /** pages already read earlier: not sent again */ cached: number;
   /** of the sent pages, failed now (tried again by the next run, up to 3 attempts in all) */ failed: number;
@@ -196,9 +196,9 @@ export async function pageReadCorpus(corpus: CorpusConfig, cfg: LibrarianConfig,
       entry = { key, status: 'read', text, at: new Date().toISOString(), ms: Date.now() - t1, ...(unsure ? { unsure } : {}) };
       sum.read++; if (!text) sum.blank++; if (unsure) sum.unsure++; consecutive = 0;
     } catch (e) {
-      // the reader did not answer at all (refused, unknown host, no reply byte in time): the page is NOT counted as tried and stays waiting; the run stops after this first failure.
+      // the reader did not answer at all (refused, unknown host, no reply byte in time): the page is NOT counted as an attempt and stays waiting; the run stops after this first failure.
       // EXCEPT a no-byte TIMEOUT: a reader that is still working sends no byte until the whole page is done, so a slow page looks like a dead reader. One status check tells them apart: when ANY HTTP reply
-      // arrives the reader is there and the page simply needs longer, so it counts as a try (and the run goes on to the next page).
+      // arrives the reader is there and the page simply needs longer, so it counts as an attempt (and the run goes on to the next page).
       let slow = false;
       if (isConnectionLevel(e) && (e as PageReadError).timedOut) { const pr = await probeEndpoint(vs, { env, ...(o.fetchFn ? { fetchFn: o.fetchFn } : {}), timeoutMs: o.probeTimeoutMs ?? 5000 }); slow = pr.answered; }
       if (isConnectionLevel(e) && !slow) { stop ??= NO_REPLY; sum.deferred++; o.onProgress?.({ done: ++done, total, rel: plan.rel, page, status: 'failed', ms: Date.now() - t1, reason: (e as Error).message }); return; }
@@ -240,7 +240,7 @@ export function formatPageReadSummary(s: PageReadSummary): string {
   if (s.state === 'invalid') return `${s.corpus}: page reading: the vision settings are invalid (${s.reason}). Nothing was sent.`;
   if (!s.files) return `${s.corpus}: page reading: no PDF with pages that have no text layer`;
   const bits = [`${s.read} read now`, `${s.cached} already read`, ...(s.failed ? [`${s.failed} failed`] : []), ...(s.gaveUp ? [`${s.gaveUp} gave up after ${PAGE_MAX_ATTEMPTS} attempts`] : []), ...(s.skipped ? [`${s.skipped} over the page limit`] : []), ...(s.deferred ? [`${s.deferred} wait for the next run`] : [])];
-  const head = `${s.corpus}: page reading: ${s.pagesNoText} pages without a text layer in ${s.files} ${s.files === 1 ? 'file' : 'files'}: ${bits.join(', ')} (${s.sent > 0 && s.accepted === 0 ? `${s.sent} tried at ${s.host}${s.private ? '' : ' (a PUBLIC host)'}, none was accepted` : `${s.sent} sent to ${s.host}${s.private ? '' : ' (a PUBLIC host)'}`}, ${s.seconds} s)`;
+  const head = `${s.corpus}: page reading: ${s.pagesNoText} pages without a text layer in ${s.files} ${s.files === 1 ? 'file' : 'files'}: ${bits.join(', ')} (${s.sent > 0 && s.accepted === 0 ? `${s.sent} ${s.sent === 1 ? 'request' : 'requests'} to ${s.host}${s.private ? '' : ' (a PUBLIC host)'} got no answer` : `${s.sent} sent to ${s.host}${s.private ? '' : ' (a PUBLIC host)'}`}, ${s.seconds} s)`;
   const tail = [...(s.read - s.blank > 0 ? [`  read by a model (${s.model}): about 5 percent of words can be wrong${s.unsure ? `; ${s.unsure} pages have [?] marks` : ''}; check the pages cited (OCR)`] : []), ...(s.reason ? [`  ${s.reason}`] : []), ...(s.stopped ? [`  ${s.stopped}`] : []), ...(s.unreadable ? [`  ${s.unreadable} file(s) could not be looked at (unreadable PDF)`] : [])];
   return [head, ...tail].join('\n');
 }
