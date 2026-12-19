@@ -13,7 +13,8 @@ export interface HitLocation {
     /** the headings above the passage, outermost first (Word) */ headingPath?: string[];
     /** the sheet name (Excel; CSV: the file name) */ sheet?: string;
     /** the cell range on that sheet, for example `A12:F18` */ range?: string;
-    /** true when the text came from character recognition (not available in this version) */ ocr?: boolean;
+    /** true when the text of the passage was read from a picture of a scanned page by a vision model (a library with an enabled `vision` block): the citation says `(OCR)`, and about 5 percent of such words can be wrong */ ocr?: boolean;
+    /** only with `ocr`: the name of the model that read the page */ readBy?: string;
     /** absolute path of the original file */ src: string;
 }
 /** Where to open the original: the file, the page or the sheet and range, and one plain sentence for a person. */
@@ -153,6 +154,14 @@ export interface LibraryInfo {
     levelNote: string;
     /** present (true) only when the library is marked sensitive: passages are never sent to an answer model outside this machine or a private network */
     sensitive?: true;
+    /** present only when a `vision` block applies to the library: reading its scanned pages. `on` = enabled and allowed (nothing is asked of the endpoint here: `doctor()` does that), `off` = the block says no, `refused` = the privacy rules refuse the endpoint, `invalid` = the block has mistakes (nothing is sent in the last two). */
+    vision?: {
+        state: 'off' | 'on' | 'refused' | 'invalid'; /** the host of the endpoint (no port) and whether it is this machine or a private network */
+        host?: string;
+        private?: boolean;
+        model?: string; /** why off / refused / invalid */
+        reason?: string;
+    };
     /** present only when a `metadata` block applies to the library: the sources it reads, the fields it fills (a filter may name these) and any mistake found in the block */
     metadata?: {
         sources: string[];
@@ -192,6 +201,31 @@ export interface RefreshResult {
     metadata?: RefreshMetadata;
     /** present only when a `pdfCopy` block applies to the library: what the PDF-copy step did (`refresh` prints it as `<id>: pdf copies: N of M Word files rendered (...)`) */
     pdfCopy?: RefreshPdfCopy;
+    /** present only when an enabled, refused or invalid `vision` block applies to the library: what the page-reading step did (`refresh` prints it as `<id>: page reading: N pages without a text layer in M files: ...`) */
+    pageRead?: RefreshPageRead;
+}
+/** What the page-reading step of a refresh did to one library: scanned pages (PDF pages with no text layer) read from their pictures by a vision model. */
+export interface RefreshPageRead {
+    /** `on` = the step ran; `refused` = the privacy rules refused the endpoint; `invalid` = the block has mistakes (nothing was sent in the last two) */ state: 'on' | 'refused' | 'invalid';
+    /** the endpoint host (no port), whether it is this machine or a private network, and the model */ host?: string;
+    private?: boolean;
+    model?: string;
+    /** why `refused` / `invalid`, or why the run could not go on (no rasteriser) */ reason?: string;
+    /** PDF files with pages that have no text layer, and those pages */ files: number;
+    pagesNoText: number;
+    /** pages sent to the endpoint in this run, and answered */ sent: number;
+    read: number;
+    /** pages read earlier, not sent again */ cached: number;
+    /** failed now (tried again by the next refresh, 3 attempts in all) and pages that gave up */ failed: number;
+    gaveUp: number;
+    /** left unread because their file has more pages than `maxPages`, and pages that wait for the next run (beyond `maxPagesPerRun`, or the run stopped) */ skipped: number;
+    deferred: number;
+    /** of the pages read, those with nothing on them, and those with `[?]` marks (words the reader could not make out) */ blank: number;
+    unsure: number;
+    /** PDF files whose pages could not be looked at (an unreadable PDF, or one that changed since it was extracted) */ unreadable: number;
+    /** `present` or `absent` (no pdftoppm: install poppler-utils) */ rasteriser: 'present' | 'absent';
+    /** why the run stopped early */ stopped?: string;
+    /** seconds the step took */ seconds: number;
 }
 /** What the PDF-copy step of a refresh did to one library. */
 export interface RefreshPdfCopy {

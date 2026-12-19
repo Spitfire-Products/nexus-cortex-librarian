@@ -3,6 +3,7 @@ import { type NeuralReport } from './neural.js';
 import { type SgrepResolution } from './sgrep.js';
 import { type ExtractionCoverage } from './coverage.js';
 import { type PdfCopyReport } from './pdfCopyPhase.js';
+import { type VisionReport } from './pageReadPhase.js';
 export interface LibraryStatus {
     id: string;
     title: string; /** the folder it was made from (absent for a hand-written entry) */
@@ -19,6 +20,7 @@ export interface LibraryStatus {
     levelNote: string;
     /** only when an `embedding` block applies (or is switched off) */ neural?: NeuralReport;
     /** only when a `pdfCopy` block applies: how many Word files have a PDF copy (nothing is run; `doctor` asks the converter for its version) */ pdfCopy?: PdfCopyReport;
+    /** only when a `vision` block applies: reading scanned pages: off / on (not asked here) / refused / invalid, the host and whether it is private, the model, and the pages without a text layer, read, and that the next refresh would send (nothing is run; `doctor` asks the endpoint) */ vision?: VisionReport;
     /** only when the library names an sgrep path (`semantic.sgrepPath`, or the `sgrepPath` option of `createLibrarian`): the binary in use, where it was found, and whether the path named was usable */ sgrep?: SgrepResolution;
 }
 export interface StatusReport {

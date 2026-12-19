@@ -20,6 +20,7 @@ import { isExtractExt } from './extractFormats.js';
 import { buildIndex, indexPath, listFiles } from './store.js';
 import { formatMetaReport, metaReport, type MetaReport } from './metaPhase.js';
 import { formatPdfCopyReport, pdfCopyReport, type PdfCopyReport } from './pdfCopyPhase.js';
+import { formatVisionReport, pageReadReport, probeVisionReport, type VisionReport } from './pageReadPhase.js';
 import fs from 'node:fs';
 import { configFiles, storeRoot } from './config.js';
 
@@ -50,6 +51,8 @@ export interface DoctorCorpus {
   metadata?: MetaReport;
   /** only when a `pdfCopy` block applies: the converter (path, version asked with `--version`, or why it is absent) and how many Word files have a PDF copy, failed or wait; the `level` is not affected */
   pdfCopy?: PdfCopyReport;
+  /** only when a `vision` block applies: reading scanned pages (state off / configured / ready / unreachable / refused / invalid, the host and whether it is private, the model, the rasteriser, and how many pages have no text layer, are read, and would be sent by the next refresh) */
+  vision?: VisionReport;
   /** the level of this library (1 = word matching, plus sgrep when it answers; 2 = the neural embedding leg answers too) and what it is made of: the text of the `level:` line */
   level: 1 | 2; levelNote: string;
   /** only when an `embedding` block applies (or is switched off): the neural leg (state, model, host, passages embedded, the probe that `doctor` ran) */
@@ -128,12 +131,12 @@ function checkCorpus(cfg: LibrarianConfig, c: CorpusConfig, store: string, env: 
   }
   let otherTypes: Record<string, number> | undefined; if (c.root && !c.builtin) { try { const t = scanDirectory(c.root, { extensions: c.extensions ?? LEGACY_SETUP_EXTENSIONS, exclude: c.exclude ?? [], enforceCaps: true, ...(c.extract ? { extract: c.extract } : {}) }).otherTypes; if (Object.keys(t).length) otherTypes = t; } catch { /* folder gone */ } }
   let extraction: ExtractionCoverage | undefined; try { extraction = extractionCoverage(c, store); } catch { /* none */ }
-  const d = derive(c, engine, folders, neural, extractedText); const metadata = metaReport(cfg, c, store, idx.reused + idx.reparsed + idx.pending); const pdfCopy = pdfCopyReport(cfg, c, store, env, true);   // (every document: the ones not extracted yet count too)
+  const d = derive(c, engine, folders, neural, extractedText); const metadata = metaReport(cfg, c, store, idx.reused + idx.reparsed + idx.pending); const pdfCopy = pdfCopyReport(cfg, c, store, env, true); const vision = pageReadReport(cfg, c, store, env, true);   // (every document: the ones not extracted yet count too)
   const own = ((): SgrepHint | undefined => { const h = sgrepHintOf(c); return h && h.path !== cfg.semantic?.sgrepPath ? h : undefined; })();   // an sgrep path of its own, not the top-level one
   return {
     id: c.id, title: c.title ?? c.id, inScope: inScope.has(c.id),
     files: idx.reused + idx.reparsed, chunks: idx.chunks.length, index: { rebuilt: idx.reparsed > 0 || idx.removed > 0, reused: idx.reused, reparsed: idx.reparsed, removed: idx.removed },
-    semantic: c.semantic !== false, status: d.status, ...(d.degraded ? { degraded: d.degraded } : {}), folders, ...(notProbed ? { notProbed } : {}), ...(extractedText ? { extractedText } : {}), ...(otherTypes ? { otherTypes } : {}), ...(extraction ? { extraction } : {}), level: d.level, levelNote: d.levelNote, ...(neural.state !== 'none' ? { neural } : {}), ...(metadata ? { metadata } : {}), ...(pdfCopy ? { pdfCopy } : {}),
+    semantic: c.semantic !== false, status: d.status, ...(d.degraded ? { degraded: d.degraded } : {}), folders, ...(notProbed ? { notProbed } : {}), ...(extractedText ? { extractedText } : {}), ...(otherTypes ? { otherTypes } : {}), ...(extraction ? { extraction } : {}), level: d.level, levelNote: d.levelNote, ...(neural.state !== 'none' ? { neural } : {}), ...(metadata ? { metadata } : {}), ...(pdfCopy ? { pdfCopy } : {}), ...(vision ? { vision } : {}),
     ...(own ? { sgrep: sgrepResolve(env, own) } : {}),
   };
 }
@@ -162,10 +165,13 @@ export function doctorReport(cfg0: LibrarianConfig, o: DoctorOptions = {}): Doct
 /** `doctorReport` plus one real embedding call (the fixed probe question) per library whose neural leg is ready: the state becomes ok, timeout or error, and the level, status and exit code follow. Without an `embedding` block this is `doctorReport`. */
 export async function doctorReportAsync(cfg0: LibrarianConfig, o: DoctorOptions & { fetchFn?: typeof fetch; sleep?: (ms: number) => Promise<void> } = {}): Promise<DoctorReport> {
   const cfg = restrictConfig(cfg0, o.allowedCorpora); const r = doctorReport(cfg, o);
-  if (!r.corpora.some((c) => c.neural && (c.neural.state === 'ready' || c.neural.state === 'stale'))) return r;
+  const neuralToo = r.corpora.some((c) => c.neural && (c.neural.state === 'ready' || c.neural.state === 'stale')); const visionToo = r.corpora.some((c) => c.vision?.state === 'configured');
+  if (!neuralToo && !visionToo) return r;
   const env = o.env ?? process.env; const corpora: DoctorCorpus[] = [];
-  for (const dc of r.corpora) {
-    const c = cfg.corpora.find((x) => x.id === dc.id);
+  for (const dc0 of r.corpora) {
+    const c = cfg.corpora.find((x) => x.id === dc0.id); let dc = dc0;
+    // reading scanned pages: ask the endpoint for its model list (a GET: no page is sent)
+    if (c && dc.vision?.state === 'configured') dc = { ...dc, vision: await probeVisionReport(cfg, c, dc.vision, { env, ...(o.fetchFn ? { fetchFn: o.fetchFn } : {}) }) };
     if (!c || !dc.neural || (dc.neural.state !== 'ready' && dc.neural.state !== 'stale')) { corpora.push(dc); continue; }
     const neural = await probeNeural(cfg, c, env, dc.neural, PROBE_QUERY, { ...(o.fetchFn ? { fetchFn: o.fetchFn } : {}), ...(o.sleep ? { sleep: o.sleep } : {}) });
     const d = derive(c, engineOf(cfg, c), dc.folders, neural, dc.extractedText);
@@ -219,6 +225,7 @@ export function formatDoctor(r: DoctorReport): string {
       if (c.extraction) lines.push(...formatCoverage(c.extraction, '  '));
       if (c.metadata) lines.push(`  ${formatMetaReport(c.id, c.metadata).split('\n').join('\n  ')}`);
       if (c.pdfCopy) for (const l of formatPdfCopyReport(c.id, c.pdfCopy)) lines.push(`  ${l}`);
+      if (c.vision) for (const l of formatVisionReport(c.id, c.vision)) lines.push(`  ${l}`);
       if (!c.semantic) { lines.push(`  semantic search off for this library`); lines.push(`  ${formatLevel({ level: c.level, note: c.levelNote })}`); continue; }
       const pathW = Math.max(...c.folders.map((f) => f.path.length));
       for (const f of c.folders) lines.push(`  semantic ${f.state.padEnd(7)} ${String(f.ms).padStart(6)} ms  ${String(f.hits).padStart(3)} hits  ${f.path.padEnd(pathW)}${f.kind ? '  (extracted-text copy)' : ''}`.trimEnd());

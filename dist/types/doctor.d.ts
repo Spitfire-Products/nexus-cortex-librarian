@@ -4,6 +4,7 @@ import { type SemanticState, type SgrepResolution } from './sgrep.js';
 import { type ExtractionCoverage } from './coverage.js';
 import { type MetaReport } from './metaPhase.js';
 import { type PdfCopyReport } from './pdfCopyPhase.js';
+import { type VisionReport } from './pageReadPhase.js';
 /** A fixed, neutral question: the probe measures whether sgrep answers and how fast, not what it finds. */
 export declare const PROBE_QUERY = "overview of the main topics";
 export interface DoctorFolder {
@@ -48,6 +49,8 @@ export interface DoctorCorpus {
     metadata?: MetaReport;
     /** only when a `pdfCopy` block applies: the converter (path, version asked with `--version`, or why it is absent) and how many Word files have a PDF copy, failed or wait; the `level` is not affected */
     pdfCopy?: PdfCopyReport;
+    /** only when a `vision` block applies: reading scanned pages (state off / configured / ready / unreachable / refused / invalid, the host and whether it is private, the model, the rasteriser, and how many pages have no text layer, are read, and would be sent by the next refresh) */
+    vision?: VisionReport;
     /** the level of this library (1 = word matching, plus sgrep when it answers; 2 = the neural embedding leg answers too) and what it is made of: the text of the `level:` line */
     level: 1 | 2;
     levelNote: string;

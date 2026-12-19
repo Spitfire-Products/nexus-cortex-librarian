@@ -23,10 +23,10 @@ import {
   poolFor,
   refineBy,
   sortDocuments
-} from "./chunk-TQ6VCZKC.js";
+} from "./chunk-7OEASUCF.js";
 import {
   createLibrarianMCP
-} from "./chunk-5S54O73Y.js";
+} from "./chunk-L5ACMILH.js";
 import {
   BATCH_MAX,
   DEFAULT_LOCK_WAIT_SEC,
@@ -35,18 +35,26 @@ import {
   LibraryBusyError,
   METRIC_COMPATIBLE,
   NO_FREE_EQUIVALENT,
+  NO_RASTERISER,
+  PAGE_MAX_ATTEMPTS,
+  PAGE_MAX_TOKENS,
+  PageReadError,
   REFUSED_PATHS,
+  RenderError,
   STALE_MS,
   SetupError,
   acquireLibraryLock,
   addCorpus,
+  askPage,
   canReadPdf,
+  cleanPageText,
   convertMany,
   convertToPdf,
   converterEnv,
   deriveId,
   describeScope,
   embeddedStandsFor,
+  findPdftoppm,
   findSoffice,
   fontNamesOfDocx,
   fontReport,
@@ -54,37 +62,52 @@ import {
   formatFontReportLines,
   formatMetaReport,
   formatMetaSummary,
+  formatPageReadPlan,
+  formatPageReadSummary,
   formatPdfCopyReport,
   formatPdfCopySummary,
   formatRefresh,
   formatScope,
   formatScopeChange,
   formatSetupSummary,
+  formatVisionReport,
   installPlaces,
   isReadOnly,
   isResolved,
   lockPath,
   lockWaitSec,
   mapPassagesToPages,
+  mergeOcrPages,
   metaCorpus,
   metaReport,
   normalizeForMatch,
+  ocrSection,
+  pageReadCorpus,
+  pageReadDir,
+  pageReadPlan,
+  pageReadReport,
   pdfCopyCorpus,
   pdfCopyReport,
   pdfFontNames,
+  pdfNoTextPages,
+  pdftoppmVersion,
+  probeEndpoint,
+  readPageFile,
   readPdfPages,
   refreshCorpus,
   registryPath,
   removeCorpus,
+  renderPage,
   resolveFont,
   scopeNote,
   setCorpusScope,
   sofficeVersion,
+  stripOcrPages,
   tokenize as tokenize2,
   validateRoot,
   withLibraryLock
-} from "./chunk-Z2VN74UP.js";
-import "./chunk-OMDGX44S.js";
+} from "./chunk-5O5OGXRQ.js";
+import "./chunk-RQEJXWFC.js";
 import {
   BUILTIN_CORPUS_ID,
   Bm25,
@@ -93,12 +116,15 @@ import {
   DEFAULT_QUERY_TIMEOUT_MS,
   DEFAULT_SEMANTIC_MIN,
   DEFAULT_SGREP_TIMEOUT_MS,
+  DEFAULT_VISION_PROMPT,
   EmbedError,
   LibrarianError,
+  PAGE_READ_FORMAT_VERSION,
   PDF_COPY_DEFAULT_TIMEOUT_SEC,
   PDF_COPY_WORD_EXTENSIONS,
   VECTORS_BIN,
   VECTORS_META,
+  VISION_DEFAULTS,
   answer,
   applySgrepPath,
   buildIndex,
@@ -108,6 +134,7 @@ import {
   chunkKey,
   chunkText,
   cleanPdfCopyBlock,
+  cleanVisionBlock,
   compileMetaFilter,
   configFiles,
   describePlan,
@@ -120,18 +147,21 @@ import {
   formatAnswer,
   formatSgrep,
   isInside,
+  isPrivateHost,
   l2normalize,
   listFiles,
   loadConfig,
   loadConfigFile,
   mergeConfigs,
   mergePdfCopyBlocks,
+  mergeVisionBlocks,
   neuralHealth,
   neuralReport,
   normalizeAllowList,
   openAt,
   openLibrary,
   packageDir,
+  pageKeyOf,
   parseMetaFlags,
   pdfCopyDir,
   pdfCopyPathFor,
@@ -146,6 +176,7 @@ import {
   resolveEmbedding,
   resolvePdfCopy,
   resolveScope,
+  resolveVision,
   restrictConfig,
   search,
   searchAsync,
@@ -161,12 +192,7 @@ import {
   validateMetaFilter,
   vectorCompat,
   writeVectors
-} from "./chunk-MGK3SXJZ.js";
-import "./chunk-OKIXWBGA.js";
-import "./chunk-JP2PHET5.js";
-import "./chunk-F662YI2N.js";
-import "./chunk-B3UDNYKL.js";
-import "./chunk-7B5DQEVH.js";
+} from "./chunk-7AZTJA3X.js";
 import {
   DEFAULT_CLASS_MAP,
   DEFAULT_EXCLUDES,
@@ -203,7 +229,13 @@ import {
   textToBlocks
 } from "./chunk-GWO4SI2K.js";
 import "./chunk-7KO66BL4.js";
+import "./chunk-3SYJYB7Y.js";
+import "./chunk-57OB43PK.js";
+import "./chunk-RRHMZRWC.js";
+import "./chunk-5N6NSZWG.js";
+import "./chunk-B3UDNYKL.js";
 import "./chunk-5BM2ABLE.js";
+import "./chunk-KZNICVLK.js";
 import "./chunk-XWAT7PTQ.js";
 
 // src/api.ts
@@ -283,7 +315,7 @@ function parseOptions(o) {
   if (out.corpus !== void 0 && out.corpora !== void 0) throw invalid("give corpus or filter.corpora, not both.");
   return out;
 }
-var copyLoc = (l) => ({ ...l.page !== void 0 ? { page: l.page } : {}, ...l.pageEnd !== void 0 ? { pageEnd: l.pageEnd } : {}, ...l.headingPath ? { headingPath: [...l.headingPath] } : {}, ...l.sheet !== void 0 ? { sheet: l.sheet } : {}, ...l.range !== void 0 ? { range: l.range } : {}, ...l.ocr ? { ocr: true } : {}, ...l.pageSource ? { pageSource: l.pageSource } : {}, ...l.pageApprox ? { pageApprox: true } : {}, ...l.kind ? { kind: l.kind } : {}, src: l.src });
+var copyLoc = (l) => ({ ...l.page !== void 0 ? { page: l.page } : {}, ...l.pageEnd !== void 0 ? { pageEnd: l.pageEnd } : {}, ...l.headingPath ? { headingPath: [...l.headingPath] } : {}, ...l.sheet !== void 0 ? { sheet: l.sheet } : {}, ...l.range !== void 0 ? { range: l.range } : {}, ...l.ocr ? { ocr: true } : {}, ...l.ocr && l.readBy ? { readBy: l.readBy } : {}, ...l.pageSource ? { pageSource: l.pageSource } : {}, ...l.pageApprox ? { pageApprox: true } : {}, ...l.kind ? { kind: l.kind } : {}, src: l.src });
 var copyOpen = (o) => ({ path: o.path, ...o.page !== void 0 ? { page: o.page } : {}, ...o.sheet !== void 0 ? { sheet: o.sheet } : {}, ...o.range !== void 0 ? { range: o.range } : {}, hint: o.hint, ...o.kind ? { kind: o.kind } : {}, ...o.original !== void 0 ? { original: o.original } : {} });
 var textCite = (rel, heading, start, end) => heading ? `${rel} \u203A ${heading}` : `${rel}, lines ${start}-${end}`;
 var toHit = (h) => ({ n: h.n, corpus: h.corpus, file: h.file, rel: h.rel, heading: h.heading, start: h.start, end: h.end, text: h.text, score: h.score, docKey: h.rel, via: [...h.via], cover: h.cover, ...h.loc ? { loc: copyLoc(h.loc) } : {}, cite: h.cite ?? textCite(h.rel, h.heading, h.start, h.end), ...h.open ? { open: copyOpen(h.open) } : {}, ...h.alsoIn?.length ? { alsoIn: [...h.alsoIn] } : {}, ...h.meta ? { meta: copyMeta(h.meta) } : {} });
@@ -375,7 +407,7 @@ function createLibrarian(opts = {}) {
       return cfg.corpora.map((c) => {
         const s = st.get(c.id);
         const rm = resolveMetadata(cfg, c);
-        return { id: c.id, title: c.title ?? c.id, paths: [...c.paths], ...c.root ? { root: c.root } : {}, ...c.builtin ? { builtin: true } : {}, inScope: s.inScope, everywhere: s.everywhere, files: s.files, chunks: s.passages, lastIndexed: s.lastIndexed, level: s.level, levelNote: s.levelNote, ...c.sensitive === true ? { sensitive: true } : {}, ...rm ? { metadata: { sources: [...rm.sources], fields: rm.fields.map((f) => f.name), ...rm.problems.length ? { problems: [...rm.problems] } : {} } } : {} };
+        return { id: c.id, title: c.title ?? c.id, paths: [...c.paths], ...c.root ? { root: c.root } : {}, ...c.builtin ? { builtin: true } : {}, inScope: s.inScope, everywhere: s.everywhere, files: s.files, chunks: s.passages, lastIndexed: s.lastIndexed, level: s.level, levelNote: s.levelNote, ...c.sensitive === true ? { sensitive: true } : {}, ...s.vision ? { vision: { state: s.vision.state === "configured" || s.vision.state === "ready" || s.vision.state === "unreachable" ? "on" : s.vision.state, ...s.vision.host ? { host: s.vision.host } : {}, ...s.vision.private !== void 0 ? { private: s.vision.private } : {}, ...s.vision.model ? { model: s.vision.model } : {}, ...s.vision.reason ? { reason: s.vision.reason } : {} } } : {}, ...rm ? { metadata: { sources: [...rm.sources], fields: rm.fields.map((f) => f.name), ...rm.problems.length ? { problems: [...rm.problems] } : {} } } : {} };
       });
     }),
     search: (query, o) => guard(async () => {
@@ -460,7 +492,8 @@ function createLibrarian(opts = {}) {
       const noText = Object.entries(ex?.byStatus ?? {}).filter(([s]) => s !== "ok" && s !== "partial").reduce((n, [, v]) => n + v, 0);
       const m = r.metadata;
       const pc = r.pdfCopy;
-      return { id: r.id, files: r.files, extracted, unchanged: Math.max(0, r.reused - extracted), chunks: r.chunks, unreadable: noText + (r.skipped?.unreadable ?? 0), ms: r.ms, ...m ? { metadata: { documents: m.documents, read: m.read, withPlaceholders: m.withPlaceholders, withoutBlock: m.withoutBlock, unchanged: m.unchanged, opened: m.opened, ...m.problems?.length ? { problems: [...m.problems] } : {} } } : {}, ...pc ? { pdfCopy: { words: pc.words, rendered: pc.rendered, converted: pc.converted, unchanged: pc.unchanged, failed: pc.failed, gaveUp: pc.gaveUp, absent: pc.absent, pending: pc.pending, mapped: pc.mapped, passages: pc.passages, approx: pc.approx, converter: pc.converter.state, batches: pc.batches, ...pc.fonts ? { fonts: { state: pc.fonts.state, checked: pc.fonts.checked, unresolved: pc.fonts.unresolved.map((u) => ({ ...u })), ...pc.fonts.installable ? { installable: pc.fonts.installable.map((u) => ({ ...u })) } : {}, ...pc.fonts.needsAlias ? { needsAlias: pc.fonts.needsAlias.map((u) => ({ ...u })) } : {}, ...pc.fonts.noFreeEquivalent ? { noFreeEquivalent: pc.fonts.noFreeEquivalent.map((u) => ({ ...u })) } : {}, ...pc.fonts.notKnown ? { notKnown: pc.fonts.notKnown.map((u) => ({ ...u })) } : {}, ...pc.fonts.reason ? { reason: pc.fonts.reason } : {} } } : {}, ...pc.problems?.length ? { problems: [...pc.problems] } : {} } } : {} };
+      const pr = r.pageRead;
+      return { id: r.id, files: r.files, extracted, unchanged: Math.max(0, r.reused - extracted), chunks: r.chunks, unreadable: noText + (r.skipped?.unreadable ?? 0), ms: r.ms, ...m ? { metadata: { documents: m.documents, read: m.read, withPlaceholders: m.withPlaceholders, withoutBlock: m.withoutBlock, unchanged: m.unchanged, opened: m.opened, ...m.problems?.length ? { problems: [...m.problems] } : {} } } : {}, ...pc ? { pdfCopy: { words: pc.words, rendered: pc.rendered, converted: pc.converted, unchanged: pc.unchanged, failed: pc.failed, gaveUp: pc.gaveUp, absent: pc.absent, pending: pc.pending, mapped: pc.mapped, passages: pc.passages, approx: pc.approx, converter: pc.converter.state, batches: pc.batches, ...pc.fonts ? { fonts: { state: pc.fonts.state, checked: pc.fonts.checked, unresolved: pc.fonts.unresolved.map((u) => ({ ...u })), ...pc.fonts.installable ? { installable: pc.fonts.installable.map((u) => ({ ...u })) } : {}, ...pc.fonts.needsAlias ? { needsAlias: pc.fonts.needsAlias.map((u) => ({ ...u })) } : {}, ...pc.fonts.noFreeEquivalent ? { noFreeEquivalent: pc.fonts.noFreeEquivalent.map((u) => ({ ...u })) } : {}, ...pc.fonts.notKnown ? { notKnown: pc.fonts.notKnown.map((u) => ({ ...u })) } : {}, ...pc.fonts.reason ? { reason: pc.fonts.reason } : {} } } : {}, ...pc.problems?.length ? { problems: [...pc.problems] } : {} } } : {}, ...pr ? { pageRead: { state: pr.state, ...pr.host ? { host: pr.host } : {}, ...pr.private !== void 0 ? { private: pr.private } : {}, ...pr.model ? { model: pr.model } : {}, ...pr.reason ? { reason: pr.reason } : {}, files: pr.files, pagesNoText: pr.pagesNoText, sent: pr.sent, read: pr.read, cached: pr.cached, failed: pr.failed, gaveUp: pr.gaveUp, skipped: pr.skipped, deferred: pr.deferred, blank: pr.blank, unsure: pr.unsure, unreadable: pr.unreadable, rasteriser: pr.rasteriser, ...pr.stopped ? { stopped: pr.stopped } : {}, seconds: pr.seconds } } : {} };
     }),
     doctor: (id) => guard(async () => {
       if (id !== void 0 && (typeof id !== "string" || id === "")) throw invalid("doctor() takes a library id (a non-empty string) or nothing.");
@@ -509,6 +542,7 @@ export {
   DEFAULT_SGREP_TIMEOUT_MS,
   DEFAULT_SOURCES,
   DEFAULT_STATUS_MAP,
+  DEFAULT_VISION_PROMPT,
   EmbedError,
   HEARTBEAT_MS,
   LOCK_FILE,
@@ -519,21 +553,29 @@ export {
   MAX_FILE_BYTES,
   METRIC_COMPATIBLE,
   NO_FREE_EQUIVALENT,
+  NO_RASTERISER,
+  PAGE_MAX_ATTEMPTS,
+  PAGE_MAX_TOKENS,
+  PAGE_READ_FORMAT_VERSION,
   PDF_COPY_DEFAULT_TIMEOUT_SEC,
   PDF_COPY_WORD_EXTENSIONS,
   PROBE_QUERY,
+  PageReadError,
   READER_VERSION,
   REFUSED_PATHS,
+  RenderError,
   SETUP_DEFAULT_EXTENSIONS,
   STALE_MS,
   SetupError,
   VECTORS_BIN,
   VECTORS_META,
+  VISION_DEFAULTS,
   acceptValue,
   acquireLibraryLock,
   addCorpus,
   answer,
   applySgrepPath,
+  askPage,
   buildIndex,
   buildIndexAsync,
   builtinCorpus,
@@ -542,7 +584,9 @@ export {
   chunkKey,
   chunkText,
   cleanMetadataBlock,
+  cleanPageText,
   cleanPdfCopyBlock,
+  cleanVisionBlock,
   comparable,
   compareRevision,
   compileGitignore,
@@ -573,6 +617,7 @@ export {
   evaluateAsync,
   extractiveAnswer,
   findDate,
+  findPdftoppm,
   findSoffice,
   fontNamesOfDocx,
   fontReport,
@@ -584,6 +629,8 @@ export {
   formatLevel,
   formatMetaReport,
   formatMetaSummary,
+  formatPageReadPlan,
+  formatPageReadSummary,
   formatPdfCopyReport,
   formatPdfCopySummary,
   formatRefresh,
@@ -592,10 +639,12 @@ export {
   formatSetupSummary,
   formatSgrep,
   formatStatus,
+  formatVisionReport,
   installPlaces,
   interpretSources,
   isInside,
   isPlaceholder,
+  isPrivateHost,
   isReadOnly,
   isResolved,
   isSecretLike,
@@ -612,7 +661,9 @@ export {
   mapPassagesToPages,
   mergeConfigs,
   mergeMetadataBlocks,
+  mergeOcrPages,
   mergePdfCopyBlocks,
+  mergeVisionBlocks,
   metaCorpus,
   metaFieldNames,
   metaFound,
@@ -624,8 +675,14 @@ export {
   normalizeDate,
   normalizeForMatch,
   normalizeRevision,
+  ocrSection,
   openLibrary,
   packageDir,
+  pageKeyOf,
+  pageReadCorpus,
+  pageReadDir,
+  pageReadPlan,
+  pageReadReport,
   tokenize2 as pageWords,
   parseCases,
   parseMetaFlags,
@@ -635,13 +692,17 @@ export {
   pdfCopyReport,
   pdfCopyView,
   pdfFontNames,
+  pdfNoTextPages,
+  pdftoppmVersion,
   planJson,
   planSearch,
   poolFor,
+  probeEndpoint,
   probeNeural,
   quantizeInt8,
   readBlocks,
   readHeaderBlock,
+  readPageFile,
   readPdfPages,
   readSidecar,
   readVectors,
@@ -649,6 +710,7 @@ export {
   refreshCorpus,
   registryPath,
   removeCorpus,
+  renderPage,
   resetNeuralHealth,
   resetSemanticHealth,
   resolveBlocks,
@@ -657,6 +719,7 @@ export {
   resolveMetadata,
   resolvePdfCopy,
   resolveScope,
+  resolveVision,
   restrictConfig,
   scanDirectory,
   scopeNote,
@@ -672,6 +735,7 @@ export {
   sofficeVersion,
   sortDocuments,
   storeRoot,
+  stripOcrPages,
   textToBlocks,
   tokenize,
   validateMetaFilter,

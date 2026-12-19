@@ -94,7 +94,7 @@ describe('status and doctor', () => {
     const pdf = x.formats.find((f) => f.ext === '.pdf')!; const dx = x.formats.find((f) => f.ext === '.docx')!;
     expect(pdf).toMatchObject({ files: 3, extracted: 2, partial: 1, pagesNoText: 1 }); expect(pdf.failed).toEqual({ 'failed:corrupt': 1 }); expect(dx).toMatchObject({ files: 2, extracted: 1, protected: 1 });
     expect(x.unindexedPages).toBe(1); expect(x.complete).toBe(false);
-    const text = formatStatus(st); expect(text).toContain('unindexed pages: 1 (no text layer; OCR not available in this version)'); expect(text).toContain('failed:corrupt'); expect(text).toContain('password-protected'); expect(text).toContain('coverage is NOT complete');
+    const text = formatStatus(st); expect(text).toContain('unindexed pages: 1 (no text layer; a scanned page is read only when a "vision" block is on'); expect(text).toContain('failed:corrupt'); expect(text).toContain('password-protected'); expect(text).toContain('coverage is NOT complete');
     const d = doctorReport(c, { env, all: true, cwd: docs }); expect(d.corpora[0]!.extraction!.unindexedPages).toBe(1);
     expect(formatDoctor(d)).toContain('unindexed pages: 1'); expect(formatDoctor(d)).toContain('coverage is NOT complete');
   });

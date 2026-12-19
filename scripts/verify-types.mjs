@@ -54,6 +54,11 @@ export async function main(): Promise<string[]> {
   }
   const libs: LibraryInfo[] = await librarian.list(); const r: RefreshResult = await librarian.refresh('sales'); const d: DoctorResult = await librarian.doctor();
   out.push(String(libs.length), String(r.unreadable), String(d.ok), d.sgrep.binary ?? '');
+  // reading scanned pages (0.7.0): every field is optional, the contract version stays 1
+  const pr = r.pageRead; if (pr) { const st: 'on' | 'refused' | 'invalid' = pr.state; const sent: number = pr.sent; const ras: 'present' | 'absent' = pr.rasteriser; const why: string | undefined = pr.reason; void st; void sent; void ras; void why; }
+  const vis = libs[0]?.vision; if (vis) { const vs: 'off' | 'on' | 'refused' | 'invalid' = vis.state; const host: string | undefined = vis.host; const priv: boolean | undefined = vis.private; void vs; void host; void priv; }
+  const dv = d.corpora[0]?.vision; if (dv) { const ds: 'off' | 'configured' | 'ready' | 'unreachable' | 'refused' | 'invalid' = dv.state; const would: number = dv.pages.wouldSend; void ds; void would; }
+  const readBy: string | undefined = found.hits[0]?.loc?.readBy; const ocr: boolean | undefined = found.hits[0]?.loc?.ocr; void readBy; void ocr;
   const a = await librarian.answer('x'); const mode: 'extractive' | 'model' = a.answer.mode; void mode;
   try { await librarian.search('x'); } catch (e) { if (e instanceof LibrarianError) { const c: LibrarianErrorCode = e.code; void c; } }
   // @ts-expect-error unknown dedupe mode

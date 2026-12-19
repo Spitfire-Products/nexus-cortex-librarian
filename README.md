@@ -24,7 +24,7 @@ claude mcp add nexus-librarian -- nexus-librarian-mcp        # tools: corpus_lis
 
 Supported formats: **.docx** (also .docm, .dotx, .dotm; macros are never read or run), **.xlsx** (also .xlsm, .xltx, .xltm), **.pdf with a text layer**, **.csv / .tsv**. Plus the text formats of 0.1 (Markdown, text, HTML, reStructuredText, AsciiDoc), which behave exactly as before. Old binary Office files (.doc, .xls, .ppt) and .pptx are not read; they are reported by name (save them as .docx / .xlsx / .pdf).
 
-**No OCR in this version.** A scanned PDF page has no text layer and is NOT indexed. `status` and `doctor` count those pages ("unindexed pages: 412 (no text layer; OCR not available in this version)") and say `coverage is NOT complete` whenever a page or file was left out, so a missing answer is never mistaken for "the library says nothing". Password-protected files are reported as protected and never opened; corrupt files are reported with their reason; neither stops the run.
+**No OCR unless you switch on page reading (0.7.0, "Reading scanned pages (optional)" below).** A scanned PDF page has no text layer and is NOT indexed. `status` and `doctor` count those pages ("unindexed pages: 412 (no text layer; a scanned page is read only when a "vision" block is on: ...)") and say `coverage is NOT complete` whenever a page or file was left out, so a missing answer is never mistaken for "the library says nothing". Password-protected files are reported as protected and never opened; corrupt files are reported with their reason; neither stops the run.
 
 **PDF reading needs Node.js 22 or newer.** On Node.js 20 Word, Excel, CSV and text files are read as usual and every PDF is reported as `unsupported` (never as corrupt); after a Node upgrade the next `index` run reads them.
 
@@ -44,9 +44,20 @@ Parts List.xlsx › Parts!A12:F18             (sheet and cell range; CSV: the fi
 ```
 { "id": "sops", "paths": ["/srv/sops"], "extensions": [".md", ".docx", ".xlsx", ".pdf", ".csv"],
   "extract": { "docx": true, "xlsx": true, "pdf": true, "csv": true, "maxFileMB": 100, "maxPages": 400, "maxTextKB": 2000, "timeoutSec": 120 },
-  "sensitive": false }       // "ocr" and "vision" blocks are accepted and ignored in this version
+  "sensitive": false }       // a "vision" block reads scanned pages (0.7.0, below); an "ocr" block is accepted and ignored
 ```
 `"sensitive": true` keeps passages off any answer model that is not on this machine or a private network (the answer stays extractive and says so). Upgrading from 0.1.x: the stored index is rebuilt once on the next search or `index` (text files are re-read, nothing is lost).
+
+## 0.7.0 (reading scanned pages, optional)
+
+- **New and opt-in: a PDF page with no text layer (a scan) can be read by a vision model.** With a `vision` block for a library, `nexus-librarian index` and `refresh` draw each such page to a picture (with `pdftoppm`, from poppler-utils), send it to ONE OpenAI-compatible chat endpoint that takes an image (the intended use is a small OCR vision model on a local server) and index the text that comes back. The passage is cited `Manual.pdf, p.7 (OCR)`. Section "Reading scanned pages (optional)" below has the settings, the limits and the privacy rules. **With no `vision` block, or with `"enabled": false`, nothing changes**: no page is drawn, no request is made, the extracted text of every file is byte for byte what 0.6.7 stored.
+- **Private by default.** `"private": true` is the default and means the endpoint host must be this machine or a private network (127/8, `::1`, `localhost`, 10/8, 172.16/12, 192.168/16, fc00::/7, `*.local`, `*.internal`); anything else is REFUSED with a sentence that names the host, and nothing is sent. A library marked `sensitive` (its own flag, or `vision.sensitive`) refuses every host that is not private, whatever `private` says. A public host needs https, `"private": false` and a library that is not sensitive. Any mistake in the block (an unknown key, a wrong type) makes it invalid and nothing is sent: a typo can never lift a rule.
+- **Said honestly.** A page read by a model carries the marker `<!-- p:7 ocr -->` in the extracted text, `loc.ocr: true` and `loc.readBy` (the model) in the hit, and `(OCR)` in the citation. About 5 percent of the words a small reader returns can be wrong: check the pages cited `(OCR)`. A word the reader could not make out is `[?]` in the text (the default prompt asks for it) and the pages with such marks are counted.
+- **What `status` and `doctor` say** (per library with a `vision` block): the pages with no text layer, how many are read, failed, gave up or are over the page limit; `page reading: on / ready / NOT REACHABLE / off / REFUSED`, the host and whether it is private, the model; the rasteriser; and how many pages a refresh would send. `doctor` asks the endpoint's model list (a GET that never carries a page); `status` asks nothing.
+- **New command option.** `nexus-librarian index <library> --count-pages` (also `refresh <library> --count-pages`) prints how many pages would be sent and exits; it opens the PDFs to find the pages, sends nothing and writes nothing.
+- **API (contract version 1, optional fields only):** `refresh()` returns `pageRead` (`RefreshPageRead`) when a block applies; `list()` carries `vision`; `doctor()` carries `corpora[].vision` (`VisionReport`); a hit's `loc` may carry `readBy`. `CONTRACT_VERSION` stays 1.
+- **Not in this release:** no confirmation step before the first run (use `--count-pages`, and `maxPagesPerRun`), no blank-page test before a page is sent (a blank page is sent once and answered with nothing, then never again), no picture files (PNG, JPEG) as documents, no second "decision" model (a field test found no reliable gain), no classical OCR engine, no orientation check, no pages with a few characters of text (a scan with only a stamped page number is indexed as before). A page is read only by the one model you name.
+- Verified here: the whole step end to end with a FAKE rasteriser and a FAKE endpoint (`tests/pageread/`), and the real `pdftoppm` drawing a page of a synthetic PDF at the size the dpi asks for. **Not verified: no real vision model was called**; the quality of what a real model returns, its speed and its memory use are not measured by this package's tests.
 
 ## 0.6.7 (a table is not flagged when the stretch it lies in places it)
 
@@ -422,6 +433,79 @@ nexus-librarian documents sops --meta status=effective --sort -revised_date     
 nexus-librarian search "gauge interval" --meta revision=B --meta effective_date=2025-01-01..    # only passages of documents whose metadata matches
 ```
 `--meta key=value` (repeat it: all must match; a comma = any of; `from..to` = a range of dates, either end may be empty). The same through the API: `search(q, { filter: { meta: { revision: 'B', status: ['effective', 'in_review'], effective_date: { from: '2025-01-01' } } } })` and `documents('sops', { filter: { meta: {...} }, sort: '-effective_date' })`. A value is compared after the normalisation the stored value went through (`revision: 'b'` finds `B`; `status: 'Active'` finds `effective`; `effective_date: '03/04/2025'` finds 2025-03-04), exactly, nothing partial. **The filter is applied BEFORE the cut to `k`** (the search looks only at passages of documents that match, in both the word and the semantic legs), so a filter never leaves the result short because better-ranked documents did not match. A document with no value for a field never matches a filter on it; a library with no block cannot match any filter and is named in `note` (CLI: the same line). An unknown field name is `invalid_argument` (the message lists the fields of the libraries this caller can see); so is an empty list, a range on a text field and a date not written `YYYY-MM-DD`.
+
+## Reading scanned pages (optional)
+
+A scanned PDF page has no text layer, so the librarian cannot read it by itself: without this section it is counted as an unindexed page and nothing on it can be found. **With a `vision` block** the page is drawn to a picture and sent to one small vision model that returns its text, and that text is indexed and cited like any other page: `Manual.pdf, p.7 (OCR)`.
+
+**What it is, and what it is not.**
+
+- It is meant for ONE small OCR vision model (about 1 GB, with its projector file) on a server you run, on minimal hardware. In one field test of such a model on six handwritten pages it needed about 2.3 GB of video memory and about 0.7 to 0.8 seconds a page on a consumer graphics card, and 20 to 42 seconds a page on a CPU alone; that is one small test, not a promise. A bigger general model also works (any OpenAI-compatible chat endpoint that accepts an image), at the cost of more memory and time.
+- **It is not exact.** About 5 percent of the words a small reader returns can be wrong, more on handwriting, stamps and poor scans. The package says so wherever it can: the page is cited `(OCR)`, `loc.ocr` is `true`, `loc.readBy` names the model, the extracted text marks the page `<!-- p:N ocr -->`, and a word the reader could not make out is `[?]`. A person should check the pages cited `(OCR)` before relying on a number, a part code or an amount found on them.
+- **No second model decides anything.** There is one reader; a field test of small "chooser" models found no reliable gain.
+- It needs `pdftoppm` (poppler-utils: `apt install poppler-utils`, `brew install poppler`) on the PATH of the process that runs `index` or `refresh`. Without it the step says `no rasteriser: install poppler-utils` and reads nothing. No native dependency is added to the package. PDF reading needs Node.js 22 or newer, as before.
+- A page is read only when it has NO text at all. A page with a few characters (a scan with a stamped page number) is indexed as before.
+
+**Off unless you switch it on, and private unless you say otherwise.** With no `vision` block, or `"enabled": false` (the default), nothing is drawn and nothing is sent. The block belongs to a library (a top-level `vision` block is the default of every library that does not say otherwise, field by field, like `pdfCopy`); `"vision": false` on a library switches it off for that library.
+
+```
+~/.cortex/corpora.json
+{ "corpora": [ { "id": "scans", "paths": ["/srv/scanned-forms"], "extensions": [".pdf"],
+                 "vision": { "enabled": true,
+                             "endpoint": "http://127.0.0.1:8080/v1",     // a local llama.cpp server started with a small OCR vision model and its --mmproj file
+                             "model": "ocr-small",                        // the name your server answers to
+                             "maxPages": 40, "maxPagesPerRun": 200, "timeoutSec": 90, "dpi": 150, "concurrency": 1 } } ] }
+```
+A local server of this kind is started with something like `llama-server -m <model>.gguf --mmproj <projector>.gguf --port 8080 -ngl 99` (llama.cpp; any server that speaks the OpenAI chat protocol with `image_url` parts works). Then:
+
+```
+nexus-librarian index scans --count-pages     # how many pages would be sent; nothing is sent
+nexus-librarian doctor --corpus scans         # is the endpoint answering? (asks GET <endpoint>/models; no page is sent)
+nexus-librarian index scans                   # reads the pages, one request each; progress on stderr; one summary line
+nexus-librarian ask "what torque does the form give for the pump bolts?"   # cited: Pump Form.pdf, p.2 (OCR)
+```
+| field | meaning | default |
+|---|---|---|
+| `enabled` | `true` switches the step on | `false` |
+| `endpoint` | an OpenAI-compatible server (`.../v1`; `/chat/completions` is added, `/models` is asked by `doctor`) | required when enabled |
+| `model` | the model name sent in the request | required when enabled |
+| `apiKeyEnv` | the NAME of an environment variable that holds the key (never the key itself; it is sent as a bearer header and written nowhere) | none |
+| `private` | `true`: the endpoint host must be this machine or a private network | `true` |
+| `sensitive` | `true`: never any host that is not private (the library's own `sensitive` flag counts too) | `false` |
+| `maxPages` | at most this many pages of ONE file are ever read | `40` |
+| `maxPagesPerRun` | at most this many pages are sent by one `index` or `refresh`; the rest wait for the next | `200` |
+| `timeoutSec` | one request is stopped after this long | `90` |
+| `dpi` | the resolution a page is drawn at (a page is a PNG; one over 25 MB is not sent) | `150` |
+| `prompt` | the instruction sent with the picture; a specialist model with a native prompt sets it here | a plain "transcribe this page exactly; mark a word you cannot read with `[?]`; reply with nothing for an empty page" |
+| `concurrency` | pages sent at the same time (the first page of a run always goes alone) | `1` |
+
+**The privacy rules** (checked every time, whether or not the block is enabled; a violation is a REFUSAL: the sentence names the host, `status` / `doctor` / `refresh` print it, `index` exits with code 3, and nothing is drawn or sent):
+
+- `private` is `true` unless you set it to `false`: the host must be loopback (`127.0.0.0/8`, `::1`, `localhost`), a private range (`10/8`, `172.16/12`, `192.168/16`, `fc00::/7`) or a name ending in `.local` or `.internal`. A name is judged by how it is written; it is not looked up. Link-local addresses (`169.254.x.x`) are not private here.
+- A library that is `sensitive` (its own `"sensitive": true`, or `vision.sensitive`) refuses every host that is not private, whatever `private` says. Nothing lifts this.
+- A public host is allowed only with `"private": false`, an `https://` endpoint and a library that is not sensitive. The picture of every page then goes to that host: `doctor` and `status` say `a PUBLIC host`, and the summary line says so too.
+- Redirects are never followed (a page must not be carried to another host), the key is only ever read from the variable `apiKeyEnv` names, and an error message holds neither the key nor the body of a reply.
+- **Any mistake in the block** (an unknown key, a wrong type, a missing `endpoint` or `model`, a URL with a password in it) makes it invalid: the message names the key, and nothing is sent. A typo such as `"sensitve": true` therefore cannot fall back to a default.
+
+**What a run does.** For each PDF with pages that have no text at all it: finds those pages (once per file; a count never writes), takes the first `maxPages` of them, skips the ones already read, sends at most `maxPagesPerRun` pages in all (file order, page order) and puts the text of each answered page into the file's extracted text under `<!-- p:N ocr -->`, in page order, so the passages of that page are found, cited `(OCR)` and carry the model name. The extracted text of the typed pages is not touched. A page that fails (the server answers an error, nothing answers within `timeoutSec`, the reply stops at the output limit so a half page is not used, the rasteriser fails) is recorded with a one-line reason and the run goes on; the next run tries it again, three attempts in all, then it is left alone until the file changes, the model, prompt or dpi changes, or `index --force`. Three failures in a row, or a refused key, stop the run (the pages not tried wait; nothing is lost). A page the reader finds nothing on (a blank page) is read once and never sent again.
+
+**The store.** `~/.cortex/librarian/<id>/pageread/` holds one small file per PDF, named by the SHA-256 of the file: the pages without a text layer and, for each page tried, the key it was read under (model, prompt, dpi), its text or its failure and its attempts (folders 0700, files 0600, each written whole and renamed into place, so a stopped run keeps every page it had). **A page already read is never sent again**; a changed file has another hash, so only ITS pages are read again; changing the model, the prompt or the dpi reads the pages again. The page pictures are never stored. Delete the folder to forget everything that was read. Turning the block off removes the read text from the index again (the stored pages stay, so turning it on again sends nothing). Libraries with no `vision` block have no `pageread` folder.
+
+**What `status` and `doctor` say** (per library with a `vision` block; `status` asks nothing, `doctor` asks `GET <endpoint>/models`):
+
+```
+scanned pages: 41 with no text layer in 3 PDF files; 12 read from the page image, 2 failed (tried again by the next run), 4 over the page limit
+page reading: on, endpoint 127.0.0.1 (this machine or a private network), model ocr-small; the endpoint is not asked here (nexus-librarian doctor)      (status)
+page reading: ready, 127.0.0.1 (this machine or a private network) answered in 4 ms, model ocr-small                                                    (doctor)
+page reading: NOT REACHABLE: 127.0.0.1 (...): did not answer (ECONNREFUSED); pages wait, nothing is sent until it answers (model ocr-small)             (doctor)
+page reading: REFUSED: this library is sensitive: page images may only go to a server on this machine or a private network, and ocr.example.com is not one (no setting lifts this); nothing is sent
+page reading: off (vision.enabled is not true); nothing is read or sent
+rasteriser: pdftoppm /usr/bin/pdftoppm (pdftoppm version 24.02.0)       or       rasteriser: no rasteriser: install poppler-utils (it provides pdftoppm; ...)
+a refresh would send 23 pages (at most 200 per run and 40 per file); 5 more wait for the next run: run nexus-librarian index scans
+```
+`nexus-librarian index scans` ends with: `scans: page reading: 41 pages without a text layer in 3 files: 23 read now, 12 already read, 2 failed, 4 over the page limit (23 sent to 127.0.0.1, 61.4 s)`, then `read by a model (ocr-small): about 5 percent of words can be wrong; check the pages cited (OCR)`. The same numbers are in `refresh()` as `pageRead`, in `status --json` and `doctor --json` as `vision`, and `list()` says `vision: { state: 'on' | 'off' | 'refused' | 'invalid', host, private, model }`. `coverage` no longer counts a page that was read as unindexed (`pages read from the page image: N`).
+
+**Not done in this version** (see the 0.7.0 entry): a confirmation step before the first run, a blank-page test before a page is sent, pictures as documents, a second reader, a classical OCR engine, an orientation check.
 
 ## PDF copies of Word files (page citations)
 

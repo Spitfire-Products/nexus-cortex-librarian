@@ -76,6 +76,7 @@ function normalize(doc, opts = {}) {
   const out = [];
   let lc = 0;
   let lastPage;
+  let lastOcr = false;
   let lastSheet = "";
   const put = (...xs) => {
     for (const x of xs) {
@@ -83,13 +84,16 @@ function normalize(doc, opts = {}) {
       lc += 1 + (x.includes("\n") ? x.split("\n").length - 1 : 0);
     }
   };
-  const mark = (page) => {
-    if (page !== void 0 && page !== lastPage) {
-      put(`<!-- p:${page} -->`);
+  const mark = (page, ocr) => {
+    const o = ocr === true && page !== void 0;
+    if (page !== void 0 && (page !== lastPage || o !== lastOcr)) {
+      put(`<!-- p:${page}${o ? " ocr" : ""} -->`);
       lastPage = page;
+      lastOcr = o;
     } else if (page === void 0 && lastPage !== void 0) {
       put("<!-- p:- -->");
       lastPage = void 0;
+      lastOcr = false;
     }
   };
   const sheetMark = (sheet, range) => {
@@ -108,23 +112,23 @@ function normalize(doc, opts = {}) {
       if (opts.lines) opts.lines[bi] = { first, last: Math.max(lc - 1, first), ...rows ? { rows } : {} };
     };
     if (b.kind === "heading") {
-      mark(b.anchor.page);
+      mark(b.anchor.page, b.anchor.ocr);
       if (b.anchor.sheet) sheetMark(b.anchor.sheet, b.anchor.range);
       const f = lc + 1;
       para(["#".repeat(b.level) + " " + oneLine2(b.text)]);
       done(f);
     } else if (b.kind === "para") {
-      mark(b.anchor.page);
+      mark(b.anchor.page, b.anchor.ocr);
       const f = lc + 1;
       para(b.text.split(/\r?\n+/).map((l) => guard(l.trimEnd())).filter(Boolean));
       done(f);
     } else if (b.kind === "note") {
-      mark(b.anchor.page);
+      mark(b.anchor.page, b.anchor.ocr);
       const f = lc + 1;
       para(b.text.split(/\r?\n+/).map((l) => "> " + l.trimEnd()).filter((l) => l !== "> "));
       done(f);
     } else if (b.kind === "list") {
-      mark(b.anchor.page);
+      mark(b.anchor.page, b.anchor.ocr);
       const f = lc + 1;
       const counters = [];
       const lines = [];
@@ -147,7 +151,7 @@ function normalize(doc, opts = {}) {
       let f = 0;
       const rows = [];
       for (const g of groupTable(b, maxChars)) {
-        mark(b.anchor.page);
+        mark(b.anchor.page, b.anchor.ocr);
         if (b.anchor.sheet) {
           lastSheet = "";
           sheetMark(b.anchor.sheet, g.range ?? b.anchor.range);
@@ -231,15 +235,18 @@ function locForRange(locs, start, end) {
   const out = { ...first };
   let maxPage = first.page;
   let box = first.range ? parseRange(first.range) : null;
+  let anyOcr = first.ocr === true;
   for (let i = s; i < e; i++) {
     const l = locs[i];
     if (noText(l)) continue;
+    if (l.ocr) anyOcr = true;
     if (l.page !== void 0 && (maxPage === void 0 || l.page > maxPage)) maxPage = l.page;
     if (l.sheet === first.sheet && l.range) {
       const r = parseRange(l.range);
       if (r) box = box ? { r1: Math.min(box.r1, r.r1), c1: Math.min(box.c1, r.c1), r2: Math.max(box.r2, r.r2), c2: Math.max(box.c2, r.c2) } : r;
     }
   }
+  if (anyOcr) out.ocr = true;
   if (first.page !== void 0 && maxPage !== void 0 && maxPage > first.page) out.pageEnd = maxPage;
   if (box && first.sheet !== void 0) out.range = rangeText(box.r1, box.c1, box.r2, box.c2);
   return out;

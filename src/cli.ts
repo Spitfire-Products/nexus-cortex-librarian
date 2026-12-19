@@ -2,12 +2,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Spitfire-Commercial
 // Copyright (c) 2025-2026 Spitfire Products. See LICENSE and LICENSE-COMMERCIAL.md.
 /** nexus-librarian list | index [corpus] [--force] | search <q> | ask <q> | eval <cases.tsv> [-k N] | doctor | documents [id]  (--corpus ID, --all, --json)
+ *  index <library> --count-pages: how many scanned pages (PDF pages with no text layer) a run would send to the vision endpoint; sends nothing, writes nothing (README: "Reading scanned pages (optional)")
  *  doctor: is the semantic leg answering? Indexes each corpus in scope, runs one probe search per folder; exit 0 = ok or off by choice, 1 = a leg is degraded (word matching only)
  *  status [--json]: every registered library (root, in scope here, everywhere, files, last indexed)
  *  set up:  add <dir> [--id x] [--title t] [--ext .md,.txt] [--exclude a,b] [--project] [--everywhere] [--dry-run] [--force] [--json] | remove <id> [--delete-index] | refresh [id] [--force] | scope | scope <id> --everywhere|--local
  *  exit codes: 0 ok · 1 unexpected error · 2 usage · 3 refused or failed precondition (nothing configured, bad path, over the size cap, corrupt registry, read-only) */
 import { evaluateAsync, loadCases } from './eval.js';
-import { DOCUMENTS_HELP, embeddingHelp, HELP, metadataHelp, NO_LIBRARY } from './help.js';
+import { DOCUMENTS_HELP, embeddingHelp, HELP, metadataHelp, NO_LIBRARY, visionHelp } from './help.js';
 import { poolFor, refineBy, type DedupeMode } from './perDocument.js';
 import { VERSION } from './version.js';
 import { describePlan, formatAnswer, openLibrary, planJson } from './library.js';
@@ -23,12 +24,13 @@ import { documentsCsv, formatDocuments, listDocuments, metaFieldsOf } from './do
 import { parseMetaFlags, validateMetaFilter } from './metaFilter.js';
 import { formatMetaSummary, metaCorpus } from './metaPhase.js';
 import { formatPdfCopySummary, pdfCopyCorpus } from './pdfCopyPhase.js';
+import { formatPageReadPlan, formatPageReadSummary, pageReadCorpus, pageReadPlan } from './pageReadPhase.js';
 import type { MetaFilter } from './metaTypes.js';
 
 const args = process.argv.slice(2); const cmd = args[0];
 if (cmd === '--version' || cmd === '-v' || cmd === 'version') { console.log(VERSION); process.exit(0); }
 if (cmd === 'documents' && (args.includes('--help') || args.includes('-h'))) { console.log(DOCUMENTS_HELP); process.exit(0); }
-if (cmd === undefined || args.includes('--help') || args.includes('-h') || cmd === 'help') { const hc = loadConfig(); console.log(HELP + embeddingHelp(hc) + metadataHelp(hc)); process.exit(0); }
+if (cmd === undefined || args.includes('--help') || args.includes('-h') || cmd === 'help') { const hc = loadConfig(); console.log(HELP + embeddingHelp(hc) + metadataHelp(hc) + visionHelp(hc)); process.exit(0); }
 const flag = (n: string): string | undefined => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : undefined; };
 const has = (n: string): boolean => args.includes(n);
 const VALUE_FLAGS = ['--corpus', '-k', '--per-file', '--per-document', '--dedupe', '--id', '--title', '--ext', '--exclude', '--meta', '--sort'];
@@ -47,7 +49,7 @@ const metaFilter = (ids: readonly string[]): MetaFilter | undefined => {
   try { const f = metaFieldsOf(lib.cfg, lib.cfg.corpora.filter((c) => ids.includes(c.id))); return validateMetaFilter(parseMetaFlags(metaFlags), f.names, '--meta', f.dates); }
   catch (e) { console.error(`nexus-librarian: ${(e as Error).message}${/unknown metadata field/.test((e as Error).message) ? ' (--meta needs a "metadata" block in the configuration of the library it searches)' : ''}`); return process.exit(2); }
 };
-const usage = (): never => { console.error('(nexus-librarian --help shows every command with an example)\nusage: nexus-librarian list | index [corpus] [--force] | search <query> | ask <query> | eval <cases.tsv> [-k N] [--corpus ID] [--all] [--json]\n       nexus-librarian documents [<id>] [--meta key=value] [--sort field] [--json | --csv]   (one row per document of a library)\n       nexus-librarian doctor [--corpus ID] [--all] [--json]   (is semantic search answering? exit 0 = ok or off by choice, 1 = degraded: word matching only)\n       nexus-librarian add <dir> [--id x] [--title t] [--ext .md,.txt] [--exclude a,b] [--project] [--everywhere] [--dry-run] [--force] [--json] | remove <id> [--delete-index] | refresh [id] [--force] | scope | scope <id> --everywhere|--local\n       nexus-librarian status [--json]   (every registered library: root, in scope here, everywhere, files, last indexed)'); return process.exit(2); };
+const usage = (): never => { console.error('(nexus-librarian --help shows every command with an example)\nusage: nexus-librarian list | index [corpus] [--force] [--count-pages] | search <query> | ask <query> | eval <cases.tsv> [-k N] [--corpus ID] [--all] [--json]\n       nexus-librarian documents [<id>] [--meta key=value] [--sort field] [--json | --csv]   (one row per document of a library)\n       nexus-librarian doctor [--corpus ID] [--all] [--json]   (is semantic search answering? exit 0 = ok or off by choice, 1 = degraded: word matching only)\n       nexus-librarian add <dir> [--id x] [--title t] [--ext .md,.txt] [--exclude a,b] [--project] [--everywhere] [--dry-run] [--force] [--json] | remove <id> [--delete-index] | refresh [id] [--force] | scope | scope <id> --everywhere|--local\n       nexus-librarian status [--json]   (every registered library: root, in scope here, everywhere, files, last indexed)'); return process.exit(2); };
 
 /** The set-up commands: they work with nothing configured yet (that is what they are for). */
 async function setupCommand(): Promise<boolean> {
@@ -61,7 +63,9 @@ async function setupCommand(): Promise<boolean> {
         say(formatSetupSummary(s), { ...s, scopeNote: scopeNote(s).map((l) => l.trim()) }); if (s.overCap || (s.dryRun && s.files === 0 && !has('--force'))) process.exitCode = 3; return true;
       }
       case 'remove': { const id = positional[0]; if (!id) usage(); const r = await removeCorpus(id!, has('--delete-index') ? { deleteIndex: true } : {}); say(`Removed corpus "${r.id}" from ${r.removedFrom.join(', ')}${r.indexDeleted ? '; its index was deleted' : ''}. Your documents were not touched.`, r); return true; }
-      case 'refresh': { const r = await refreshCorpus(positional[0], { ...(has('--force') ? { force: true } : {}), onLockWait: (h, sec) => { if (!json) console.error(`nexus-librarian: another process is indexing this library (pid ${h?.pid ?? 'unknown'}, started ${h?.started ?? 'unknown'}); waiting up to ${sec} s for it (LIBRARIAN_LOCK_WAIT_SEC)`); }, onPdfCopyProgress: (p) => { if (!json && p.status !== 'unchanged') console.error(`  [pdf ${p.done}/${p.total}] ${p.rel}: ${p.status}${p.reason ? ' (' + p.reason + ')' : ''}`); } }); say(r.map(formatRefresh).join('\n') || 'Nothing to refresh.', r); if (r.some((x) => x.error)) process.exitCode = 3; return true; }
+      case 'refresh': {
+        if (has('--count-pages')) { const cfg = loadConfig(); const ts = cfg.corpora.filter((x) => !positional[0] || x.id === positional[0]); if (positional[0] && !ts.length) { console.error(`No library "${positional[0]}". Known: ${cfg.corpora.map((x) => x.id).join(', ')}.`); process.exit(3); } const ps = []; for (const c of ts) ps.push(await pageReadPlan(c, cfg, storeRoot(cfg))); say(ps.map(formatPageReadPlan).join('\n') || 'No library.', ps); if (ps.some((p) => p.state === 'none' || p.state === 'invalid' || p.state === 'refused')) process.exitCode = 3; return true; }
+        const r = await refreshCorpus(positional[0], { ...(has('--force') ? { force: true } : {}), onLockWait: (h, sec) => { if (!json) console.error(`nexus-librarian: another process is indexing this library (pid ${h?.pid ?? 'unknown'}, started ${h?.started ?? 'unknown'}); waiting up to ${sec} s for it (LIBRARIAN_LOCK_WAIT_SEC)`); }, onPdfCopyProgress: (p) => { if (!json && p.status !== 'unchanged') console.error(`  [pdf ${p.done}/${p.total}] ${p.rel}: ${p.status}${p.reason ? ' (' + p.reason + ')' : ''}`); }, onPageReadProgress: (p) => { if (!json) console.error(`  [page ${p.done}/${p.total}] ${p.rel} p.${p.page}: ${p.status}${p.reason ? ' (' + p.reason + ')' : ''} (${p.ms} ms)`); } }); say(r.map(formatRefresh).join('\n') || 'Nothing to refresh.', r); if (r.some((x) => x.error || x.pageRead?.state === 'refused' || x.pageRead?.state === 'invalid')) process.exitCode = 3; return true; }
       case 'scope': {
         const id = positional[0];
         if (id) {   // scope <id> --everywhere | --local: change where an existing library is searched from
@@ -86,6 +90,8 @@ const unknownCorpus = (): void => { if (corpus && !lib.cfg.corpora.some((c) => c
 switch (cmd) {
   case 'list': console.log(JSON.stringify(lib.list(), null, 2)); break;
   case 'index': for (const c of lib.cfg.corpora.filter((x) => !positional[0] || x.id === positional[0])) {
+    // `index <library> --count-pages`: how many scanned pages a run would send; nothing is sent and nothing is written
+    if (has('--count-pages')) { const p = await pageReadPlan(c, lib.cfg, storeRoot(lib.cfg)); console.log(formatPageReadPlan(p)); if (p.state === 'none' || p.state === 'invalid' || p.state === 'refused') process.exitCode = 3; continue; }
     // one process indexes a library at a time (the index lock, lock.ts): a second `index` of the same library waits (LIBRARIAN_LOCK_WAIT_SEC, default 120 s) and then finds everything done; still busy when the wait ends = exit code 3, nothing changed
     try { await withLibraryLock(storeRoot(lib.cfg), c.id, async () => {
     // the extraction phase: Word / Excel / PDF / CSV files are read HERE (with progress on stderr), never during a search; text files are read by the index build as before
@@ -96,6 +102,8 @@ switch (cmd) {
     const mx = await metaCorpus(c, lib.cfg, storeRoot(lib.cfg), has('--force') ? { force: true } : {}); if (mx) console.log(formatMetaSummary(mx));
     // the PDF-copy step (only for a library with a `pdfCopy` block): Word files are rendered to PDF HERE (one at a time, with progress on stderr), their passages get the page of the copy; one summary line
     const px = await pdfCopyCorpus(c, lib.cfg, storeRoot(lib.cfg), { ...(has('--force') ? { force: true } : {}), onProgress: (p) => { if (p.status !== 'unchanged') console.error(`  [pdf ${p.done}/${p.total}] ${p.rel}: ${p.status}${p.reason ? ' (' + p.reason + ')' : ''}${p.ms ? ` (${p.ms} ms)` : ''}`); } }); if (px) console.log(formatPdfCopySummary(px));
+    // the page-reading step (only for a library with an enabled `vision` block): scanned pages are read HERE (one request per page, progress on stderr), never by a search; one summary line
+    const rx = await pageReadCorpus(c, lib.cfg, storeRoot(lib.cfg), { ...(has('--force') ? { force: true } : {}), onProgress: (p) => console.error(`  [page ${p.done}/${p.total}] ${p.rel} p.${p.page}: ${p.status}${p.reason ? ' (' + p.reason + ')' : ''} (${p.ms} ms)`) }); if (rx) { console.log(formatPageReadSummary(rx)); if (rx.state !== 'on') process.exitCode = Math.max(Number(process.exitCode ?? 0), 3); }
     // the neural embeddings (only when an `embedding` block applies to this library; nothing is printed and nothing is sent otherwise)
     const e = await embedIndex(c, lib.cfg, storeRoot(lib.cfg), process.env, { ...(has('--yes') ? { yes: true } : {}), ...(has('--dry-run') ? { dryRun: true } : {}), ...(has('--force') ? { force: true } : {}), onProgress: (p) => console.error(`  embedding [${p.done}/${p.total}] passages (${p.ms} ms)`) });
     for (const l of e.lines) console.log(l);

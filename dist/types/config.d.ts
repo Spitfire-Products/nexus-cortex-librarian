@@ -1,6 +1,7 @@
 import type { SgrepHint } from './sgrep.js';
 import { type ExtractSettings } from './extractFormats.js';
 import { type PdfCopyConfig } from './pdfCopyConfig.js';
+import { type VisionConfig } from './pageReadConfig.js';
 import type { MetadataConfig } from './metaTypes.js';
 export interface CorpusConfig {
     id: string; /** true = in scope from EVERY directory (a company-wide library such as SOPs); default = only from inside `root` */
@@ -30,8 +31,8 @@ export interface CorpusConfig {
     indexKey?: string; /** document extraction (docx, xlsx, pdf, csv): which formats are on and the per-file limits; see extractFormats.ts. Absent = every listed format on, default limits. */
     extract?: ExtractSettings; /** true = no document bytes, page images or extracted text may leave the machine (a flag read in 0.2.0; the OCR / vision tiers that would honour it arrive later) */
     sensitive?: boolean; /** accepted and ignored in this version (OCR arrives in a later release) */
-    ocr?: unknown; /** accepted and ignored in this version */
-    vision?: unknown; /** per-document metadata for THIS library, over the top-level `metadata` block field by field; `false` = none for this library (README: "Document metadata") */
+    ocr?: unknown; /** reading the scanned pages of PDF files through a vision model (README: "Reading scanned pages (optional)"), over the top-level `vision` block field by field; `false` = none for this library. Off unless `enabled` is true. */
+    vision?: VisionConfig | false; /** per-document metadata for THIS library, over the top-level `metadata` block field by field; `false` = none for this library (README: "Document metadata") */
     metadata?: MetadataConfig | false; /** PDF copies of the Word files of THIS library (README: "PDF copies of Word files (page citations)"), over the top-level `pdfCopy` block field by field; `false` = none for this library */
     pdfCopy?: PdfCopyConfig | false;
 }
@@ -71,7 +72,8 @@ export interface LibrarianConfig {
     embedding?: EmbeddingConfig; /** only when a `semantic` block is configured */
     semantic?: SemanticConfig; /** only when a top-level `metadata` block is configured: per-document metadata for every library that does not say otherwise */
     metadata?: MetadataConfig; /** only when a top-level `pdfCopy` block is configured: Word files are rendered to a PDF copy and their passages get the page of the copy, for every library that does not say otherwise */
-    pdfCopy?: PdfCopyConfig;
+    pdfCopy?: PdfCopyConfig; /** only when a top-level `vision` block is configured: the default for every library that does not say otherwise (a library's own block is laid over it field by field) */
+    vision?: VisionConfig;
     storeDir?: string; /** false = do not add the built-in cortex-docs corpus */
     builtin?: boolean; /** Set ONLY by `restrictConfig` (allow.ts), never read from a file: the caller of this configuration is limited to the libraries listed, `corpora` already holds nothing else, and the default search covers all of them whatever the directory. */
     allowedCorpora?: readonly string[];

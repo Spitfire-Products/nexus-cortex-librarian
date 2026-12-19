@@ -21,7 +21,17 @@ export interface FileEntry {
         cut?: number;
     };
     textTruncated?: true; /** only with a `pdfCopy` block: the key of the PDF copy and mapping this entry's chunks were last given their pages from (pdfCopyPhase.ts); an entry without it (or with another one) is mapped again by the next `index` */
-    pdfStamp?: string; /** rule version of the page / range stamping of the chunks (chunk.ts); an entry with an older one is re-chunked from the extraction cache by the next `index` run */
+    pdfStamp?: string; /** only with an enabled `vision` block, once pages of this PDF that have no text layer were read from their pictures (pageReadPhase.ts): the key of that reading (so it is made again only when it changes), the model, how many of those pages are covered (blank pages included), the pages that hold text, and the status and reason the extraction had given, kept to put back when the reading is switched off */
+    pageRead?: {
+        stamp: string;
+        model: string;
+        done: number;
+        pages: number[];
+        plain: {
+            status: string;
+            reason?: string;
+        };
+    }; /** rule version of the page / range stamping of the chunks (chunk.ts); an entry with an older one is re-chunked from the extraction cache by the next `index` run */
     locv?: number;
 }
 /** Bump when the way a chunk's location (page range, sheet range) is computed changes: 2 = pages without text no longer appear in a passage's page range (0.2.1). */

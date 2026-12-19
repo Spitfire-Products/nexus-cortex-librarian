@@ -22,6 +22,7 @@ export interface FormatCoverage {
   /** no up-to-date extraction yet: run `nexus-librarian index` */ pending: number;
   /** PDF pages with no text layer, and pages beyond maxPages that were not read */ pagesNoText: number; pagesCut: number;
   /** PDF pages with 1 to 24 characters of text: indexed, but possibly scans that carry only a page number */ pagesSparse: number;
+  /** only when some were read: PDF pages with no text layer that a model read from their pictures (a library with an enabled `vision` block); they are indexed and are not in `pagesNoText` */ pagesRead?: number;
 }
 export interface ExtractionCoverage {
   formats: FormatCoverage[];
@@ -51,7 +52,7 @@ export function extractionCoverage(corpus: CorpusConfig, storeDir: string): Extr
     else if (s === 'timeout') c.timedOut++;
     else if (s.startsWith('failed')) c.failed[s] = (c.failed[s] ?? 0) + 1;
     else c.skipped[s] = (c.skipped[s] ?? 0) + 1;
-    if (e.pages) { c.pagesNoText += e.pages.noText; c.pagesCut += e.pages.cut ?? 0; c.pagesSparse += e.pages.sparse ?? 0; }
+    if (e.pages) { const read = Math.min(e.pageRead?.done ?? 0, e.pages.noText); c.pagesNoText += e.pages.noText - read; if (read) c.pagesRead = (c.pagesRead ?? 0) + read; c.pagesCut += e.pages.cut ?? 0; c.pagesSparse += e.pages.sparse ?? 0; }
   }
   const formats = [...by.values()].sort((a, b) => (a.ext < b.ext ? -1 : 1));
   const unindexedPages = formats.reduce((n, f) => n + f.pagesNoText + f.pagesCut, 0);
@@ -78,7 +79,9 @@ export function formatCoverage(c: ExtractionCoverage, indent = '  '): string[] {
   if (c.sourceTooLarge) lines.push(`${indent}skipped: ${c.sourceTooLarge} over the source size limit (extract.maxFileMB), never opened`);
   if (c.switchedOff) lines.push(`${indent}skipped: ${c.switchedOff} of a format switched off in the configuration (extract.<format>: false)`);
   const noText = c.formats.reduce((n, f) => n + f.pagesNoText, 0); const cut = c.formats.reduce((n, f) => n + f.pagesCut, 0);
-  if (noText) lines.push(`${indent}unindexed pages: ${noText} (no text layer; OCR not available in this version)`);
+  const read = c.formats.reduce((n, f) => n + (f.pagesRead ?? 0), 0);
+  if (noText) lines.push(`${indent}unindexed pages: ${noText} (no text layer; a scanned page is read only when a "vision" block is on: README "Reading scanned pages (optional)")`);
+  if (read) lines.push(`${indent}pages read from the page image: ${read} (read by a model: about 5 percent of words can be wrong; check the passages cited (OCR))`);
   if (cut) lines.push(`${indent}unindexed pages: ${cut} (beyond extract.maxPages; raise it to read them)`);
   const sparse = c.formats.reduce((n, f) => n + (f.pagesSparse ?? 0), 0);
   if (sparse) lines.push(`${indent}pages with very little text: ${sparse} (under 25 characters each; indexed; check whether they are scanned pages)`);

@@ -14,6 +14,7 @@ import { isInside, resolveScope, type Scope } from './library.js';
 import { extractCorpus, formatExtractSummary, type ExtractPhaseSummary, type ExtractProgress } from './extractPhase.js';
 import { formatMetaSummary, metaCorpus } from './metaPhase.js';
 import { formatPdfCopySummary, pdfCopyCorpus, type PdfCopyProgress, type PdfCopySummary } from './pdfCopyPhase.js';
+import { formatPageReadSummary, pageReadCorpus, type PageReadProgress, type PageReadSummary } from './pageReadPhase.js';
 import type { MetaSummary } from './metaTypes.js';
 import { isExtractExt } from './extractFormats.js';
 import { LibraryBusyError, withLibraryLock, type LockOptions } from './lock.js';
@@ -197,7 +198,7 @@ export interface SetupSummary {
   /** Dry run only: the directory is over a cap; the numbers are lower bounds and a real add needs `force`. */
   overCap?: string;
 }
-export interface RefreshSummary { extraction?: ExtractPhaseSummary; /** only when a `metadata` block applies to the library */ metadata?: MetaSummary; /** only when a `pdfCopy` block applies to the library */ pdfCopy?: PdfCopySummary; id: string; root?: string; files: number; chunks: number; reparsed: number; reused: number; removed: number; ms: number; skipped?: ScanSkipped; otherTypes?: Record<string, number>; error?: string; }
+export interface RefreshSummary { extraction?: ExtractPhaseSummary; /** only when a `metadata` block applies to the library */ metadata?: MetaSummary; /** only when a `pdfCopy` block applies to the library */ pdfCopy?: PdfCopySummary; /** only when an enabled, refused or invalid `vision` block applies to the library: the page-reading step */ pageRead?: PageReadSummary; id: string; root?: string; files: number; chunks: number; reparsed: number; reused: number; removed: number; ms: number; skipped?: ScanSkipped; otherTypes?: Record<string, number>; error?: string; }
 export interface RemoveSummary { id: string; removedFrom: string[]; indexDeleted: boolean; }
 
 interface Common { cwd?: string; env?: NodeJS.ProcessEnv; /** tests/embedders: the built-in snapshot to assume (null = none) */ builtinDir?: string | null; /** use this configuration instead of reading the configuration files (embedders that build theirs in code) */ config?: LibrarianConfig; /** limit the call to the libraries with exactly these ids (allow.ts, the choke point): any other library does not exist for it; add / remove / scope are refused, refresh and scope description see only these */ allowedCorpora?: readonly string[]; }
@@ -328,7 +329,7 @@ export async function removeCorpus(id: string, o: RemoveCorpusOptions = {}): Pro
   return { id: want, removedFrom, indexDeleted };
 }
 
-export interface RefreshCorpusOptions extends Common { force?: boolean; /** called after each Word file the PDF-copy step looked at (only with a `pdfCopy` block) */ onPdfCopyProgress?: (p: PdfCopyProgress) => void; /** called once when another process holds the library's index lock and this call starts to wait for it */ onLockWait?: LockOptions['onWait'] }
+export interface RefreshCorpusOptions extends Common { force?: boolean; /** called after each page the page-reading step tried (only with an enabled `vision` block) */ onPageReadProgress?: (p: PageReadProgress) => void; /** called after each Word file the PDF-copy step looked at (only with a `pdfCopy` block) */ onPdfCopyProgress?: (p: PdfCopyProgress) => void; /** called once when another process holds the library's index lock and this call starts to wait for it */ onLockWait?: LockOptions['onWait'] }
 
 /** Incrementally re-index one corpus (or every corpus when no id is given): only files whose size/mtime changed are re-read. A library another process is indexing is waited for (the index lock; `LIBRARIAN_LOCK_WAIT_SEC`, default 120 s): the second run then finds everything it would do already done. */
 export async function refreshCorpus(id?: string, o: RefreshCorpusOptions = {}): Promise<RefreshSummary[]> {
@@ -354,7 +355,10 @@ export async function refreshCorpus(id?: string, o: RefreshCorpusOptions = {}): 
         const idx = await buildIndexAsync(c, store);
         const mx = await metaCorpus(c, cfg, store, o.force ? { force: true } : {});   // the metadata step (only for a library with a `metadata` block): headers and first pages are read here, never by a search
         const pc = await pdfCopyCorpus(c, cfg, store, { env, ...(o.force ? { force: true } : {}), ...(o.onPdfCopyProgress ? { onProgress: o.onPdfCopyProgress } : {}) });   // the PDF-copy step (only for a library with a `pdfCopy` block): Word files are rendered here, never by a search
-        return { ...(ex.total ? { extraction: ex } : {}), ...(mx ? { metadata: mx } : {}), ...(pc ? { pdfCopy: pc } : {}), id: c.id, ...(c.root ? { root: c.root } : {}), files: idx.reused + idx.reparsed, chunks: idx.chunks.length, reparsed: idx.reparsed, reused: idx.reused, removed: idx.removed, ms: Date.now() - t0, ...(skipped ? { skipped } : {}), ...(otherTypes ? { otherTypes } : {}) };
+        const ixAt = (): number => { try { return fs.statSync(indexPath(store, c.id)).mtimeMs; } catch { return 0; } }; const ixBefore = ixAt();
+        const pr = await pageReadCorpus(c, cfg, store, { env, ...(o.force ? { force: true } : {}), ...(o.onPageReadProgress ? { onProgress: o.onPageReadProgress } : {}) });   // the page-reading step (only for a library with an enabled `vision` block): scanned pages are read here, never by a search
+        const chunksNow = ixAt() !== ixBefore ? (await buildIndexAsync(c, store)).chunks.length : idx.chunks.length;   // (the step rewrote the index: the passages it added or took out count)
+        return { ...(ex.total ? { extraction: ex } : {}), ...(mx ? { metadata: mx } : {}), ...(pc ? { pdfCopy: pc } : {}), ...(pr ? { pageRead: pr } : {}), id: c.id, ...(c.root ? { root: c.root } : {}), files: idx.reused + idx.reparsed, chunks: chunksNow, reparsed: idx.reparsed, reused: idx.reused, removed: idx.removed, ms: Date.now() - t0, ...(skipped ? { skipped } : {}), ...(otherTypes ? { otherTypes } : {}) };
       }));
     } catch (e) {
       if (want) throw e;   // a single named corpus: the caller gets the real error
@@ -446,7 +450,7 @@ export function scopeNote(s: Pick<SetupSummary, 'id' | 'root' | 'scope' | 'every
   if (s.scope === 'project') return [`  ${tense}: only when you work from ${s.root} itself (it is registered in that folder's own .cortex/corpora.json)${here}`, `  from elsewhere: re-add it with --everywhere (not --project), or name it per question with --corpus ${s.id}`];
   return [`  ${tense}: only from inside ${s.root} (a question asked from another directory skips it)${here}`, `  from elsewhere: --everywhere at add time (or later: nexus-librarian scope ${s.id} --everywhere), --corpus ${s.id} for one question, or --all`];
 }
-export function formatRefresh(r: RefreshSummary): string { const ot = formatOtherTypes(r.otherTypes, SETUP_DEFAULT_EXTENSIONS); return r.error ? `${r.id}: FAILED — ${r.error}` : `${r.id}: ${r.chunks} passages in ${r.files} files (${r.reparsed} re-read, ${r.reused} unchanged, ${r.removed} gone) in ${r.ms} ms${r.extraction ? `\n  ${formatExtractSummary(r.extraction)}` : ''}${r.metadata ? `\n  ${formatMetaSummary(r.metadata).split('\n').join('\n  ')}` : ''}${r.pdfCopy ? `\n  ${formatPdfCopySummary(r.pdfCopy).split('\n').join('\n  ')}` : ''}${ot ? `\n  ${ot}` : ''}`; }
+export function formatRefresh(r: RefreshSummary): string { const ot = formatOtherTypes(r.otherTypes, SETUP_DEFAULT_EXTENSIONS); return r.error ? `${r.id}: FAILED — ${r.error}` : `${r.id}: ${r.chunks} passages in ${r.files} files (${r.reparsed} re-read, ${r.reused} unchanged, ${r.removed} gone) in ${r.ms} ms${r.extraction ? `\n  ${formatExtractSummary(r.extraction)}` : ''}${r.metadata ? `\n  ${formatMetaSummary(r.metadata).split('\n').join('\n  ')}` : ''}${r.pdfCopy ? `\n  ${formatPdfCopySummary(r.pdfCopy).split('\n').join('\n  ')}` : ''}${r.pageRead ? `\n  ${formatPageReadSummary(r.pageRead).split('\n').join('\n  ')}` : ''}${ot ? `\n  ${ot}` : ''}`; }
 export function formatScope(d: ScopeDescription): string {
   return [d.message, ...d.corpora.map((c) => `  ${c.inScope ? '*' : ' '} ${c.id}${c.builtin ? ' (built-in)' : ''}${c.root ? `  ${c.root}` : ''}${c.everywhere ? '  (searched from every directory)' : c.root && !c.builtin ? '  (only from inside that folder)' : !c.root && !c.builtin ? '  (hand-written entry: searched from every directory)' : ''}`)].join('\n');
 }

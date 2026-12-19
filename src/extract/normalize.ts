@@ -55,11 +55,13 @@ function groupTable(b: Extract<Block, { kind: 'table' }>, maxChars: number): Gro
 
 export function normalize(doc: Pick<ExtractedDocument, 'blocks'>, opts: NormalizeOptions = {}): string {
   const maxChars = opts.maxGroupChars ?? DEFAULT_GROUP_CHARS;
-  const out: string[] = []; let lc = 0; let lastPage: number | undefined; let lastSheet = '';
+  const out: string[] = []; let lc = 0; let lastPage: number | undefined; let lastOcr = false; let lastSheet = '';
   const put = (...xs: string[]): void => { for (const x of xs) { out.push(x); lc += 1 + (x.includes('\n') ? x.split('\n').length - 1 : 0); } };   // lc = lines written so far (a table group is one entry of several lines)
-  const mark = (page: number | undefined): void => {
-    if (page !== undefined && page !== lastPage) { put(`<!-- p:${page} -->`); lastPage = page; }
-    else if (page === undefined && lastPage !== undefined) { put('<!-- p:- -->'); lastPage = undefined; }
+  // `ocr` = the text of this block was read from a picture of the page by a model (reading scanned pages, pageRead*.ts): the marker says so (`<!-- p:7 ocr -->`) and the passage is cited `(OCR)`. A block without it writes exactly the marker it always did.
+  const mark = (page: number | undefined, ocr?: boolean): void => {
+    const o = ocr === true && page !== undefined;
+    if (page !== undefined && (page !== lastPage || o !== lastOcr)) { put(`<!-- p:${page}${o ? ' ocr' : ''} -->`); lastPage = page; lastOcr = o; }
+    else if (page === undefined && lastPage !== undefined) { put('<!-- p:- -->'); lastPage = undefined; lastOcr = false; }
   };
   const sheetMark = (sheet: string, range: string | undefined): void => {
     const k = sheet + '\u0000' + (range ?? ''); if (k === lastSheet) return; lastSheet = k;
@@ -70,14 +72,14 @@ export function normalize(doc: Pick<ExtractedDocument, 'blocks'>, opts: Normaliz
   for (const [bi, b] of doc.blocks.entries()) {
     const done = (first: number, rows?: number[]): void => { if (opts.lines) opts.lines[bi] = { first, last: Math.max(lc - 1, first), ...(rows ? { rows } : {}) }; };
     if (b.kind === 'heading') {
-      mark(b.anchor.page); if (b.anchor.sheet) sheetMark(b.anchor.sheet, b.anchor.range);
+      mark(b.anchor.page, b.anchor.ocr); if (b.anchor.sheet) sheetMark(b.anchor.sheet, b.anchor.range);
       const f = lc + 1; para(['#'.repeat(b.level) + ' ' + oneLine(b.text)]); done(f);
     } else if (b.kind === 'para') {
-      mark(b.anchor.page); const f = lc + 1; para(b.text.split(/\r?\n+/).map((l) => guard(l.trimEnd())).filter(Boolean)); done(f);
+      mark(b.anchor.page, b.anchor.ocr); const f = lc + 1; para(b.text.split(/\r?\n+/).map((l) => guard(l.trimEnd())).filter(Boolean)); done(f);
     } else if (b.kind === 'note') {
-      mark(b.anchor.page); const f = lc + 1; para(b.text.split(/\r?\n+/).map((l) => '> ' + l.trimEnd()).filter((l) => l !== '> ')); done(f);
+      mark(b.anchor.page, b.anchor.ocr); const f = lc + 1; para(b.text.split(/\r?\n+/).map((l) => '> ' + l.trimEnd()).filter((l) => l !== '> ')); done(f);
     } else if (b.kind === 'list') {
-      mark(b.anchor.page); const f = lc + 1; const counters: number[] = []; const lines: string[] = [];
+      mark(b.anchor.page, b.anchor.ocr); const f = lc + 1; const counters: number[] = []; const lines: string[] = [];
       // A numbered list that directly follows another numbered list is the SAME list in the source, cut in two by something that left no text (a picture
       // between two steps): its numbering goes on instead of starting at 1 again. Text, a heading or a table in between starts a new count.
       const prev = bi > 0 ? doc.blocks[bi - 1] : undefined;
@@ -91,7 +93,7 @@ export function normalize(doc: Pick<ExtractedDocument, 'blocks'>, opts: Normaliz
     } else if (b.kind === 'table') {
       let f = 0; const rows: number[] = [];
       for (const g of groupTable(b, maxChars)) {
-        mark(b.anchor.page);
+        mark(b.anchor.page, b.anchor.ocr);
         if (b.anchor.sheet) { lastSheet = ''; sheetMark(b.anchor.sheet, g.range ?? b.anchor.range); }
         const start = lc + 1; if (!f) f = start;
         put(g.text, '');
@@ -137,11 +139,13 @@ export function locForRange(locs: Loc[], start: number, end: number): Loc {
   while (e > s && noText(locs[e - 1]!)) e--;
   if (s >= e) { s = Math.max(0, start - 1); e = Math.min(locs.length, end); }
   const { marker: _m, blank: _b, ...first } = locs[s] ?? {}; void _m; void _b; const out: Loc = { ...first };
-  let maxPage = first.page; let box = first.range ? parseRange(first.range) : null;
+  // a passage with ANY text read from a picture of the page is flagged `ocr`: it can run on from a page with a text layer into a read one
+  let maxPage = first.page; let box = first.range ? parseRange(first.range) : null; let anyOcr = first.ocr === true;
   for (let i = s; i < e; i++) {
-    const l = locs[i]!; if (noText(l)) continue; if (l.page !== undefined && (maxPage === undefined || l.page > maxPage)) maxPage = l.page;
+    const l = locs[i]!; if (noText(l)) continue; if (l.ocr) anyOcr = true; if (l.page !== undefined && (maxPage === undefined || l.page > maxPage)) maxPage = l.page;
     if (l.sheet === first.sheet && l.range) { const r = parseRange(l.range); if (r) box = box ? { r1: Math.min(box.r1, r.r1), c1: Math.min(box.c1, r.c1), r2: Math.max(box.r2, r.r2), c2: Math.max(box.c2, r.c2) } : r; }
   }
+  if (anyOcr) out.ocr = true;
   if (first.page !== undefined && maxPage !== undefined && maxPage > first.page) out.pageEnd = maxPage;
   if (box && first.sheet !== undefined) out.range = rangeText(box.r1, box.c1, box.r2, box.c2);
   return out;

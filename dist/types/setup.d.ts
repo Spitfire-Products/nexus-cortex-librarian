@@ -2,6 +2,7 @@ import { type LibrarianConfig } from './config.js';
 import { type Scope } from './library.js';
 import { type ExtractPhaseSummary, type ExtractProgress } from './extractPhase.js';
 import { type PdfCopyProgress, type PdfCopySummary } from './pdfCopyPhase.js';
+import { type PageReadProgress, type PageReadSummary } from './pageReadPhase.js';
 import type { MetaSummary } from './metaTypes.js';
 import { type LockOptions } from './lock.js';
 import { DEFAULT_EXCLUDES, LEGACY_SETUP_EXTENSIONS, MAX_CANDIDATE_BYTES, MAX_CANDIDATE_FILES, MAX_FILE_BYTES, SETUP_DEFAULT_EXTENSIONS, type ScanSkipped } from './scan.js';
@@ -64,7 +65,8 @@ export interface SetupSummary {
 export interface RefreshSummary {
     extraction?: ExtractPhaseSummary; /** only when a `metadata` block applies to the library */
     metadata?: MetaSummary; /** only when a `pdfCopy` block applies to the library */
-    pdfCopy?: PdfCopySummary;
+    pdfCopy?: PdfCopySummary; /** only when an enabled, refused or invalid `vision` block applies to the library: the page-reading step */
+    pageRead?: PageReadSummary;
     id: string;
     root?: string;
     files: number;
@@ -115,7 +117,8 @@ export interface RemoveCorpusOptions extends Common {
 /** Unregister a corpus (from every registry file that lists it). Never touches the documents; with `deleteIndex` also deletes the librarian's own index for it. The built-in docs cannot be removed. */
 export declare function removeCorpus(id: string, o?: RemoveCorpusOptions): Promise<RemoveSummary>;
 export interface RefreshCorpusOptions extends Common {
-    force?: boolean; /** called after each Word file the PDF-copy step looked at (only with a `pdfCopy` block) */
+    force?: boolean; /** called after each page the page-reading step tried (only with an enabled `vision` block) */
+    onPageReadProgress?: (p: PageReadProgress) => void; /** called after each Word file the PDF-copy step looked at (only with a `pdfCopy` block) */
     onPdfCopyProgress?: (p: PdfCopyProgress) => void; /** called once when another process holds the library's index lock and this call starts to wait for it */
     onLockWait?: LockOptions['onWait'];
 }

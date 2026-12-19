@@ -76,3 +76,15 @@ Document metadata (a "metadata" block is configured):
   index / refresh             also read each document's header block, first page and .meta.json sidecar; prints "<id>: metadata read for N of M documents (P with placeholders, Q without a block)"
   doctor                      counts the documents with a block, with placeholders and without a block, per library`;
 }
+
+/** The scanned-page lines of `--help`, only when a `vision` block is configured. */
+export function visionHelp(cfg: LibrarianConfig): string {
+  if (!cfg.vision && !cfg.corpora.some((c) => c.vision && typeof c.vision === 'object')) return '';
+  return `
+
+Scanned pages (a "vision" block is configured; README: "Reading scanned pages (optional)"):
+  index [id] [--force]                     also reads the pages of PDF files that have no text layer through the vision endpoint (needs pdftoppm: poppler-utils), at most maxPages per file and maxPagesPerRun per run
+  index [id] --count-pages                 prints how many pages a run would send and exits; nothing is sent
+  doctor / status                          say whether the endpoint answers, its host, whether it is private, the model, and how many pages are read or waiting
+  a page read this way is cited "Manual.pdf, p.7 (OCR)"; about 5 percent of its words can be wrong, so check the pages cited (OCR)`;
+}

@@ -17,8 +17,9 @@ import {
   metaFieldsOf,
   metadataHelp,
   poolFor,
-  refineBy
-} from "./chunk-TQ6VCZKC.js";
+  refineBy,
+  visionHelp
+} from "./chunk-7OEASUCF.js";
 import {
   LibraryBusyError,
   SetupError,
@@ -28,19 +29,23 @@ import {
   extractCorpus,
   formatExtractSummary,
   formatMetaSummary,
+  formatPageReadPlan,
+  formatPageReadSummary,
   formatPdfCopySummary,
   formatRefresh,
   formatScope,
   formatScopeChange,
   formatSetupSummary,
   metaCorpus,
+  pageReadCorpus,
+  pageReadPlan,
   pdfCopyCorpus,
   refreshCorpus,
   removeCorpus,
   scopeNote,
   setCorpusScope,
   withLibraryLock
-} from "./chunk-Z2VN74UP.js";
+} from "./chunk-5O5OGXRQ.js";
 import {
   buildIndex,
   describePlan,
@@ -52,15 +57,16 @@ import {
   planJson,
   storeRoot,
   validateMetaFilter
-} from "./chunk-MGK3SXJZ.js";
-import "./chunk-OKIXWBGA.js";
-import "./chunk-JP2PHET5.js";
-import "./chunk-F662YI2N.js";
-import "./chunk-B3UDNYKL.js";
-import "./chunk-7B5DQEVH.js";
+} from "./chunk-7AZTJA3X.js";
 import "./chunk-GWO4SI2K.js";
 import "./chunk-7KO66BL4.js";
+import "./chunk-3SYJYB7Y.js";
+import "./chunk-57OB43PK.js";
+import "./chunk-RRHMZRWC.js";
+import "./chunk-5N6NSZWG.js";
+import "./chunk-B3UDNYKL.js";
 import "./chunk-5BM2ABLE.js";
+import "./chunk-KZNICVLK.js";
 import "./chunk-XWAT7PTQ.js";
 
 // src/cli.ts
@@ -76,7 +82,7 @@ if (cmd === "documents" && (args.includes("--help") || args.includes("-h"))) {
 }
 if (cmd === void 0 || args.includes("--help") || args.includes("-h") || cmd === "help") {
   const hc = loadConfig();
-  console.log(HELP + embeddingHelp(hc) + metadataHelp(hc));
+  console.log(HELP + embeddingHelp(hc) + metadataHelp(hc) + visionHelp(hc));
   process.exit(0);
 }
 var flag = (n) => {
@@ -113,7 +119,7 @@ var metaFilter = (ids) => {
   }
 };
 var usage = () => {
-  console.error("(nexus-librarian --help shows every command with an example)\nusage: nexus-librarian list | index [corpus] [--force] | search <query> | ask <query> | eval <cases.tsv> [-k N] [--corpus ID] [--all] [--json]\n       nexus-librarian documents [<id>] [--meta key=value] [--sort field] [--json | --csv]   (one row per document of a library)\n       nexus-librarian doctor [--corpus ID] [--all] [--json]   (is semantic search answering? exit 0 = ok or off by choice, 1 = degraded: word matching only)\n       nexus-librarian add <dir> [--id x] [--title t] [--ext .md,.txt] [--exclude a,b] [--project] [--everywhere] [--dry-run] [--force] [--json] | remove <id> [--delete-index] | refresh [id] [--force] | scope | scope <id> --everywhere|--local\n       nexus-librarian status [--json]   (every registered library: root, in scope here, everywhere, files, last indexed)");
+  console.error("(nexus-librarian --help shows every command with an example)\nusage: nexus-librarian list | index [corpus] [--force] [--count-pages] | search <query> | ask <query> | eval <cases.tsv> [-k N] [--corpus ID] [--all] [--json]\n       nexus-librarian documents [<id>] [--meta key=value] [--sort field] [--json | --csv]   (one row per document of a library)\n       nexus-librarian doctor [--corpus ID] [--all] [--json]   (is semantic search answering? exit 0 = ok or off by choice, 1 = degraded: word matching only)\n       nexus-librarian add <dir> [--id x] [--title t] [--ext .md,.txt] [--exclude a,b] [--project] [--everywhere] [--dry-run] [--force] [--json] | remove <id> [--delete-index] | refresh [id] [--force] | scope | scope <id> --everywhere|--local\n       nexus-librarian status [--json]   (every registered library: root, in scope here, everywhere, files, last indexed)");
   return process.exit(2);
 };
 async function setupCommand() {
@@ -137,13 +143,28 @@ async function setupCommand() {
         return true;
       }
       case "refresh": {
+        if (has("--count-pages")) {
+          const cfg = loadConfig();
+          const ts = cfg.corpora.filter((x) => !positional[0] || x.id === positional[0]);
+          if (positional[0] && !ts.length) {
+            console.error(`No library "${positional[0]}". Known: ${cfg.corpora.map((x) => x.id).join(", ")}.`);
+            process.exit(3);
+          }
+          const ps = [];
+          for (const c of ts) ps.push(await pageReadPlan(c, cfg, storeRoot(cfg)));
+          say(ps.map(formatPageReadPlan).join("\n") || "No library.", ps);
+          if (ps.some((p) => p.state === "none" || p.state === "invalid" || p.state === "refused")) process.exitCode = 3;
+          return true;
+        }
         const r = await refreshCorpus(positional[0], { ...has("--force") ? { force: true } : {}, onLockWait: (h, sec) => {
           if (!json) console.error(`nexus-librarian: another process is indexing this library (pid ${h?.pid ?? "unknown"}, started ${h?.started ?? "unknown"}); waiting up to ${sec} s for it (LIBRARIAN_LOCK_WAIT_SEC)`);
         }, onPdfCopyProgress: (p) => {
           if (!json && p.status !== "unchanged") console.error(`  [pdf ${p.done}/${p.total}] ${p.rel}: ${p.status}${p.reason ? " (" + p.reason + ")" : ""}`);
+        }, onPageReadProgress: (p) => {
+          if (!json) console.error(`  [page ${p.done}/${p.total}] ${p.rel} p.${p.page}: ${p.status}${p.reason ? " (" + p.reason + ")" : ""} (${p.ms} ms)`);
         } });
         say(r.map(formatRefresh).join("\n") || "Nothing to refresh.", r);
-        if (r.some((x) => x.error)) process.exitCode = 3;
+        if (r.some((x) => x.error || x.pageRead?.state === "refused" || x.pageRead?.state === "invalid")) process.exitCode = 3;
         return true;
       }
       case "scope": {
@@ -201,6 +222,12 @@ switch (cmd) {
     break;
   case "index":
     for (const c of lib.cfg.corpora.filter((x) => !positional[0] || x.id === positional[0])) {
+      if (has("--count-pages")) {
+        const p = await pageReadPlan(c, lib.cfg, storeRoot(lib.cfg));
+        console.log(formatPageReadPlan(p));
+        if (p.state === "none" || p.state === "invalid" || p.state === "refused") process.exitCode = 3;
+        continue;
+      }
       try {
         await withLibraryLock(storeRoot(lib.cfg), c.id, async () => {
           const x = await extractCorpus(c, storeRoot(lib.cfg), { ...has("--force") ? { force: true } : {}, onProgress: (p) => {
@@ -215,6 +242,11 @@ switch (cmd) {
             if (p.status !== "unchanged") console.error(`  [pdf ${p.done}/${p.total}] ${p.rel}: ${p.status}${p.reason ? " (" + p.reason + ")" : ""}${p.ms ? ` (${p.ms} ms)` : ""}`);
           } });
           if (px) console.log(formatPdfCopySummary(px));
+          const rx = await pageReadCorpus(c, lib.cfg, storeRoot(lib.cfg), { ...has("--force") ? { force: true } : {}, onProgress: (p) => console.error(`  [page ${p.done}/${p.total}] ${p.rel} p.${p.page}: ${p.status}${p.reason ? " (" + p.reason + ")" : ""} (${p.ms} ms)`) });
+          if (rx) {
+            console.log(formatPageReadSummary(rx));
+            if (rx.state !== "on") process.exitCode = Math.max(Number(process.exitCode ?? 0), 3);
+          }
           const e = await embedIndex(c, lib.cfg, storeRoot(lib.cfg), process.env, { ...has("--yes") ? { yes: true } : {}, ...has("--dry-run") ? { dryRun: true } : {}, ...has("--force") ? { force: true } : {}, onProgress: (p) => console.error(`  embedding [${p.done}/${p.total}] passages (${p.ms} ms)`) });
           for (const l of e.lines) console.log(l);
           if (e.exitCode) process.exitCode = Math.max(Number(process.exitCode ?? 0), e.exitCode);

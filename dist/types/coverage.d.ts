@@ -13,6 +13,7 @@ export interface FormatCoverage {
     /** PDF pages with no text layer, and pages beyond maxPages that were not read */ pagesNoText: number;
     pagesCut: number;
     /** PDF pages with 1 to 24 characters of text: indexed, but possibly scans that carry only a page number */ pagesSparse: number;
+    /** only when some were read: PDF pages with no text layer that a model read from their pictures (a library with an enabled `vision` block); they are indexed and are not in `pagesNoText` */ pagesRead?: number;
 }
 export interface ExtractionCoverage {
     formats: FormatCoverage[];

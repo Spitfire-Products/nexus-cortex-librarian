@@ -44,7 +44,8 @@ export interface HitLocation {
   /** the headings above the passage, outermost first (Word) */ headingPath?: string[];
   /** the sheet name (Excel; CSV: the file name) */ sheet?: string;
   /** the cell range on that sheet, for example `A12:F18` */ range?: string;
-  /** true when the text came from character recognition (not available in this version) */ ocr?: boolean;
+  /** true when the text of the passage was read from a picture of a scanned page by a vision model (a library with an enabled `vision` block): the citation says `(OCR)`, and about 5 percent of such words can be wrong */ ocr?: boolean;
+  /** only with `ocr`: the name of the model that read the page */ readBy?: string;
   /** absolute path of the original file */ src: string;
 }
 /** Where to open the original: the file, the page or the sheet and range, and one plain sentence for a person. */
@@ -183,6 +184,8 @@ export interface LibraryInfo {
   levelNote: string;
   /** present (true) only when the library is marked sensitive: passages are never sent to an answer model outside this machine or a private network */
   sensitive?: true;
+  /** present only when a `vision` block applies to the library: reading its scanned pages. `on` = enabled and allowed (nothing is asked of the endpoint here: `doctor()` does that), `off` = the block says no, `refused` = the privacy rules refuse the endpoint, `invalid` = the block has mistakes (nothing is sent in the last two). */
+  vision?: { state: 'off' | 'on' | 'refused' | 'invalid'; /** the host of the endpoint (no port) and whether it is this machine or a private network */ host?: string; private?: boolean; model?: string; /** why off / refused / invalid */ reason?: string };
   /** present only when a `metadata` block applies to the library: the sources it reads, the fields it fills (a filter may name these) and any mistake found in the block */
   metadata?: { sources: string[]; fields: string[]; problems?: string[] };
 }
@@ -220,6 +223,24 @@ export interface RefreshResult {
   metadata?: RefreshMetadata;
   /** present only when a `pdfCopy` block applies to the library: what the PDF-copy step did (`refresh` prints it as `<id>: pdf copies: N of M Word files rendered (...)`) */
   pdfCopy?: RefreshPdfCopy;
+  /** present only when an enabled, refused or invalid `vision` block applies to the library: what the page-reading step did (`refresh` prints it as `<id>: page reading: N pages without a text layer in M files: ...`) */
+  pageRead?: RefreshPageRead;
+}
+/** What the page-reading step of a refresh did to one library: scanned pages (PDF pages with no text layer) read from their pictures by a vision model. */
+export interface RefreshPageRead {
+  /** `on` = the step ran; `refused` = the privacy rules refused the endpoint; `invalid` = the block has mistakes (nothing was sent in the last two) */ state: 'on' | 'refused' | 'invalid';
+  /** the endpoint host (no port), whether it is this machine or a private network, and the model */ host?: string; private?: boolean; model?: string;
+  /** why `refused` / `invalid`, or why the run could not go on (no rasteriser) */ reason?: string;
+  /** PDF files with pages that have no text layer, and those pages */ files: number; pagesNoText: number;
+  /** pages sent to the endpoint in this run, and answered */ sent: number; read: number;
+  /** pages read earlier, not sent again */ cached: number;
+  /** failed now (tried again by the next refresh, 3 attempts in all) and pages that gave up */ failed: number; gaveUp: number;
+  /** left unread because their file has more pages than `maxPages`, and pages that wait for the next run (beyond `maxPagesPerRun`, or the run stopped) */ skipped: number; deferred: number;
+  /** of the pages read, those with nothing on them, and those with `[?]` marks (words the reader could not make out) */ blank: number; unsure: number;
+  /** PDF files whose pages could not be looked at (an unreadable PDF, or one that changed since it was extracted) */ unreadable: number;
+  /** `present` or `absent` (no pdftoppm: install poppler-utils) */ rasteriser: 'present' | 'absent';
+  /** why the run stopped early */ stopped?: string;
+  /** seconds the step took */ seconds: number;
 }
 /** What the PDF-copy step of a refresh did to one library. */
 export interface RefreshPdfCopy {
@@ -350,7 +371,7 @@ function parseOptions(o: unknown): Parsed {
 }
 
 // copies with only the contract's keys: nothing the core adds later leaks into the JSON by accident, and the caller can never reach the core's cached objects through a result
-const copyLoc = (l: ChunkLoc): HitLocation => ({ ...(l.page !== undefined ? { page: l.page } : {}), ...(l.pageEnd !== undefined ? { pageEnd: l.pageEnd } : {}), ...(l.headingPath ? { headingPath: [...l.headingPath] } : {}), ...(l.sheet !== undefined ? { sheet: l.sheet } : {}), ...(l.range !== undefined ? { range: l.range } : {}), ...(l.ocr ? { ocr: true } : {}), ...(l.pageSource ? { pageSource: l.pageSource } : {}), ...(l.pageApprox ? { pageApprox: true } : {}), ...(l.kind ? { kind: l.kind } : {}), src: l.src });
+const copyLoc = (l: ChunkLoc): HitLocation => ({ ...(l.page !== undefined ? { page: l.page } : {}), ...(l.pageEnd !== undefined ? { pageEnd: l.pageEnd } : {}), ...(l.headingPath ? { headingPath: [...l.headingPath] } : {}), ...(l.sheet !== undefined ? { sheet: l.sheet } : {}), ...(l.range !== undefined ? { range: l.range } : {}), ...(l.ocr ? { ocr: true } : {}), ...(l.ocr && l.readBy ? { readBy: l.readBy } : {}), ...(l.pageSource ? { pageSource: l.pageSource } : {}), ...(l.pageApprox ? { pageApprox: true } : {}), ...(l.kind ? { kind: l.kind } : {}), src: l.src });
 const copyOpen = (o: NonNullable<Hit['open']>): HitOpen => ({ path: o.path, ...(o.page !== undefined ? { page: o.page } : {}), ...(o.sheet !== undefined ? { sheet: o.sheet } : {}), ...(o.range !== undefined ? { range: o.range } : {}), hint: o.hint, ...(o.kind ? { kind: o.kind } : {}), ...(o.original !== undefined ? { original: o.original } : {}) });
 /** The citation of a passage that has no location in an extracted document (a text file): its heading trail when it has one, else its lines. Never empty. */
 const textCite = (rel: string, heading: string, start: number, end: number): string => (heading ? `${rel} › ${heading}` : `${rel}, lines ${start}-${end}`);
@@ -425,7 +446,7 @@ export function createLibrarian(opts: LibrarianOptions = {}): Librarian {
       const st = new Map(libraryStatus(here(), { env, light: true }, cfg).libraries.map((l) => [l.id, l]));
       return cfg.corpora.map((c): LibraryInfo => {
         const s = st.get(c.id)!; const rm = resolveMetadata(cfg, c);
-        return { id: c.id, title: c.title ?? c.id, paths: [...c.paths], ...(c.root ? { root: c.root } : {}), ...(c.builtin ? { builtin: true as const } : {}), inScope: s.inScope, everywhere: s.everywhere, files: s.files, chunks: s.passages, lastIndexed: s.lastIndexed, level: s.level, levelNote: s.levelNote, ...(c.sensitive === true ? { sensitive: true as const } : {}), ...(rm ? { metadata: { sources: [...rm.sources], fields: rm.fields.map((f) => f.name), ...(rm.problems.length ? { problems: [...rm.problems] } : {}) } } : {}) };
+        return { id: c.id, title: c.title ?? c.id, paths: [...c.paths], ...(c.root ? { root: c.root } : {}), ...(c.builtin ? { builtin: true as const } : {}), inScope: s.inScope, everywhere: s.everywhere, files: s.files, chunks: s.passages, lastIndexed: s.lastIndexed, level: s.level, levelNote: s.levelNote, ...(c.sensitive === true ? { sensitive: true as const } : {}), ...(s.vision ? { vision: { state: s.vision.state === 'configured' || s.vision.state === 'ready' || s.vision.state === 'unreachable' ? 'on' as const : s.vision.state, ...(s.vision.host ? { host: s.vision.host } : {}), ...(s.vision.private !== undefined ? { private: s.vision.private } : {}), ...(s.vision.model ? { model: s.vision.model } : {}), ...(s.vision.reason ? { reason: s.vision.reason } : {}) } } : {}), ...(rm ? { metadata: { sources: [...rm.sources], fields: rm.fields.map((f) => f.name), ...(rm.problems.length ? { problems: [...rm.problems] } : {}) } } : {}) };
       });
     }),
 
@@ -485,8 +506,8 @@ export function createLibrarian(opts: LibrarianOptions = {}): Librarian {
       const r = rs.find((x) => x.id === id) ?? rs[0]; if (!r) throw unknownCorpusError(id, current());
       const ex = r.extraction; const extracted = ex?.processed ?? 0;
       const noText = Object.entries(ex?.byStatus ?? {}).filter(([s]) => s !== 'ok' && s !== 'partial').reduce((n, [, v]) => n + v, 0);
-      const m = r.metadata; const pc = r.pdfCopy;
-      return { id: r.id, files: r.files, extracted, unchanged: Math.max(0, r.reused - extracted), chunks: r.chunks, unreadable: noText + (r.skipped?.unreadable ?? 0), ms: r.ms, ...(m ? { metadata: { documents: m.documents, read: m.read, withPlaceholders: m.withPlaceholders, withoutBlock: m.withoutBlock, unchanged: m.unchanged, opened: m.opened, ...(m.problems?.length ? { problems: [...m.problems] } : {}) } } : {}), ...(pc ? { pdfCopy: { words: pc.words, rendered: pc.rendered, converted: pc.converted, unchanged: pc.unchanged, failed: pc.failed, gaveUp: pc.gaveUp, absent: pc.absent, pending: pc.pending, mapped: pc.mapped, passages: pc.passages, approx: pc.approx, converter: pc.converter.state, batches: pc.batches, ...(pc.fonts ? { fonts: { state: pc.fonts.state, checked: pc.fonts.checked, unresolved: pc.fonts.unresolved.map((u) => ({ ...u })), ...(pc.fonts.installable ? { installable: pc.fonts.installable.map((u) => ({ ...u })) } : {}), ...(pc.fonts.needsAlias ? { needsAlias: pc.fonts.needsAlias.map((u) => ({ ...u })) } : {}), ...(pc.fonts.noFreeEquivalent ? { noFreeEquivalent: pc.fonts.noFreeEquivalent.map((u) => ({ ...u })) } : {}), ...(pc.fonts.notKnown ? { notKnown: pc.fonts.notKnown.map((u) => ({ ...u })) } : {}), ...(pc.fonts.reason ? { reason: pc.fonts.reason } : {}) } } : {}), ...(pc.problems?.length ? { problems: [...pc.problems] } : {}) } } : {}) };
+      const m = r.metadata; const pc = r.pdfCopy; const pr = r.pageRead;
+      return { id: r.id, files: r.files, extracted, unchanged: Math.max(0, r.reused - extracted), chunks: r.chunks, unreadable: noText + (r.skipped?.unreadable ?? 0), ms: r.ms, ...(m ? { metadata: { documents: m.documents, read: m.read, withPlaceholders: m.withPlaceholders, withoutBlock: m.withoutBlock, unchanged: m.unchanged, opened: m.opened, ...(m.problems?.length ? { problems: [...m.problems] } : {}) } } : {}), ...(pc ? { pdfCopy: { words: pc.words, rendered: pc.rendered, converted: pc.converted, unchanged: pc.unchanged, failed: pc.failed, gaveUp: pc.gaveUp, absent: pc.absent, pending: pc.pending, mapped: pc.mapped, passages: pc.passages, approx: pc.approx, converter: pc.converter.state, batches: pc.batches, ...(pc.fonts ? { fonts: { state: pc.fonts.state, checked: pc.fonts.checked, unresolved: pc.fonts.unresolved.map((u) => ({ ...u })), ...(pc.fonts.installable ? { installable: pc.fonts.installable.map((u) => ({ ...u })) } : {}), ...(pc.fonts.needsAlias ? { needsAlias: pc.fonts.needsAlias.map((u) => ({ ...u })) } : {}), ...(pc.fonts.noFreeEquivalent ? { noFreeEquivalent: pc.fonts.noFreeEquivalent.map((u) => ({ ...u })) } : {}), ...(pc.fonts.notKnown ? { notKnown: pc.fonts.notKnown.map((u) => ({ ...u })) } : {}), ...(pc.fonts.reason ? { reason: pc.fonts.reason } : {}) } } : {}), ...(pc.problems?.length ? { problems: [...pc.problems] } : {}) } } : {}), ...(pr ? { pageRead: { state: pr.state, ...(pr.host ? { host: pr.host } : {}), ...(pr.private !== undefined ? { private: pr.private } : {}), ...(pr.model ? { model: pr.model } : {}), ...(pr.reason ? { reason: pr.reason } : {}), files: pr.files, pagesNoText: pr.pagesNoText, sent: pr.sent, read: pr.read, cached: pr.cached, failed: pr.failed, gaveUp: pr.gaveUp, skipped: pr.skipped, deferred: pr.deferred, blank: pr.blank, unsure: pr.unsure, unreadable: pr.unreadable, rasteriser: pr.rasteriser, ...(pr.stopped ? { stopped: pr.stopped } : {}), seconds: pr.seconds } } : {}) };
     }),
 
     doctor: (id) => guard(async () => {
