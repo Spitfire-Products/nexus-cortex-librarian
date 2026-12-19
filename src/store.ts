@@ -18,29 +18,52 @@ export const LOC_RULE_VERSION = 2;
 export const INDEX_VERSION = 2;
 export interface IndexFile { version: 2; corpus: string; builtAt: number; files: Record<string, FileEntry>; key?: string; }
 export interface CorpusIndex { corpus: CorpusConfig; chunks: Chunk[]; reused: number; reparsed: number; removed: number;
-  /** files of an extracted type in the corpus, and how many of them have no up-to-date extraction yet (a search never extracts: `nexus-librarian index` does) */ extractTotal: number; pending: number; }
+  /** files of an extracted type in the corpus, and how many of them have no up-to-date extraction yet (a search never extracts: `nexus-librarian index` does) */ extractTotal: number; pending: number;
+  /** only for a library written by hand that holds a link whose real path leaves the library: the path of each such link inside the library. They are skipped, never indexed (listFilesDetailed) */ skippedLinks?: string[]; }
 
 const SKIP_DIRS = new Set(['node_modules', '.git', '.hg', '.svn', 'dist', '.cache']);
 
-export function listFiles(corpus: CorpusConfig): string[] {
+/** The real path when it can be resolved, else the lexical one. */
+const realOrSelf = (p: string): string => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+const within = (outer: string, inner: string): boolean => inner === outer || inner.startsWith(outer.endsWith(path.sep) ? outer : outer + path.sep);
+
+/** The files of a library and the links it does NOT follow. A library SET UP by `add` (it has a `root`) is walked by the safe scanner: no symlinks at all. A library written by hand (`paths` only) keeps following a link that stays inside its own
+ *  folders, but a link whose real path leaves every folder of the library (a file or folder somewhere else on the machine) is skipped and named in `skippedLinks` (the path inside the library, `rel`), as `add` would never have followed it:
+ *  the text of a file outside the library is never indexed, so it can never be searched, answered from or opened by any face (CLI, MCP, the programmatic API, HTTP). */
+export function listFilesDetailed(corpus: CorpusConfig): { files: string[]; skippedLinks: string[] } {
   // A corpus SET UP by addCorpus (it has a root) is walked by the safe scanner: no symlinks, no dot-directories, no secret-looking files, git ignore rules.
-  if (corpus.root) return scanDirectory(corpus.root, { extensions: corpus.extensions ?? LEGACY_SETUP_EXTENSIONS, exclude: corpus.exclude ?? [], enforceCaps: false, ...(corpus.extract ? { extract: corpus.extract } : {}) }).files;
+  if (corpus.root) return { files: scanDirectory(corpus.root, { extensions: corpus.extensions ?? LEGACY_SETUP_EXTENSIONS, exclude: corpus.exclude ?? [], enforceCaps: false, ...(corpus.extract ? { extract: corpus.extract } : {}) }).files, skippedLinks: [] };
   const exts = new Set((corpus.extensions ?? DEFAULT_EXTENSIONS).map((e) => e.toLowerCase()));
   const excl = (corpus.exclude ?? []).map((e) => e.toLowerCase());
-  const out: string[] = [];
-  const walk = (p: string): void => {
-    let st: fs.Stats; try { st = fs.statSync(p); } catch { return; }
+  const out: string[] = []; const skippedLinks: string[] = [];
+  const roots = corpus.paths.map(realOrSelf);
+  const walk = (p: string, base: string, ancestors: readonly string[]): void => {
+    let st: fs.Stats; try { st = fs.lstatSync(p); } catch { return; }
+    let real: string | undefined;
+    if (st.isSymbolicLink()) {
+      real = realOrSelf(p);
+      if (!roots.some((r) => within(r, real!))) { skippedLinks.push(path.relative(base, p).split(path.sep).join('/') || path.basename(p)); return; }   // (a link that leaves the library)
+      try { st = fs.statSync(p); } catch { return; }
+    }
     if (st.isDirectory()) {
       if (SKIP_DIRS.has(path.basename(p))) return;
+      const here = real ?? realOrSelf(p);
+      if (ancestors.includes(here)) return;   // (a link back to a folder it is already inside: a loop)
       let names: string[] = []; try { names = fs.readdirSync(p).sort(); } catch { return; }
-      for (const n of names) walk(path.join(p, n));
+      for (const n of names) walk(path.join(p, n), base, [...ancestors, here]);
     } else if (st.isFile() && exts.has(path.extname(p).toLowerCase()) && (isExtractExt(path.extname(p)) ? st.size <= resolveExtractConfig(corpus).maxFileMB * 1024 * 1024 && !formatSwitchedOff(path.extname(p), corpus) : st.size <= MAX_FILE_BYTES)) {
       const low = p.toLowerCase(); if (!excl.some((e) => low.includes(path.sep + e + path.sep) || low.endsWith(path.sep + e))) out.push(p);
     }
   };
-  for (const root of corpus.paths) walk(root);
-  return out;
+  for (const root of corpus.paths) walk(root, root, []);
+  return { files: out, skippedLinks };
 }
+/** The one line that names the links a hand-written library does not follow (the doctor report and `index` print it). */
+export function formatSkippedLinks(links: readonly string[]): string {
+  const shown = links.slice(0, 5).join(', ');
+  return `skipped: a link that leaves the library (${links.length}): ${shown}${links.length > 5 ? `, and ${links.length - 5} more` : ''}. A link is followed only when it points inside the library's own folders.`;
+}
+export function listFiles(corpus: CorpusConfig): string[] { return listFilesDetailed(corpus).files; }
 
 export function indexPath(storeDir: string, corpusId: string): string { return path.join(storeDir, corpusId.replace(/[^A-Za-z0-9_.-]/g, '_'), 'index.json'); }
 /** `<store>/<corpus-id>/pdfcopy`: the PDF copies of the library's Word files (pdfCopyPhase.ts). It is the librarian's own folder and never part of a library: a file in it is not listed, extracted or indexed (no twin hit for a Word file). */
@@ -69,10 +92,10 @@ export function writeIndexFile(file: string, corpus: CorpusConfig, files: Record
 function* buildSteps(corpus: CorpusConfig, storeDir: string): Generator<void, CorpusIndex, void> {
   const file = indexPath(storeDir, corpus.id); const key = file;
   // cheap signature of the corpus: (path, mtime, size) of every file — the only per-call disk work when nothing changed
-  const copies = pdfCopyDir(storeDir, corpus.id); const list = listFiles(corpus).filter((f) => !isUnderDir(copies, f)); const stats = new Map<string, fs.Stats>();
+  const copies = pdfCopyDir(storeDir, corpus.id); const listed = listFilesDetailed(corpus); const list = listed.files.filter((f) => !isUnderDir(copies, f)); const stats = new Map<string, fs.Stats>();
   for (const f of list) { try { const st = corpus.root ? fs.lstatSync(f) : fs.statSync(f); if (corpus.root && !st.isFile()) continue; stats.set(f, st); } catch { /* vanished */ } }   // (a set-up corpus: a file swapped for a link after the scan is not read)
   const isX = (f: string): boolean => isExtractExt(path.extname(f)); const extractTotal = [...stats.keys()].filter(isX).length;
-  const sigBase = [...stats].map(([f, st]) => `${f}|${st.mtimeMs}|${st.size}`).join('\n') + '\n#' + JSON.stringify([corpus.paths, corpus.extensions, corpus.exclude, corpus.indexKey ?? null]);
+  const sigBase = [...stats].map(([f, st]) => `${f}|${st.mtimeMs}|${st.size}`).join('\n') + '\n#' + JSON.stringify([corpus.paths, corpus.extensions, corpus.exclude, corpus.indexKey ?? null, listed.skippedLinks]);
   // a corpus with extracted types also depends on the index file itself: `nexus-librarian index` (another process) may have rewritten it
   const ixSig = (): string => { if (!extractTotal) return ''; try { return '|ix' + fs.statSync(file).mtimeMs; } catch { return '|ix-'; } };
   const sig = sigBase + ixSig();
@@ -98,7 +121,7 @@ function* buildSteps(corpus: CorpusConfig, storeDir: string): Generator<void, Co
   }
   const pending = [...stats.keys()].filter((f) => isX(f) && !(f in files && !stale.has(f))).length;
   const chunks = Object.entries(files).filter(([f]) => !stale.has(f)).flatMap(([, e]) => e.chunks);
-  const index: CorpusIndex = { corpus, chunks, reused, reparsed, removed, extractTotal, pending };
+  const index: CorpusIndex = { corpus, chunks, reused, reparsed, removed, extractTotal, pending, ...(listed.skippedLinks.length ? { skippedLinks: listed.skippedLinks } : {}) };
   memo.set(key, { sig: sigBase + ixSig(), index }); return index;
 }
 

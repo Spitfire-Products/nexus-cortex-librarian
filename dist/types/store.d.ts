@@ -53,7 +53,17 @@ export interface CorpusIndex {
     removed: number;
     /** files of an extracted type in the corpus, and how many of them have no up-to-date extraction yet (a search never extracts: `nexus-librarian index` does) */ extractTotal: number;
     pending: number;
+    /** only for a library written by hand that holds a link whose real path leaves the library: the path of each such link inside the library. They are skipped, never indexed (listFilesDetailed) */ skippedLinks?: string[];
 }
+/** The files of a library and the links it does NOT follow. A library SET UP by `add` (it has a `root`) is walked by the safe scanner: no symlinks at all. A library written by hand (`paths` only) keeps following a link that stays inside its own
+ *  folders, but a link whose real path leaves every folder of the library (a file or folder somewhere else on the machine) is skipped and named in `skippedLinks` (the path inside the library, `rel`), as `add` would never have followed it:
+ *  the text of a file outside the library is never indexed, so it can never be searched, answered from or opened by any face (CLI, MCP, the programmatic API, HTTP). */
+export declare function listFilesDetailed(corpus: CorpusConfig): {
+    files: string[];
+    skippedLinks: string[];
+};
+/** The one line that names the links a hand-written library does not follow (the doctor report and `index` print it). */
+export declare function formatSkippedLinks(links: readonly string[]): string;
 export declare function listFiles(corpus: CorpusConfig): string[];
 export declare function indexPath(storeDir: string, corpusId: string): string;
 /** `<store>/<corpus-id>/pdfcopy`: the PDF copies of the library's Word files (pdfCopyPhase.ts). It is the librarian's own folder and never part of a library: a file in it is not listed, extracted or indexed (no twin hit for a Word file). */

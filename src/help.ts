@@ -31,6 +31,10 @@ Look:
   index [id] [--force]        nexus-librarian index handbook    extract Word / Excel / PDF / CSV files and build or update the index (a search never extracts: run this after adding or changing such files)
   eval <cases.tsv> [-k N]     nexus-librarian eval cases.tsv    measure retrieval on your own questions
 
+Serve over HTTP (a server install; keys per library, a search page, plain HTTP: put a reverse proxy with TLS in front of it):
+  key add <library...> [--label t] [--expires days]   nexus-librarian key add handbook --label "intranet"     prints a key ONCE; key list | key revoke <id>
+  serve [--port N] [--host a] [--cors-origin o]       nexus-librarian serve                                   http://127.0.0.1:7437  (nexus-librarian serve --help)
+
 Other: --version (-v), --help (-h). The agent server is nexus-librarian-mcp. From the nexus-cortex harness the same commands are: cortex librarian add|scope|status|…, cortex ask "…".
 First time: nexus-librarian add <folder>
 Exit codes: 0 ok · 1 error (doctor: semantic search degraded) · 2 usage · 3 refused or nothing configured.`;

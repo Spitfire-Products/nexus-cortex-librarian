@@ -24,6 +24,7 @@ import type { Hit } from './retrieve.js';
 import type { Answer } from './answer.js';
 import { refreshCorpus, SetupError } from './setup.js';
 import { libraryStatus } from './status.js';
+import type { AnswerLeg } from './levelReport.js';
 import { copyMeta, listDocuments, metaFieldsOf } from './documents.js';
 import { resolveMetadata } from './metaConfig.js';
 import { validateMetaFilter } from './metaFilter.js';
@@ -182,6 +183,12 @@ export interface LibraryInfo {
   level: 1 | 2;
   /** the text behind `level`, for example `word matching + sgrep installed` */
   levelNote: string;
+  /** how answers are made for this library: `extractive` (no model), or `model` at a host (no URL, no key) with whether that host is this machine or a private network; a sensitive library never gets a non-private endpoint (`why: 'sensitive'`) */
+  answerLeg: AnswerLeg;
+  /** what is not set up for this library (sgrep, an `embedding` block, an answer model), one short phrase each; empty when everything this package offers is set up */
+  notConfigured: string[];
+  /** one line on how to reach the next level */
+  nextLevel: string;
   /** present (true) only when the library is marked sensitive: passages are never sent to an answer model outside this machine or a private network */
   sensitive?: true;
   /** present only when a `vision` block applies to the library: reading its scanned pages. `on` = enabled and allowed (nothing is asked of the endpoint here: `doctor()` does that), `off` = the block says no, `refused` = the privacy rules refuse the endpoint, `invalid` = the block has mistakes (nothing is sent in the last two). */
@@ -446,7 +453,7 @@ export function createLibrarian(opts: LibrarianOptions = {}): Librarian {
       const st = new Map(libraryStatus(here(), { env, light: true }, cfg).libraries.map((l) => [l.id, l]));
       return cfg.corpora.map((c): LibraryInfo => {
         const s = st.get(c.id)!; const rm = resolveMetadata(cfg, c);
-        return { id: c.id, title: c.title ?? c.id, paths: [...c.paths], ...(c.root ? { root: c.root } : {}), ...(c.builtin ? { builtin: true as const } : {}), inScope: s.inScope, everywhere: s.everywhere, files: s.files, chunks: s.passages, lastIndexed: s.lastIndexed, level: s.level, levelNote: s.levelNote, ...(c.sensitive === true ? { sensitive: true as const } : {}), ...(s.vision ? { vision: { state: s.vision.state === 'configured' || s.vision.state === 'ready' || s.vision.state === 'unreachable' ? 'on' as const : s.vision.state, ...(s.vision.host ? { host: s.vision.host } : {}), ...(s.vision.private !== undefined ? { private: s.vision.private } : {}), ...(s.vision.model ? { model: s.vision.model } : {}), ...(s.vision.reason ? { reason: s.vision.reason } : {}) } } : {}), ...(rm ? { metadata: { sources: [...rm.sources], fields: rm.fields.map((f) => f.name), ...(rm.problems.length ? { problems: [...rm.problems] } : {}) } } : {}) };
+        return { id: c.id, title: c.title ?? c.id, paths: [...c.paths], ...(c.root ? { root: c.root } : {}), ...(c.builtin ? { builtin: true as const } : {}), inScope: s.inScope, everywhere: s.everywhere, files: s.files, chunks: s.passages, lastIndexed: s.lastIndexed, level: s.level, levelNote: s.levelNote, answerLeg: s.answerLeg, notConfigured: [...s.notConfigured], nextLevel: s.nextLevel, ...(c.sensitive === true ? { sensitive: true as const } : {}), ...(s.vision ? { vision: { state: s.vision.state === 'configured' || s.vision.state === 'ready' || s.vision.state === 'unreachable' ? 'on' as const : s.vision.state, ...(s.vision.host ? { host: s.vision.host } : {}), ...(s.vision.private !== undefined ? { private: s.vision.private } : {}), ...(s.vision.model ? { model: s.vision.model } : {}), ...(s.vision.reason ? { reason: s.vision.reason } : {}) } } : {}), ...(rm ? { metadata: { sources: [...rm.sources], fields: rm.fields.map((f) => f.name), ...(rm.problems.length ? { problems: [...rm.problems] } : {}) } } : {}) };
       });
     }),
 

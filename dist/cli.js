@@ -1,5 +1,9 @@
 #!/usr/bin/env node
 import {
+  evaluateAsync,
+  loadCases
+} from "./chunk-TUKEOVB4.js";
+import {
   DOCUMENTS_HELP,
   HELP,
   NO_LIBRARY,
@@ -7,19 +11,17 @@ import {
   doctorReportAsync,
   documentsCsv,
   embeddingHelp,
-  evaluateAsync,
   formatDoctor,
   formatDocuments,
   formatStatus,
   libraryStatus,
   listDocuments,
-  loadCases,
   metaFieldsOf,
   metadataHelp,
   poolFor,
   refineBy,
   visionHelp
-} from "./chunk-BAE5Z4KH.js";
+} from "./chunk-3TGTBKQC.js";
 import {
   LibraryBusyError,
   SetupError,
@@ -45,19 +47,20 @@ import {
   scopeNote,
   setCorpusScope,
   withLibraryLock
-} from "./chunk-FJ5XZ2KU.js";
+} from "./chunk-5XUFK4HY.js";
 import {
   buildIndex,
   describePlan,
   embedIndex,
   formatAnswer,
+  formatSkippedLinks,
   loadConfig,
   openLibrary,
   parseMetaFlags,
   planJson,
   storeRoot,
   validateMetaFilter
-} from "./chunk-VKTLBHS3.js";
+} from "./chunk-YEOV6FHN.js";
 import "./chunk-GWO4SI2K.js";
 import "./chunk-7KO66BL4.js";
 import "./chunk-3SYJYB7Y.js";
@@ -79,6 +82,10 @@ if (cmd === "--version" || cmd === "-v" || cmd === "version") {
 if (cmd === "documents" && (args.includes("--help") || args.includes("-h"))) {
   console.log(DOCUMENTS_HELP);
   process.exit(0);
+}
+if (cmd === "serve" || cmd === "key") {
+  const { runHttpCommand } = await import("./command-K66ACJ2M.js");
+  process.exit(await runHttpCommand(args));
 }
 if (cmd === void 0 || args.includes("--help") || args.includes("-h") || cmd === "help") {
   const hc = loadConfig();
@@ -236,6 +243,7 @@ switch (cmd) {
           if (x.total) console.log(formatExtractSummary(x));
           const r = buildIndex(c, storeRoot(lib.cfg));
           console.log(`${c.id}: ${r.chunks.length} chunks (${r.reparsed} files parsed, ${r.reused} reused, ${r.removed} removed)`);
+          if (r.skippedLinks) console.log(`${c.id}: ${formatSkippedLinks(r.skippedLinks)}`);
           const mx = await metaCorpus(c, lib.cfg, storeRoot(lib.cfg), has("--force") ? { force: true } : {});
           if (mx) console.log(formatMetaSummary(mx));
           const px = await pdfCopyCorpus(c, lib.cfg, storeRoot(lib.cfg), { ...has("--force") ? { force: true } : {}, onProgress: (p) => {

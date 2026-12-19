@@ -1,4 +1,5 @@
 import { type CorpusConfig, type LibrarianConfig } from './config.js';
+import { type AnswerLeg, type LevelSummary } from './levelReport.js';
 import { type NeuralReport } from './neural.js';
 import { type SemanticState, type SgrepResolution } from './sgrep.js';
 import { type ExtractionCoverage } from './coverage.js';
@@ -34,6 +35,8 @@ export interface DoctorCorpus {
     /** when degraded: the worst state seen over the folders (timeout, then error, then absent) */
     degraded?: Exclude<SemanticState, 'ok'>;
     folders: DoctorFolder[];
+    /** only for a library written by hand that holds a link whose real path leaves the library: each such link (its path inside the library). They are skipped, never indexed (store.ts `listFilesDetailed`) */
+    skippedLinks?: string[];
     /** only when the library holds Word / Excel / PDF / CSV files and a folder of it was not probed: that folder and why (those files are searched through the extracted-text copy) */
     notProbed?: Array<{
         path: string;
@@ -54,6 +57,9 @@ export interface DoctorCorpus {
     /** the level of this library (1 = word matching, plus sgrep when it answers; 2 = the neural embedding leg answers too) and what it is made of: the text of the `level:` line */
     level: 1 | 2;
     levelNote: string;
+    /** how answers are made for this library: extractive, or a model at a host (and whether that host is this machine or a private network); a sensitive library never gets a non-private endpoint */ answerLeg: AnswerLeg;
+    /** what is not set up for this library (sgrep, an `embedding` block, an answer model), one short phrase each */ notConfigured: string[];
+    /** one line on how to reach the next level */ nextLevel: string;
     /** only when an `embedding` block applies (or is switched off): the neural leg (state, model, host, passages embedded, the probe that `doctor` ran) */
     neural?: NeuralReport;
     /** only when this library names its OWN sgrep path (a `semantic.sgrepPath` that differs from the top-level one): the binary in use for it and where it was found */
@@ -81,7 +87,8 @@ export interface DoctorReport {
     libraries: DoctorLibrary[]; /** true when no checked corpus is degraded */
     ok: boolean; /** how this call chose what to check */
     selected: 'corpus' | 'all' | 'scope'; /** the configuration files that exist and were read (corpora.json) */
-    configRead: string[];
+    configRead: string[]; /** the install as a whole, over the libraries that were checked (the lowest level, how answers are made, what is not configured, the next step); absent when none was checked */
+    levelSummary?: LevelSummary;
 }
 export interface DoctorOptions {
     corpus?: string; /** every corpus, the built-in docs included */

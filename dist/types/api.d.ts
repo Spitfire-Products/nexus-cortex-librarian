@@ -1,5 +1,6 @@
 import { type LibrarianConfig } from './config.js';
 import { type DoctorReport } from './doctor.js';
+import type { AnswerLeg } from './levelReport.js';
 import type { DocumentInfo, DocumentMeta, MetaFilter } from './metaTypes.js';
 /** The version of the shapes in this file. It changes only when a shape changes in a way that can break a caller (see the promise above). */
 export declare const CONTRACT_VERSION = 1;
@@ -152,6 +153,12 @@ export interface LibraryInfo {
     level: 1 | 2;
     /** the text behind `level`, for example `word matching + sgrep installed` */
     levelNote: string;
+    /** how answers are made for this library: `extractive` (no model), or `model` at a host (no URL, no key) with whether that host is this machine or a private network; a sensitive library never gets a non-private endpoint (`why: 'sensitive'`) */
+    answerLeg: AnswerLeg;
+    /** what is not set up for this library (sgrep, an `embedding` block, an answer model), one short phrase each; empty when everything this package offers is set up */
+    notConfigured: string[];
+    /** one line on how to reach the next level */
+    nextLevel: string;
     /** present (true) only when the library is marked sensitive: passages are never sent to an answer model outside this machine or a private network */
     sensitive?: true;
     /** present only when a `vision` block applies to the library: reading its scanned pages. `on` = enabled and allowed (nothing is asked of the endpoint here: `doctor()` does that), `off` = the block says no, `refused` = the privacy rules refuse the endpoint, `invalid` = the block has mistakes (nothing is sent in the last two). */

@@ -33,6 +33,15 @@ export function extractiveAnswer(query: string, hits: Hit[], searched?: string[]
   return { text: lines.join('\n\n'), mode: 'extractive', sources: sources(hits) };
 }
 
+/** One plain phrase for why the answer model could not be reached. It never repeats the text of the configured address (an address that does not parse would otherwise be echoed back to whoever asked) or any text the endpoint sent. */
+function whyUnreachable(e: any): string {
+  const text = `${String(e?.message ?? '')} ${String(e?.cause?.message ?? '')}`.toLowerCase();
+  if (/redirect/.test(text)) return 'the endpoint answered with a redirect, which is never followed';
+  if (e?.name === 'TimeoutError' || /timeout|timed out|aborted/.test(text)) return 'no answer within 60 seconds';
+  if (/invalid url|failed to parse url|invalid_url/.test(text) || e?.cause?.code === 'ERR_INVALID_URL' || e?.code === 'ERR_INVALID_URL') return 'the endpoint address is not a valid URL';
+  return 'the connection failed';
+}
+
 export async function answer(query: string, hits: Hit[], cfg: AnswerConfig | undefined, env: NodeJS.ProcessEnv = process.env, fetchFn: typeof fetch = fetch, searched?: string[]): Promise<Answer> {
   const base = extractiveAnswer(query, hits, searched);
   if (!hits.length || cfg?.provider !== 'openai-compatible' || !cfg.baseUrl || !cfg.model) return base;
@@ -41,7 +50,7 @@ export async function answer(query: string, hits: Hit[], cfg: AnswerConfig | und
   try {
     const key = cfg.apiKeyEnv ? env[cfg.apiKeyEnv] : undefined;
     const res = await fetchFn(cfg.baseUrl.replace(/\/+$/, '') + '/chat/completions', {
-      method: 'POST', signal: AbortSignal.timeout(60_000),
+      method: 'POST', signal: AbortSignal.timeout(60_000), redirect: 'error',   // (a redirect is never followed: the passages go to the endpoint that was configured and judged private, never to the host it points to)
       headers: { 'content-type': 'application/json', ...(key ? { authorization: `Bearer ${key}` } : {}) },
       body: JSON.stringify({ model: cfg.model, temperature: 0.1, messages: [
         { role: 'system', content: 'Answer the question using ONLY the numbered passages. Cite every claim as [n]. If the passages do not contain the answer, say so. Be brief.' },
@@ -51,5 +60,5 @@ export async function answer(query: string, hits: Hit[], cfg: AnswerConfig | und
     const body = await res.json() as { choices?: Array<{ message?: { content?: string } }> };
     const text = body.choices?.[0]?.message?.content?.trim();
     return text ? { text, mode: 'model', sources: sources(hits) } : { ...base, note: 'answer model returned no text; showing the extracted passages' };
-  } catch (e: any) { return { ...base, note: `answer model unreachable (${String(e?.message ?? e).slice(0, 80)}); showing the extracted passages` }; }
+  } catch (e: any) { return { ...base, note: `answer model unreachable (${whyUnreachable(e)}); showing the extracted passages` }; }
 }

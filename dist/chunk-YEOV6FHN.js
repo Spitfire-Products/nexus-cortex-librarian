@@ -652,34 +652,66 @@ import path3 from "node:path";
 var LOC_RULE_VERSION = 2;
 var INDEX_VERSION = 2;
 var SKIP_DIRS = /* @__PURE__ */ new Set(["node_modules", ".git", ".hg", ".svn", "dist", ".cache"]);
-function listFiles(corpus) {
-  if (corpus.root) return scanDirectory(corpus.root, { extensions: corpus.extensions ?? LEGACY_SETUP_EXTENSIONS, exclude: corpus.exclude ?? [], enforceCaps: false, ...corpus.extract ? { extract: corpus.extract } : {} }).files;
+var realOrSelf = (p) => {
+  try {
+    return fs2.realpathSync(p);
+  } catch {
+    return path3.resolve(p);
+  }
+};
+var within = (outer, inner) => inner === outer || inner.startsWith(outer.endsWith(path3.sep) ? outer : outer + path3.sep);
+function listFilesDetailed(corpus) {
+  if (corpus.root) return { files: scanDirectory(corpus.root, { extensions: corpus.extensions ?? LEGACY_SETUP_EXTENSIONS, exclude: corpus.exclude ?? [], enforceCaps: false, ...corpus.extract ? { extract: corpus.extract } : {} }).files, skippedLinks: [] };
   const exts = new Set((corpus.extensions ?? DEFAULT_EXTENSIONS).map((e) => e.toLowerCase()));
   const excl = (corpus.exclude ?? []).map((e) => e.toLowerCase());
   const out = [];
-  const walk = (p) => {
+  const skippedLinks = [];
+  const roots = corpus.paths.map(realOrSelf);
+  const walk = (p, base, ancestors) => {
     let st;
     try {
-      st = fs2.statSync(p);
+      st = fs2.lstatSync(p);
     } catch {
       return;
     }
+    let real;
+    if (st.isSymbolicLink()) {
+      real = realOrSelf(p);
+      if (!roots.some((r) => within(r, real))) {
+        skippedLinks.push(path3.relative(base, p).split(path3.sep).join("/") || path3.basename(p));
+        return;
+      }
+      try {
+        st = fs2.statSync(p);
+      } catch {
+        return;
+      }
+    }
     if (st.isDirectory()) {
       if (SKIP_DIRS.has(path3.basename(p))) return;
+      const here = real ?? realOrSelf(p);
+      if (ancestors.includes(here)) return;
       let names = [];
       try {
         names = fs2.readdirSync(p).sort();
       } catch {
         return;
       }
-      for (const n of names) walk(path3.join(p, n));
+      for (const n of names) walk(path3.join(p, n), base, [...ancestors, here]);
     } else if (st.isFile() && exts.has(path3.extname(p).toLowerCase()) && (isExtractExt(path3.extname(p)) ? st.size <= resolveExtractConfig(corpus).maxFileMB * 1024 * 1024 && !formatSwitchedOff(path3.extname(p), corpus) : st.size <= MAX_FILE_BYTES)) {
       const low = p.toLowerCase();
       if (!excl.some((e) => low.includes(path3.sep + e + path3.sep) || low.endsWith(path3.sep + e))) out.push(p);
     }
   };
-  for (const root of corpus.paths) walk(root);
-  return out;
+  for (const root of corpus.paths) walk(root, root, []);
+  return { files: out, skippedLinks };
+}
+function formatSkippedLinks(links) {
+  const shown2 = links.slice(0, 5).join(", ");
+  return `skipped: a link that leaves the library (${links.length}): ${shown2}${links.length > 5 ? `, and ${links.length - 5} more` : ""}. A link is followed only when it points inside the library's own folders.`;
+}
+function listFiles(corpus) {
+  return listFilesDetailed(corpus).files;
 }
 function indexPath(storeDir, corpusId) {
   return path3.join(storeDir, corpusId.replace(/[^A-Za-z0-9_.-]/g, "_"), "index.json");
@@ -723,7 +755,8 @@ function* buildSteps(corpus, storeDir) {
   const file = indexPath(storeDir, corpus.id);
   const key = file;
   const copies = pdfCopyDir(storeDir, corpus.id);
-  const list = listFiles(corpus).filter((f) => !isUnderDir(copies, f));
+  const listed = listFilesDetailed(corpus);
+  const list = listed.files.filter((f) => !isUnderDir(copies, f));
   const stats = /* @__PURE__ */ new Map();
   for (const f of list) {
     try {
@@ -735,7 +768,7 @@ function* buildSteps(corpus, storeDir) {
   }
   const isX = (f) => isExtractExt(path3.extname(f));
   const extractTotal = [...stats.keys()].filter(isX).length;
-  const sigBase = [...stats].map(([f, st]) => `${f}|${st.mtimeMs}|${st.size}`).join("\n") + "\n#" + JSON.stringify([corpus.paths, corpus.extensions, corpus.exclude, corpus.indexKey ?? null]);
+  const sigBase = [...stats].map(([f, st]) => `${f}|${st.mtimeMs}|${st.size}`).join("\n") + "\n#" + JSON.stringify([corpus.paths, corpus.extensions, corpus.exclude, corpus.indexKey ?? null, listed.skippedLinks]);
   const ixSig = () => {
     if (!extractTotal) return "";
     try {
@@ -789,7 +822,7 @@ function* buildSteps(corpus, storeDir) {
   }
   const pending = [...stats.keys()].filter((f) => isX(f) && !(f in files && !stale.has(f))).length;
   const chunks = Object.entries(files).filter(([f]) => !stale.has(f)).flatMap(([, e]) => e.chunks);
-  const index = { corpus, chunks, reused, reparsed, removed, extractTotal, pending };
+  const index = { corpus, chunks, reused, reparsed, removed, extractTotal, pending, ...listed.skippedLinks.length ? { skippedLinks: listed.skippedLinks } : {} };
   memo.set(key, { sig: sigBase + ixSig(), index });
   return index;
 }
@@ -1034,6 +1067,13 @@ function extractiveAnswer(query, hits, searched) {
   }
   return { text: lines.join("\n\n"), mode: "extractive", sources: sources(hits) };
 }
+function whyUnreachable(e) {
+  const text = `${String(e?.message ?? "")} ${String(e?.cause?.message ?? "")}`.toLowerCase();
+  if (/redirect/.test(text)) return "the endpoint answered with a redirect, which is never followed";
+  if (e?.name === "TimeoutError" || /timeout|timed out|aborted/.test(text)) return "no answer within 60 seconds";
+  if (/invalid url|failed to parse url|invalid_url/.test(text) || e?.cause?.code === "ERR_INVALID_URL" || e?.code === "ERR_INVALID_URL") return "the endpoint address is not a valid URL";
+  return "the connection failed";
+}
 async function answer(query, hits, cfg, env = process.env, fetchFn = fetch, searched) {
   const base = extractiveAnswer(query, hits, searched);
   if (!hits.length || cfg?.provider !== "openai-compatible" || !cfg.baseUrl || !cfg.model) return base;
@@ -1052,6 +1092,8 @@ ${h.text}`;
     const res = await fetchFn(cfg.baseUrl.replace(/\/+$/, "") + "/chat/completions", {
       method: "POST",
       signal: AbortSignal.timeout(6e4),
+      redirect: "error",
+      // (a redirect is never followed: the passages go to the endpoint that was configured and judged private, never to the host it points to)
       headers: { "content-type": "application/json", ...key ? { authorization: `Bearer ${key}` } : {} },
       body: JSON.stringify({ model: cfg.model, temperature: 0.1, messages: [
         { role: "system", content: "Answer the question using ONLY the numbered passages. Cite every claim as [n]. If the passages do not contain the answer, say so. Be brief." },
@@ -1067,7 +1109,7 @@ Question: ${query}` }
     const text = body.choices?.[0]?.message?.content?.trim();
     return text ? { text, mode: "model", sources: sources(hits) } : { ...base, note: "answer model returned no text; showing the extracted passages" };
   } catch (e) {
-    return { ...base, note: `answer model unreachable (${String(e?.message ?? e).slice(0, 80)}); showing the extracted passages` };
+    return { ...base, note: `answer model unreachable (${whyUnreachable(e)}); showing the extracted passages` };
   }
 }
 
@@ -2249,6 +2291,7 @@ export {
   tokenize,
   Bm25,
   LOC_RULE_VERSION,
+  formatSkippedLinks,
   listFiles,
   indexPath,
   pdfCopyDir,
@@ -2278,6 +2321,7 @@ export {
   sweepCopies,
   pdfCopyView,
   forgetPdfCopyView,
+  isPrivateEndpoint,
   extractiveAnswer,
   answer,
   DEFAULT_QUERY_TIMEOUT_MS,
@@ -2325,4 +2369,4 @@ export {
   openLibrary,
   formatAnswer
 };
-//# sourceMappingURL=chunk-VKTLBHS3.js.map
+//# sourceMappingURL=chunk-YEOV6FHN.js.map

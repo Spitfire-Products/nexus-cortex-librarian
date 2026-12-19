@@ -29,12 +29,22 @@
         {
           "path": "<TMP>/docs/sales",
           "state": "ok",
-          "ms": 4,
+          "ms": 7,
           "hits": 0
         }
       ],
       "level": 1,
-      "levelNote": "word matching + sgrep ok"
+      "levelNote": "word matching + sgrep ok",
+      "answerLeg": {
+        "mode": "extractive",
+        "why": "not-configured",
+        "note": "extractive (no answer model configured: the best sentences of the passages, cited; nothing leaves this machine)"
+      },
+      "notConfigured": [
+        "neural embeddings (no \"embedding\" block)",
+        "answer model (no \"answer\" block: answers are extractive)"
+      ],
+      "nextLevel": "for level 2 add an \"embedding\" block pointing at any OpenAI-compatible /v1/embeddings endpoint (local or hosted), then run nexus-librarian index sales (README: \"Levels, and optional neural embeddings\")."
     }
   ],
   "libraries": [
@@ -48,5 +58,24 @@
   ],
   "ok": true,
   "selected": "scope",
+  "levelSummary": {
+    "libraries": 1,
+    "level": 1,
+    "atLevel": {
+      "1": 1,
+      "2": 0
+    },
+    "answers": {
+      "extractive": 1,
+      "model": 0,
+      "modelOutsidePrivate": 0
+    },
+    "notConfigured": [
+      "neural embeddings (no \"embedding\" block)",
+      "answer model (no \"answer\" block: answers are extractive)"
+    ],
+    "nextLevel": "for level 2 add an \"embedding\" block pointing at any OpenAI-compatible /v1/embeddings endpoint (local or hosted), then run nexus-librarian index <library> (README: \"Levels, and optional neural embeddings\").",
+    "text": "This install: retrieval level 1 for the library (word matching + sgrep ok); answers: extractive for the library (no model)."
+  },
   "configRead": []
 }

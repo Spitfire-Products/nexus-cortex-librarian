@@ -9,9 +9,19 @@
     "everywhere": true,
     "files": 1,
     "chunks": 3,
-    "lastIndexed": "2026-12-17T21:39:53.585Z",
+    "lastIndexed": "2026-12-19T16:41:38.838Z",
     "level": 1,
-    "levelNote": "word matching only: semantic search off for this library"
+    "levelNote": "word matching only: semantic search off for this library",
+    "answerLeg": {
+      "mode": "extractive",
+      "why": "not-configured",
+      "note": "extractive (no answer model configured: the best sentences of the passages, cited; nothing leaves this machine)"
+    },
+    "notConfigured": [
+      "semantic search (switched off for this library with \"semantic\": false)",
+      "answer model (no \"answer\" block: answers are extractive)"
+    ],
+    "nextLevel": "remove \"semantic\": false from this library to use semantic search, then add an \"embedding\" block for level 2 (README: \"Levels, and optional neural embeddings\")."
   },
   {
     "id": "sales",
@@ -23,9 +33,19 @@
     "everywhere": true,
     "files": 1,
     "chunks": 2,
-    "lastIndexed": "2026-12-17T21:39:53.586Z",
+    "lastIndexed": "2026-12-19T16:41:38.844Z",
     "level": 1,
-    "levelNote": "word matching only: semantic search off for this library"
+    "levelNote": "word matching only: semantic search off for this library",
+    "answerLeg": {
+      "mode": "extractive",
+      "why": "not-configured",
+      "note": "extractive (no answer model configured: the best sentences of the passages, cited; nothing leaves this machine)"
+    },
+    "notConfigured": [
+      "semantic search (switched off for this library with \"semantic\": false)",
+      "answer model (no \"answer\" block: answers are extractive)"
+    ],
+    "nextLevel": "remove \"semantic\": false from this library to use semantic search, then add an \"embedding\" block for level 2 (README: \"Levels, and optional neural embeddings\")."
   },
   {
     "id": "support",
@@ -37,9 +57,19 @@
     "everywhere": true,
     "files": 1,
     "chunks": 1,
-    "lastIndexed": "2026-12-17T21:39:53.586Z",
+    "lastIndexed": "2026-12-19T16:41:38.846Z",
     "level": 1,
-    "levelNote": "word matching only: semantic search off for this library"
+    "levelNote": "word matching only: semantic search off for this library",
+    "answerLeg": {
+      "mode": "extractive",
+      "why": "not-configured",
+      "note": "extractive (no answer model configured: the best sentences of the passages, cited; nothing leaves this machine)"
+    },
+    "notConfigured": [
+      "semantic search (switched off for this library with \"semantic\": false)",
+      "answer model (no \"answer\" block: answers are extractive)"
+    ],
+    "nextLevel": "remove \"semantic\": false from this library to use semantic search, then add an \"embedding\" block for level 2 (README: \"Levels, and optional neural embeddings\")."
   },
   {
     "id": "policies",
@@ -52,8 +82,18 @@
     "everywhere": true,
     "files": 2,
     "chunks": 4,
-    "lastIndexed": "2026-12-17T21:39:53.584Z",
+    "lastIndexed": "2026-12-19T16:41:38.829Z",
     "level": 1,
-    "levelNote": "word matching only: semantic search off for this library"
+    "levelNote": "word matching only: semantic search off for this library",
+    "answerLeg": {
+      "mode": "extractive",
+      "why": "not-configured",
+      "note": "extractive (no answer model configured: the best sentences of the passages, cited; nothing leaves this machine)"
+    },
+    "notConfigured": [
+      "semantic search (switched off for this library with \"semantic\": false)",
+      "answer model (no \"answer\" block: answers are extractive)"
+    ],
+    "nextLevel": "remove \"semantic\": false from this library to use semantic search, then add an \"embedding\" block for level 2 (README: \"Levels, and optional neural embeddings\")."
   }
 ]

@@ -1,4 +1,5 @@
 import { type LibrarianConfig } from './config.js';
+import { type AnswerLeg, type LevelSummary } from './levelReport.js';
 import { type NeuralReport } from './neural.js';
 import { type SgrepResolution } from './sgrep.js';
 import { type ExtractionCoverage } from './coverage.js';
@@ -18,6 +19,9 @@ export interface LibraryStatus {
     /** only when the library holds document files (docx, xlsx, pdf, csv): per type how many were extracted, failed, protected, skipped or are still waiting for `index`, and the pages without a text layer */ extraction?: ExtractionCoverage;
     /** 1 = word matching, plus sgrep when it is installed; 2 = the neural embedding leg is ready too. Nothing is run to find out (`doctor` runs the probes); levelNote is the text of the `level:` line */ level: 1 | 2;
     levelNote: string;
+    /** how answers are made for this library: extractive, or a model at a host (and whether that host is this machine or a private network); a sensitive library never gets a non-private endpoint */ answerLeg: AnswerLeg;
+    /** what is not set up for this library (sgrep, an `embedding` block, an answer model), one short phrase each */ notConfigured: string[];
+    /** one line on how to reach the next level */ nextLevel: string;
     /** only when an `embedding` block applies (or is switched off) */ neural?: NeuralReport;
     /** only when a `pdfCopy` block applies: how many Word files have a PDF copy (nothing is run; `doctor` asks the converter for its version) */ pdfCopy?: PdfCopyReport;
     /** only when a `vision` block applies: reading scanned pages: off / on (not asked here) / refused / invalid, the host and whether it is private, the model, and the pages without a text layer, read, and that the next refresh would send (nothing is run; `doctor` asks the endpoint) */ vision?: VisionReport;
@@ -27,7 +31,8 @@ export interface StatusReport {
     cwd: string;
     registered: number;
     searchedHere: number;
-    libraries: LibraryStatus[];
+    libraries: LibraryStatus[]; /** the install as a whole (the lowest level, how answers are made, what is not configured, the next step); absent when no library is registered */
+    levelSummary?: LevelSummary;
 }
 export interface StatusOptions {
     env?: NodeJS.ProcessEnv;

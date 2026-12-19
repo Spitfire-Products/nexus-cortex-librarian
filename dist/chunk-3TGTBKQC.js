@@ -8,7 +8,7 @@ import {
   pageReadReport,
   pdfCopyReport,
   probeVisionReport
-} from "./chunk-FJ5XZ2KU.js";
+} from "./chunk-5XUFK4HY.js";
 import {
   LibrarianError,
   buildIndex,
@@ -17,8 +17,10 @@ import {
   copyNameFor,
   engineOf,
   formatSgrep,
+  formatSkippedLinks,
   indexPath,
   isInside,
+  isPrivateEndpoint,
   listFiles,
   loadConfig,
   metaView,
@@ -37,7 +39,7 @@ import {
   sgrepSearch,
   sgrepTimeoutMs,
   storeRoot
-} from "./chunk-VKTLBHS3.js";
+} from "./chunk-YEOV6FHN.js";
 import {
   DEFAULT_FIELD_NAMES,
   LEGACY_SETUP_EXTENSIONS,
@@ -47,39 +49,6 @@ import {
 import {
   isExtractExt
 } from "./chunk-5BM2ABLE.js";
-
-// src/eval.ts
-import fs from "node:fs";
-import path from "node:path";
-function parseCases(tsv) {
-  return tsv.split(/\r?\n/).filter((l) => l.trim() && !l.startsWith("#")).map((l) => {
-    const [q, exp = "-"] = l.split("	");
-    return { query: q.trim(), expected: exp.trim() === "-" ? [] : exp.split("|").map((x) => x.trim()).filter(Boolean) };
-  });
-}
-function evaluate(cases, run, k, minScore = 0) {
-  let pos = 0, neg = 0, hitK = 0, hit1 = 0, fire = 0;
-  const misses = [];
-  for (const c of cases) {
-    const got = run(c.query).filter((h) => h.score >= minScore).slice(0, k).map((h) => path.basename(h.file));
-    if (!c.expected.length) {
-      neg++;
-      if (got.length) fire++;
-      continue;
-    }
-    pos++;
-    if (c.expected.includes(got[0] ?? "")) hit1++;
-    if (got.some((g) => c.expected.includes(g))) hitK++;
-    else misses.push({ query: c.query, expected: c.expected, got });
-  }
-  return { cases: cases.length, positives: pos, negatives: neg, hitAtK: hitK, hitAt1: hit1, negFire: fire, misses };
-}
-async function evaluateAsync(cases, run, k, minScore = 0) {
-  const answers = /* @__PURE__ */ new Map();
-  for (const c of cases) if (!answers.has(c.query)) answers.set(c.query, await run(c.query));
-  return evaluate(cases, (q) => answers.get(q) ?? [], k, minScore);
-}
-var loadCases = (file) => parseCases(fs.readFileSync(file, "utf8"));
 
 // src/level.ts
 function levelOf(i) {
@@ -97,15 +66,95 @@ function levelOf(i) {
 }
 var formatLevel = (l) => `level: ${l.level} (${l.note})`;
 
+// src/levelReport.ts
+var hostOf = (baseUrl) => {
+  try {
+    return new URL(baseUrl ?? "").hostname.replace(/^\[|\]$/g, "");
+  } catch {
+    return void 0;
+  }
+};
+function answerLegOf(cfg, c, env = process.env) {
+  const a = cfg.answer;
+  if (!a || a.provider !== "openai-compatible") return { mode: "extractive", why: "not-configured", note: "extractive (no answer model configured: the best sentences of the passages, cited; nothing leaves this machine)" };
+  const host = hostOf(a.baseUrl);
+  if (!a.baseUrl || !a.model || !host) return { mode: "extractive", why: "incomplete", note: 'extractive (the "answer" block needs a baseUrl and a model; until then no model is used)' };
+  const priv = isPrivateEndpoint(a.baseUrl);
+  if (c.sensitive === true && !priv) return { mode: "extractive", why: "sensitive", host, private: false, note: `extractive (this library is marked sensitive and the answer model at ${host} is not on this machine or a private network, so no passage is sent to it)` };
+  const keyMissing = !!a.apiKeyEnv && !env[a.apiKeyEnv];
+  return { mode: "model", model: a.model, host, private: priv, ...keyMissing ? { keyMissing: true } : {}, note: `model ${a.model} at ${host} (${priv ? "this machine or a private network: passages stay inside it" : "NOT a private network: the passages of a question are sent there"})${keyMissing ? `; the variable named in apiKeyEnv (${a.apiKeyEnv}) is not set` : ""}` };
+}
+function levelDetails(cfg, c, i, env = process.env) {
+  const answerLeg = answerLegOf(cfg, c, env);
+  const n = i.neural;
+  const nOn = !!n && n.state !== "off";
+  const usable = nOn && (n.state === "ok" || n.state === "ready" || n.state === "stale");
+  const out = [];
+  if (i.semanticOff) out.push('semantic search (switched off for this library with "semantic": false)');
+  else {
+    const sgrepMatters = !nOn || i.engine === "both" || i.engine === "auto" && !usable;
+    if (sgrepMatters && i.sgrep === "absent") out.push("sgrep (local semantic search: not installed)");
+    if (!i.hasEmbeddingBlock) out.push('neural embeddings (no "embedding" block)');
+    else if (n?.state === "off") out.push(`neural embeddings (switched off${n.reason ? `: ${n.reason}` : ""})`);
+  }
+  if (answerLeg.why === "not-configured") out.push('answer model (no "answer" block: answers are extractive)');
+  else if (answerLeg.why === "incomplete") out.push('answer model (the "answer" block needs a baseUrl and a model)');
+  else if (answerLeg.why === "sensitive") out.push("answer model (refused for a sensitive library: its endpoint is not on this machine or a private network)");
+  return { answerLeg, notConfigured: out, nextLevel: nextLevelOf(i, answerLeg, nOn ? n.state : void 0) };
+}
+function nextLevelOf(i, a, neural) {
+  if (i.semanticOff) return 'remove "semantic": false from this library to use semantic search, then add an "embedding" block for level 2 (README: "Levels, and optional neural embeddings").';
+  if (i.level.level === 1) {
+    if (!i.hasEmbeddingBlock) return `for level 2 add an "embedding" block pointing at any OpenAI-compatible /v1/embeddings endpoint (local or hosted), then run nexus-librarian index ${i.id}${i.sgrep === "absent" ? "; for local semantic ranking without a model server, install sgrep with `cortex tools install`" : ""} (README: "Levels, and optional neural embeddings").`;
+    if (!neural) return 'for level 2 remove the switch that turns the "embedding" block off (see the neural line).';
+    if (neural === "invalid") return 'for level 2 fix the mistake in the "embedding" block that the neural line names.';
+    if (neural === "absent" || neural === "reindex" || neural === "stale") return `for level 2 run nexus-librarian index ${i.id} to build the vectors.`;
+    return "for level 2 the embedding endpoint must answer: check baseUrl, model and apiKeyEnv, then run nexus-librarian doctor.";
+  }
+  if (a.why === "not-configured") return 'retrieval is at the highest level this package has; add an "answer" block (an OpenAI-compatible chat endpoint) for model-written answers, or keep the extractive answers that need no model.';
+  if (a.why === "incomplete") return 'retrieval is at the highest level this package has; the "answer" block needs a baseUrl and a model for model-written answers.';
+  if (a.why === "sensitive") return 'retrieval is at the highest level this package has; for a model answer on this sensitive library point the "answer" block at an endpoint on this machine or a private network.';
+  return "none: this is the highest level this package has (no reranking and no entity graph).";
+}
+var plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+function summarizeLevels(rows) {
+  if (!rows.length) return void 0;
+  const at = { "1": rows.filter((r) => r.level === 1).length, "2": rows.filter((r) => r.level === 2).length };
+  const level = at["1"] > 0 ? 1 : 2;
+  const answers = { extractive: rows.filter((r) => r.answerLeg.mode === "extractive").length, model: rows.filter((r) => r.answerLeg.mode === "model").length, modelOutsidePrivate: rows.filter((r) => r.answerLeg.mode === "model" && r.answerLeg.private === false).length };
+  const notConfigured = [];
+  for (const r of rows) for (const x of r.notConfigured) {
+    const kind = x.replace(/\s*\(.*$/, "");
+    if (!notConfigured.some((y) => y.replace(/\s*\(.*$/, "") === kind)) notConfigured.push(x);
+  }
+  const low = rows.find((r) => r.level === level);
+  const notes = new Set(rows.map((r) => r.levelNote));
+  const total = rows.length;
+  const retrieval = at["2"] === 0 ? `level 1 for ${total === 1 ? "the library" : `all ${total} libraries`}` : at["1"] === 0 ? `level 2 for ${total === 1 ? "the library" : `all ${total} libraries`}` : `level 1 for ${at["1"]} and level 2 for ${at["2"]} of ${plural(total, "library", "libraries")}`;
+  const why = notes.size === 1 ? ` (${[...notes][0]})` : "";
+  const answer = answers.model === 0 ? `extractive for ${total === 1 ? "the library" : `all ${total}`} (no model)` : answers.extractive === 0 ? `a model for ${total === 1 ? "the library" : `all ${total}`}${answers.modelOutsidePrivate ? `, at an endpoint outside any private network` : ", on this machine or a private network"}` : `a model for ${answers.model} and extractive for ${answers.extractive}${answers.modelOutsidePrivate ? `; the passages of ${answers.modelOutsidePrivate} of the model libraries go to an endpoint outside any private network` : ""}`;
+  return { libraries: total, level, atLevel: at, answers, notConfigured, nextLevel: low.nextLevel.split(` index ${low.id}`).join(" index <library>"), text: `This install: retrieval ${retrieval}${why}; answers: ${answer}.` };
+}
+function formatLevelDetails(d, indent) {
+  const lines = [`${indent}answer: ${d.answerLeg.note}`];
+  if (d.notConfigured.length) lines.push(`${indent}not configured: ${d.notConfigured.join("; ")}`);
+  lines.push(`${indent}next level: ${d.nextLevel}`);
+  return lines;
+}
+function formatLevelSummary(s) {
+  if (!s) return [];
+  return [s.text, ...s.notConfigured.length ? [`  not configured: ${s.notConfigured.join("; ")}`] : [], `  next level: ${s.nextLevel}`];
+}
+
 // src/status.ts
-import fs3 from "node:fs";
+import fs2 from "node:fs";
 
 // src/coverage.ts
-import fs2 from "node:fs";
-import path2 from "node:path";
+import fs from "node:fs";
+import path from "node:path";
 function extractionCoverage(corpus, storeDir) {
   const idx = readIndexFile(indexPath(storeDir, corpus.id));
-  const listed = listFiles(corpus).filter((f) => isExtractExt(path2.extname(f)));
+  const listed = listFiles(corpus).filter((f) => isExtractExt(path.extname(f)));
   let sourceTooLarge = 0;
   let switchedOff = 0;
   if (corpus.root && !corpus.builtin) {
@@ -127,12 +176,12 @@ function extractionCoverage(corpus, storeDir) {
     return f;
   };
   for (const f of listed) {
-    const ext = path2.extname(f).toLowerCase();
+    const ext = path.extname(f).toLowerCase();
     const c = fmt(ext);
     c.files++;
     let st = null;
     try {
-      st = fs2.statSync(f);
+      st = fs.statSync(f);
     } catch {
     }
     const e = idx?.files[f];
@@ -194,8 +243,8 @@ function formatCoverage(c, indent = "  ") {
 // src/status.ts
 function indexInfo(file) {
   try {
-    const st = fs3.statSync(file);
-    const j = JSON.parse(fs3.readFileSync(file, "utf8"));
+    const st = fs2.statSync(file);
+    const j = JSON.parse(fs2.readFileSync(file, "utf8"));
     const entries = Object.values(j.files ?? {});
     return { files: entries.length, passages: entries.reduce((n, e) => n + (Array.isArray(e?.chunks) ? e.chunks.length : 0), 0), lastIndexed: new Date(typeof j.builtAt === "number" ? j.builtAt : st.mtimeMs).toISOString() };
   } catch {
@@ -233,11 +282,13 @@ function libraryStatus(cwd = process.cwd(), o = {}, cfg) {
     const hint = sgrepHintOf(x);
     const sg = sgrepResolve(env, hint);
     const lv = levelOf({ semanticOff: x.semantic === false, engine: engineOf(c, x), sgrep: sg.binary ? "installed" : "absent", ...on ? { neural: { state: neural.state, embedded: neural.embedded, total: neural.total } } : {} });
+    const detail = levelDetails(c, x, { id: x.id, level: lv, semanticOff: x.semantic === false, engine: engineOf(c, x), sgrep: sg.binary ? "installed" : "absent", hasEmbeddingBlock: hasBlock, ...neural ? { neural: { state: neural.state, ...neural.reason ? { reason: neural.reason } : {} } } : {} }, env);
     const pdfCopy = o.light ? void 0 : pdfCopyReport(c, x, store, env, false);
     const vision = pageReadReport(c, x, store, env, false, !o.light);
-    return { id: x.id, title: x.title ?? x.id, ...x.root ? { root: x.root } : {}, ...x.builtin ? { builtin: true } : {}, inScope: here.has(x.id), everywhere: !x.builtin && (x.everywhere === true || !x.root), files: idx?.files ?? null, passages: idx?.passages ?? null, lastIndexed: idx?.lastIndexed ?? null, ...otherTypes ? { otherTypes } : {}, ...extraction ? { extraction } : {}, ...pdfCopy ? { pdfCopy } : {}, ...vision ? { vision } : {}, level: lv.level, levelNote: lv.note, ...neural ? { neural } : {}, ...hint ? { sgrep: sg } : {} };
+    return { id: x.id, title: x.title ?? x.id, ...x.root ? { root: x.root } : {}, ...x.builtin ? { builtin: true } : {}, inScope: here.has(x.id), everywhere: !x.builtin && (x.everywhere === true || !x.root), files: idx?.files ?? null, passages: idx?.passages ?? null, lastIndexed: idx?.lastIndexed ?? null, ...otherTypes ? { otherTypes } : {}, ...extraction ? { extraction } : {}, ...pdfCopy ? { pdfCopy } : {}, ...vision ? { vision } : {}, level: lv.level, levelNote: lv.note, answerLeg: detail.answerLeg, notConfigured: detail.notConfigured, nextLevel: detail.nextLevel, ...neural ? { neural } : {}, ...hint ? { sgrep: sg } : {} };
   });
-  return { cwd, registered: libraries.length, searchedHere: libraries.filter((l) => l.inScope).length, libraries };
+  const levelSummary = summarizeLevels(libraries);
+  return { cwd, registered: libraries.length, searchedHere: libraries.filter((l) => l.inScope).length, libraries, ...levelSummary ? { levelSummary } : {} };
 }
 function formatStatus(r) {
   if (!r.libraries.length) return "No library is registered. Add a folder of documents: nexus-librarian add <folder>";
@@ -255,9 +306,11 @@ function formatStatus(r) {
     if (ot) lines.push(`    ${ot}`);
     if (l.neural) lines.push(`    neural embeddings ${l.neural.state}${l.neural.state === "off" || l.neural.state === "invalid" || l.neural.state === "absent" || l.neural.state === "reindex" ? `: ${l.neural.reason ?? ""}` : `: ${l.neural.embedded} of ${l.neural.total} passages (${l.neural.model}${l.neural.dim ? `, ${l.neural.dim}-d ${l.neural.quantize}` : ""}, ${l.neural.host}); the endpoint is not probed here (nexus-librarian doctor)`}`);
     lines.push(`    ${formatLevel({ level: l.level, note: l.levelNote })}`);
+    lines.push(...formatLevelDetails({ answerLeg: l.answerLeg, notConfigured: l.notConfigured, nextLevel: l.nextLevel }, "    "));
     if (l.sgrep) lines.push(`    ${formatSgrep(l.sgrep)}`);
   }
   const out = r.libraries.filter((l) => !l.inScope && !l.builtin).map((l) => l.id);
+  lines.push(...formatLevelSummary(r.levelSummary));
   if (out.length) lines.push(`Not searched from here: ${out.join(", ")}. Include them with --all, name one with --corpus <id>, or make one searched from every directory: nexus-librarian scope <id> --everywhere.`);
   return lines.join("\n");
 }
@@ -289,6 +342,10 @@ Look:
   doctor [--all] [--corpus id]  nexus-librarian doctor --all  is semantic search answering? (exit 1 = word matching only)
   index [id] [--force]        nexus-librarian index handbook    extract Word / Excel / PDF / CSV files and build or update the index (a search never extracts: run this after adding or changing such files)
   eval <cases.tsv> [-k N]     nexus-librarian eval cases.tsv    measure retrieval on your own questions
+
+Serve over HTTP (a server install; keys per library, a search page, plain HTTP: put a reverse proxy with TLS in front of it):
+  key add <library...> [--label t] [--expires days]   nexus-librarian key add handbook --label "intranet"     prints a key ONCE; key list | key revoke <id>
+  serve [--port N] [--host a] [--cors-origin o]       nexus-librarian serve                                   http://127.0.0.1:7437  (nexus-librarian serve --help)
 
 Other: --version (-v), --help (-h). The agent server is nexus-librarian-mcp. From the nexus-cortex harness the same commands are: cortex librarian add|scope|status|\u2026, cortex ask "\u2026".
 First time: nexus-librarian add <folder>
@@ -340,8 +397,8 @@ Scanned pages (a "vision" block is configured; README: "Reading scanned pages (o
 }
 
 // src/doctor.ts
-import path3 from "node:path";
-import fs4 from "node:fs";
+import path2 from "node:path";
+import fs3 from "node:fs";
 var PROBE_QUERY = "overview of the main topics";
 function doctorScope(cfg, o = {}) {
   if (o.corpus) return cfg.corpora.filter((c) => c.id === o.corpus);
@@ -357,19 +414,22 @@ var worst = (states) => {
 var isNeuralOn = (n) => !!n && n.state !== "none" && n.state !== "off";
 var neuralUsable = (n) => !!n && (n.state === "ready" || n.state === "stale" || n.state === "ok");
 var asSemantic = (n) => n.state === "timeout" ? "timeout" : n.state === "absent" ? "absent" : "error";
-function derive(c, engine, folders, neural, extractedText) {
+function derive(cfg, c, engine, folders, neural, env, extractedText) {
   const sgrepBad = worst(folders.map((f) => f.state));
   const on = isNeuralOn(neural);
   const usable = neuralUsable(neural);
   const sgrepLeg = sgrepBad ?? (extractedText && !folders.length ? extractedText : "ok");
   const lv = levelOf({ semanticOff: c.semantic === false, engine, sgrep: sgrepLeg, ...on ? { neural: { state: neural.state, embedded: neural.embedded, total: neural.total } } : {} });
-  if (c.semantic === false) return { status: "off", level: lv.level, levelNote: lv.note };
+  const hasBlock = !!cfg.embedding || typeof c.embedding === "object" && c.embedding !== null;
+  const det = levelDetails(cfg, c, { id: c.id, level: lv, semanticOff: c.semantic === false, engine, sgrep: sgrepLeg, hasEmbeddingBlock: hasBlock, ...neural && neural.state !== "none" ? { neural: { state: neural.state, ...neural.reason ? { reason: neural.reason } : {} } } : {} }, env);
+  const more = { answerLeg: det.answerLeg, notConfigured: det.notConfigured, nextLevel: det.nextLevel };
+  if (c.semantic === false) return { status: "off", level: lv.level, levelNote: lv.note, ...more };
   let degraded = sgrepBad;
   if (on) {
     if (engine === "both") degraded = !usable ? asSemantic(neural) : sgrepBad;
     else degraded = usable ? void 0 : asSemantic(neural);
   }
-  return { status: degraded ? "degraded" : "ok", ...degraded ? { degraded } : {}, level: lv.level, levelNote: lv.note };
+  return { status: degraded ? "degraded" : "ok", ...degraded ? { degraded } : {}, level: lv.level, levelNote: lv.note, ...more };
 }
 function checkCorpus(cfg, c, store, env, inScope) {
   const idx = buildIndex(c, store);
@@ -380,16 +440,16 @@ function checkCorpus(cfg, c, store, env, inScope) {
   let notProbed;
   let extractedText;
   if (c.semantic !== false && !(on && engine === "embedding")) {
-    const mirror = path3.join(path3.dirname(indexPath(store, c.id)), "mirror");
+    const mirror = path2.join(path2.dirname(indexPath(store, c.id)), "mirror");
     let hasMirror = false;
     try {
-      hasMirror = fs4.readdirSync(mirror).length > 0;
+      hasMirror = fs3.readdirSync(mirror).length > 0;
     } catch {
     }
     let roots = c.paths;
     if (idx.extractTotal > 0) {
       try {
-        const text = listFiles(c).filter((f) => !isExtractExt(path3.extname(f)));
+        const text = listFiles(c).filter((f) => !isExtractExt(path2.extname(f)));
         roots = c.paths.filter((r) => text.some((f) => isInside(r, f)));
         const left = c.paths.filter((r) => !roots.includes(r));
         if (left.length) notProbed = left.map((p) => ({ path: p, reason: "only Word, Excel, PDF or CSV files, which sgrep cannot read: they are searched through the extracted-text copy" }));
@@ -398,12 +458,12 @@ function checkCorpus(cfg, c, store, env, inScope) {
       }
     }
     for (const root of roots) {
-      sgrepSearch(PROBE_QUERY, root, 5, path3.join(store, ".sgrep-cache"), env, sgrepHintOf(c));
+      sgrepSearch(PROBE_QUERY, root, 5, path2.join(store, ".sgrep-cache"), env, sgrepHintOf(c));
       const h = semanticHealth()[root];
       folders.push({ path: root, state: h?.state ?? "error", ms: h?.ms ?? 0, hits: h?.hits ?? 0 });
     }
     if (hasMirror) {
-      sgrepSearch(PROBE_QUERY, mirror, 5, path3.join(store, ".sgrep-cache"), env, sgrepHintOf(c));
+      sgrepSearch(PROBE_QUERY, mirror, 5, path2.join(store, ".sgrep-cache"), env, sgrepHintOf(c));
       const h = semanticHealth()[mirror];
       folders.push({ path: mirror, state: h?.state ?? "error", ms: h?.ms ?? 0, hits: h?.hits ?? 0, kind: "extracted-text" });
     } else if (idx.extractTotal > 0) extractedText = idx.pending > 0 ? "unextracted" : "empty";
@@ -421,7 +481,7 @@ function checkCorpus(cfg, c, store, env, inScope) {
     extraction = extractionCoverage(c, store);
   } catch {
   }
-  const d = derive(c, engine, folders, neural, extractedText);
+  const d = derive(cfg, c, engine, folders, neural, env, extractedText);
   const metadata = metaReport(cfg, c, store, idx.reused + idx.reparsed + idx.pending);
   const pdfCopy = pdfCopyReport(cfg, c, store, env, true);
   const vision = pageReadReport(cfg, c, store, env, true);
@@ -443,9 +503,13 @@ function checkCorpus(cfg, c, store, env, inScope) {
     ...notProbed ? { notProbed } : {},
     ...extractedText ? { extractedText } : {},
     ...otherTypes ? { otherTypes } : {},
+    ...idx.skippedLinks ? { skippedLinks: idx.skippedLinks } : {},
     ...extraction ? { extraction } : {},
     level: d.level,
     levelNote: d.levelNote,
+    answerLeg: d.answerLeg,
+    notConfigured: d.notConfigured,
+    nextLevel: d.nextLevel,
     ...neural.state !== "none" ? { neural } : {},
     ...metadata ? { metadata } : {},
     ...pdfCopy ? { pdfCopy } : {},
@@ -465,9 +529,10 @@ function assemble(cfg, corpora, o) {
   });
   const top = cfg.semantic?.sgrepPath ? { path: cfg.semantic.sgrepPath, from: cfg.semantic.sgrepFrom === "option" ? "option" : "config" } : void 0;
   const sg = sgrepResolve(env, top);
-  return { sgrep: { binary: sg.binary, timeoutMs: sgrepTimeoutMs(env), ...top ? { ...sg.source ? { source: sg.source } : {}, ...sg.configured ? { configured: sg.configured } : {} } : {} }, probe: PROBE_QUERY, corpora, libraries, ok: corpora.every((c) => c.status !== "degraded"), selected, configRead: cfg.allowedCorpora ? [] : o.configRead ? o.configRead : configFiles(env, o.cwd ?? process.cwd()).filter((f) => {
+  const levelSummary = summarizeLevels(corpora);
+  return { sgrep: { binary: sg.binary, timeoutMs: sgrepTimeoutMs(env), ...top ? { ...sg.source ? { source: sg.source } : {}, ...sg.configured ? { configured: sg.configured } : {} } : {} }, probe: PROBE_QUERY, corpora, libraries, ok: corpora.every((c) => c.status !== "degraded"), selected, ...levelSummary ? { levelSummary } : {}, configRead: cfg.allowedCorpora ? [] : o.configRead ? o.configRead : configFiles(env, o.cwd ?? process.cwd()).filter((f) => {
     try {
-      return fs4.statSync(f).isFile();
+      return fs3.statSync(f).isFile();
     } catch {
       return false;
     }
@@ -497,10 +562,10 @@ async function doctorReportAsync(cfg0, o = {}) {
       continue;
     }
     const neural = await probeNeural(cfg, c, env, dc.neural, PROBE_QUERY, { ...o.fetchFn ? { fetchFn: o.fetchFn } : {}, ...o.sleep ? { sleep: o.sleep } : {} });
-    const d = derive(c, engineOf(cfg, c), dc.folders, neural, dc.extractedText);
+    const d = derive(cfg, c, engineOf(cfg, c), dc.folders, neural, env, dc.extractedText);
     const { degraded: _drop, ...rest } = dc;
     void _drop;
-    corpora.push({ ...rest, status: d.status, ...d.degraded ? { degraded: d.degraded } : {}, level: d.level, levelNote: d.levelNote, neural });
+    corpora.push({ ...rest, status: d.status, ...d.degraded ? { degraded: d.degraded } : {}, level: d.level, levelNote: d.levelNote, answerLeg: d.answerLeg, notConfigured: d.notConfigured, nextLevel: d.nextLevel, neural });
   }
   return assemble(cfg, corpora, o);
 }
@@ -554,6 +619,7 @@ function formatDoctor(r) {
         const ot = formatOtherTypes(c.otherTypes);
         if (ot) lines.push(`  ${ot}`);
       }
+      if (c.skippedLinks) lines.push(`  ${formatSkippedLinks(c.skippedLinks)}`);
       if (c.extraction) lines.push(...formatCoverage(c.extraction, "  "));
       if (c.metadata) lines.push(`  ${formatMetaReport(c.id, c.metadata).split("\n").join("\n  ")}`);
       if (c.pdfCopy) for (const l of formatPdfCopyReport(c.id, c.pdfCopy)) lines.push(`  ${l}`);
@@ -561,6 +627,7 @@ function formatDoctor(r) {
       if (!c.semantic) {
         lines.push(`  semantic search off for this library`);
         lines.push(`  ${formatLevel({ level: c.level, note: c.levelNote })}`);
+        lines.push(...formatLevelDetails(c, "  "));
         continue;
       }
       const pathW = Math.max(...c.folders.map((f) => f.path.length));
@@ -574,6 +641,7 @@ function formatDoctor(r) {
       const sgrepBad = worst(c.folders.map((f) => f.state));
       if (sgrepBad && (!nOn || n.engine === "both" || n.engine === "auto" && !neuralUsable(n))) lines.push(`  ${degradedSentence(sgrepBad, r.sgrep.timeoutMs)}`);
       lines.push(`  ${formatLevel({ level: c.level, note: c.levelNote })}`);
+      lines.push(...formatLevelDetails(c, "  "));
     }
   }
   const total = r.libraries.length;
@@ -591,13 +659,14 @@ function formatDoctor(r) {
     lines.push(`Semantic search is degraded for ${bad.length === checked.length ? checked.length === 1 ? "the 1 library" : `all ${checked.length} libraries` : `${bad.length} of the ${checked.length} libraries`} checked (${names(bad)}): ${viaNeural ? "see the neural lines above" : "word matching only"} (exit code 1).${notChecked.length ? ` Not checked: ${names(notChecked)}.` : ""}`);
   } else if (!notChecked.length) lines.push(`Semantic search is working (or off by choice) for all ${total} registered ${total === 1 ? "library" : "libraries"} (${names(checked)}).`);
   else lines.push(`Semantic search is working (or off by choice) for ${checked.length} of ${total} registered ${total === 1 ? "library" : "libraries"} (${names(checked)}). Not checked: ${names(notChecked)} (${r.selected === "corpus" ? "only the named library was asked for" : "out of scope here; run with --all to check them"}).`);
+  lines.push(...formatLevelSummary(r.levelSummary));
   return lines.join("\n");
 }
 
 // src/perDocument.ts
-import path4 from "node:path";
+import path3 from "node:path";
 var stemOf = (rel) => {
-  const x = path4.extname(rel);
+  const x = path3.extname(rel);
   return x ? rel.slice(0, -x.length) : rel;
 };
 function refineBy(mode, perDocument) {
@@ -632,8 +701,8 @@ function refineBy(mode, perDocument) {
 var poolFor = (k, perDocument) => Math.min(Math.max(k, 1) * 3 * Math.max(1, perDocument ?? 1), 60);
 
 // src/documents.ts
-import path5 from "node:path";
-import fs5 from "node:fs";
+import path4 from "node:path";
+import fs4 from "node:fs";
 var BASE_SORT = ["corpus", "rel", "file", "size", "mtime"];
 var FLAGS = ["blank_template", "revisionIsDefault", "patternMiss"];
 function copyMeta(m) {
@@ -666,7 +735,7 @@ var iso = (ms) => new Date(ms).toISOString();
 function pdfCopyOf(e, dir) {
   if (!e) return { status: "pending" };
   if (e.status === "failed") return { status: "failed", ...e.reason ? { reason: e.reason } : {} };
-  return { status: "ok", ...e.pdf ? { path: path5.join(dir, e.pdf) } : {}, ...e.pages !== void 0 ? { pages: e.pages } : {} };
+  return { status: "ok", ...e.pdf ? { path: path4.join(dir, e.pdf) } : {}, ...e.pages !== void 0 ? { pages: e.pages } : {} };
 }
 function listDocuments(cfg, corpora, env, o = {}) {
   const store = storeRoot(cfg, env);
@@ -683,7 +752,7 @@ function listDocuments(cfg, corpora, env, o = {}) {
     for (const f of listFiles(c)) {
       let st;
       try {
-        st = fs5.lstatSync(f);
+        st = fs4.lstatSync(f);
       } catch {
         continue;
       }
@@ -692,7 +761,7 @@ function listDocuments(cfg, corpora, env, o = {}) {
       const meta = rm ? view?.docs.get(f) : void 0;
       if (test && !test(meta)) continue;
       const rel = relTo(c.paths, f);
-      rows.push({ corpus: c.id, file: f, rel, docKey: rel, size: st.size, mtime: iso(st.mtimeMs), ...isExtractExt(path5.extname(f)) ? { extraction: current ? e.status ?? "ok" : "pending" } : {}, ...meta ? { meta: copyMeta(meta) } : {}, ...pc && pc.extensions.includes(path5.extname(f).toLowerCase()) ? { pdfCopy: pdfCopyOf(pcView?.entries[copyNameFor(c, f).rel], pdfCopyDir(store, c.id)) } : {} });
+      rows.push({ corpus: c.id, file: f, rel, docKey: rel, size: st.size, mtime: iso(st.mtimeMs), ...isExtractExt(path4.extname(f)) ? { extraction: current ? e.status ?? "ok" : "pending" } : {}, ...meta ? { meta: copyMeta(meta) } : {}, ...pc && pc.extensions.includes(path4.extname(f).toLowerCase()) ? { pdfCopy: pdfCopyOf(pcView?.entries[copyNameFor(c, f).rel], pdfCopyDir(store, c.id)) } : {} });
     }
   }
   return o.sort !== void 0 ? sortDocuments(rows, o.sort, metaFieldsOf(cfg, corpora).names) : rows;
@@ -752,12 +821,13 @@ function formatDocuments(rows) {
 }
 
 export {
-  parseCases,
-  evaluate,
-  evaluateAsync,
-  loadCases,
   levelOf,
   formatLevel,
+  answerLegOf,
+  levelDetails,
+  summarizeLevels,
+  formatLevelDetails,
+  formatLevelSummary,
   libraryStatus,
   formatStatus,
   HELP,
@@ -783,4 +853,4 @@ export {
   documentsCsv,
   formatDocuments
 };
-//# sourceMappingURL=chunk-BAE5Z4KH.js.map
+//# sourceMappingURL=chunk-3TGTBKQC.js.map

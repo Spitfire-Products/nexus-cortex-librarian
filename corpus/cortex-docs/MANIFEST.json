@@ -5,7 +5,7 @@
   "nexusCortexVersion": "4.141.57",
   "counts": {
     "docs": 23,
-    "settings": 514,
+    "settings": 518,
     "slashCommands": 45,
     "cliCommands": 128
   },
@@ -13,8 +13,8 @@
     {
       "path": "packages/cli/bin/cortex.js",
       "as": "commands.md",
-      "sha256": "3af2f4da0ab44112a1cf773b1f028d2a8d0bd5a3871dbc15ed1bf595b1b22cf3",
-      "bytes": 47171
+      "sha256": "38e8ab610f5f21f66fec9dca3cf107e4babceddb3040db1d3b918eef2b1c296a",
+      "bytes": 47894
     },
     {
       "path": "packages/cli/src/index.ts",
@@ -115,8 +115,8 @@
     {
       "path": ".env.defaults",
       "as": "levers.md",
-      "sha256": "1d5109c2ad8bacfe3ebe5b78bafb9361c8d87994dda35c5452a206a9792f130c",
-      "bytes": 393066
+      "sha256": "9fab08cb272f79375f59e8c34a3321795d1ada0142dfa20efe98c27070bfc536",
+      "bytes": 396657
     },
     {
       "path": "packages/canon/README.md",
@@ -251,8 +251,8 @@
     },
     {
       "path": "levers.md",
-      "sha256": "413cb4caa57ba2358cf6c277656333474fbade330794f5b6ec4955f7bbe0d6a4",
-      "bytes": 239142
+      "sha256": "3c5e684889da1e051307b230b3c29d20c50b54c69185e5d5c13a1b02e5e153cc",
+      "bytes": 242234
     },
     {
       "path": "packages/canon.md",

@@ -70,17 +70,20 @@ export async function captureDark(pkg: string, scratch: string, version: string)
   return out;
 }
 
-/** The output of the current sources with the S0 additions removed: `level: ...` lines in the text of status / doctor, `level` / `levelNote` keys in their JSON. */
+/** The keys and lines the level report adds to `status` and `doctor`: the retrieval level (0.3.0) and, from 0.8.0, how answers are made, what is not configured and the next step, per library and for the install. */
+const LEVEL_KEYS = ['level', 'levelNote', 'answerLeg', 'notConfigured', 'nextLevel', 'levelSummary'];
+const LEVEL_LINE = /^\s*(level: \d |answer: |not configured: |next level: |This install: )/;
+/** The output of the current sources with the level-report additions removed: `level: ...` lines in the text of status / doctor, the keys listed above in their JSON. */
 export function withoutLevel(c: Capture): Capture {
   const o: Capture = {};
   for (const [k, v] of Object.entries(c)) {
     if (!/: (status|doctor)/.test(k)) { o[k] = v; continue; }
     if (/--json/.test(k)) {
       const i = v.indexOf('--- stdout\n') + '--- stdout\n'.length; const j = v.indexOf('\n--- stderr\n'); const body = v.slice(i, j);
-      const strip = (x: unknown): unknown => Array.isArray(x) ? x.map(strip) : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x as Record<string, unknown>).filter(([key]) => key !== 'level' && key !== 'levelNote').map(([key, val]) => [key, strip(val)])) : x;
+      const strip = (x: unknown): unknown => Array.isArray(x) ? x.map(strip) : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x as Record<string, unknown>).filter(([key]) => !LEVEL_KEYS.includes(key)).map(([key, val]) => [key, strip(val)])) : x;
       o[k] = v.slice(0, i) + JSON.stringify(strip(JSON.parse(body)), null, 2) + '\n' + v.slice(j); continue;
     }
-    o[k] = v.split('\n').filter((l) => !/^\s*level: \d /.test(l)).join('\n');
+    o[k] = v.split('\n').filter((l) => !LEVEL_LINE.test(l)).join('\n');
   }
   return o;
 }

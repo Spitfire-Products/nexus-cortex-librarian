@@ -6,13 +6,14 @@
  *  doctor: is the semantic leg answering? Indexes each corpus in scope, runs one probe search per folder; exit 0 = ok or off by choice, 1 = a leg is degraded (word matching only)
  *  status [--json]: every registered library (root, in scope here, everywhere, files, last indexed)
  *  set up:  add <dir> [--id x] [--title t] [--ext .md,.txt] [--exclude a,b] [--project] [--everywhere] [--dry-run] [--force] [--json] | remove <id> [--delete-index] | refresh [id] [--force] | scope | scope <id> --everywhere|--local
+ *  serve [--port N] [--host A] [--cors-origin O] [--log-queries] | key add <library...> | key list | key revoke <id>: the HTTP server and its API keys (src/http/, nexus-librarian serve --help)
  *  exit codes: 0 ok · 1 unexpected error · 2 usage · 3 refused or failed precondition (nothing configured, bad path, over the size cap, corrupt registry, read-only) */
 import { evaluateAsync, loadCases } from './eval.js';
 import { DOCUMENTS_HELP, embeddingHelp, HELP, metadataHelp, NO_LIBRARY, visionHelp } from './help.js';
 import { poolFor, refineBy, type DedupeMode } from './perDocument.js';
 import { VERSION } from './version.js';
 import { describePlan, formatAnswer, openLibrary, planJson } from './library.js';
-import { buildIndex } from './store.js';
+import { buildIndex, formatSkippedLinks } from './store.js';
 import { LibraryBusyError, withLibraryLock } from './lock.js';
 import { extractCorpus, formatExtractSummary } from './extractPhase.js';
 import { doctorExitCode, doctorReportAsync, formatDoctor } from './doctor.js';
@@ -30,6 +31,8 @@ import type { MetaFilter } from './metaTypes.js';
 const args = process.argv.slice(2); const cmd = args[0];
 if (cmd === '--version' || cmd === '-v' || cmd === 'version') { console.log(VERSION); process.exit(0); }
 if (cmd === 'documents' && (args.includes('--help') || args.includes('-h'))) { console.log(DOCUMENTS_HELP); process.exit(0); }
+// `serve` (the HTTP server) and `key` (its API keys): loaded only when one of them is run, so every other command starts exactly as before; `serve` stays running until it is stopped (README: "Serve it over HTTP")
+if (cmd === 'serve' || cmd === 'key') { const { runHttpCommand } = await import('./http/command.js'); process.exit(await runHttpCommand(args)); }
 if (cmd === undefined || args.includes('--help') || args.includes('-h') || cmd === 'help') { const hc = loadConfig(); console.log(HELP + embeddingHelp(hc) + metadataHelp(hc) + visionHelp(hc)); process.exit(0); }
 const flag = (n: string): string | undefined => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : undefined; };
 const has = (n: string): boolean => args.includes(n);
@@ -97,7 +100,7 @@ switch (cmd) {
     // the extraction phase: Word / Excel / PDF / CSV files are read HERE (with progress on stderr), never during a search; text files are read by the index build as before
     const x = await extractCorpus(c, storeRoot(lib.cfg), { ...(has('--force') ? { force: true } : {}), onProgress: (p) => { if (p.total <= 200 || p.done % 10 === 0 || (p.status !== 'ok' && p.status !== 'partial') || p.done === p.total) console.error(`  [${p.done}/${p.total}] ${p.rel}  ${p.status}${p.cached ? ' (unchanged or cached)' : ` (${p.ms} ms)`}`); } });
     if (x.total) console.log(formatExtractSummary(x));
-    const r = buildIndex(c, storeRoot(lib.cfg)); console.log(`${c.id}: ${r.chunks.length} chunks (${r.reparsed} files parsed, ${r.reused} reused, ${r.removed} removed)`);
+    const r = buildIndex(c, storeRoot(lib.cfg)); console.log(`${c.id}: ${r.chunks.length} chunks (${r.reparsed} files parsed, ${r.reused} reused, ${r.removed} removed)`); if (r.skippedLinks) console.log(`${c.id}: ${formatSkippedLinks(r.skippedLinks)}`);
     // the metadata step (only for a library with a `metadata` block): headers, first pages and sidecar files are read HERE, never by a search; one summary line
     const mx = await metaCorpus(c, lib.cfg, storeRoot(lib.cfg), has('--force') ? { force: true } : {}); if (mx) console.log(formatMetaSummary(mx));
     // the PDF-copy step (only for a library with a `pdfCopy` block): Word files are rendered to PDF HERE (one at a time, with progress on stderr), their passages get the page of the copy; one summary line

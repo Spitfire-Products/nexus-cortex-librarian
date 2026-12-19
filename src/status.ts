@@ -8,6 +8,7 @@ import { loadConfig, sgrepHintOf, storeRoot, type LibrarianConfig } from './conf
 import { engineOf } from './embed.js';
 import { resolveScope } from './library.js';
 import { formatLevel, levelOf, type NeuralLeg } from './level.js';
+import { formatLevelDetails, formatLevelSummary, levelDetails, summarizeLevels, type AnswerLeg, type LevelSummary } from './levelReport.js';
 import { neuralReport, type NeuralReport } from './neural.js';
 import { formatSgrep, sgrepResolve, type SgrepResolution } from './sgrep.js';
 import { indexPath, readIndexFile } from './store.js';
@@ -26,12 +27,15 @@ export interface LibraryStatus {
   /** files in its folder left out only because of their type (extension -> count); absent for the built-in docs and hand-written entries */ otherTypes?: Record<string, number>;
   /** only when the library holds document files (docx, xlsx, pdf, csv): per type how many were extracted, failed, protected, skipped or are still waiting for `index`, and the pages without a text layer */ extraction?: ExtractionCoverage;
   /** 1 = word matching, plus sgrep when it is installed; 2 = the neural embedding leg is ready too. Nothing is run to find out (`doctor` runs the probes); levelNote is the text of the `level:` line */ level: 1 | 2; levelNote: string;
+  /** how answers are made for this library: extractive, or a model at a host (and whether that host is this machine or a private network); a sensitive library never gets a non-private endpoint */ answerLeg: AnswerLeg;
+  /** what is not set up for this library (sgrep, an `embedding` block, an answer model), one short phrase each */ notConfigured: string[];
+  /** one line on how to reach the next level */ nextLevel: string;
   /** only when an `embedding` block applies (or is switched off) */ neural?: NeuralReport;
   /** only when a `pdfCopy` block applies: how many Word files have a PDF copy (nothing is run; `doctor` asks the converter for its version) */ pdfCopy?: PdfCopyReport;
   /** only when a `vision` block applies: reading scanned pages: off / on (not asked here) / refused / invalid, the host and whether it is private, the model, and the pages without a text layer, read, and that the next refresh would send (nothing is run; `doctor` asks the endpoint) */ vision?: VisionReport;
   /** only when the library names an sgrep path (`semantic.sgrepPath`, or the `sgrepPath` option of `createLibrarian`): the binary in use, where it was found, and whether the path named was usable */ sgrep?: SgrepResolution;
 }
-export interface StatusReport { cwd: string; registered: number; searchedHere: number; libraries: LibraryStatus[]; }
+export interface StatusReport { cwd: string; registered: number; searchedHere: number; libraries: LibraryStatus[]; /** the install as a whole (the lowest level, how answers are made, what is not configured, the next step); absent when no library is registered */ levelSummary?: LevelSummary; }
 export interface StatusOptions { env?: NodeJS.ProcessEnv; builtinDir?: string | null; /** report only the libraries with exactly these ids (allow.ts, the choke point); the others are not in the report, not counted and not named */ allowedCorpora?: readonly string[]; /** skip the two folder walks (file types left out, extraction coverage): `otherTypes` and `extraction` are then absent. Used by the programmatic `list()`; the default is the full report of `nexus-librarian status`. */ light?: boolean }
 
 function indexInfo(file: string): { files: number; passages: number; lastIndexed: string } | null {
@@ -55,11 +59,13 @@ export function libraryStatus(cwd: string = process.cwd(), o: StatusOptions = {}
     const on = !!neural && neural.state !== 'off';
     const hint = sgrepHintOf(x); const sg = sgrepResolve(env, hint);
     const lv = levelOf({ semanticOff: x.semantic === false, engine: engineOf(c, x), sgrep: sg.binary ? 'installed' : 'absent', ...(on ? { neural: { state: neural!.state as NeuralLeg, embedded: neural!.embedded, total: neural!.total } } : {}) });
+    const detail = levelDetails(c, x, { id: x.id, level: lv, semanticOff: x.semantic === false, engine: engineOf(c, x), sgrep: sg.binary ? 'installed' : 'absent', hasEmbeddingBlock: hasBlock, ...(neural ? { neural: { state: neural.state as NeuralLeg | 'off', ...(neural.reason ? { reason: neural.reason } : {}) } } : {}) }, env);
     const pdfCopy = o.light ? undefined : pdfCopyReport(c, x, store, env, false);
     const vision = pageReadReport(c, x, store, env, false, !o.light);   // (light: the state of the block only; the page counts need the stored index)
-    return { id: x.id, title: x.title ?? x.id, ...(x.root ? { root: x.root } : {}), ...(x.builtin ? { builtin: true as const } : {}), inScope: here.has(x.id), everywhere: !x.builtin && (x.everywhere === true || !x.root), files: idx?.files ?? null, passages: idx?.passages ?? null, lastIndexed: idx?.lastIndexed ?? null, ...(otherTypes ? { otherTypes } : {}), ...(extraction ? { extraction } : {}), ...(pdfCopy ? { pdfCopy } : {}), ...(vision ? { vision } : {}), level: lv.level, levelNote: lv.note, ...(neural ? { neural } : {}), ...(hint ? { sgrep: sg } : {}) };
+    return { id: x.id, title: x.title ?? x.id, ...(x.root ? { root: x.root } : {}), ...(x.builtin ? { builtin: true as const } : {}), inScope: here.has(x.id), everywhere: !x.builtin && (x.everywhere === true || !x.root), files: idx?.files ?? null, passages: idx?.passages ?? null, lastIndexed: idx?.lastIndexed ?? null, ...(otherTypes ? { otherTypes } : {}), ...(extraction ? { extraction } : {}), ...(pdfCopy ? { pdfCopy } : {}), ...(vision ? { vision } : {}), level: lv.level, levelNote: lv.note, answerLeg: detail.answerLeg, notConfigured: detail.notConfigured, nextLevel: detail.nextLevel, ...(neural ? { neural } : {}), ...(hint ? { sgrep: sg } : {}) };
   });
-  return { cwd, registered: libraries.length, searchedHere: libraries.filter((l) => l.inScope).length, libraries };
+  const levelSummary = summarizeLevels(libraries);
+  return { cwd, registered: libraries.length, searchedHere: libraries.filter((l) => l.inScope).length, libraries, ...(levelSummary ? { levelSummary } : {}) };
 }
 
 export function formatStatus(r: StatusReport): string {
@@ -77,9 +83,11 @@ export function formatStatus(r: StatusReport): string {
     if (ot) lines.push(`    ${ot}`);
     if (l.neural) lines.push(`    neural embeddings ${l.neural.state}${l.neural.state === 'off' || l.neural.state === 'invalid' || l.neural.state === 'absent' || l.neural.state === 'reindex' ? `: ${l.neural.reason ?? ''}` : `: ${l.neural.embedded} of ${l.neural.total} passages (${l.neural.model}${l.neural.dim ? `, ${l.neural.dim}-d ${l.neural.quantize}` : ''}, ${l.neural.host}); the endpoint is not probed here (nexus-librarian doctor)`}`);
     lines.push(`    ${formatLevel({ level: l.level, note: l.levelNote })}`);
+    lines.push(...formatLevelDetails({ answerLeg: l.answerLeg, notConfigured: l.notConfigured, nextLevel: l.nextLevel }, '    '));
     if (l.sgrep) lines.push(`    ${formatSgrep(l.sgrep)}`);
   }
   const out = r.libraries.filter((l) => !l.inScope && !l.builtin).map((l) => l.id);
+  lines.push(...formatLevelSummary(r.levelSummary));
   if (out.length) lines.push(`Not searched from here: ${out.join(', ')}. Include them with --all, name one with --corpus <id>, or make one searched from every directory: nexus-librarian scope <id> --everywhere.`);
   return lines.join('\n');
 }

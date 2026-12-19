@@ -21,7 +21,17 @@
       "status": "off",
       "folders": [],
       "level": 1,
-      "levelNote": "word matching only: semantic search off for this library"
+      "levelNote": "word matching only: semantic search off for this library",
+      "answerLeg": {
+        "mode": "extractive",
+        "why": "not-configured",
+        "note": "extractive (no answer model configured: the best sentences of the passages, cited; nothing leaves this machine)"
+      },
+      "notConfigured": [
+        "semantic search (switched off for this library with \"semantic\": false)",
+        "answer model (no \"answer\" block: answers are extractive)"
+      ],
+      "nextLevel": "remove \"semantic\": false from this library to use semantic search, then add an \"embedding\" block for level 2 (README: \"Levels, and optional neural embeddings\")."
     },
     {
       "id": "sales",
@@ -39,7 +49,17 @@
       "status": "off",
       "folders": [],
       "level": 1,
-      "levelNote": "word matching only: semantic search off for this library"
+      "levelNote": "word matching only: semantic search off for this library",
+      "answerLeg": {
+        "mode": "extractive",
+        "why": "not-configured",
+        "note": "extractive (no answer model configured: the best sentences of the passages, cited; nothing leaves this machine)"
+      },
+      "notConfigured": [
+        "semantic search (switched off for this library with \"semantic\": false)",
+        "answer model (no \"answer\" block: answers are extractive)"
+      ],
+      "nextLevel": "remove \"semantic\": false from this library to use semantic search, then add an \"embedding\" block for level 2 (README: \"Levels, and optional neural embeddings\")."
     },
     {
       "id": "support",
@@ -57,7 +77,17 @@
       "status": "off",
       "folders": [],
       "level": 1,
-      "levelNote": "word matching only: semantic search off for this library"
+      "levelNote": "word matching only: semantic search off for this library",
+      "answerLeg": {
+        "mode": "extractive",
+        "why": "not-configured",
+        "note": "extractive (no answer model configured: the best sentences of the passages, cited; nothing leaves this machine)"
+      },
+      "notConfigured": [
+        "semantic search (switched off for this library with \"semantic\": false)",
+        "answer model (no \"answer\" block: answers are extractive)"
+      ],
+      "nextLevel": "remove \"semantic\": false from this library to use semantic search, then add an \"embedding\" block for level 2 (README: \"Levels, and optional neural embeddings\")."
     },
     {
       "id": "policies",
@@ -98,7 +128,17 @@
         "complete": true
       },
       "level": 1,
-      "levelNote": "word matching only: semantic search off for this library"
+      "levelNote": "word matching only: semantic search off for this library",
+      "answerLeg": {
+        "mode": "extractive",
+        "why": "not-configured",
+        "note": "extractive (no answer model configured: the best sentences of the passages, cited; nothing leaves this machine)"
+      },
+      "notConfigured": [
+        "semantic search (switched off for this library with \"semantic\": false)",
+        "answer model (no \"answer\" block: answers are extractive)"
+      ],
+      "nextLevel": "remove \"semantic\": false from this library to use semantic search, then add an \"embedding\" block for level 2 (README: \"Levels, and optional neural embeddings\")."
     }
   ],
   "libraries": [
@@ -133,5 +173,24 @@
   ],
   "ok": true,
   "selected": "scope",
+  "levelSummary": {
+    "libraries": 4,
+    "level": 1,
+    "atLevel": {
+      "1": 4,
+      "2": 0
+    },
+    "answers": {
+      "extractive": 4,
+      "model": 0,
+      "modelOutsidePrivate": 0
+    },
+    "notConfigured": [
+      "semantic search (switched off for this library with \"semantic\": false)",
+      "answer model (no \"answer\" block: answers are extractive)"
+    ],
+    "nextLevel": "remove \"semantic\": false from this library to use semantic search, then add an \"embedding\" block for level 2 (README: \"Levels, and optional neural embeddings\").",
+    "text": "This install: retrieval level 1 for all 4 libraries (word matching only: semantic search off for this library); answers: extractive for all 4 (no model)."
+  },
   "configRead": []
 }

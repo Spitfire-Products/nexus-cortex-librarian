@@ -1,6 +1,6 @@
 # nexus-cortex settings reference (every environment variable)
 
-Every setting of the nexus-cortex harness is an environment variable: 514 are documented here, grouped as the shipped defaults file groups them. Each section gives what the variable does and its shipped default. A line that is active in the shipped defaults is the default; a variable whose line is commented out is not set by default and the built-in default applies (the value shown is the documented or example value). How the layers combine (process environment, `~/.cortex/.env`, profiles) is explained in the configuration guide (docs/configuration.md). API keys can also live in the encrypted secrets vault (docs/secrets.md).
+Every setting of the nexus-cortex harness is an environment variable: 518 are documented here, grouped as the shipped defaults file groups them. Each section gives what the variable does and its shipped default. A line that is active in the shipped defaults is the default; a variable whose line is commented out is not set by default and the built-in default applies (the value shown is the documented or example value). How the layers combine (process environment, `~/.cortex/.env`, profiles) is explained in the configuration guide (docs/configuration.md). API keys can also live in the encrypted secrets vault (docs/secrets.md).
 
 ## API KEYS
 
@@ -2512,6 +2512,46 @@ no 4.136.1 guard) bound to ~ (memory landed in ~/.cortex), and /health hard-code
 CORTEX_SERVER_STRICT_PORT — 1 = the server FAILS on a busy port instead of trying port+1. The `cortex` CLI sets it on every server it
 starts (it only ever talks to its own port): the port hop leaked servers on 4001–4005 on the m2 while the CLI kept hitting the old one.
 Unset (default) = the old hop behaviour for servers started by hand.
+
+**Shipped default:** not set (commented out in the defaults file)
+
+### CORTEX_SERVER_HOST
+
+CORTEX_SERVER_HOST — the address the headless server (`cortex-server`, the server the `cortex` command starts) listens on. Release 4.141.58:
+unset = 0.0.0.0 (every network interface, as before) and the banner prints a WARNING line whenever the address is not loopback. The NEXT release
+changes the default to 127.0.0.1 (this machine only). To keep reaching the server from other machines, set this explicitly (0.0.0.0 or one interface
+address) AND CORTEX_SERVER_AUTH=token with a CORTEX_SERVER_TOKEN. The dashboard (ENABLE_DASHBOARD) and the terminal window's websocket read the
+same lever but default to 127.0.0.1 already. Why: the server answered any caller on any interface, with CORS *, no credential and no Host or
+Origin check, and a server with no terminal runs every tool without asking (assessment 2026-12-19).
+
+**Shipped default:** not set (commented out in the defaults file)
+
+### CORTEX_SERVER_AUTH
+
+CORTEX_SERVER_AUTH — who the headless server lets in. token = every route except the open ones (GET /health trimmed to status + version, GET /,
+and the PR webhook, which checks its own HMAC signature) needs `Authorization: Bearer <token>`. loopback (default in 4.141.58) = as token, and a request with NO token
+is ALSO accepted when it plainly comes from a program on this machine: the TCP peer is loopback, there is no Origin header, Sec-Fetch-Site is absent
+or same-origin/none, and the Host header is a loopback name carrying the server's port (a web page cannot satisfy all four). /shutdown and anything that
+changes permissions or the approval mode need the token even from this machine. off = no token check at all (the host and origin guards stay on), a
+loud banner, and the server REFUSES to start unless it is bound to loopback. A value that is not one of the three stops the server. The NEXT release
+changes the default to token.
+
+**Shipped default:** not set (commented out in the defaults file)
+
+### CORTEX_SERVER_TOKEN
+
+CORTEX_SERVER_TOKEN — the server's bearer token. Unset (default) = a random 32-byte token kept per port in the global directory
+(`~/.cortex/server-<port>.token`, file mode 0600): the server creates it when it starts, the `cortex` command, the terminal UIs and scripts on the same
+machine read it, so nothing needs setting. Set it (at least 16 characters; `openssl rand -base64 32`) when another machine or a container reaches the
+server on purpose, and pass it as `Authorization: Bearer <token>` (or `x-api-key: <token>`). Never printed in the banner.
+
+**Shipped default:** not set (commented out in the defaults file)
+
+### CORTEX_SERVER_CORS_ORIGINS
+
+CORTEX_SERVER_CORS_ORIGINS — comma list of EXACT browser origins (scheme://host[:port], e.g. https://app.example) allowed to call the server and the
+dashboard from a web page. Unset (default) = none: the server sends no CORS headers at all and refuses any request that carries an Origin header
+(403) before it parses the body. Never `*`, never credentials (a listed page still needs the token).
 
 **Shipped default:** not set (commented out in the defaults file)
 

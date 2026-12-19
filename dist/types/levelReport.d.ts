@@ -1,0 +1,64 @@
+import type { CorpusConfig, LibrarianConfig, SemanticEngine } from './config.js';
+import type { Level, NeuralLeg, SgrepLeg } from './level.js';
+/** How a library's answers are made. `extractive`: the best sentences of the passages, no model, nothing leaves the machine. `model`: a model writes the answer from the passages through `host`. */
+export interface AnswerLeg {
+    mode: 'extractive' | 'model';
+    /** only `model`: the model name and the host of its endpoint (no port, no path, no key), and whether that host is this machine or a private network */ model?: string;
+    host?: string;
+    private?: boolean;
+    /** only `extractive`: why no model is used: `not-configured` (no `answer` block), `incomplete` (the block lacks a baseUrl or a model), `sensitive` (the library is marked sensitive and the endpoint is not private) */ why?: 'not-configured' | 'incomplete' | 'sensitive';
+    /** only with `model` and an `apiKeyEnv` that is not set in the environment */ keyMissing?: true;
+    /** the sentence the `answer:` line shows */ note: string;
+}
+/** The answer mode `ask` would use for this library (the same decision as library.ts), with the reason when it is extractive. */
+export declare function answerLegOf(cfg: LibrarianConfig, c: Pick<CorpusConfig, 'sensitive'>, env?: NodeJS.ProcessEnv): AnswerLeg;
+export interface LevelDetails {
+    /** how answers are made for this library */ answerLeg: AnswerLeg;
+    /** what is not set up, one short phrase each: sgrep missing, no `embedding` block (or it is switched off), no answer model */ notConfigured: string[];
+    /** one line: what to do for the next retrieval level; at level 2, the next answer step; or that this package has nothing further */ nextLevel: string;
+}
+export interface LevelDetailInput {
+    id: string;
+    level: Level;
+    semanticOff: boolean;
+    engine: SemanticEngine;
+    sgrep: SgrepLeg;
+    /** the neural leg: absent = no `embedding` block applies; `off` = a block exists and is switched off (reason in `reason`) */ neural?: {
+        state: NeuralLeg | 'off';
+        reason?: string;
+    };
+    /** a top-level or library `embedding` block exists at all (a switched-off block still counts) */ hasEmbeddingBlock: boolean;
+}
+/** The three extra facts about one library, from the facts `levelOf` was given. */
+export declare function levelDetails(cfg: LibrarianConfig, c: Pick<CorpusConfig, 'sensitive'>, i: LevelDetailInput, env?: NodeJS.ProcessEnv): LevelDetails;
+/** The install as a whole: the lowest level over its libraries, how many are at each, how answers are made, what is not configured anywhere, and the next step. No library name, path or host is in it (the HTTP `/health` returns it as it is). */
+export interface LevelSummary {
+    /** how many libraries the summary covers */ libraries: number;
+    /** the lowest retrieval level over them (1 = word matching, plus sgrep when it works; 2 = neural embeddings answer too) */ level: 1 | 2;
+    /** libraries at each level */ atLevel: {
+        '1': number;
+        '2': number;
+    };
+    /** libraries by answer mode; `model` counts libraries whose answer goes to a model, `modelOutsidePrivate` those of them whose endpoint is NOT a private network */ answers: {
+        extractive: number;
+        model: number;
+        modelOutsidePrivate: number;
+    };
+    /** what is not configured for at least one library, without repeats */ notConfigured: string[];
+    /** the next step (of the lowest-level library) */ nextLevel: string;
+    /** the one-line statement `status` and `doctor` print */ text: string;
+}
+export interface LevelRow {
+    id: string;
+    level: 1 | 2;
+    levelNote: string;
+    answerLeg: AnswerLeg;
+    notConfigured: string[];
+    nextLevel: string;
+}
+/** The summary over the libraries of one report; undefined when there is none. */
+export declare function summarizeLevels(rows: readonly LevelRow[]): LevelSummary | undefined;
+/** The lines `status` and `doctor` print for one library (after its `level:` line). */
+export declare function formatLevelDetails(d: LevelDetails, indent: string): string[];
+/** The lines for the whole install, printed once at the end. */
+export declare function formatLevelSummary(s: LevelSummary | undefined): string[];

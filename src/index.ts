@@ -18,6 +18,7 @@ export { resolveEmbedding, embeddingKilled, engineOf, embedTexts, embedQuery, l2
 export { readVectors, writeVectors, chunkKey, quantizeInt8, vectorCompat, VECTORS_BIN, VECTORS_META, type VectorMeta, type VectorSet } from './vectors.js';
 export { embedIndex, neuralHealth, resetNeuralHealth, neuralReport, probeNeural, type NeuralReport, type NeuralState, type NeuralOutcome, type EmbedIndexResult, type EmbedIndexOptions } from './neural.js';
 export { levelOf, formatLevel, type Level, type LevelInput } from './level.js';
+export { answerLegOf, levelDetails, summarizeLevels, formatLevelDetails, formatLevelSummary, type AnswerLeg, type LevelDetails, type LevelDetailInput, type LevelSummary, type LevelRow } from './levelReport.js';
 // The programmatic API (contract v1) and the allow-list that limits a caller to some libraries (README: "Programmatic API (contract v1)").
 export { createLibrarian, CONTRACT_VERSION, type Librarian, type LibrarianOptions, type LibrarianSearchOptions, type DocumentsOptions, type RefreshMetadata, type LibrarianHit, type HitLocation, type HitOpen, type SearchResult, type AnswerResult, type AnswerBody, type AnswerSource, type NotExtracted, type LibraryInfo, type OpenTarget, type RefreshResult, type DoctorResult, type RefreshPageRead, type RefreshPdfCopy } from './api.js';
 export { LibrarianError, type LibrarianErrorCode } from './errors.js';
