@@ -12,7 +12,7 @@ import {
 import {
   ExtractError,
   oneLine
-} from "./chunk-6ECWOCN7.js";
+} from "./chunk-KMMJQDIJ.js";
 
 // src/extract/core.ts
 var TIMEOUT_GRACE_MS = 3e3;
@@ -140,7 +140,7 @@ async function runExtractor(x, notes, file, bytes, sha256, cfg, base, known) {
   } else if (status === "empty") reason = "no extractable text";
   else if (status === "partial") reason = doc.truncated === "maxPages" ? `first ${cfg.maxPages} pages only (maxPages)` : doc.truncated === "maxRows" ? `rows cut at ${cfg.maxRows}` : cut.cut ? `text cut at ${cfg.maxTextKB} KB` : "some pages have no text layer";
   const images = cfg.images === true ? placeImages(doc.images ?? [], blockLines, markdown, warnings) : void 0;
-  return { ...base, ...known, status, ...reason ? { reason } : {}, extractor: doc.extractor, markdown, meta: doc.meta, quality: doc.quality, warnings, ...doc.pageStatus ? { pageStatus: doc.pageStatus } : {}, ...cut.cut ? { textTruncated: true } : {}, ...images ? { images } : {} };
+  return { ...base, ...known, status, ...reason ? { reason } : {}, extractor: doc.extractor, markdown, meta: doc.meta, quality: doc.quality, warnings, ...doc.pageStatus ? { pageStatus: doc.pageStatus } : {}, ...cut.cut ? { textTruncated: true } : {}, ...images ? { images } : {}, ...cfg.images === true && doc.headerFooterImages ? { headerFooterImages: doc.headerFooterImages } : {} };
 }
 
 export {
@@ -152,4 +152,4 @@ export {
   planExtraction,
   runExtractor
 };
-//# sourceMappingURL=chunk-KFCLSDCC.js.map
+//# sourceMappingURL=chunk-OLXVLXZK.js.map

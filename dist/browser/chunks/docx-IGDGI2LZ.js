@@ -18844,6 +18844,22 @@ function rangesOf(s, name) {
   }
   return out;
 }
+function altParts(seg) {
+  const out = {};
+  const open = /^<mc:AlternateContent(?=[\s>/])[^>]*>/.exec(seg);
+  if (!open || open[0].endsWith("/>")) return out;
+  const re = /<mc:(Choice|Fallback)(?=[\s>/])/g;
+  re.lastIndex = open[0].length;
+  let m;
+  while (m = re.exec(seg)) {
+    const e = findClose(seg, `mc:${m[1]}`, m.index);
+    if (e < 0) break;
+    if (m[1] === "Choice") out.choice ??= [m.index, e];
+    else out.fallback ??= [m.index, e];
+    re.lastIndex = e;
+  }
+  return out;
+}
 
 // src/extract/docxView.ts
 var VIEW_TOKEN = /^nxv:([^|]*)\|/;
@@ -18926,44 +18942,91 @@ function viewOfDrawing(drawing) {
 }
 var wordsIn = (s) => [...s.matchAll(/<w:t(?=[\s>])[^>]*>([\s\S]*?)<\/w:t>/g)].map((m) => decodeEntities(m[1])).join("").trim();
 var holdsPicture = (s) => /<(a:blip|v:imagedata)\b/.test(s) || /<v:fill\b[^>]*\br:id=/.test(s);
-var carried = (seg) => rangesOf(seg, "w:txbxContent").some(([s, e]) => wordsIn(seg.slice(s, e)) || holdsPicture(seg.slice(s, e))) || /<(a:blipFill|v:imagedata)\b/.test(seg) || /<v:fill\b[^>]*\btype\s*=\s*["'](frame|tile)["']/.test(seg);
+var carried = (seg) => /<(wps:txbx|v:textbox)(?=[\s>/])/.test(seg) || rangesOf(seg, "w:txbxContent").some(([s, e]) => wordsIn(seg.slice(s, e)) || holdsPicture(seg.slice(s, e))) || /<(a:blipFill|v:imagedata)\b/.test(seg) || /<v:fill\b[^>]*\btype\s*=\s*["'](frame|tile)["']/.test(seg);
+var INK_URI = /wordprocessingInk|<w14:contentPart\b|<wpi:/;
 function withoutFallbacks(p) {
   if (!p.includes("<mc:Fallback")) return p;
+  const cuts = [];
+  const re = /<mc:AlternateContent(?=[\s>/])/g;
+  let m;
+  while (m = re.exec(p)) {
+    const end = findClose(p, "mc:AlternateContent", m.index);
+    if (end < 0) break;
+    const parts = altParts(p.slice(m.index, end));
+    if (!parts.choice || !parts.fallback) continue;
+    cuts.push([m.index + parts.fallback[0], m.index + parts.fallback[1]]);
+  }
+  if (!cuts.length) return p;
+  cuts.sort((a, b) => a[0] - b[0]);
   let out = "";
   let pos = 0;
-  for (const [s, e] of rangesOf(p, "mc:AlternateContent")) {
-    const seg = p.slice(s, e);
-    if (!seg.includes("<mc:Choice")) continue;
-    const fs = seg.indexOf("<mc:Fallback");
-    const fe = fs >= 0 ? findClose(seg, "mc:Fallback", fs) : -1;
-    if (fs < 0 || fe <= fs) continue;
-    out += p.slice(pos, s) + seg.slice(0, fs) + seg.slice(fe);
+  for (const [s, e] of cuts) {
+    if (s < pos) {
+      pos = Math.max(pos, e);
+      continue;
+    }
+    out += p.slice(pos, s);
     pos = e;
   }
   return out + p.slice(pos);
 }
-function countDrawnShapes(paragraph) {
-  const p = withoutFallbacks(paragraph);
-  let n = 0;
+function drawnShapeAt(p) {
+  const at = [];
   if (p.includes("<wps:wsp")) {
-    for (const [s, e] of rangesOf(p, "wps:wsp")) if (!carried(p.slice(s, e))) n++;
+    for (const [s, e] of rangesOf(p, "wps:wsp")) if (!carried(p.slice(s, e))) at.push(s);
   }
-  n += (p.match(/<[a-z]+:cxnSp(?=[\s>/])/g) ?? []).length;
+  for (const m2 of p.matchAll(/<[a-z]+:cxnSp(?=[\s>/])/g)) at.push(m2.index);
   const vml = /<v:(line|polyline|oval|rect|roundrect|curve|arc|shape)(?=[\s>/])/g;
   let m;
   while (m = vml.exec(p)) {
     const end = findClose(p, `v:${m[1]}`, m.index);
     const seg = end > 0 ? p.slice(m.index, end) : p.slice(m.index, m.index + 200);
     if (m[1] === "shape" && /\btype\s*=\s*["']#_x0000_t75["']/.test(seg)) continue;
-    if (!carried(seg) && !holdsPicture(seg)) n++;
+    if (!carried(seg) && !holdsPicture(seg)) at.push(m.index);
     if (end > 0) vml.lastIndex = m.index + 1;
   }
-  return n;
+  const inkBlocks = [];
+  for (const [s, e] of rangesOf(p, "mc:AlternateContent")) {
+    const c = altParts(p.slice(s, e)).choice;
+    const open = c ? /^<mc:Choice[^>]*>/.exec(p.slice(s + c[0], e))?.[0] ?? "" : "";
+    if (/\bRequires\s*=\s*["'][^"']*\bwpi\b/.test(open)) {
+      at.push(s);
+      inkBlocks.push([s, e]);
+    }
+  }
+  for (const [s, e] of rangesOf(p, "w:drawing")) if (INK_URI.test(p.slice(s, e)) && !inkBlocks.some(([a, b]) => s > a && s < b)) at.push(s);
+  return at.sort((a, b) => a - b);
+}
+function pictureAt(p) {
+  const at = [];
+  for (const m of p.matchAll(/<(a:blip|v:imagedata)(?=[\s/>])/g)) at.push(m.index);
+  for (const m of p.matchAll(/<v:fill\b[^>]*>/g)) if (/\br:id=/.test(m[0]) && /\btype\s*=\s*["'](frame|tile)["']/.test(m[0])) at.push(m.index);
+  return at.sort((a, b) => a - b);
+}
+function shapesPerPicture(paragraph) {
+  const p = withoutFallbacks(paragraph);
+  const marks = drawnShapeAt(p);
+  const pics = pictureAt(p);
+  const per = pics.map(() => 0);
+  if (pics.length) {
+    const groups = rangesOf(p, "wpg:wgp");
+    for (const q of marks) {
+      const g = groups.find(([s, e]) => q > s && q < e);
+      let i = -1;
+      if (g) i = pics.findIndex((x) => x > g[0] && x < g[1]);
+      if (i < 0) {
+        for (let k = 0; k < pics.length && pics[k] < q; k++) i = k;
+        if (i < 0) i = 0;
+      }
+      per[i]++;
+    }
+  }
+  return { shapes: marks.length, pictures: pics.length, perPicture: per };
 }
 function paragraphShapes(xml) {
   return rangesOf(xml, "w:p").map(([s, e]) => {
-    const p = xml.slice(s, e);
-    return { shapes: countDrawnShapes(p), pictures: holdsPicture(withoutFallbacks(p)) };
+    const r = shapesPerPicture(xml.slice(s, e));
+    return { shapes: r.shapes, pictures: r.pictures > 0, perPicture: r.perPicture };
   });
 }
 var PIC_DRAWING = /<w:drawing(?=[\s>])/g;
@@ -18977,6 +19040,22 @@ function tagPictureViews(xml, shapes) {
   const paras = rangesOf(xml, "w:p");
   if (shapes && shapes.length !== paras.length) shapes = void 0;
   const parOf = (at) => paras.findIndex(([s, e]) => at >= s && at < e);
+  const seen = /* @__PURE__ */ new Map();
+  const drawingsIn = /* @__PURE__ */ new Map();
+  if (shapes) {
+    let q;
+    const c = /<w:drawing(?=[\s>])/g;
+    while (q = c.exec(xml)) {
+      const e = findClose(xml, "w:drawing", q.index);
+      if (e < 0) break;
+      const sg = xml.slice(q.index, e);
+      if (sg.includes("<pic:pic") && !sg.includes("<wpg:wgp") && !sg.includes("<wps:wsp")) {
+        const k = parOf(q.index);
+        drawingsIn.set(k, (drawingsIn.get(k) ?? 0) + 1);
+      }
+      c.lastIndex = e;
+    }
+  }
   let out = "";
   let pos = 0;
   let m;
@@ -18987,7 +19066,13 @@ function tagPictureViews(xml, shapes) {
     const seg = xml.slice(m.index, end);
     if (!seg.includes("<pic:pic") || seg.includes("<wpg:wgp") || seg.includes("<wps:wsp")) continue;
     const par = shapes ? parOf(m.index) : -1;
-    const n = par >= 0 ? shapes[par] ?? 0 : 0;
+    let n = 0;
+    if (par >= 0) {
+      const share = shapes[par];
+      const idx = seen.get(par) ?? 0;
+      seen.set(par, idx + 1);
+      n = share.length === drawingsIn.get(par) ? share[idx] ?? 0 : idx === 0 ? share.reduce((a, b) => a + b, 0) : 0;
+    }
     const dp = /<wp:docPr\b[^>]*>/.exec(seg);
     if (!dp) continue;
     const descr = attrOf(dp[0], "descr");
@@ -19001,8 +19086,9 @@ function tagPictureViews(xml, shapes) {
     }
     if (n > 0) tokenBody = withShapes(tokenBody, n);
     if (tokenBody === "-;-;-;-;-" || lead[2] && n === 0) continue;
-    const rest2 = lead[2] ? (descr ?? "").slice(lead[0].length) : descr?.trim() ? descr : title ?? "";
-    const newDescr = `${lead[2] ? lead[1] : ""}nxv:${tokenBody}|${rest2}`;
+    const after2 = (descr ?? "").slice(lead[0].length);
+    const rest2 = lead[2] ? after2 : after2.trim() ? after2 : title ?? "";
+    const newDescr = `${lead[1]}nxv:${tokenBody}|${rest2}`;
     const tag = descr !== void 0 ? dp[0].replace(/(?<![\w:.-])descr\s*=\s*(?:"[^"]*"|'[^']*')/, () => `descr="${newDescr}"`) : dp[0].replace(/\/?>$/, (e) => ` descr="${newDescr}"${e}`);
     out += xml.slice(pos, m.index) + seg.replace(dp[0], () => tag);
     pos = end;
@@ -19025,6 +19111,12 @@ function stripEmitted(s, emitted) {
     const rids = [...seg.matchAll(/<a:blip\b[^>]*>/g)].map((m) => attrOf(m[0], "r:embed"));
     return rids.length > 0 && rids.every((r) => r !== void 0 && emitted.has(r));
   });
+  for (let i = ds.length - 1; i >= 0; i--) out = out.slice(0, ds[i][0]) + out.slice(ds[i][1]);
+  return out;
+}
+function stripPictureCopies(s) {
+  let out = s.replace(/<v:imagedata(?=[\s/>])[^>]*?(?:\/>|>\s*<\/v:imagedata>|>)/g, "");
+  const ds = rangesOf(out, "w:drawing").filter(([a, b]) => out.slice(a, b).includes("<pic:pic"));
   for (let i = ds.length - 1; i >= 0; i--) out = out.slice(0, ds[i][0]) + out.slice(ds[i][1]);
   return out;
 }
@@ -19177,9 +19269,8 @@ function flattenGroups(xml, detail = false) {
       pos = end;
       continue;
     }
-    const cs = seg.indexOf("<mc:Choice");
-    const ce = cs >= 0 ? findClose(seg, "mc:Choice", cs) : -1;
-    const choice = cs >= 0 && ce > cs ? seg.slice(cs, ce) : "";
+    const parts = altParts(seg);
+    const choice = parts.choice ? seg.slice(parts.choice[0], parts.choice[1]) : "";
     if (!choice.includes("<wpg:wgp")) continue;
     re.lastIndex = end;
     const drawings = [];
@@ -19201,10 +19292,8 @@ function flattenGroups(xml, detail = false) {
       drawings.push(...f.drawings);
     }
     if (!drawings.length) continue;
-    const fs = seg.indexOf("<mc:Fallback");
-    const fe = fs >= 0 ? findClose(seg, "mc:Fallback", fs) : -1;
-    const emitted = new Set(drawings.flatMap((x) => [...x.matchAll(/<a:blip\b[^>]*>/g)].map((b) => attrOf(b[0], "r:embed")).filter((r) => r !== void 0)));
-    const kept = fs >= 0 && fe > fs ? seg.slice(0, fs) + stripEmitted(seg.slice(fs, fe), emitted) + seg.slice(fe) : seg;
+    const [fs, fe] = parts.fallback ?? [-1, -1];
+    const kept = fs >= 0 && fe > fs ? seg.slice(0, fs) + stripPictureCopies(seg.slice(fs, fe)) + seg.slice(fe) : seg;
     out += xml.slice(pos, m.index) + drawings.join("") + kept;
     pos = end;
   }
@@ -19245,11 +19334,9 @@ var docPrAlt = (s) => {
   const t = /<wp:docPr\b[^>]*>/.exec(s)?.[0] ?? "";
   return attrOf(t, "descr")?.trim() ? attrOf(t, "descr") : attrOf(t, "title") ?? "";
 };
-var partOf = (seg, name) => {
-  const i = seg.search(new RegExp(`<${name}(?=[\\s>/])`));
-  if (i < 0) return "";
-  const e = findClose(seg, name, i);
-  return e > i ? seg.slice(i, e) : "";
+var acPart = (seg, name) => {
+  const r = altParts(seg)[name === "mc:Choice" ? "choice" : "fallback"];
+  return r ? seg.slice(r[0], r[1]) : "";
 };
 function drawingPics(seg, at, kinds, detail = false) {
   if (!seg.includes("<pic:pic")) return [];
@@ -19289,8 +19376,9 @@ function picturesIn(c, at, detail = false) {
     if (m[1] === "w:drawing") out.push(...drawingPics(seg, at, "t", detail));
     else if (m[1] === "w:pict") out.push(...vmlPics(seg, at, "t"));
     else {
-      const d = rangesOf(partOf(seg, "mc:Choice"), "w:drawing").flatMap(([s, e]) => drawingPics(partOf(seg, "mc:Choice").slice(s, e), at, "t", detail));
-      out.push(...d.length ? d : vmlPics(partOf(seg, "mc:Fallback"), at, "t"));
+      const ch = acPart(seg, "mc:Choice");
+      const d = rangesOf(ch, "w:drawing").flatMap(([s, e]) => drawingPics(ch.slice(s, e), at, "t", detail));
+      out.push(...d.length ? d : vmlPics(acPart(seg, "mc:Fallback"), at, "t"));
     }
   }
   return out;
@@ -19318,9 +19406,9 @@ function liftHost(seg, kind, detail = false) {
   let isAc = false;
   if (kind === "mc:AlternateContent") {
     isAc = true;
-    src = partOf(seg, "mc:Choice");
+    src = acPart(seg, "mc:Choice");
     if (!src) {
-      const fb = partOf(seg, "mc:Fallback");
+      const fb = acPart(seg, "mc:Fallback");
       if (seg.includes("<mc:Choice") || !fb.includes("<w:txbxContent")) return void 0;
       const r = liftHost(fb, "w:pict", detail);
       return r && { pics: r.pics, text: seg.replace(fb, () => r.text) };
@@ -19356,9 +19444,27 @@ function liftHost(seg, kind, detail = false) {
   if (!pics.length) return void 0;
   pics.sort((a, b) => a.at - b.at);
   if (!isAc) return { pics, text: seg };
-  const fs = seg.indexOf("<mc:Fallback");
-  const fe = fs >= 0 ? findClose(seg, "mc:Fallback", fs) : -1;
-  return { pics, text: fe > fs && fs >= 0 ? seg.slice(0, fs) + stripEmitted(seg.slice(fs, fe), new Set(pics.map((p) => p.rid))) + seg.slice(fe) : seg };
+  const [fs, fe] = altParts(seg).fallback ?? [-1, -1];
+  return { pics, text: fe > fs && fs >= 0 ? seg.slice(0, fs) + stripPictureCopies(seg.slice(fs, fe)) + seg.slice(fe) : seg };
+}
+function dropInkFallbackPictures(xml) {
+  if (!/Requires\s*=\s*["'][^"']*\bwpi\b/.test(xml)) return xml;
+  let out = "";
+  let pos = 0;
+  const re = /<mc:AlternateContent(?=[\s>/])/g;
+  let m;
+  while (m = re.exec(xml)) {
+    const end = findClose(xml, "mc:AlternateContent", m.index);
+    if (end < 0) break;
+    const seg = xml.slice(m.index, end);
+    const parts = altParts(seg);
+    if (!parts.choice || !parts.fallback) continue;
+    if (!/\bRequires\s*=\s*["'][^"']*\bwpi\b/.test(/^<mc:Choice[^>]*>/.exec(seg.slice(parts.choice[0]))?.[0] ?? "")) continue;
+    out += xml.slice(pos, m.index) + seg.slice(0, parts.fallback[0]) + stripPictureCopies(seg.slice(...parts.fallback)) + seg.slice(parts.fallback[1]);
+    pos = end;
+    re.lastIndex = end;
+  }
+  return pos ? out + xml.slice(pos) : xml;
 }
 function liftPictures(xml, detail = false) {
   if (!/<(w:txbxContent|wps:wsp|v:imagedata|v:fill|mc:AlternateContent)/.test(xml)) return { xml, lifted: 0 };
@@ -19543,9 +19649,7 @@ function coreMeta(entries) {
 }
 async function collectImages(ctx, entries, mediaNames, docXml, grabbed, placed, bodyCount, groups, unreadRids, warn) {
   const detail = ctx.config.imageDetail === true;
-  let negative = 0;
-  let nothingLeft = 0;
-  const shapeParas = /* @__PURE__ */ new Set();
+  let headerFooterImages = 0;
   const maxImages = Math.max(0, ctx.config.maxImages ?? DEFAULT_MAX_IMAGES);
   const maxBytes = Math.max(1, ctx.config.maxImageBytes ?? DEFAULT_MAX_IMAGE_BYTES);
   const nameBySha = /* @__PURE__ */ new Map();
@@ -19619,19 +19723,16 @@ async function collectImages(ctx, entries, mediaNames, docXml, grabbed, placed, 
       ...v?.wrap ? { wrap: v.wrap } : {},
       ...v?.shapes ? { drawnShapes: v.shapes } : {}
     });
-    if (v?.flags?.includes("n")) negative++;
-    if (v?.flags?.includes("d")) nothingLeft++;
+    {
+      const label = (rec.alt ?? name ?? "no name").slice(0, 40);
+      if (v?.flags?.includes("n")) warn(`picture ${out.length} (${label}): a negative crop value (padding around the picture in Word) is read as no crop on that side`);
+      if (v?.flags?.includes("d")) warn(`picture ${out.length} (${label}): its crop leaves nothing of the picture, the crop is ignored`);
+    }
     if (v?.shapes) {
-      const key = `${p.blockIndex}:${p.row ?? ""}:${p.pidx}`;
-      if (!shapeParas.has(key)) {
-        shapeParas.add(key);
-        const label = (rec.alt ?? name ?? "no name").slice(0, 40);
-        warn(`picture ${out.length} (${label}): ${v.shapes} drawn shape(s) (arrows, lines, outline boxes) in its paragraph are not carried`);
-      }
+      const label = (rec.alt ?? name ?? "no name").slice(0, 40);
+      warn(`picture ${out.length} (${label}): ${v.shapes} drawn shape(s) or ink mark(s) (arrows, lines, outline boxes, pen strokes) in its paragraph are not carried`);
     }
   }
-  if (negative) warn(`${negative} picture(s) have a negative crop value (padding around the picture in Word): it is read as no crop on that side`);
-  if (nothingLeft) warn(`${nothingLeft} picture(s) have a crop that leaves nothing of the picture: the crop is ignored`);
   const lost = groups.filter((g) => !returned.has(g.id)).reduce((a, g) => a + g.count, 0);
   if (lost) warn(`${lost} picture(s) inside a drawing group not extracted`);
   for (const [t, n] of unsupported) warn(`${n} image(s) of type ${t} not extracted (a browser cannot display this type; convert the picture to PNG or JPEG in the document)`);
@@ -19661,9 +19762,27 @@ async function collectImages(ctx, entries, mediaNames, docXml, grabbed, placed, 
   }
   const notFollowed = [...referenced].filter((h) => !grabbedShas.has(h) && !unreadShas.has(h)).length;
   if (notFollowed) warn(`${notFollowed} picture(s) in the document body are in a place this reader does not follow and are not extracted`);
-  const notInBody = [...mediaShas].filter((h) => !grabbedShas.has(h) && !referenced.has(h)).length;
+  const headerShas = /* @__PURE__ */ new Set();
+  for (const part of [...entries.keys()].filter((n) => /^word\/(header|footer)\d*\.xml$/i.test(n))) {
+    const rels = entries.get(`word/_rels/${part.slice(5)}.rels`);
+    if (!rels) continue;
+    const partXml = bytesToText(entries.get(part));
+    const used = /* @__PURE__ */ new Set();
+    for (const m of partXml.matchAll(/(?<![\w:.-])r:(?:embed|id|link)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) used.add(m[1] ?? m[2]);
+    for (const m of bytesToText(rels).matchAll(/<Relationship\b[^>]*>/g)) {
+      const id = attrOf(m[0], "Id");
+      const target = attrOf(m[0], "Target");
+      if (!id || !target || !used.has(id) || /\bTargetMode\s*=\s*["']External["']/i.test(m[0])) continue;
+      const path = target.startsWith("/") ? target.slice(1) : "word/" + target;
+      const e = entries.get(path);
+      if (e && mediaNames.includes(path)) headerShas.add(await sha256Hex(e));
+    }
+  }
+  const onlyHeader = [...mediaShas].filter((h) => !grabbedShas.has(h) && !referenced.has(h) && headerShas.has(h)).length;
+  if (detail && onlyHeader) headerFooterImages = onlyHeader;
+  const notInBody = [...mediaShas].filter((h) => !grabbedShas.has(h) && !referenced.has(h) && !headerShas.has(h)).length;
   if (notInBody) warn(`${notInBody} picture file(s) in the package are not in the document body (header, footer, text box or unused) and are not extracted`);
-  return out;
+  return { images: out, ...headerFooterImages ? { headerFooterImages } : {} };
 }
 var docxExtractor = {
   id: "docx-mammoth",
@@ -19719,7 +19838,7 @@ var docxExtractor = {
       const before2 = bytesToText(cd);
       let x = before2;
       const dang = dropDanglingPictures(x, relationshipIds(clean2["word/_rels/document.xml.rels"] ? bytesToText(clean2["word/_rels/document.xml.rels"]) : ""));
-      x = dang.xml;
+      x = dropInkFallbackPictures(dang.xml);
       if (dang.missing.size) warn(`${dang.missing.size} picture reference(s) point at a part that is not in the file`);
       const plainXml = x;
       if (!docxTestHooks.plainOnly) {
@@ -19729,9 +19848,9 @@ var docxExtractor = {
         unreadRids = f.unreadRids;
         if (f.unread) warn(`${f.unread} picture(s) in a drawing group could not be read (the group's layout is not one this reader knows)`);
         x = liftPictures(x, detail).xml;
-        if (x !== plainXml) plainDoc = new TextEncoder().encode(detail ? tagPictureViews(plainXml, shapesByPara.map((q) => q.shapes)) : plainXml);
+        if (x !== plainXml) plainDoc = new TextEncoder().encode(detail ? tagPictureViews(plainXml, shapesByPara.map((q) => q.perPicture)) : plainXml);
       }
-      if (detail) x = tagPictureViews(x, shapesByPara.map((q) => q.shapes));
+      if (detail) x = tagPictureViews(x, shapesByPara.map((q) => q.perPicture));
       if (x !== before2) clean2["word/document.xml"] = new TextEncoder().encode(x);
     }
     let html = "";
@@ -19885,10 +20004,16 @@ var docxExtractor = {
     const meta = coreMeta(entries);
     if (mode && page !== void 0) meta.pages = 1 + (mode === "lr" ? counters.lr : counters.br);
     const out = { meta, blocks, quality: blocks.length ? "native" : "empty", warnings, extractor: { id: docxExtractor.id, version: docxExtractor.version } };
-    if (wantImages) out.images = await collectImages(ctx, entries, mediaNames, docXml, grabbed, placed, bodyCount, groups, unreadRids, warn);
+    if (wantImages) {
+      const c = await collectImages(ctx, entries, mediaNames, docXml, grabbed, placed, bodyCount, groups, unreadRids, warn);
+      out.images = c.images;
+      if (c.headerFooterImages) out.headerFooterImages = c.headerFooterImages;
+    }
     if (detail) {
-      const free = shapesByPara.filter((q) => !q.pictures).reduce((a, q) => a + q.shapes, 0);
-      if (free) warn(`${free} drawn shape(s) (arrows, lines, outline boxes) in paragraphs with no picture are not carried`);
+      const total = shapesByPara.reduce((a, q) => a + q.shapes, 0);
+      const onPictures = (out.images ?? []).reduce((a, x) => a + (x.drawnShapes ?? 0), 0);
+      const free = total - onPictures;
+      if (free > 0) warn(`${free} drawn shape(s) or ink mark(s) (arrows, lines, outline boxes, pen strokes) in paragraphs with no returned picture are not carried`);
     }
     return out;
   }

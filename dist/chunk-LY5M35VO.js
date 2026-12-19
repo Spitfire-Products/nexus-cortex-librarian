@@ -9,7 +9,7 @@ import {
   removeCorpus,
   scopeNote,
   setCorpusScope
-} from "./chunk-5YVJCDDR.js";
+} from "./chunk-FJ5XZ2KU.js";
 import {
   runConfigured,
   runReadOp
@@ -327,4 +327,4 @@ function createLibrarianMCP(lib, opts = {}) {
 export {
   createLibrarianMCP
 };
-//# sourceMappingURL=chunk-MCBNGSOU.js.map
+//# sourceMappingURL=chunk-LY5M35VO.js.map

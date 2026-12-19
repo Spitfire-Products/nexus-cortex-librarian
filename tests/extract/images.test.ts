@@ -10,6 +10,9 @@ import { extractBytes } from '../../src/extract/browser.js';
 import { extractFile } from '../../src/extract/index.js';
 import { sniffImage } from '../../src/extract/imageInfo.js';
 import { docxTestHooks } from '../../src/extract/docx.js';
+import { withHeaderPictures, boxText, copyBox, drawRun, fallbackOnlyAc, inkRun, ownAc, shapeAc, textBoxRect, vmlRun } from './imageFixtures.js';
+import { unzipSync, strFromU8 } from 'fflate';
+import { paragraphShapes } from '../../src/extract/docxView.js';
 import { catalog, digestOf } from './imageCatalog.js';
 import { groupWithShapes, shapeAlternate, shapeRun, boxHolding, boxPicPara, boxPicRun, cellOf, groupOfBoxes, vmlFillRun, vmlGroupOfBoxes, docxWithPictures, emfStub, groupAlternateContent, groupPara, jpegOf, picDrawing, picPara, picTable, pdfWithPictures, pngOf, runsPara, shapeFillRun, textBoxPara, vmlPicPara, withWordRoot, wordBox, wp } from './imageFixtures.js';
 
@@ -477,10 +480,10 @@ describe('Pictures inside text boxes: every container Word writes', () => {
     const r = await extractBytes({ name: 'f.docx', bytes: pack(body, false) }, { images: true });
     expect(r.status).toBe('ok'); expect(r.images!.map((x) => x.sha256)).toEqual([sha(A)]); expect(warns(r)).toMatch(/1 picture reference\(s\) point at a part that is not in the file/);
   });
-  it('the containers this reader does NOT handle: a text box inside a text box returns its picture more than once (kept as a known limit)', async () => {
+  it('a text box inside a text box returns its picture once', async () => {
     const inner = boxHolding(hold('rIdImg2'));
     const r = await extractBytes({ name: 'n.docx', bytes: pack(runsPara(boxHolding(`<w:p>${inner}</w:p>`)), false) }, { images: true });
-    expect(r.images!.every((x) => x.sha256 === sha(C))).toBe(true); expect(r.images!.length).toBeGreaterThanOrEqual(1);
+    expect(r.images!.map((x) => x.sha256)).toEqual([sha(C)]);
   });
 });
 
@@ -509,8 +512,9 @@ describe('Word pictures as data: crop, placed size, wrap and drawn shapes (optio
   it('crop: a negative value (padding) is read as 0 on that side and warned; a crop that leaves nothing is ignored and warned', async () => {
     const r = await detail('n.docx', docxWithPictures(wp('Lead') + inlineBody({ srcRect: 'l="-10000" t="5000"' }) + inlineBody({ srcRect: 'l="-1000" t="-2000" r="-3000" b="-4000"' }) + inlineBody({ srcRect: 'l="60000" r="50000"' }) + inlineBody({ srcRect: 't="100000"' }) + wp('Tail'), media));
     expect(r.images!.map((x) => x.crop ?? null)).toEqual([{ l: 0, t: 0.05, r: 0, b: 0 }, null, null, null]);
-    expect(warns(r)).toMatch(/2 picture\(s\) have a negative crop value \(padding around the picture in Word\): it is read as no crop on that side/);
-    expect(warns(r)).toMatch(/2 picture\(s\) have a crop that leaves nothing of the picture: the crop is ignored/);
+    const lines = r.warnings.filter((w) => /negative crop value/.test(w));   // one line per picture (the second has four negative sides), each naming its picture
+    expect(lines).toEqual(['picture 1 (a.png): a negative crop value (padding around the picture in Word) is read as no crop on that side', 'picture 2 (a.png): a negative crop value (padding around the picture in Word) is read as no crop on that side']);
+    expect(r.warnings.filter((w) => /leaves nothing/.test(w))).toEqual(['picture 3 (a.png): its crop leaves nothing of the picture, the crop is ignored', 'picture 4 (a.png): its crop leaves nothing of the picture, the crop is ignored']);
   });
   it('placed: the size in millimetres (36,000 EMU to the millimetre), rounded to 0.1; wrap: inline or float; absent when unknown', async () => {
     const r = await detail('p.docx', docxWithPictures(wp('Lead') + inlineBody({ extent: EX }) + inlineBody({ extent: [1000000, 500000], anchor: true }) + inlineBody({ extent: [100, 100] }) + wp('Tail'), media));
@@ -535,13 +539,13 @@ describe('Word pictures as data: crop, placed size, wrap and drawn shapes (optio
     expect(textOnly).not.toHaveProperty('images'); expect(warns(textOnly)).not.toMatch(/drawn shape/);
   });
 
-  it('drawn shapes: an arrow in the paragraph of a picture is counted on the picture and named in a warning (once for two pictures of the paragraph)', async () => {
+  it('drawn shapes: an arrow in the paragraph of a picture is counted on the picture and named in a warning (on one of two pictures, never both)', async () => {
     const one = await detail('s1.docx', docxWithPictures(wp('Lead') + `<w:p><w:r><w:t>Gauge ZQS</w:t></w:r><w:r>${picDrawing('rIdImg0', { alt: 'Gauge' })}</w:r>${shapeRun('arrow')}${shapeRun('outline', 2)}</w:p>` + wp('Tail'), media));
     expect(one.images![0]!.drawnShapes).toBe(2);
-    expect(warns(one)).toMatch(/picture 1 \(Gauge\): 2 drawn shape\(s\) \(arrows, lines, outline boxes\) in its paragraph are not carried/);
+    expect(warns(one)).toMatch(/picture 1 \(Gauge\): 2 drawn shape\(s\) or ink mark\(s\) \(arrows, lines, outline boxes, pen strokes\) in its paragraph are not carried/);
     const two = await detail('s2.docx', docxWithPictures(wp('Lead') + `<w:p><w:r>${picDrawing('rIdImg0', { alt: 'One' })}</w:r><w:r>${picDrawing('rIdImg2', { alt: 'Two' })}</w:r>${shapeRun('arrow')}</w:p>` + wp('Tail'), media));
-    expect(two.images!.map((x) => x.drawnShapes)).toEqual([1, 1]); expect(warns(two).match(/drawn shape\(s\)/g)).toHaveLength(1);
-    expect(warns(two)).toMatch(/picture 1 \(One\): 1 drawn shape/);
+    expect(two.images!.map((x) => x.drawnShapes)).toEqual([undefined, 1]);   // the arrow is on the picture nearest before it, never on both
+    expect(warns(two).match(/drawn shape\(s\)/g)).toHaveLength(1); expect(warns(two)).toMatch(/picture 2 \(Two\): 1 drawn shape/);
   });
   it('drawn shapes: a drawing group holding a picture, an arrow, an outline box and a label counts the arrow and the box (the label is a text box: its words are text)', async () => {
     const r = await detail('s3.docx', docxWithPictures(wp('Lead ZQG') + groupWithShapes([{ rid: 'rIdImg0', off: [0, 0], ext: [1000, 500], alt: 'Main' }], ['arrow', 'outline', 'label']) + wp('Tail'), media));
@@ -565,12 +569,180 @@ describe('Word pictures as data: crop, placed size, wrap and drawn shapes (optio
   it('drawn shapes: shapes in paragraphs with no picture are counted once for the document', async () => {
     const r = await detail('s5.docx', docxWithPictures(wp('Lead') + `<w:p>${shapeRun('arrow')}${shapeRun('outline', 2)}</w:p>` + picPara('rIdImg0') + `<w:p>${shapeRun('vml-line')}</w:p>` + wp('Tail'), media));
     expect(r.images![0]).not.toHaveProperty('drawnShapes');
-    expect(warns(r)).toMatch(/3 drawn shape\(s\) \(arrows, lines, outline boxes\) in paragraphs with no picture are not carried/);
+    expect(warns(r)).toMatch(/3 drawn shape\(s\) or ink mark\(s\) \(arrows, lines, outline boxes, pen strokes\) in paragraphs with no returned picture are not carried/);
     expect(warns(r)).not.toMatch(/picture 1 \(/);
   });
   it('pictures of ordinary documents carry no view data beyond placed size and wrap, and say nothing about shapes', async () => {
     const r = await detail('o.docx', doc());
     for (const x of r.images!) { expect(x).not.toHaveProperty('crop'); expect(x).not.toHaveProperty('drawnShapes'); expect(x.wrap).toBe('inline'); expect(x.placed).toEqual({ wMm: 25.4, hMm: 19.1 }); }
     expect(warns(r)).not.toMatch(/drawn shape|crop|text box/);
+  });
+});
+
+describe('Pictures Word writes twice under one mc:AlternateContent are returned once', () => {
+  const A2 = Uint8Array.from(A);   // the same bytes as A in a second media part (a second relationship)
+  const m = [{ name: 'a.png', bytes: A }, { name: 'a2.png', bytes: A2 }, { name: 'b.jpeg', bytes: B }, { name: 'c.png', bytes: C }];   // rIdImg0 = A, rIdImg1 = A again, rIdImg2 = B, rIdImg3 = C
+  const CH = { srcRect: 'l="10000" t="20000"', extent: [1800000, 900000] as [number, number] };   // the Choice copy: cropped, 50 x 25 mm
+  const FB = { srcRect: 'r="30000"', extent: [360000, 360000] as [number, number] };            // the Fallback copy says something else
+  const pack = (body: string, root: boolean, cell: boolean): Uint8Array => { const b = docxWithPictures(wp('Lead ZQD') + (cell ? cellOf(body) : body) + wp('Tail ZQD'), m); return root ? withWordRoot(b) : b; };
+  const para = (...runs: string[]): string => `<w:p><w:r><w:t xml:space="preserve">Host ZQD</w:t></w:r>${runs.join('')}</w:p>`;
+  const choiceCopy = drawRun('rIdImg0', CH);
+  // label, body, the pictures that must come back, whether they are in a text box
+  const cases: Array<[string, string, string[], boolean]> = [
+    ['the field structure: box, the Choice picture is a drawing, the Fallback copy is ALSO a drawing, two relationships with the same bytes', para(copyBox(boxText(choiceCopy), boxText(drawRun('rIdImg1', FB)))), [sha(A)], true],
+    ['box, Fallback copy is a VML picture of the other relationship', para(copyBox(boxText(choiceCopy), boxText(vmlRun('rIdImg1')))), [sha(A)], true],
+    ['box, Fallback copy is a VML picture of the same relationship', para(copyBox(boxText(choiceCopy), boxText(vmlRun('rIdImg0')))), [sha(A)], true],
+    ['box, each picture is its own AlternateContent in both copies (same relationship)', para(copyBox(boxText(ownAc('rIdImg0', 'rIdImg0', { choice: CH })), boxText(ownAc('rIdImg0', 'rIdImg0', { choice: CH })))), [sha(A)], true],
+    ['box, each picture is its own AlternateContent in both copies (other relationship, Fallback drawing)', para(copyBox(boxText(ownAc('rIdImg0', 'rIdImg1', { choice: CH, fallback: 'drawing' })), boxText(ownAc('rIdImg1', 'rIdImg1', { fallback: 'drawing' })))), [sha(A)], true],
+    ['box, Choice picture in its own AlternateContent, Fallback a plain VML copy', para(copyBox(boxText(ownAc('rIdImg0', 'rIdImg1', { choice: CH })), boxText(vmlRun('rIdImg1')))), [sha(A)], true],
+    ['box with a VML picture beside the text frame in the Fallback', para(copyBox(boxText(choiceCopy), boxText(''), { besideImagedata: 'rIdImg1' })), [sha(A)], true],
+    ['box with two pictures, both copied (other relationships)', para(copyBox(boxText(choiceCopy + drawRun('rIdImg2')), boxText(drawRun('rIdImg1') + vmlRun('rIdImg2')))), [sha(A), sha(B)], true],
+    ['a box in a drawing group with the VML group as Fallback (other relationship)', para(copyBox(boxText(choiceCopy), boxText(vmlRun('rIdImg1')), { group: true })), [sha(A)], true],
+    ['a plain picture written as AlternateContent, Fallback drawing of the other relationship', para(ownAc('rIdImg0', 'rIdImg1', { choice: { ...CH, anchor: true }, fallback: 'drawing' })), [sha(A)], false],
+    ['a plain picture written as AlternateContent, Fallback VML picture of the other relationship', para(ownAc('rIdImg0', 'rIdImg1', { choice: CH })), [sha(A)], false],
+    ['an anchored picture of the paragraph, and a box whose picture is copied in the Fallback', para(drawRun('rIdImg2', { anchor: true }), copyBox(boxText(choiceCopy), boxText(drawRun('rIdImg1')))), [sha(B), sha(A)], false],
+  ];
+  it('the words of such a text box still arrive twice by default (a "Text box:" note and a paragraph); dedupeTextBoxes: true reads them once and keeps the picture once', async () => {
+    const bytes = pack(para(copyBox(boxText(choiceCopy, 'Words ZQW'), boxText(drawRun('rIdImg1', FB), 'Words ZQW'))), false, false);
+    const r = await extractBytes({ name: 'k.docx', bytes }, { images: true });
+    expect(r.markdown!.match(/Words ZQW/g)).toHaveLength(2); expect(r.images).toHaveLength(1);
+    const d = await extractBytes({ name: 'k.docx', bytes }, { images: true, dedupeTextBoxes: true });
+    expect(d.markdown!.match(/Words ZQW/g)).toHaveLength(1); expect(d.images!.map((x) => x.sha256)).toEqual([sha(A)]);
+  });
+  it('the same picture placed twice by the author is two pictures: one relationship used by two drawings in two paragraphs, and the same inside two text boxes', async () => {
+    const r = await extractBytes({ name: 'k.docx', bytes: pack(para(drawRun('rIdImg0')) + para(drawRun('rIdImg0')), false, false) }, { images: true });
+    expect(r.images!.map((x) => x.sha256)).toEqual([sha(A), sha(A)]); expect(new Set(r.images!.map((x) => x.id)).size).toBe(2);
+    const two = await extractBytes({ name: 'k.docx', bytes: pack(para(copyBox(boxText(choiceCopy), boxText(drawRun('rIdImg1')))) + para(copyBox(boxText(choiceCopy), boxText(drawRun('rIdImg1')))), false, false) }, { images: true });
+    expect(two.images!.map((x) => x.sha256)).toEqual([sha(A), sha(A)]); expect(new Set(two.images!.map((x) => x.id)).size).toBe(2);
+    const sameRun = await extractBytes({ name: 'k.docx', bytes: pack(para(drawRun('rIdImg0') + drawRun('rIdImg0')), false, false) }, { images: true });
+    expect(sameRun.images).toHaveLength(2);
+  });
+  it('a picture whose only copy is in the Fallback is still returned (the Choice holds none the reader understands)', async () => {
+    for (const cell of [false, true]) for (const [label, fb] of [['a box holding a drawing', copyBox(boxText(''), boxText(drawRun('rIdImg2')), { choice: 'text-only' })], ['a drawing', fallbackOnlyAc(picDrawing('rIdImg2'))], ['no Choice at all', copyBox('', boxText(drawRun('rIdImg2')), { choice: 'none' })]] as const) {
+      const r = await extractBytes({ name: 'k.docx', bytes: pack(para(fb), false, cell) }, { images: true });
+      expect(r.images!.map((x) => x.sha256), `${label} ${cell}`).toEqual([sha(B)]);
+    }
+    // the Choice is a picture the reader cannot read (a link): the Fallback copy is the only one
+    const link = docxWithPictures(wp('Lead') + para(`<w:r><mc:AlternateContent><mc:Choice Requires="wps">${picPara('rIdLink0', { linked: true }).replace(/^<w:p>|<\/w:p>$/g, '')}</mc:Choice><mc:Fallback>${picDrawing('rIdImg2')}</mc:Fallback></mc:AlternateContent></w:r>`), m, ['https://example.test/x.png']);
+    expect((await extractBytes({ name: 'k.docx', bytes: link }, { images: true })).images!.map((x) => x.sha256)).toEqual([sha(B)]);
+  });
+  for (const root of [false, true]) for (const cell of [false, true]) for (const [label, body, want, inBox] of cases) {
+    it(`${label}${cell ? ' (in a table cell)' : ''}${root ? ' (word root)' : ''}: each picture once, ids stable, at the host paragraph, view from the Choice`, async () => {
+      const bytes = pack(body, root, cell);
+      const on = await extractBytes({ name: 'k.docx', bytes }, { images: true, imageDetail: true }); const off = await extractBytes({ name: 'k.docx', bytes });
+      const again = await extractBytes({ name: 'k.docx', bytes }, { images: true, imageDetail: true });
+      expect(on.images!.map((x) => x.sha256)).toEqual(want);
+      expect(on.images!.map((x) => x.id)).toEqual(again.images!.map((x) => x.id)); expect(new Set(on.images!.map((x) => x.id)).size).toBe(want.length);
+      expect(on.images!.filter((x) => x.sha256 === sha(A)).every((x) => (inBox ? x.inTextBox === true : true))).toBe(true);
+      expect(new Set(on.images!.map((x) => `${x.anchor.line}:${x.anchor.nextLine}`)).size).toBe(1);
+      const a = on.images!.find((x) => x.sha256 === sha(A))!;
+      expect(a.crop).toEqual({ l: 0.1, t: 0.2, r: 0, b: 0 });   // taken from the Choice copy, not from the Fallback's
+      if (/drawing group/.test(label)) expect(a.placed).toBeUndefined(); else expect(a.placed).toEqual({ wMm: 50, hMm: 25 });   // (a picture of a text box in a group has no box in the group: no size)
+      expect(on.warnings.join('|')).not.toMatch(/read the plain way/);
+      expect(off.markdown).toBe(on.markdown);
+    });
+  }
+});
+
+describe('Drawn shapes and ink marks: each counted once', () => {
+  const detail = (name: string, bytes: Uint8Array) => extractBytes({ name, bytes }, { images: true, imageDetail: true });
+  const pic = (rid: string, alt: string): string => `<w:r>${picDrawing(rid, { alt })}</w:r>`;
+  const arrow = (n = 1): string => shapeRun('arrow', n);
+  const doc = (body: string): Uint8Array => docxWithPictures(wp('Lead') + body + wp('Tail'), [...media, { name: 'ink.png', bytes: pngOf(8, 8, [20, 20, 20]) }]);
+  const free = (r: { warnings: string[] }): number => Number(/(\d+) drawn shape\(s\) or ink mark\(s\)[^|]*in paragraphs with no returned picture/.exec(r.warnings.join('|'))?.[1] ?? 0);
+  const sum = (r: { images?: Array<{ drawnShapes?: number }> }): number => (r.images ?? []).reduce((a, x) => a + (x.drawnShapes ?? 0), 0);
+  const total = (bytes: Uint8Array): number => paragraphShapes(strFromU8(unzipSync(bytes)['word/document.xml']!)).reduce((a, q) => a + q.shapes, 0);
+
+  it('two pictures in one paragraph: the arrow goes to the picture nearest before it, the first picture when it comes first, never to two', async () => {
+    const after = await detail('a.docx', doc(`<w:p>${pic('rIdImg0', 'One')}${pic('rIdImg2', 'Two')}${arrow()}</w:p>`));
+    expect(after.images!.map((x) => x.drawnShapes)).toEqual([undefined, 1]);
+    const between = await detail('b.docx', doc(`<w:p>${pic('rIdImg0', 'One')}${arrow()}${pic('rIdImg2', 'Two')}</w:p>`));
+    expect(between.images!.map((x) => x.drawnShapes)).toEqual([1, undefined]);
+    const before = await detail('c.docx', doc(`<w:p>${arrow()}${pic('rIdImg0', 'One')}${pic('rIdImg2', 'Two')}</w:p>`));
+    expect(before.images!.map((x) => x.drawnShapes)).toEqual([1, undefined]);
+    const many = await detail('d.docx', doc(`<w:p>${arrow(1)}${pic('rIdImg0', 'One')}${arrow(2)}${shapeRun('outline', 3)}${pic('rIdImg2', 'Two')}${shapeRun('vml-line', 4)}</w:p>`));
+    expect(many.images!.map((x) => x.drawnShapes)).toEqual([3, 1]); expect(sum(many)).toBe(4); expect(free(many)).toBe(0);
+  });
+  it('a shape inside a drawing group goes to that group\'s picture, not to the picture of the paragraph that lies before it', async () => {
+    const group = groupWithShapes([{ rid: 'rIdImg2', off: [0, 0], ext: [1000, 500], alt: 'Inset' }], ['arrow', 'outline']).replace(/^<w:p>|<\/w:p>$/g, '');
+    const r = await detail('g.docx', doc(`<w:p>${pic('rIdImg0', 'Lead pic')}${group}${arrow(9)}</w:p>`));
+    expect(r.images!.map((x) => x.drawnShapes)).toEqual([undefined, 3]);   // the group's two, then the arrow after the group (nearest before: the group's picture)
+    expect(sum(r) + free(r)).toBe(3);
+  });
+  it('invariant: the drawn shapes on pictures plus the free count equal the shapes found, for every Word fixture of the catalog and the shape fixtures', async () => {
+    const all: Array<[string, Uint8Array]> = catalog().filter(([, n]) => n.endsWith('.docx')).map(([l, , b]) => [l, b]);
+    const bodies: Array<[string, string]> = [
+      ['two pictures, arrows around', `<w:p>${arrow(1)}${pic('rIdImg0', 'One')}${arrow(2)}${pic('rIdImg2', 'Two')}${arrow(3)}</w:p>`],
+      ['arrows, no picture', `<w:p>${arrow(1)}${shapeRun('vml-rect', 2)}</w:p>`],
+      ['alternate shapes beside a picture', `<w:p>${pic('rIdImg0', 'One')}${shapeAc('straightConnector1')}${shapeAc('rect', 2)}${shapeAc('ellipse', 3)}${textBoxRect('Words')}${textBoxRect()}</w:p>`],
+      ['a group with shapes and a picture before it', `<w:p>${pic('rIdImg0', 'One')}${groupWithShapes([{ rid: 'rIdImg2', off: [0, 0], ext: [1000, 500] }], ['arrow', 'outline']).replace(/^<w:p>|<\/w:p>$/g, '')}</w:p>`],
+      ['ink and a picture', `<w:p>${pic('rIdImg0', 'One')}${inkRun('rIdImg3', 1)}${inkRun('rIdImg3', 2)}</w:p><w:p>${inkRun('rIdImg3', 3)}</w:p>`],
+      ['shapes beside a picture that is dropped (a type a browser cannot show)', `<w:p>${pic('rIdImg1', 'Gone')}${arrow(1)}</w:p>`],
+    ];
+    for (const [l, b] of bodies) all.push([l, l.startsWith('shapes beside a picture that is dropped') ? docxWithPictures(wp('Lead') + b, [media[0]!, { name: 'e.emf', bytes: emfStub() }]) : doc(b)]);
+    let withShapes = 0;
+    for (const [label, bytes] of all) {
+      const r = await detail('i.docx', bytes); const t = total(bytes); if (t) withShapes++;
+      expect(sum(r) + free(r), label).toBe(t);
+    }
+    expect(withShapes).toBeGreaterThanOrEqual(5);
+  });
+  it('ink: each block is one mark on the picture nearest before it, else free; the PNG of the strokes is not returned (in the body or in a table cell)', async () => {
+    const body = `<w:p>${pic('rIdImg0', 'Screen')}${inkRun('rIdImg3', 1)}${inkRun('rIdImg3', 2)}</w:p><w:p><w:r><w:t>Notes</w:t></w:r>${inkRun('rIdImg3', 3)}</w:p>`;
+    for (const cell of [false, true]) {
+      const r = await detail('k.docx', doc(cell ? cellOf(body) : body));
+      expect(r.images!.map((x) => x.sha256), `cell ${cell}`).toEqual([sha(A)]);
+      expect(r.images![0]!.drawnShapes).toBe(2); expect(free(r)).toBe(1);
+      expect(warns2(r)).toMatch(/picture 1 \(Screen\): 2 drawn shape\(s\) or ink mark\(s\)/);
+      expect(warns2(r)).not.toMatch(/read the plain way/);
+    }
+    const plain = await extractBytes({ name: 'k.docx', bytes: doc(body) }, { images: true }); expect(plain.images!.map((x) => x.sha256)).toEqual([sha(A)]);
+  });
+  it('a rectangle that is a text box is not a drawn shape (empty or not); a plain rectangle, ellipse or connector is, each once with its VML copy', async () => {
+    const r = await detail('t.docx', doc(`<w:p>${pic('rIdImg0', 'Host')}${textBoxRect('Words')}${textBoxRect()}${shapeAc('rect', 1)}${shapeAc('ellipse', 2)}${shapeAc('straightConnector1', 3)}${shapeAc('straightConnector1', 4)}</w:p>`));
+    expect(r.images![0]!.drawnShapes).toBe(4); expect(free(r)).toBe(0);
+  });
+  it('a document of shapes and ink only: all of them are free, once', async () => {
+    const r = await detail('f.docx', doc(`<w:p>${shapeAc('rect', 1)}${shapeAc('ellipse', 2)}${inkRun('rIdImg3', 1)}</w:p><w:p>${shapeAc('straightConnector1', 3)}${inkRun('rIdImg3', 4)}</w:p>`));
+    expect(r.images).toEqual([]); expect(free(r)).toBe(5);
+  });
+});
+const warns2 = (r: { warnings: string[] }): string => r.warnings.join('|');
+
+describe('Header and footer pictures are not a body problem', () => {
+  const D = pngOf(16, 16, [10, 200, 10]); const E = pngOf(12, 12, [200, 200, 10]);
+  const m = [...media, { name: 'logo.png', bytes: D }, { name: 'stamp.png', bytes: E }];
+  const NOTBODY = /picture file\(s\) in the package are not in the document body/;
+  const run = (bytes: Uint8Array, detailOn = false) => extractBytes({ name: 'h.docx', bytes }, { images: true, ...(detailOn ? { imageDetail: true } : {}) });
+  it('a picture file only a header uses gives no warning; with imageDetail it is counted in headerFooterImages (absent otherwise)', async () => {
+    const bytes = withHeaderPictures(docxWithPictures(body, m), [{ part: 'header1', media: 'logo.png' }]);
+    const r = await run(bytes); const d = await run(bytes, true);
+    expect(r.warnings.join('|')).toMatch(/1 picture file\(s\) in the package are not in the document body/);   // the stamp, which nothing uses; the header's logo is not counted
+    expect(r).not.toHaveProperty('headerFooterImages'); expect(d.headerFooterImages).toBe(1);
+    const only = withHeaderPictures(docxWithPictures(body, [...media, { name: 'logo.png', bytes: D }]), [{ part: 'header1', media: 'logo.png' }]);
+    const o = await run(only); expect(o.warnings.join('|')).not.toMatch(NOTBODY); expect((await run(only, true)).headerFooterImages).toBe(1);
+  });
+  it('a footer picture likewise; two parts sharing one picture file count once; a header and a footer with two files count two', async () => {
+    const base = docxWithPictures(body, [...media, { name: 'logo.png', bytes: D }, { name: 'stamp.png', bytes: E }]);
+    const foot = withHeaderPictures(base, [{ part: 'footer1', media: 'logo.png' }, { part: 'header1', media: 'stamp.png' }, { part: 'header2', media: 'logo.png' }]);
+    const r = await run(foot, true); expect(r.warnings.join('|')).not.toMatch(NOTBODY); expect(r.headerFooterImages).toBe(2);
+    expect(r.images!.map((x) => x.sha256)).toEqual((await run(base)).images!.map((x) => x.sha256));   // the body's pictures are the same
+  });
+  it('a picture file nobody uses keeps its warning (also beside a header picture); a part whose picture is declared but not drawn is not a header picture', async () => {
+    const orphan = docxWithPictures(body, [...media, { name: 'logo.png', bytes: D }, { name: 'stamp.png', bytes: E }]);
+    expect((await run(orphan)).warnings.join('|')).toMatch(/2 picture file\(s\) in the package are not in the document body/);
+    const mixed = withHeaderPictures(orphan, [{ part: 'header1', media: 'logo.png' }]);
+    const r = await run(mixed, true); expect(r.warnings.join('|')).toMatch(/1 picture file\(s\) in the package are not in the document body/); expect(r.headerFooterImages).toBe(1);
+    const declared = withHeaderPictures(orphan, [{ part: 'header1', media: 'logo.png', unused: true }]);
+    expect((await run(declared, true)).warnings.join('|')).toMatch(/2 picture file\(s\) in the package are not in the document body/);
+  });
+  it('a picture the body uses in a place this reader does not follow keeps its own warning', async () => {
+    const odd = `<w:p><w:r><w:drawing><wp:inline><wp:docPr id="1" name="x"/><a:graphic><a:graphicData uri="urn:odd"><odd:thing><a:blip r:embed="rIdImg4"/></odd:thing></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`;
+    const r = await run(withHeaderPictures(docxWithPictures(wp('Lead') + odd, m), [{ part: 'header1', media: 'stamp.png' }]), true);
+    expect(r.warnings.join('|')).toMatch(/1 picture\(s\) in the document body are in a place this reader does not follow/);
+  });
+  it('the same picture in the header and in the body is returned from the body and is not counted as a header picture', async () => {
+    const r = await run(withHeaderPictures(docxWithPictures(body, media), [{ part: 'header1', media: 'a.png' }]), true);
+    expect(r.images!.map((x) => x.sha256)).toEqual((await run(docxWithPictures(body, media))).images!.map((x) => x.sha256)); expect(r).not.toHaveProperty('headerFooterImages');
   });
 });

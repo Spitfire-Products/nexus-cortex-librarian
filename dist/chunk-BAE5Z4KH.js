@@ -8,7 +8,7 @@ import {
   pageReadReport,
   pdfCopyReport,
   probeVisionReport
-} from "./chunk-5YVJCDDR.js";
+} from "./chunk-FJ5XZ2KU.js";
 import {
   LibrarianError,
   buildIndex,
@@ -783,4 +783,4 @@ export {
   documentsCsv,
   formatDocuments
 };
-//# sourceMappingURL=chunk-M2Q6GOQU.js.map
+//# sourceMappingURL=chunk-BAE5Z4KH.js.map

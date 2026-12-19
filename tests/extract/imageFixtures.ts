@@ -224,3 +224,53 @@ export function groupWithShapes(pics: GroupPic[], shapes: Array<'arrow' | 'outli
     : shapeRun(k, i + 1).replace(/^<w:r><w:drawing>[\s\S]*?<wps:wsp/, '<wps:wsp').replace(/<\/wps:wsp>[\s\S]*$/, '</wps:wsp>')).join('');
   return groupPara(pics, o).replace('</wpg:wgp>', xml + '</wpg:wgp>');
 }
+
+// ---------------------------------------------------------------- pictures that Word writes twice (the Choice and a copy in the Fallback)
+const WPG_URI = 'http://schemas.microsoft.com/office/word/2010/wordprocessingGroup';
+/** A run that holds one picture drawing (`picDrawing`). */
+export const drawRun = (rid: string, o: Parameters<typeof picDrawing>[1] = {}): string => `<w:r>${picDrawing(rid, o)}</w:r>`;
+/** A run that holds one VML picture. */
+export const vmlRun = (rid: string): string => `<w:r>${vmlPicture(rid)}</w:r>`;
+/** A picture written as its own `mc:AlternateContent`: the drawing in the Choice (relationship `choiceRid`), a VML picture in the Fallback (`fallbackRid`, or a drawing with `fallback: 'drawing'`). */
+export function ownAc(choiceRid: string, fallbackRid: string, o: { fallback?: 'vml' | 'drawing'; choice?: Parameters<typeof picDrawing>[1] } = {}): string {
+  return `<w:r><mc:AlternateContent><mc:Choice Requires="wps">${picDrawing(choiceRid, o.choice ?? {})}</mc:Choice><mc:Fallback>${o.fallback === 'drawing' ? picDrawing(fallbackRid) : vmlPicture(fallbackRid)}</mc:Fallback></mc:AlternateContent></w:r>`;
+}
+/** A paragraph inside a text box: words, then the given runs. */
+export const boxText = (runs: string, text = 'Box text'): string => `<w:p><w:r><w:t xml:space="preserve">${esc(text)}</w:t></w:r>${runs}</w:p>`;
+const wspBox = (content: string): string => `<wps:wsp xmlns:wps="${WPS_URI}"><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1828800" cy="914400"/></a:xfrm><a:prstGeom prst="rect"/></wps:spPr><wps:txbx><w:txbxContent>${content}</w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp>`;
+const choiceDrawing = (inner: string, uri = WPS_URI): string => `<w:drawing><wp:anchor><wp:extent cx="1828800" cy="914400"/><wp:docPr id="20" name="Text Box"/><a:graphic><a:graphicData uri="${uri}">${inner}</a:graphicData></a:graphic></wp:anchor></w:drawing>`;
+const vmlBox = (content: string, o: { besideImagedata?: string } = {}): string => `<w:pict><v:shape type="#_x0000_t202" style="width:144pt;height:72pt">${o.besideImagedata ? `<v:imagedata r:id="${o.besideImagedata}"/>` : ''}<v:textbox><w:txbxContent>${content}</w:txbxContent></v:textbox></v:shape></w:pict>`;
+/** A text box as Word writes it, with a DIFFERENT content in each branch: `choiceContent` in the DrawingML box of the Choice, `fallbackContent` in the VML box of the Fallback (`besideImagedata`: a VML picture placed beside the text frame in the Fallback). `choice: 'none'` writes no Choice (the box is the Fallback only); `group: true` puts the DrawingML box in a drawing group and the VML box in a `v:group`. */
+export function copyBox(choiceContent: string, fallbackContent: string, o: { group?: boolean; choice?: 'text-only' | 'none'; besideImagedata?: string } = {}): string {
+  const box = wspBox(choiceContent);
+  const inner = o.group ? `<wpg:wgp xmlns:wpg="${WPG_URI}"><wpg:cNvGrpSpPr/><wpg:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="3000" cy="1000"/><a:chOff x="0" y="0"/><a:chExt cx="3000" cy="1000"/></a:xfrm></wpg:grpSpPr>${box}</wpg:wgp>` : box;
+  const choice = o.choice === 'none' ? '' : `<mc:Choice Requires="${o.group ? 'wpg' : 'wps'}">${choiceDrawing(o.choice === 'text-only' ? wspBox(boxText('')) : inner, o.group ? WPG_URI : WPS_URI)}</mc:Choice>`;
+  const fb = o.group ? `<w:pict><v:group style="width:300pt"><v:shape type="#_x0000_t202"><v:textbox><w:txbxContent>${fallbackContent}</w:txbxContent></v:textbox></v:shape></v:group></w:pict>` : vmlBox(fallbackContent, o);
+  return `<w:r><mc:AlternateContent>${choice}<mc:Fallback>${fb}</mc:Fallback></mc:AlternateContent></w:r>`;
+}
+/** A plain picture written as `mc:AlternateContent` whose Choice is a shape with no picture and no words (an arrow) and whose Fallback holds `fallbackXml`: the only copy of a picture is in the Fallback. */
+export const fallbackOnlyAc = (fallbackXml: string): string => `<w:r><mc:AlternateContent><mc:Choice Requires="wps"><w:drawing><wp:anchor><wp:extent cx="400000" cy="200000"/><wp:docPr id="40" name="Shape"/><a:graphic><a:graphicData uri="${WPS_URI}"><wps:wsp xmlns:wps="${WPS_URI}"><wps:cNvSpPr/><wps:spPr><a:prstGeom prst="rect"/></wps:spPr><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></mc:Choice><mc:Fallback>${fallbackXml}</mc:Fallback></mc:AlternateContent></w:r>`;
+
+// ---------------------------------------------------------------- drawn shapes and pen ink: shapes written as Word writes them (DrawingML in the Choice, a VML copy in the Fallback)
+/** A drawn shape as `mc:AlternateContent`: a `wps:wsp` with the given preset geometry in the Choice (a connector when `geom` is `straightConnector1`), the VML shape `vml` in the Fallback. No text, no picture. */
+export function shapeAc(geom: 'straightConnector1' | 'rect' | 'ellipse', n = 1): string {
+  const vml = geom === 'straightConnector1' ? `<v:line id="l${n}" from="0,0" to="100,50"/>` : geom === 'ellipse' ? `<v:oval id="o${n}" style="width:40pt;height:20pt"/>` : `<v:rect id="r${n}" style="width:40pt;height:20pt" filled="f"/>`;
+  const nv = geom === 'straightConnector1' ? '<wps:cNvCnPr/>' : '<wps:cNvSpPr/>';
+  return `<w:r><mc:AlternateContent><mc:Choice Requires="wps"><w:drawing><wp:anchor><wp:extent cx="400000" cy="200000"/><wp:docPr id="${80 + n}" name="Shape ${n}"/><a:graphic><a:graphicData uri="${WPS_URI}"><wps:wsp xmlns:wps="${WPS_URI}">${nv}<wps:spPr><a:prstGeom prst="${geom}"><a:avLst/></a:prstGeom><a:ln w="12700"/></wps:spPr><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></mc:Choice><mc:Fallback><w:pict>${vml}</w:pict></mc:Fallback></mc:AlternateContent></w:r>`;
+}
+/** A rectangle that is a text box (`wps:txbx`, with or without words), written as Word writes it, with the VML text box as Fallback. */
+export const textBoxRect = (words = ''): string => boxHolding(`<w:p>${words ? `<w:r><w:t>${esc(words)}</w:t></w:r>` : ''}</w:p>`);
+/** A pen-ink block: `mc:AlternateContent` whose Choice `Requires="wpi"` holds the ink drawing (the strokes are in a part of the package) and whose Fallback holds a VML picture (a PNG of the strokes, relationship `rid`). */
+export const inkRun = (rid: string, n = 1): string => `<w:r><mc:AlternateContent><mc:Choice Requires="wpi"><w:drawing><wp:anchor><wp:extent cx="500000" cy="300000"/><wp:docPr id="${120 + n}" name="Ink ${n}"/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingInk"><w14:contentPart xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" bwMode="auto" r:id="rIdInk${n}"/></a:graphicData></a:graphic></wp:anchor></w:drawing></mc:Choice><mc:Fallback><w:pict><v:shape type="#_x0000_t75" style="width:40pt;height:24pt"><v:imagedata r:id="${rid}"/></v:shape></w:pict></mc:Fallback></mc:AlternateContent></w:r>`;
+
+// ---------------------------------------------------------------- header and footer pictures
+/** Add header / footer parts that each hold one picture (relationship `rid` in the part's own rels, pointing at `word/media/<media>`, which the package must already hold) to a package. A part named `header1` is a `w:hdr`, `footer1` a `w:ftr`. */
+export function withHeaderPictures(docx: Uint8Array, parts: Array<{ part: string; media: string; rid?: string; unused?: boolean }>): Uint8Array {
+  const z = unzipSync(docx);
+  for (const p of parts) {
+    const rid = p.rid ?? 'rIdHf1'; const tag = p.part.startsWith('footer') ? 'ftr' : 'hdr';
+    z[`word/${p.part}.xml`] = new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?><w:${tag} xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><w:p><w:r><w:t>Page</w:t></w:r>${p.unused ? '' : `<w:r>${picDrawing(rid)}</w:r>`}</w:p></w:${tag}>`);
+    z[`word/_rels/${p.part}.xml.rels`] = new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="${rid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/${p.media}"/></Relationships>`);
+  }
+  return zipSync(z, { level: 1 });
+}

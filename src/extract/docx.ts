@@ -5,7 +5,7 @@ import { zipSync } from 'fflate';
 import mammoth from 'mammoth';
 import { htmlToBlocks, IMG_SRC_PREFIX, type HtmlItem } from './htmlBlocks.js';
 import { attrOf, docxTestHooks, flattenGroups, GROUP_TOKEN, type GroupRec } from './docxGroups.js';
-import { dropDanglingPictures, liftPictures, MARK_TOKEN, relationshipIds } from './docxShapes.js';
+import { dropDanglingPictures, dropInkFallbackPictures, liftPictures, MARK_TOKEN, relationshipIds } from './docxShapes.js';
 import { readTwiceBoxes } from './docxTextBoxes.js';
 import { paragraphShapes, parseViewToken, tagPictureViews, VIEW_TOKEN, type PictureView } from './docxView.js';
 import { DISPLAYABLE_IMAGE_TYPES, sniffImage } from './imageInfo.js';
@@ -88,8 +88,8 @@ function coreMeta(entries: Map<string, Uint8Array>): ExtractedDocument['meta'] {
 }
 
 /** Picture mode: the pictures in document order, with bytes, type, size, name, alt text and the place (block, row, paragraph) the body put them. Never throws; what is left out is named in a warning. */
-async function collectImages(ctx: ExtractContext, entries: Map<string, Uint8Array>, mediaNames: string[], docXml: Uint8Array, grabbed: Map<number, Grab>, placed: Array<{ n: number; blockIndex: number; row?: number; pidx: number; page?: number }>, bodyCount: number, groups: GroupRec[], unreadRids: string[], warn: (m: string) => void): Promise<DocImage[]> {
-  const detail = ctx.config.imageDetail === true; let negative = 0; let nothingLeft = 0; const shapeParas = new Set<string>();
+async function collectImages(ctx: ExtractContext, entries: Map<string, Uint8Array>, mediaNames: string[], docXml: Uint8Array, grabbed: Map<number, Grab>, placed: Array<{ n: number; blockIndex: number; row?: number; pidx: number; page?: number }>, bodyCount: number, groups: GroupRec[], unreadRids: string[], warn: (m: string) => void): Promise<{ images: DocImage[]; headerFooterImages?: number }> {
+  const detail = ctx.config.imageDetail === true; let headerFooterImages = 0;
   const maxImages = Math.max(0, ctx.config.maxImages ?? DEFAULT_MAX_IMAGES); const maxBytes = Math.max(1, ctx.config.maxImageBytes ?? DEFAULT_MAX_IMAGE_BYTES);
   // entry names by content hash (mammoth does not say which entry a picture came from)
   const nameBySha = new Map<string, string>(); const mediaShas = new Set<string>();
@@ -115,14 +115,11 @@ async function collectImages(ctx: ExtractContext, entries: Map<string, Uint8Arra
     const v = detail ? rec.view : undefined;
     out.push({ mediaType, bytes: rec.bytes, sha256: sha, ...(info.width ? { width: info.width, height: info.height } : {}), ...(name ? { name } : {}), ...(rec.alt ? { alt: rec.alt } : {}), place, ...(group ? { group } : {}), ...(rec.inTextBox ? { inTextBox: true } : {}), ...(rec.shapeFill ? { shapeFill: true } : {}),
       ...(v?.crop ? { crop: v.crop } : {}), ...(v?.placed ? { placed: v.placed } : {}), ...(v?.wrap ? { wrap: v.wrap } : {}), ...(v?.shapes ? { drawnShapes: v.shapes } : {}) });
-    if (v?.flags?.includes('n')) negative++; if (v?.flags?.includes('d')) nothingLeft++;
-    if (v?.shapes) {
-      const key = `${p.blockIndex}:${p.row ?? ''}:${p.pidx}`;
-      if (!shapeParas.has(key)) { shapeParas.add(key); const label = (rec.alt ?? name ?? 'no name').slice(0, 40); warn(`picture ${out.length} (${label}): ${v.shapes} drawn shape(s) (arrows, lines, outline boxes) in its paragraph are not carried`); }
-    }
+    { const label = (rec.alt ?? name ?? 'no name').slice(0, 40);   // one line per picture, whatever number of its sides are negative
+      if (v?.flags?.includes('n')) warn(`picture ${out.length} (${label}): a negative crop value (padding around the picture in Word) is read as no crop on that side`);
+      if (v?.flags?.includes('d')) warn(`picture ${out.length} (${label}): its crop leaves nothing of the picture, the crop is ignored`); }
+    if (v?.shapes) { const label = (rec.alt ?? name ?? 'no name').slice(0, 40); warn(`picture ${out.length} (${label}): ${v.shapes} drawn shape(s) or ink mark(s) (arrows, lines, outline boxes, pen strokes) in its paragraph are not carried`); }
   }
-  if (negative) warn(`${negative} picture(s) have a negative crop value (padding around the picture in Word): it is read as no crop on that side`);
-  if (nothingLeft) warn(`${nothingLeft} picture(s) have a crop that leaves nothing of the picture: the crop is ignored`);
   const lost = groups.filter((g) => !returned.has(g.id)).reduce((a, g) => a + g.count, 0);
   if (lost) warn(`${lost} picture(s) inside a drawing group not extracted`);
   for (const [t, n] of unsupported) warn(`${n} image(s) of type ${t} not extracted (a browser cannot display this type; convert the picture to PNG or JPEG in the document)`);
@@ -141,9 +138,22 @@ async function collectImages(ctx: ExtractContext, entries: Map<string, Uint8Arra
   const unreadShas = new Set<string>(); for (const id of unreadRids) { const h = shaOfRid.get(id); if (h) unreadShas.add(h); }
   const notFollowed = [...referenced].filter((h) => !grabbedShas.has(h) && !unreadShas.has(h)).length;
   if (notFollowed) warn(`${notFollowed} picture(s) in the document body are in a place this reader does not follow and are not extracted`);
-  const notInBody = [...mediaShas].filter((h) => !grabbedShas.has(h) && !referenced.has(h)).length;
+  // a picture file that only a header or footer part uses (a logo in the page header) is not content of the body: it is not a loss and gets no warning; with `imageDetail` it is counted in `headerFooterImages`
+  const headerShas = new Set<string>();
+  for (const part of [...entries.keys()].filter((n) => /^word\/(header|footer)\d*\.xml$/i.test(n))) {
+    const rels = entries.get(`word/_rels/${part.slice(5)}.rels`); if (!rels) continue;
+    const partXml = bytesToText(entries.get(part)!); const used = new Set<string>();
+    for (const m of partXml.matchAll(/(?<![\w:.-])r:(?:embed|id|link)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) used.add((m[1] ?? m[2])!);
+    for (const m of bytesToText(rels).matchAll(/<Relationship\b[^>]*>/g)) {
+      const id = attrOf(m[0], 'Id'); const target = attrOf(m[0], 'Target'); if (!id || !target || !used.has(id) || /\bTargetMode\s*=\s*["']External["']/i.test(m[0])) continue;
+      const path = target.startsWith('/') ? target.slice(1) : 'word/' + target; const e = entries.get(path); if (e && mediaNames.includes(path)) headerShas.add(await sha256Hex(e));
+    }
+  }
+  const onlyHeader = [...mediaShas].filter((h) => !grabbedShas.has(h) && !referenced.has(h) && headerShas.has(h)).length;
+  if (detail && onlyHeader) headerFooterImages = onlyHeader;
+  const notInBody = [...mediaShas].filter((h) => !grabbedShas.has(h) && !referenced.has(h) && !headerShas.has(h)).length;
   if (notInBody) warn(`${notInBody} picture file(s) in the package are not in the document body (header, footer, text box or unused) and are not extracted`);
-  return out;
+  return { images: out, ...(headerFooterImages ? { headerFooterImages } : {}) };
 }
 
 export const docxExtractor: Extractor = {
@@ -183,16 +193,16 @@ export const docxExtractor: Extractor = {
     const cd = clean['word/document.xml']; let plainDoc: Uint8Array | undefined;   // the guarded document.xml WITHOUT the shape rewrite (only the references that would fail the converter dropped), kept when the rewrite changed the text
     if (wantImages && cd) {
       const before = bytesToText(cd); let x = before;
-      const dang = dropDanglingPictures(x, relationshipIds(clean['word/_rels/document.xml.rels'] ? bytesToText(clean['word/_rels/document.xml.rels']!) : '')); x = dang.xml;
+      const dang = dropDanglingPictures(x, relationshipIds(clean['word/_rels/document.xml.rels'] ? bytesToText(clean['word/_rels/document.xml.rels']!) : '')); x = dropInkFallbackPictures(dang.xml);
       if (dang.missing.size) warn(`${dang.missing.size} picture reference(s) point at a part that is not in the file`);
       const plainXml = x;
       if (!docxTestHooks.plainOnly) {
         const f = flattenGroups(x, detail); x = f.xml; if (f.groups.length) groups = f.groups; unreadRids = f.unreadRids;
         if (f.unread) warn(`${f.unread} picture(s) in a drawing group could not be read (the group's layout is not one this reader knows)`);
         x = liftPictures(x, detail).xml;
-        if (x !== plainXml) plainDoc = new TextEncoder().encode(detail ? tagPictureViews(plainXml, shapesByPara.map((q) => q.shapes)) : plainXml);
+        if (x !== plainXml) plainDoc = new TextEncoder().encode(detail ? tagPictureViews(plainXml, shapesByPara.map((q) => q.perPicture)) : plainXml);
       }
-      if (detail) x = tagPictureViews(x, shapesByPara.map((q) => q.shapes));
+      if (detail) x = tagPictureViews(x, shapesByPara.map((q) => q.perPicture));
       if (x !== before) clean['word/document.xml'] = new TextEncoder().encode(x);
     }
     let html = ''; let messages = 0; let firstMessage = '';
@@ -283,8 +293,9 @@ export const docxExtractor: Extractor = {
     const meta = coreMeta(entries);
     if (mode && page !== undefined) meta.pages = 1 + (mode === 'lr' ? counters.lr : counters.br);
     const out: ExtractedDocument = { meta, blocks, quality: blocks.length ? 'native' : 'empty', warnings, extractor: { id: docxExtractor.id, version: docxExtractor.version } };
-    if (wantImages) out.images = await collectImages(ctx, entries, mediaNames, docXml, grabbed, placed, bodyCount, groups, unreadRids, warn);
-    if (detail) { const free = shapesByPara.filter((q) => !q.pictures).reduce((a, q) => a + q.shapes, 0); if (free) warn(`${free} drawn shape(s) (arrows, lines, outline boxes) in paragraphs with no picture are not carried`); }
+    if (wantImages) { const c = await collectImages(ctx, entries, mediaNames, docXml, grabbed, placed, bodyCount, groups, unreadRids, warn); out.images = c.images; if (c.headerFooterImages) out.headerFooterImages = c.headerFooterImages; }
+    // every drawn shape and ink mark of the document is on one returned picture or counted here: nothing twice, nothing dropped
+    if (detail) { const total = shapesByPara.reduce((a, q) => a + q.shapes, 0); const onPictures = (out.images ?? []).reduce((a, x) => a + (x.drawnShapes ?? 0), 0); const free = total - onPictures; if (free > 0) warn(`${free} drawn shape(s) or ink mark(s) (arrows, lines, outline boxes, pen strokes) in paragraphs with no returned picture are not carried`); }
     return out;
   },
 };

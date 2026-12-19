@@ -26,6 +26,8 @@ export interface ExtractResult {
     cachePath?: string;
     /** Only when the `images` option is on (and the format can hold pictures): the pictures in document order, each with its place in `markdown`. Absent otherwise; an empty list = none found. Never cached. */
     images?: ExtractedImage[];
+    /** Only with `images` and `imageDetail` (Word): how many picture files only a header or footer uses (not returned, no warning). Absent when none. */
+    headerFooterImages?: number;
 }
 /** Only the settings that change what an extractor produces belong in the cache key (not the timeout). */
 export declare function configSlice(c: ExtractConfig): unknown;

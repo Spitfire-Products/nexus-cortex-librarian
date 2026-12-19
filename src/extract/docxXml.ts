@@ -22,3 +22,18 @@ export function rangesOf(s: string, name: string): Array<[number, number]> {
   while ((m = re.exec(s))) { const e = findClose(s, name, m.index); if (e < 0) break; out.push([m.index, e]); re.lastIndex = e; }
   return out;
 }
+
+/**
+ * The own `mc:Choice` (the first one) and `mc:Fallback` of the text of ONE `mc:AlternateContent`, as ranges `[start, end)` in that text. Only its direct children are looked at: an `mc:AlternateContent` inside the Choice (a picture written as its own AlternateContent inside a text box) has a Fallback of its own, and the first `<mc:Fallback` in the text is that one, not the outer element's.
+ */
+export function altParts(seg: string): { choice?: [number, number]; fallback?: [number, number] } {
+  const out: { choice?: [number, number]; fallback?: [number, number] } = {};
+  const open = /^<mc:AlternateContent(?=[\s>/])[^>]*>/.exec(seg); if (!open || open[0].endsWith('/>')) return out;
+  const re = /<mc:(Choice|Fallback)(?=[\s>/])/g; re.lastIndex = open[0].length; let m: RegExpExecArray | null;
+  while ((m = re.exec(seg))) {
+    const e = findClose(seg, `mc:${m[1]}`, m.index); if (e < 0) break;
+    if (m[1] === 'Choice') out.choice ??= [m.index, e]; else out.fallback ??= [m.index, e];
+    re.lastIndex = e;   // the children's own children are skipped
+  }
+  return out;
+}

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Spitfire-Commercial
 // Copyright (c) 2025-2026 Spitfire Products. See LICENSE and LICENSE-COMMERCIAL.md.
 /** Pictures the converter (mammoth) never places, for the picture option only: pictures inside TEXT BOXES, SHAPES FILLED WITH A PICTURE, pictures inside `mc:AlternateContent` whose `Choice` the converter does not read, and VML pictures (`w:pict > v:shape > v:imagedata`). The converter reads, of an `mc:AlternateContent`, only its `Fallback`; of a drawing it reads only a plain `pic:pic` (a text box's `w:txbxContent` and a shape's `a:blipFill` are not visited); and a VML picture comes back as a loose element between the body's paragraphs, which nothing places. Like docxGroups.ts this rewrites the text of word/document.xml (the guarded copy only): each such picture is added ONCE as an ordinary inline drawing right after the element that hosts it (so it sits in the host paragraph, after the pictures that come before it there), and the copies the converter would read (the Fallback's, the VML's) are taken out, so a picture is never returned twice. The kind of a picture travels in a `nxm:KINDS|` prefix of the drawing's description (`t` text box, `s` shape fill), read and removed by the image hook. Text is never touched. Pure string code, no `node:` module (it runs in the browser entry). */
-import { attrOf, docxTestHooks, DRAWING_NS, escAttr, findClose, rangesOf, shapeFill, stripEmitted } from './docxGroups.js';
+import { altParts, attrOf, docxTestHooks, DRAWING_NS, escAttr, findClose, rangesOf, shapeFill, stripEmitted, stripPictureCopies } from './docxGroups.js';
 import { blipFillAround, cropOf, placedOf, viewOfDrawing, viewToken, wrapOf, type PictureView } from './docxView.js';
 
 /** The prefix marker a lifted picture's description carries. */
@@ -34,7 +34,8 @@ export function dropDanglingPictures(xml: string, ok: Set<string>): { xml: strin
 }
 
 const docPrAlt = (s: string): string => { const t = /<wp:docPr\b[^>]*>/.exec(s)?.[0] ?? ''; return attrOf(t, 'descr')?.trim() ? attrOf(t, 'descr')! : attrOf(t, 'title') ?? ''; };
-const partOf = (seg: string, name: string): string => { const i = seg.search(new RegExp(`<${name}(?=[\\s>/])`)); if (i < 0) return ''; const e = findClose(seg, name, i); return e > i ? seg.slice(i, e) : ''; };
+/** The own Choice or Fallback of one `mc:AlternateContent` text ('' when it has none); a nested element's is never taken for it. */
+const acPart = (seg: string, name: 'mc:Choice' | 'mc:Fallback'): string => { const r = altParts(seg)[name === 'mc:Choice' ? 'choice' : 'fallback']; return r ? seg.slice(r[0], r[1]) : ''; };
 /** The pictures of one `w:drawing` that holds a plain `pic:pic` (a picture nested in a drawing's text box included). */
 function drawingPics(seg: string, at: number, kinds: string, detail = false): Pic[] {
   if (!seg.includes('<pic:pic')) return [];
@@ -56,7 +57,7 @@ function picturesIn(c: string, at: number, detail = false): Pic[] {
     const end = findClose(c, m[1]!, m.index); if (end < 0) break; const seg = c.slice(m.index, end); re.lastIndex = end;
     if (m[1] === 'w:drawing') out.push(...drawingPics(seg, at, 't', detail));
     else if (m[1] === 'w:pict') out.push(...vmlPics(seg, at, 't'));
-    else { const d = rangesOf(partOf(seg, 'mc:Choice'), 'w:drawing').flatMap(([s, e]) => drawingPics(partOf(seg, 'mc:Choice').slice(s, e), at, 't', detail)); out.push(...(d.length ? d : vmlPics(partOf(seg, 'mc:Fallback'), at, 't'))); }
+    else { const ch = acPart(seg, 'mc:Choice'); const d = rangesOf(ch, 'w:drawing').flatMap(([s, e]) => drawingPics(ch.slice(s, e), at, 't', detail)); out.push(...(d.length ? d : vmlPics(acPart(seg, 'mc:Fallback'), at, 't'))); }
   }
   return out;
 }
@@ -80,8 +81,8 @@ function liftHost(seg: string, kind: string, detail = false): { pics: Pic[]; tex
   }
   let src = seg; let isAc = false;
   if (kind === 'mc:AlternateContent') {
-    isAc = true; src = partOf(seg, 'mc:Choice');
-    if (!src) { const fb = partOf(seg, 'mc:Fallback'); if (seg.includes('<mc:Choice') || !fb.includes('<w:txbxContent')) return undefined; const r = liftHost(fb, 'w:pict', detail); return r && { pics: r.pics, text: seg.replace(fb, () => r.text) }; }
+    isAc = true; src = acPart(seg, 'mc:Choice');
+    if (!src) { const fb = acPart(seg, 'mc:Fallback'); if (seg.includes('<mc:Choice') || !fb.includes('<w:txbxContent')) return undefined; const r = liftHost(fb, 'w:pict', detail); return r && { pics: r.pics, text: seg.replace(fb, () => r.text) }; }
   }
   const boxes = rangesOf(src, 'w:txbxContent'); const inBox = (i: number): boolean => boxes.some(([s, e]) => i > s && i < e);
   const pics: Pic[] = [];
@@ -99,8 +100,21 @@ function liftHost(seg: string, kind: string, detail = false): { pics: Pic[]; tex
   if (!pics.length) return undefined;
   pics.sort((a, b) => a.at - b.at);
   if (!isAc) return { pics, text: seg };
-  const fs = seg.indexOf('<mc:Fallback'); const fe = fs >= 0 ? findClose(seg, 'mc:Fallback', fs) : -1;
-  return { pics, text: fe > fs && fs >= 0 ? seg.slice(0, fs) + stripEmitted(seg.slice(fs, fe), new Set(pics.map((p) => p.rid))) + seg.slice(fe) : seg };
+  const [fs, fe] = altParts(seg).fallback ?? [-1, -1];   // the element's OWN Fallback (not the Fallback of a picture that is itself an AlternateContent inside its Choice)
+  return { pics, text: fe > fs && fs >= 0 ? seg.slice(0, fs) + stripPictureCopies(seg.slice(fs, fe)) + seg.slice(fe) : seg };   // the Choice yielded pictures: every picture of the Fallback is a copy and goes
+}
+
+/** Pen ink (`mc:AlternateContent` whose Choice `Requires` the ink namespace `wpi`): the Fallback holds a PNG of the strokes, which is a mark and not a picture of the document, so its picture is taken out of the converter's copy (it is never returned, in the text body or in a table cell). */
+export function dropInkFallbackPictures(xml: string): string {
+  if (!/Requires\s*=\s*["'][^"']*\bwpi\b/.test(xml)) return xml;
+  let out = ''; let pos = 0; const re = /<mc:AlternateContent(?=[\s>/])/g; let m: RegExpExecArray | null;
+  while ((m = re.exec(xml))) {
+    const end = findClose(xml, 'mc:AlternateContent', m.index); if (end < 0) break;
+    const seg = xml.slice(m.index, end); const parts = altParts(seg); if (!parts.choice || !parts.fallback) continue;
+    if (!/\bRequires\s*=\s*["'][^"']*\bwpi\b/.test(/^<mc:Choice[^>]*>/.exec(seg.slice(parts.choice[0]))?.[0] ?? '')) continue;
+    out += xml.slice(pos, m.index) + seg.slice(0, parts.fallback[0]) + stripPictureCopies(seg.slice(...parts.fallback)) + seg.slice(parts.fallback[1]); pos = end; re.lastIndex = end;
+  }
+  return pos ? out + xml.slice(pos) : xml;
 }
 
 /** Add the pictures the converter does not place (see the file header). `xml` is returned unchanged when there are none. */

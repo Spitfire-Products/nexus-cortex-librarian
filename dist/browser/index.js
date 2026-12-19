@@ -506,12 +506,12 @@ async function runExtractor(x, notes, file, bytes, sha256, cfg, base, known) {
   } else if (status === "empty") reason = "no extractable text";
   else if (status === "partial") reason = doc.truncated === "maxPages" ? `first ${cfg.maxPages} pages only (maxPages)` : doc.truncated === "maxRows" ? `rows cut at ${cfg.maxRows}` : cut.cut ? `text cut at ${cfg.maxTextKB} KB` : "some pages have no text layer";
   const images = cfg.images === true ? placeImages(doc.images ?? [], blockLines, markdown, warnings) : void 0;
-  return { ...base, ...known, status, ...reason ? { reason } : {}, extractor: doc.extractor, markdown, meta: doc.meta, quality: doc.quality, warnings, ...doc.pageStatus ? { pageStatus: doc.pageStatus } : {}, ...cut.cut ? { textTruncated: true } : {}, ...images ? { images } : {} };
+  return { ...base, ...known, status, ...reason ? { reason } : {}, extractor: doc.extractor, markdown, meta: doc.meta, quality: doc.quality, warnings, ...doc.pageStatus ? { pageStatus: doc.pageStatus } : {}, ...cut.cut ? { textTruncated: true } : {}, ...images ? { images } : {}, ...cfg.images === true && doc.headerFooterImages ? { headerFooterImages: doc.headerFooterImages } : {} };
 }
 
 // src/extract/browser.ts
 var LOADERS = {
-  "docx-mammoth": async () => (await import("./chunks/docx-MVYNC35H.js")).docxExtractor,
+  "docx-mammoth": async () => (await import("./chunks/docx-IGDGI2LZ.js")).docxExtractor,
   "xlsx-own": async () => (await import("./chunks/xlsx-QLGZWO5Z.js")).xlsxExtractor,
   "pdf-pdfjs": async () => (await import("./chunks/pdf-CQHG6UQQ.js")).pdfExtractor,
   "csv-table": async () => (await import("./chunks/csv-LAZVIS3A.js")).csvExtractor

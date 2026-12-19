@@ -220,6 +220,8 @@ export interface ExtractedDocument {
     truncated?: 'maxPages' | 'maxRows' | 'timeout';
     /** Only with `config.images`: the pictures in document order, placed by block. */
     images?: DocImage[];
+    /** Only with `config.images` and `config.imageDetail`: the number of picture files in the package that only a header or footer uses (a logo in the page header). They are not returned and give no warning; absent when there is none. */
+    headerFooterImages?: number;
 }
 export interface Extractor {
     id: string;

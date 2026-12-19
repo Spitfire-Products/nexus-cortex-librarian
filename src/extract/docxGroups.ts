@@ -9,9 +9,9 @@ export interface FlattenResult { xml: string; groups: GroupRec[]; /** Drawing gr
 /** The prefix marker a flattened picture's description carries. */
 export const GROUP_TOKEN = /^nxg:(\d+):(\d+)\|/;
 
-import { attrOf, findClose, rangesOf } from './docxXml.js';
+import { altParts, attrOf, findClose, rangesOf } from './docxXml.js';
 import { blipFillAround, cropOf, placedOf, viewToken, wrapOf, type Crop, type PictureView } from './docxView.js';
-export { attrOf, findClose, rangesOf };
+export { altParts, attrOf, findClose, rangesOf };
 
 /** Test-only switches (not exported by the package entries). `plainOnly`: read the pictures the way 0.2.6 did, without the shape reader. `undeclaredNs`: write the pictures the shape reader adds without declaring the DrawingML prefixes (the way 0.2.7 wrote them), to prove the plain-reading guard. */
 export const docxTestHooks = { plainOnly: false, undeclaredNs: false };
@@ -23,6 +23,14 @@ export function stripEmitted(s: string, emitted: Set<string>): string {
     const seg = out.slice(a, b); if (!seg.includes('<pic:pic')) return false;
     const rids = [...seg.matchAll(/<a:blip\b[^>]*>/g)].map((m) => attrOf(m[0], 'r:embed')); return rids.length > 0 && rids.every((r) => r !== undefined && emitted.has(r));
   });
+  for (let i = ds.length - 1; i >= 0; i--) out = out.slice(0, ds[i]![0]) + out.slice(ds[i]![1]);
+  return out;
+}
+
+/** The Fallback of an `mc:AlternateContent` whose Choice has yielded pictures, without any picture element: every VML picture (`v:imagedata`) and every drawing that holds a picture (`pic:pic`), whatever relationship id or bytes it names. The Fallback is the same content again for old readers, so a picture there is a copy of one in the Choice (Word may give the copy a relationship id of its own, or a second file with the same bytes) and is never read for pictures. The words of the Fallback stay. A picture of the Fallback that is NOT a copy (other bytes) is still found by the plain-reading guard in docx.ts, as before. */
+export function stripPictureCopies(s: string): string {
+  let out = s.replace(/<v:imagedata(?=[\s/>])[^>]*?(?:\/>|>\s*<\/v:imagedata>|>)/g, '');
+  const ds = rangesOf(out, 'w:drawing').filter(([a, b]) => out.slice(a, b).includes('<pic:pic'));
   for (let i = ds.length - 1; i >= 0; i--) out = out.slice(0, ds[i]![0]) + out.slice(ds[i]![1]);
   return out;
 }
@@ -134,8 +142,7 @@ export function flattenGroups(xml: string, detail = false): FlattenResult {
       groups.push(f.rec); out += xml.slice(pos, m.index) + f.drawings.join(''); pos = end; continue;
     }
     // mc:AlternateContent: only when its Choice holds the group
-    const cs = seg.indexOf('<mc:Choice'); const ce = cs >= 0 ? findClose(seg, 'mc:Choice', cs) : -1;
-    const choice = cs >= 0 && ce > cs ? seg.slice(cs, ce) : '';
+    const parts = altParts(seg); const choice = parts.choice ? seg.slice(parts.choice[0], parts.choice[1]) : '';
     if (!choice.includes('<wpg:wgp')) continue;
     re.lastIndex = end;
     const drawings: string[] = []; const dre = /<w:drawing(?=[\s>])/g; let dm: RegExpExecArray | null;
@@ -148,9 +155,8 @@ export function flattenGroups(xml: string, detail = false): FlattenResult {
     }
     if (!drawings.length) continue;
     // keep the Fallback's text (a text box is still read); its pictures are the same pictures
-    const fs = seg.indexOf('<mc:Fallback'); const fe = fs >= 0 ? findClose(seg, 'mc:Fallback', fs) : -1;
-    const emitted = new Set(drawings.flatMap((x) => [...x.matchAll(/<a:blip\b[^>]*>/g)].map((b) => attrOf(b[0], 'r:embed')).filter((r): r is string => r !== undefined)));
-    const kept = fs >= 0 && fe > fs ? seg.slice(0, fs) + stripEmitted(seg.slice(fs, fe), emitted) + seg.slice(fe) : seg;   // the Fallback's copies of the pictures emitted here go; any other picture there stays for the converter
+    const [fs, fe] = parts.fallback ?? [-1, -1];
+    const kept = fs >= 0 && fe > fs ? seg.slice(0, fs) + stripPictureCopies(seg.slice(fs, fe)) + seg.slice(fe) : seg;   // the Choice yielded pictures: the Fallback's pictures are copies of them and go (its text stays)
     out += xml.slice(pos, m.index) + drawings.join('') + kept; pos = end;
   }
   return { xml: out + xml.slice(pos), groups, unread, unreadRids };

@@ -18,8 +18,8 @@ export interface FlattenResult {
 }
 /** The prefix marker a flattened picture's description carries. */
 export declare const GROUP_TOKEN: RegExp;
-import { attrOf, findClose, rangesOf } from './docxXml.js';
-export { attrOf, findClose, rangesOf };
+import { altParts, attrOf, findClose, rangesOf } from './docxXml.js';
+export { altParts, attrOf, findClose, rangesOf };
 /** Test-only switches (not exported by the package entries). `plainOnly`: read the pictures the way 0.2.6 did, without the shape reader. `undeclaredNs`: write the pictures the shape reader adds without declaring the DrawingML prefixes (the way 0.2.7 wrote them), to prove the plain-reading guard. */
 export declare const docxTestHooks: {
     plainOnly: boolean;
@@ -27,6 +27,8 @@ export declare const docxTestHooks: {
 };
 /** Take out of a text the copies of pictures this reader has itself emitted (`emitted` = their relationship ids): VML pictures and drawings holding a plain picture. A copy whose relationship id was not emitted is left where it is, for the converter to read as it always did. */
 export declare function stripEmitted(s: string, emitted: Set<string>): string;
+/** The Fallback of an `mc:AlternateContent` whose Choice has yielded pictures, without any picture element: every VML picture (`v:imagedata`) and every drawing that holds a picture (`pic:pic`), whatever relationship id or bytes it names. The Fallback is the same content again for old readers, so a picture there is a copy of one in the Choice (Word may give the copy a relationship id of its own, or a second file with the same bytes) and is never read for pictures. The words of the Fallback stay. A picture of the Fallback that is NOT a copy (other bytes) is still found by the plain-reading guard in docx.ts, as before. */
+export declare function stripPictureCopies(s: string): string;
 export declare const escAttr: (s: string) => string;
 /** The namespaces an inline drawing this reader writes needs. Word's document root does NOT declare `a` (nor `pic`): every drawing declares them on itself, and the converter resolves a prefix only where it is declared, so a drawing written without them is read as nothing. */
 export declare const DRAWING_NS = "xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"";

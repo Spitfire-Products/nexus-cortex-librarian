@@ -32,6 +32,8 @@ export interface ExtractResult {
   cached: boolean; cachePath?: string;
   /** Only when the `images` option is on (and the format can hold pictures): the pictures in document order, each with its place in `markdown`. Absent otherwise; an empty list = none found. Never cached. */
   images?: ExtractedImage[];
+  /** Only with `images` and `imageDetail` (Word): how many picture files only a header or footer uses (not returned, no warning). Absent when none. */
+  headerFooterImages?: number;
 }
 
 const lineCountOf = (md: string): number => (md ? md.split('\n').length - (md.endsWith('\n') ? 1 : 0) : 0);
@@ -131,5 +133,5 @@ export async function runExtractor(x: Extractor, notes: string[], file: string, 
   else if (status === 'empty') reason = 'no extractable text';
   else if (status === 'partial') reason = doc.truncated === 'maxPages' ? `first ${cfg.maxPages} pages only (maxPages)` : doc.truncated === 'maxRows' ? `rows cut at ${cfg.maxRows}` : cut.cut ? `text cut at ${cfg.maxTextKB} KB` : 'some pages have no text layer';
   const images = cfg.images === true ? placeImages(doc.images ?? [], blockLines, markdown, warnings) : undefined;   // after the text cut: line numbers are those of the returned text
-  return { ...base, ...known, status, ...(reason ? { reason } : {}), extractor: doc.extractor, markdown, meta: doc.meta, quality: doc.quality, warnings, ...(doc.pageStatus ? { pageStatus: doc.pageStatus } : {}), ...(cut.cut ? { textTruncated: true } : {}), ...(images ? { images } : {}) };
+  return { ...base, ...known, status, ...(reason ? { reason } : {}), extractor: doc.extractor, markdown, meta: doc.meta, quality: doc.quality, warnings, ...(doc.pageStatus ? { pageStatus: doc.pageStatus } : {}), ...(cut.cut ? { textTruncated: true } : {}), ...(images ? { images } : {}), ...(cfg.images === true && doc.headerFooterImages ? { headerFooterImages: doc.headerFooterImages } : {}) };
 }
