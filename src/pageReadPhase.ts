@@ -16,7 +16,7 @@ import type { CorpusConfig, LibrarianConfig } from './config.js';
 import { mirrorPathFor } from './extractPhase.js';
 import { resolveExtractConfig } from './extractFormats.js';
 import { normalize } from './extract/normalize.js';
-import { askPage, PageReadError, probeEndpoint, type ProbeResult } from './pageReadClient.js';
+import { askPage, isConnectionLevel, PageReadError, probeEndpoint, type ProbeResult } from './pageReadClient.js';
 import { pageKeyOf, resolveVision, type VisionSettings } from './pageReadConfig.js';
 import { findPdftoppm, NO_RASTERISER, pdfNoTextPages, pdftoppmVersion, renderPage, RenderError } from './pageReadRender.js';
 import { failedPagesOf, pageReadDir, PAGE_MAX_ATTEMPTS, readPageFile, readPagesOf, sweepPageFiles, writePageFile, type PageEntry, type PageFile } from './pageReadStore.js';
@@ -25,6 +25,8 @@ import { forgetIndex, indexPath, readIndexFile, writeIndexFile, type FileEntry }
 const sha16 = (s: string): string => createHash('sha256').update(s).digest('hex').slice(0, 16);
 const MAX_PAGE_CHARS = 60_000;
 const STOP_AFTER_FAILURES = 3;
+/** What the run says when the reader did not answer at all (a connection-level failure): no page is counted as tried. */
+export const NO_REPLY = 'the reader did not answer; no page was counted as tried';
 
 // ---- the text of a read page, and where it goes in the extracted text -------------------------------------------------------------------------------------------------------------------------------
 
@@ -68,7 +70,7 @@ export function stripOcrPages(md: string): string {
 // ---- the summaries -----------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 export interface PageReadProgress { done: number; total: number; rel: string; page: number; status: 'read' | 'failed'; ms: number; reason?: string }
-export interface PageReadOptions { env?: NodeJS.ProcessEnv; /** try the pages that gave up after 3 attempts again */ force?: boolean; fetchFn?: typeof fetch; onProgress?: (p: PageReadProgress) => void }
+export interface PageReadOptions { /** the time limit of the one status check made after a no-byte timeout (default 5000 ms) */ probeTimeoutMs?: number; env?: NodeJS.ProcessEnv; /** try the pages that gave up after 3 attempts again */ force?: boolean; fetchFn?: typeof fetch; onProgress?: (p: PageReadProgress) => void }
 export interface PageReadSummary {
   corpus: string;
   /** `on` = the step ran; `refused` = the privacy rules refused the endpoint; `invalid` = the block has mistakes; in both of those nothing was sent */ state: 'on' | 'refused' | 'invalid';
@@ -76,7 +78,8 @@ export interface PageReadSummary {
   /** why `refused` / `invalid`, or why the run could not go on (no rasteriser) */ reason?: string; problems?: string[];
   /** PDF files with pages that have no text layer */ files: number;
   /** pages with no text layer in them */ pagesNoText: number;
-  /** pages sent to the endpoint in this run */ sent: number;
+  /** pages sent to the endpoint in this run (requests made) */ sent: number;
+  /** of those, the ones the reader ACCEPTED (it answered, with a text or an error): 0 with `sent` above 0 means the reader did not answer at all, and no page was counted as tried */ accepted: number;
   /** of those, answered */ read: number;
   /** pages already read earlier: not sent again */ cached: number;
   /** of the sent pages, failed now (tried again by the next run, up to 3 attempts in all) */ failed: number;
@@ -90,7 +93,7 @@ export interface PageReadSummary {
   /** why the run stopped early */ stopped?: string;
   seconds: number;
 }
-const zero = (corpus: string, state: PageReadSummary['state']): PageReadSummary => ({ corpus, state, files: 0, pagesNoText: 0, sent: 0, read: 0, cached: 0, failed: 0, gaveUp: 0, skipped: 0, deferred: 0, blank: 0, unsure: 0, unreadable: 0, rasteriser: 'present', seconds: 0 });
+const zero = (corpus: string, state: PageReadSummary['state']): PageReadSummary => ({ corpus, state, files: 0, pagesNoText: 0, sent: 0, accepted: 0, read: 0, cached: 0, failed: 0, gaveUp: 0, skipped: 0, deferred: 0, blank: 0, unsure: 0, unreadable: 0, rasteriser: 'present', seconds: 0 });
 
 interface FilePlan { f: string; rel: string; fe: FileEntry; pf: PageFile; eligible: number[]; cached: number[]; gaveUp: number[]; send: number[]; over: number }
 const isPdf = (f: string): boolean => path.extname(f).toLowerCase() === '.pdf';
@@ -183,14 +186,24 @@ export async function pageReadCorpus(corpus: CorpusConfig, cfg: LibrarianConfig,
   const run = async (j: Job): Promise<void> => {
     const { plan, page } = j; const t1 = Date.now(); let entry: PageEntry;
     try {
-      const png = await renderPage(bin.ok ? bin.path : '', plan.f, page, vs.dpi, { env, timeoutSec: Math.max(60, vs.timeoutSec) });
+      const png = await renderPage(bin.ok ? bin.path : '', plan.f, page, vs.dpi, { env, timeoutSec: Math.max(60, vs.timeoutSec), maxPixels: vs.maxPixels });
       sum.sent++;
-      const text = cleanPageText(await askPage(vs, png, { env, ...(o.fetchFn ? { fetchFn: o.fetchFn } : {}) }));
+      let raw: string;
+      try { raw = await askPage(vs, png, { env, ...(o.fetchFn ? { fetchFn: o.fetchFn } : {}) }); sum.accepted++; }
+      catch (e) { if (!isConnectionLevel(e)) sum.accepted++; throw e; }
+      const text = cleanPageText(raw);
       const unsure = (text.match(/\[\?\]/g) ?? []).length;
       entry = { key, status: 'read', text, at: new Date().toISOString(), ms: Date.now() - t1, ...(unsure ? { unsure } : {}) };
       sum.read++; if (!text) sum.blank++; if (unsure) sum.unsure++; consecutive = 0;
     } catch (e) {
-      const reason = e instanceof PageReadError || e instanceof RenderError ? e.message : `could not be read (${String((e as Error)?.message ?? e).replace(/\s+/g, ' ').slice(0, 80)})`;
+      // the reader did not answer at all (refused, unknown host, no reply byte in time): the page is NOT counted as tried and stays waiting; the run stops after this first failure.
+      // EXCEPT a no-byte TIMEOUT: a reader that is still working sends no byte until the whole page is done, so a slow page looks like a dead reader. One status check tells them apart: when ANY HTTP reply
+      // arrives the reader is there and the page simply needs longer, so it counts as a try (and the run goes on to the next page).
+      let slow = false;
+      if (isConnectionLevel(e) && (e as PageReadError).timedOut) { const pr = await probeEndpoint(vs, { env, ...(o.fetchFn ? { fetchFn: o.fetchFn } : {}), timeoutMs: o.probeTimeoutMs ?? 5000 }); slow = pr.answered; }
+      if (isConnectionLevel(e) && !slow) { stop ??= NO_REPLY; sum.deferred++; o.onProgress?.({ done: ++done, total, rel: plan.rel, page, status: 'failed', ms: Date.now() - t1, reason: (e as Error).message }); return; }
+      if (slow) { sum.accepted++; }
+      const reason = slow ? `no answer within ${vs.timeoutSec} s while the reader is running: the page needs longer than "timeoutSec" (raise it)` : e instanceof PageReadError || e instanceof RenderError ? e.message : `could not be read (${String((e as Error)?.message ?? e).replace(/\s+/g, ' ').slice(0, 80)})`;
       entry = { key, status: 'failed', reason, attempts: attemptOf(plan.pf, page) + 1, at: new Date().toISOString(), ms: Date.now() - t1 };
       sum.failed++; consecutive++;
       if (e instanceof PageReadError && e.kind === 'auth') stop = reason;
@@ -227,7 +240,7 @@ export function formatPageReadSummary(s: PageReadSummary): string {
   if (s.state === 'invalid') return `${s.corpus}: page reading: the vision settings are invalid (${s.reason}). Nothing was sent.`;
   if (!s.files) return `${s.corpus}: page reading: no PDF with pages that have no text layer`;
   const bits = [`${s.read} read now`, `${s.cached} already read`, ...(s.failed ? [`${s.failed} failed`] : []), ...(s.gaveUp ? [`${s.gaveUp} gave up after ${PAGE_MAX_ATTEMPTS} attempts`] : []), ...(s.skipped ? [`${s.skipped} over the page limit`] : []), ...(s.deferred ? [`${s.deferred} wait for the next run`] : [])];
-  const head = `${s.corpus}: page reading: ${s.pagesNoText} pages without a text layer in ${s.files} ${s.files === 1 ? 'file' : 'files'}: ${bits.join(', ')} (${s.sent} sent to ${s.host}${s.private ? '' : ' (a PUBLIC host)'}, ${s.seconds} s)`;
+  const head = `${s.corpus}: page reading: ${s.pagesNoText} pages without a text layer in ${s.files} ${s.files === 1 ? 'file' : 'files'}: ${bits.join(', ')} (${s.sent > 0 && s.accepted === 0 ? `${s.sent} tried at ${s.host}${s.private ? '' : ' (a PUBLIC host)'}, none was accepted` : `${s.sent} sent to ${s.host}${s.private ? '' : ' (a PUBLIC host)'}`}, ${s.seconds} s)`;
   const tail = [...(s.read - s.blank > 0 ? [`  read by a model (${s.model}): about 5 percent of words can be wrong${s.unsure ? `; ${s.unsure} pages have [?] marks` : ''}; check the pages cited (OCR)`] : []), ...(s.reason ? [`  ${s.reason}`] : []), ...(s.stopped ? [`  ${s.stopped}`] : []), ...(s.unreadable ? [`  ${s.unreadable} file(s) could not be looked at (unreadable PDF)`] : [])];
   return [head, ...tail].join('\n');
 }
@@ -275,7 +288,7 @@ export interface VisionReport {
   reason?: string; problems?: string[];
   /** doctor only, state `ready` / `unreachable` */ probe?: { ok: boolean; ms: number; message?: string };
   /** only when the step is on */ rasteriser?: { state: 'present' | 'absent'; path?: string; version?: string; reason?: string };
-  limits?: { maxPages: number; maxPagesPerRun: number; dpi: number; timeoutSec: number; concurrency: number };
+  limits?: { maxPages: number; maxPagesPerRun: number; dpi: number; maxPixels: number; imageFirst: boolean; timeoutSec: number; concurrency: number };
   pages: {
     /** PDF files with pages that have no text layer */ files: number;
     /** pages with no text layer */ noText: number;
@@ -305,7 +318,7 @@ export function pageReadReport(cfg: LibrarianConfig, corpus: CorpusConfig, store
   if (rv.kind === 'refused') return { state: 'refused', reason: rv.reason, host: rv.host, private: rv.private, ...(rv.model ? { model: rv.model } : {}), pages };
   if (rv.kind === 'off') return { state: 'off', reason: rv.reason, ...(rv.host ? { host: rv.host, private: rv.private } : {}), ...(rv.model ? { model: rv.model } : {}), pages };
   const bin = findPdftoppm(env); const version = bin.ok && probe ? pdftoppmVersion(bin.path, env) : undefined;
-  return { state: 'configured', host: vs!.host, private: vs!.private, model: vs!.model, sensitive: vs!.sensitive, limits: { maxPages: vs!.maxPages, maxPagesPerRun: vs!.maxPagesPerRun, dpi: vs!.dpi, timeoutSec: vs!.timeoutSec, concurrency: vs!.concurrency }, rasteriser: bin.ok ? { state: 'present', path: bin.path, ...(version ? { version } : {}) } : { state: 'absent', reason: bin.reason }, pages };
+  return { state: 'configured', host: vs!.host, private: vs!.private, model: vs!.model, sensitive: vs!.sensitive, limits: { maxPages: vs!.maxPages, maxPagesPerRun: vs!.maxPagesPerRun, dpi: vs!.dpi, maxPixels: vs!.maxPixels, imageFirst: vs!.imageFirst, timeoutSec: vs!.timeoutSec, concurrency: vs!.concurrency }, rasteriser: bin.ok ? { state: 'present', path: bin.path, ...(version ? { version } : {}) } : { state: 'absent', reason: bin.reason }, pages };
 }
 /** doctor: ask the endpoint of a `configured` report whether it answers (`GET <endpoint>/models`, a short time limit; no page is sent). */
 export async function probeVisionReport(cfg: LibrarianConfig, corpus: CorpusConfig, r: VisionReport, o: { env?: NodeJS.ProcessEnv; fetchFn?: typeof fetch; timeoutMs?: number } = {}): Promise<VisionReport> {

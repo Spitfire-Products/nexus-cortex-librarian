@@ -16,21 +16,23 @@ import { createLibrarian, type Librarian } from '../../src/index.js';
 import { pdfFixture, type PdfPage } from '../extract/helpers.js';
 
 export type PageKind = 'text' | 'scan';
-export interface ServerRequest { /** `<pdf name>:<page>` the fake rasteriser wrote into the picture, or `real` when the picture is not one of its */ key: string; model: string; prompt: string; authorization: string | undefined; imageBytes: number; png: boolean; /** width and height from the PNG header, when it is a real PNG */ size?: [number, number]; at: number }
+export interface ServerRequest { /** `<pdf name>:<page>` the fake rasteriser wrote into the picture, or `real` when the picture is not one of its */ key: string; model: string; prompt: string; authorization: string | undefined; imageBytes: number; png: boolean; /** the types of the parts of the message, in order: `image_url,text` or `text,image_url` */ order: string; /** width and height from the PNG header, when it is a real PNG */ size?: [number, number]; at: number }
 export interface ServerOptions {
   /** what a page says: by `<pdf name>:<page>`; a page not listed says `Scanned text of <name> page <n> marker zqscan<n>x` */ text?: Record<string, string>;
   /** an HTTP status for the pages named (`<pdf name>:<page>`), or for every page with `*` */ status?: Record<string, number>;
   /** pages that never get an answer (the connection stays open) */ hang?: string[];
   /** pages whose reply stops at the output limit */ cut?: string[];
+  /** pages whose reply STARTS (the headers and a piece of the body arrive) and never finishes */ stall?: string[];
   /** every page waits this long before the answer */ delayMs?: number;
   /** the model list answers this status (default 200) */ modelsStatus?: number;
+  /** the model list never answers (the request is counted) */ modelsHang?: boolean;
 }
 export interface FakeServer { url: string; origin: string; requests: ServerRequest[]; modelCalls: () => number; set(o: ServerOptions): void; close(): Promise<void> }
 
 export async function startFakeServer(o: ServerOptions = {}): Promise<FakeServer> {
   let opt = o; const requests: ServerRequest[] = []; let models = 0; const sockets = new Set<import('node:net').Socket>();
   const server = http.createServer((req, res) => {
-    if (req.method === 'GET' && req.url?.endsWith('/models')) { models++; res.writeHead(opt.modelsStatus ?? 200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ data: [{ id: 'fake-ocr' }] })); return; }
+    if (req.method === 'GET' && req.url?.endsWith('/models')) { models++; if (opt.modelsHang) return; res.writeHead(opt.modelsStatus ?? 200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ data: [{ id: 'fake-ocr' }] })); return; }
     if (req.method !== 'POST' || !req.url?.endsWith('/chat/completions')) { res.writeHead(404); res.end('no'); return; }
     const chunks: Buffer[] = []; req.on('data', (c: Buffer) => chunks.push(c));
     req.on('end', () => {
@@ -38,7 +40,7 @@ export async function startFakeServer(o: ServerOptions = {}): Promise<FakeServer
       try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { /* answered below */ }
       const parts = body.messages?.[0]?.content ?? []; const prompt = parts.find((p) => p.type === 'text')?.text ?? ''; const url = parts.find((p) => p.type === 'image_url')?.image_url?.url ?? '';
       const img = Buffer.from(url.replace(/^data:image\/png;base64,/, ''), 'base64'); const m = /FAKEPAGE:(\d+):([^:]+):END/.exec(img.toString('latin1')); const key = m ? `${m[2]}:${m[1]}` : 'real';
-      requests.push({ key, model: body.model ?? '', prompt, authorization: req.headers['authorization'], imageBytes: img.length, png: img[0] === 0x89 && img[1] === 0x50, ...(img.length > 24 && img[0] === 0x89 && img.subarray(12, 16).toString('latin1') === 'IHDR' ? { size: [img.readUInt32BE(16), img.readUInt32BE(20)] as [number, number] } : {}), at: Date.now() });
+      requests.push({ key, model: body.model ?? '', prompt, authorization: req.headers['authorization'], imageBytes: img.length, order: parts.map((p) => p.type).join(','), png: img[0] === 0x89 && img[1] === 0x50, ...(img.length > 24 && img[0] === 0x89 && img.subarray(12, 16).toString('latin1') === 'IHDR' ? { size: [img.readUInt32BE(16), img.readUInt32BE(20)] as [number, number] } : {}), at: Date.now() });
       const answer = (): void => {
         const st = opt.status?.[key] ?? opt.status?.['*'];
         if (st) { res.writeHead(st, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: { message: 'a body that must never be shown' } })); return; }
@@ -46,6 +48,7 @@ export async function startFakeServer(o: ServerOptions = {}): Promise<FakeServer
         res.writeHead(200, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: text }, finish_reason: opt.cut?.includes(key) ? 'length' : 'stop' }] }));
       };
+      if (opt.stall?.includes(key)) { res.writeHead(200, { 'content-type': 'application/json' }); res.write('{"choices":'); return; }
       if (opt.hang?.includes(key)) return;   // (the socket is destroyed when the server closes)
       if (opt.delayMs) setTimeout(answer, opt.delayMs); else answer();
     });
@@ -55,22 +58,28 @@ export async function startFakeServer(o: ServerOptions = {}): Promise<FakeServer
   return { url: `http://127.0.0.1:${port}/v1`, origin: `http://127.0.0.1:${port}`, requests, modelCalls: () => models, set: (n) => { opt = n; }, close: () => new Promise<void>((r) => { for (const s of sockets) s.destroy(); server.close(() => r()); }) };
 }
 
-export interface FakeRaster { bin: string; dir: string; /** the arguments of every call that drew a page */ calls(): string[][]; /** pages drawn, as `<pdf name>:<page>` */ pages(): string[]; mode(m: 'ok' | 'fail' | 'nopng' | 'notpng'): void }
+export interface FakeRaster { bin: string; dir: string; /** the arguments of every call that drew a page */ calls(): string[][]; /** pages drawn, as `<pdf name>:<page>` */ pages(): string[]; mode(m: 'ok' | 'fail' | 'nopng' | 'notpng', pts?: [number, number]): void }
 const RASTER = (node: string): string => `#!${node}
 const fs = require('fs'), path = require('path');
 const a = process.argv.slice(2);
 if (a.includes('-v')) { console.error('pdftoppm version 0.0.0 FAKE'); process.exit(0); }
-const mode = JSON.parse(fs.readFileSync(path.join(__dirname, 'fake-pdftoppm.json'), 'utf8')).mode;
+const cfg = JSON.parse(fs.readFileSync(path.join(__dirname, 'fake-pdftoppm.json'), 'utf8')); const mode = cfg.mode;
 fs.appendFileSync(path.join(__dirname, 'calls.log'), JSON.stringify(a) + '\\n');
 const page = Number(a[a.indexOf('-f') + 1]); const pdf = a[a.length - 2]; const prefix = a[a.length - 1];
 if (mode === 'fail') { console.error('Syntax Error: Couldn\\'t read page'); process.exit(1); }
 if (mode === 'nopng') process.exit(0);
 const sig = mode === 'notpng' ? Buffer.from('GIF89a  ') : Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-fs.writeFileSync(prefix + '.png', Buffer.concat([sig, Buffer.from('FAKEPAGE:' + page + ':' + path.basename(pdf) + ':END')]));
+let head = Buffer.alloc(0);
+if (cfg.pts && mode !== 'notpng') {   // a page of this size in points: the picture has a real PNG header with the size the arguments ask for
+  const [pw, ph] = cfg.pts; const si = a.indexOf('-scale-to'); let w, h;
+  if (si >= 0) { const n = Number(a[si + 1]); const k = n / Math.max(pw, ph); w = Math.round(pw * k); h = Math.round(ph * k); } else { const k = Number(a[a.indexOf('-r') + 1]) / 72; w = Math.round(pw * k); h = Math.round(ph * k); }
+  const ihdr = Buffer.alloc(25); ihdr.writeUInt32BE(13, 0); ihdr.write('IHDR', 4, 'latin1'); ihdr.writeUInt32BE(w, 8); ihdr.writeUInt32BE(h, 12); head = ihdr;
+}
+fs.writeFileSync(prefix + '.png', Buffer.concat([sig, head, Buffer.from('FAKEPAGE:' + page + ':' + path.basename(pdf) + ':END')]));
 `;
 export function installFakeRaster(dir: string): FakeRaster {
   const bin = path.join(dir, 'pdftoppm'); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(bin, RASTER(process.execPath), { mode: 0o755 }); fs.chmodSync(bin, 0o755);
-  const mode = (m: 'ok' | 'fail' | 'nopng' | 'notpng'): void => { fs.writeFileSync(path.join(dir, 'fake-pdftoppm.json'), JSON.stringify({ mode: m })); }; mode('ok');
+  const mode = (m: 'ok' | 'fail' | 'nopng' | 'notpng', pts?: [number, number]): void => { fs.writeFileSync(path.join(dir, 'fake-pdftoppm.json'), JSON.stringify({ mode: m, ...(pts ? { pts } : {}) })); }; mode('ok');
   const calls = (): string[][] => { try { return fs.readFileSync(path.join(dir, 'calls.log'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as string[]); } catch { return []; } };
   return { bin, dir, calls, mode, pages: () => calls().map((a) => `${path.basename(a[a.length - 2]!)}:${a[a.indexOf('-f') + 1]}`) };
 }

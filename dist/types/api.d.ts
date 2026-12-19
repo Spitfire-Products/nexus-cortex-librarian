@@ -213,7 +213,8 @@ export interface RefreshPageRead {
     /** why `refused` / `invalid`, or why the run could not go on (no rasteriser) */ reason?: string;
     /** PDF files with pages that have no text layer, and those pages */ files: number;
     pagesNoText: number;
-    /** pages sent to the endpoint in this run, and answered */ sent: number;
+    /** pages sent to the endpoint in this run (requests made), the ones the reader accepted (it answered, with a text or an error: 0 with `sent` above 0 = the reader did not answer at all and no page was counted as tried), and the ones read */ sent: number;
+    accepted?: number;
     read: number;
     /** pages read earlier, not sent again */ cached: number;
     /** failed now (tried again by the next refresh, 3 attempts in all) and pages that gave up */ failed: number;

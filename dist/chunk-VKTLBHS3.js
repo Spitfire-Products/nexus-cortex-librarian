@@ -138,12 +138,12 @@ function resolvePdfCopy(cfg, corpus) {
 
 // src/pageReadConfig.ts
 import { createHash } from "node:crypto";
-var VISION_DEFAULTS = { maxPages: 40, maxPagesPerRun: 200, timeoutSec: 90, dpi: 150, concurrency: 1 };
-var PAGE_READ_FORMAT_VERSION = 1;
+var VISION_DEFAULTS = { maxPages: 40, maxPagesPerRun: 200, timeoutSec: 90, dpi: 150, concurrency: 1, maxPixels: 4e3, imageFirst: true };
+var PAGE_READ_FORMAT_VERSION = 2;
 var DEFAULT_VISION_PROMPT = "Transcribe this page exactly as written, in reading order, as plain text. Do not summarise, translate, correct or add anything. Mark a word you cannot read with [?]. If the page has no writing on it, reply with nothing.";
 var isObj2 = (x) => typeof x === "object" && x !== null && !Array.isArray(x);
 var ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
-var KNOWN = ["enabled", "endpoint", "model", "apiKeyEnv", "private", "sensitive", "maxPages", "maxPagesPerRun", "timeoutSec", "dpi", "prompt", "concurrency", "_problems"];
+var KNOWN = ["enabled", "endpoint", "model", "apiKeyEnv", "private", "sensitive", "maxPages", "maxPagesPerRun", "timeoutSec", "dpi", "maxPixels", "imageFirst", "prompt", "concurrency", "_problems"];
 var isInt = (v, lo, hi) => typeof v === "number" && Number.isInteger(v) && v >= lo && v <= hi;
 function cleanVisionBlock(raw) {
   if (raw === void 0 || raw === null) return void 0;
@@ -162,6 +162,7 @@ function cleanVisionBlock(raw) {
   bool("enabled");
   bool("private");
   bool("sensitive");
+  bool("imageFirst");
   const str = (k, max) => {
     const v = raw[k];
     if (v === void 0) return;
@@ -184,6 +185,7 @@ function cleanVisionBlock(raw) {
   int("maxPages", 1, 1e4);
   int("maxPagesPerRun", 1, 1e5);
   int("dpi", 72, 600);
+  int("maxPixels", 500, 2e4);
   int("concurrency", 1, 8);
   if (raw["timeoutSec"] !== void 0) {
     const v = raw["timeoutSec"];
@@ -288,13 +290,15 @@ function resolveVision(cfg, corpus) {
     maxPagesPerRun: m.maxPagesPerRun ?? VISION_DEFAULTS.maxPagesPerRun,
     timeoutSec: m.timeoutSec ?? VISION_DEFAULTS.timeoutSec,
     dpi: m.dpi ?? VISION_DEFAULTS.dpi,
+    maxPixels: m.maxPixels ?? VISION_DEFAULTS.maxPixels,
+    imageFirst: m.imageFirst ?? VISION_DEFAULTS.imageFirst,
     concurrency: m.concurrency ?? VISION_DEFAULTS.concurrency,
     prompt,
     promptIsDefault: m.prompt === void 0,
     promptHash: sha16(prompt)
   } };
 }
-var pageKeyOf = (s) => sha16(`${s.model}\0${s.promptHash}\0${s.dpi}\0${PAGE_READ_FORMAT_VERSION}`);
+var pageKeyOf = (s) => sha16(`${s.model}\0${s.promptHash}\0${s.dpi}\0${s.maxPixels}\0${s.imageFirst ? 1 : 0}\0${PAGE_READ_FORMAT_VERSION}`);
 
 // src/config.ts
 import crypto from "node:crypto";
@@ -2321,4 +2325,4 @@ export {
   openLibrary,
   formatAnswer
 };
-//# sourceMappingURL=chunk-7AZTJA3X.js.map
+//# sourceMappingURL=chunk-VKTLBHS3.js.map

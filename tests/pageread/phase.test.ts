@@ -102,6 +102,29 @@ describe('the store: a page is never sent twice', () => {
   });
 });
 
+describe('what is sent: the picture first, and a pixel cap', () => {
+  it('the message holds the picture first and the prompt after it; imageFirst: false sends the prompt first, and the pages are read again (the order is part of the key)', async () => {
+    const w = await world({ pdfs: { 'M.pdf': ['scan', 'text'] } }); await w.lib().refresh('scans'); expect(w.server.requests.map((q) => q.order)).toEqual(['image_url,text']);
+    expect((await w.lib().refresh('scans')).pageRead).toMatchObject({ sent: 0, cached: 1 });
+    const t = await w.lib(w.config(w.vision({ imageFirst: false }))).refresh('scans'); expect(t.pageRead).toMatchObject({ sent: 1, cached: 0 }); expect(w.server.requests.map((q) => q.order)).toEqual(['image_url,text', 'text,image_url']);
+    expect((await w.lib(w.config(w.vision({ imageFirst: false }))).refresh('scans')).pageRead).toMatchObject({ sent: 0, cached: 1 });
+    expect((await w.lib(w.config(w.vision({ imageFirst: true }))).refresh('scans')).pageRead).toMatchObject({ sent: 1 });   // (back to the default: read again, the key is another one)
+  });
+
+  it('maxPixels: a big page is drawn again with the rasteriser\'s own -scale-to, so its longest side is the cap; dpi stays the upper bound; a page that fits is drawn once', async () => {
+    const w = await world({ pdfs: { 'Big.pdf': ['scan', 'scan'] } }); w.raster.mode('ok', [1875, 2790]);   // 4255 x 6015 px at 150 dpi
+    const r = await w.lib().refresh('scans'); expect(r.pageRead).toMatchObject({ sent: 2, read: 2 });
+    const calls = w.raster.calls(); expect(calls).toHaveLength(4); expect(calls[0]).toEqual(expect.arrayContaining(['-r', '150'])); expect(calls[0]).not.toContain('-scale-to'); expect(calls[1]).toEqual(expect.arrayContaining(['-scale-to', '4000'])); expect(calls[1]).not.toContain('-r');
+    expect(w.server.requests.map((q) => q.size)).toEqual([[2688, 4000], [2688, 4000]]);
+    // dpi 72: 1875 x 2790 px fits under the cap: one drawing, at the dpi
+    const n = w.raster.calls().length; await w.lib(w.config(w.vision({ dpi: 72 }))).refresh('scans'); expect(w.raster.calls().length).toBe(n + 2); expect(w.server.requests.at(-1)!.size).toEqual([1875, 2790]);
+    // a lower cap, and the cap is part of the key: read again
+    const again = await w.lib(w.config(w.vision({ maxPixels: 3000 }))).refresh('scans'); expect(again.pageRead).toMatchObject({ sent: 2, cached: 0 }); expect(w.server.requests.at(-1)!.size).toEqual([2016, 3000]); expect(w.raster.calls().at(-1)).toEqual(expect.arrayContaining(['-scale-to', '3000']));
+    // an ordinary page is drawn once
+    const m = await world({ pdfs: { 'Small.pdf': ['scan'] } }); m.raster.mode('ok', [612, 792]); await m.lib().refresh('scans'); expect(m.raster.calls()).toHaveLength(1); expect(m.server.requests[0]!.size).toEqual([1275, 1650]);
+  });
+});
+
 describe('the limits', () => {
   it('maxPages: at most that many pages of one file are read; the rest are counted, never sent, and read when the limit is raised', async () => {
     const w = await world({ pdfs: { 'Book.pdf': ['scan', 'scan', 'scan', 'scan', 'scan'] } }); const cfg2 = w.config(w.vision({ maxPages: 2 }));

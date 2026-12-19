@@ -33,9 +33,9 @@ export { pdfCopyCorpus, formatPdfCopySummary, pdfCopyReport, formatPdfCopyReport
 export { pdfCopyPathFor, pdfCopyDir, pdfCopyView, type PdfCopyEntry, type PdfCopyFile } from './pdfCopyStore.js';
 export type { MetadataConfig, MetaFieldConfig, MetaFieldType, MetaSourceName, MetaBlock, MetaSourceBlocks, MetaFilter, MetaFilterValue, DateOrder, DocumentMeta, DocumentInfo, MetaSummary } from './metaTypes.js';
 export { resolveVision, cleanVisionBlock, mergeVisionBlocks, isPrivateHost, pageKeyOf, VISION_DEFAULTS, DEFAULT_VISION_PROMPT, PAGE_READ_FORMAT_VERSION, type VisionConfig, type VisionSettings, type ResolvedVision } from './pageReadConfig.js';
-export { pageReadCorpus, pageReadPlan, formatPageReadSummary, formatPageReadPlan, pageReadReport, formatVisionReport, mergeOcrPages, stripOcrPages, ocrSection, cleanPageText, type PageReadSummary, type PageReadPlan, type PageReadOptions, type PageReadProgress, type VisionReport } from './pageReadPhase.js';
-export { askPage, probeEndpoint, PageReadError, PAGE_MAX_TOKENS, type PageReadErrorKind, type ProbeResult } from './pageReadClient.js';
-export { findPdftoppm, pdftoppmVersion, renderPage, pdfNoTextPages, NO_RASTERISER, RenderError, type RasteriserFound } from './pageReadRender.js';
+export { pageReadCorpus, pageReadPlan, formatPageReadSummary, formatPageReadPlan, pageReadReport, formatVisionReport, NO_REPLY, mergeOcrPages, stripOcrPages, ocrSection, cleanPageText, type PageReadSummary, type PageReadPlan, type PageReadOptions, type PageReadProgress, type VisionReport } from './pageReadPhase.js';
+export { askPage, probeEndpoint, isConnectionLevel, PageReadError, PAGE_MAX_TOKENS, type PageReadErrorKind, type ProbeResult } from './pageReadClient.js';
+export { findPdftoppm, pdftoppmVersion, renderPage, pngSize, pdfNoTextPages, NO_RASTERISER, RenderError, type RasteriserFound } from './pageReadRender.js';
 export { pageReadDir, readPageFile, PAGE_MAX_ATTEMPTS, type PageEntry, type PageFile } from './pageReadStore.js';
 export { acquireLibraryLock, withLibraryLock, lockPath, lockWaitSec, LibraryBusyError, LOCK_FILE, STALE_MS, HEARTBEAT_MS, DEFAULT_LOCK_WAIT_SEC, type LockInfo, type LockOptions, type HeldLock } from './lock.js';
 export { refineBy, poolFor, type DedupeMode } from './perDocument.js';

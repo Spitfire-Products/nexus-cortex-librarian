@@ -23,10 +23,10 @@ import {
   poolFor,
   refineBy,
   sortDocuments
-} from "./chunk-7OEASUCF.js";
+} from "./chunk-AV6OMSEY.js";
 import {
   createLibrarianMCP
-} from "./chunk-L5ACMILH.js";
+} from "./chunk-4RVTPA2X.js";
 import {
   BATCH_MAX,
   DEFAULT_LOCK_WAIT_SEC,
@@ -36,6 +36,7 @@ import {
   METRIC_COMPATIBLE,
   NO_FREE_EQUIVALENT,
   NO_RASTERISER,
+  NO_REPLY,
   PAGE_MAX_ATTEMPTS,
   PAGE_MAX_TOKENS,
   PageReadError,
@@ -72,6 +73,7 @@ import {
   formatSetupSummary,
   formatVisionReport,
   installPlaces,
+  isConnectionLevel,
   isReadOnly,
   isResolved,
   lockPath,
@@ -91,6 +93,7 @@ import {
   pdfFontNames,
   pdfNoTextPages,
   pdftoppmVersion,
+  pngSize,
   probeEndpoint,
   readPageFile,
   readPdfPages,
@@ -106,8 +109,8 @@ import {
   tokenize as tokenize2,
   validateRoot,
   withLibraryLock
-} from "./chunk-5O5OGXRQ.js";
-import "./chunk-RQEJXWFC.js";
+} from "./chunk-Y5M6MGAV.js";
+import "./chunk-AW2PJDLP.js";
 import {
   BUILTIN_CORPUS_ID,
   Bm25,
@@ -192,7 +195,7 @@ import {
   validateMetaFilter,
   vectorCompat,
   writeVectors
-} from "./chunk-7AZTJA3X.js";
+} from "./chunk-VKTLBHS3.js";
 import {
   DEFAULT_CLASS_MAP,
   DEFAULT_EXCLUDES,
@@ -493,7 +496,7 @@ function createLibrarian(opts = {}) {
       const m = r.metadata;
       const pc = r.pdfCopy;
       const pr = r.pageRead;
-      return { id: r.id, files: r.files, extracted, unchanged: Math.max(0, r.reused - extracted), chunks: r.chunks, unreadable: noText + (r.skipped?.unreadable ?? 0), ms: r.ms, ...m ? { metadata: { documents: m.documents, read: m.read, withPlaceholders: m.withPlaceholders, withoutBlock: m.withoutBlock, unchanged: m.unchanged, opened: m.opened, ...m.problems?.length ? { problems: [...m.problems] } : {} } } : {}, ...pc ? { pdfCopy: { words: pc.words, rendered: pc.rendered, converted: pc.converted, unchanged: pc.unchanged, failed: pc.failed, gaveUp: pc.gaveUp, absent: pc.absent, pending: pc.pending, mapped: pc.mapped, passages: pc.passages, approx: pc.approx, converter: pc.converter.state, batches: pc.batches, ...pc.fonts ? { fonts: { state: pc.fonts.state, checked: pc.fonts.checked, unresolved: pc.fonts.unresolved.map((u) => ({ ...u })), ...pc.fonts.installable ? { installable: pc.fonts.installable.map((u) => ({ ...u })) } : {}, ...pc.fonts.needsAlias ? { needsAlias: pc.fonts.needsAlias.map((u) => ({ ...u })) } : {}, ...pc.fonts.noFreeEquivalent ? { noFreeEquivalent: pc.fonts.noFreeEquivalent.map((u) => ({ ...u })) } : {}, ...pc.fonts.notKnown ? { notKnown: pc.fonts.notKnown.map((u) => ({ ...u })) } : {}, ...pc.fonts.reason ? { reason: pc.fonts.reason } : {} } } : {}, ...pc.problems?.length ? { problems: [...pc.problems] } : {} } } : {}, ...pr ? { pageRead: { state: pr.state, ...pr.host ? { host: pr.host } : {}, ...pr.private !== void 0 ? { private: pr.private } : {}, ...pr.model ? { model: pr.model } : {}, ...pr.reason ? { reason: pr.reason } : {}, files: pr.files, pagesNoText: pr.pagesNoText, sent: pr.sent, read: pr.read, cached: pr.cached, failed: pr.failed, gaveUp: pr.gaveUp, skipped: pr.skipped, deferred: pr.deferred, blank: pr.blank, unsure: pr.unsure, unreadable: pr.unreadable, rasteriser: pr.rasteriser, ...pr.stopped ? { stopped: pr.stopped } : {}, seconds: pr.seconds } } : {} };
+      return { id: r.id, files: r.files, extracted, unchanged: Math.max(0, r.reused - extracted), chunks: r.chunks, unreadable: noText + (r.skipped?.unreadable ?? 0), ms: r.ms, ...m ? { metadata: { documents: m.documents, read: m.read, withPlaceholders: m.withPlaceholders, withoutBlock: m.withoutBlock, unchanged: m.unchanged, opened: m.opened, ...m.problems?.length ? { problems: [...m.problems] } : {} } } : {}, ...pc ? { pdfCopy: { words: pc.words, rendered: pc.rendered, converted: pc.converted, unchanged: pc.unchanged, failed: pc.failed, gaveUp: pc.gaveUp, absent: pc.absent, pending: pc.pending, mapped: pc.mapped, passages: pc.passages, approx: pc.approx, converter: pc.converter.state, batches: pc.batches, ...pc.fonts ? { fonts: { state: pc.fonts.state, checked: pc.fonts.checked, unresolved: pc.fonts.unresolved.map((u) => ({ ...u })), ...pc.fonts.installable ? { installable: pc.fonts.installable.map((u) => ({ ...u })) } : {}, ...pc.fonts.needsAlias ? { needsAlias: pc.fonts.needsAlias.map((u) => ({ ...u })) } : {}, ...pc.fonts.noFreeEquivalent ? { noFreeEquivalent: pc.fonts.noFreeEquivalent.map((u) => ({ ...u })) } : {}, ...pc.fonts.notKnown ? { notKnown: pc.fonts.notKnown.map((u) => ({ ...u })) } : {}, ...pc.fonts.reason ? { reason: pc.fonts.reason } : {} } } : {}, ...pc.problems?.length ? { problems: [...pc.problems] } : {} } } : {}, ...pr ? { pageRead: { state: pr.state, ...pr.host ? { host: pr.host } : {}, ...pr.private !== void 0 ? { private: pr.private } : {}, ...pr.model ? { model: pr.model } : {}, ...pr.reason ? { reason: pr.reason } : {}, files: pr.files, pagesNoText: pr.pagesNoText, sent: pr.sent, accepted: pr.accepted, read: pr.read, cached: pr.cached, failed: pr.failed, gaveUp: pr.gaveUp, skipped: pr.skipped, deferred: pr.deferred, blank: pr.blank, unsure: pr.unsure, unreadable: pr.unreadable, rasteriser: pr.rasteriser, ...pr.stopped ? { stopped: pr.stopped } : {}, seconds: pr.seconds } } : {} };
     }),
     doctor: (id) => guard(async () => {
       if (id !== void 0 && (typeof id !== "string" || id === "")) throw invalid("doctor() takes a library id (a non-empty string) or nothing.");
@@ -554,6 +557,7 @@ export {
   METRIC_COMPATIBLE,
   NO_FREE_EQUIVALENT,
   NO_RASTERISER,
+  NO_REPLY,
   PAGE_MAX_ATTEMPTS,
   PAGE_MAX_TOKENS,
   PAGE_READ_FORMAT_VERSION,
@@ -642,6 +646,7 @@ export {
   formatVisionReport,
   installPlaces,
   interpretSources,
+  isConnectionLevel,
   isInside,
   isPlaceholder,
   isPrivateHost,
@@ -696,6 +701,7 @@ export {
   pdftoppmVersion,
   planJson,
   planSearch,
+  pngSize,
   poolFor,
   probeEndpoint,
   probeNeural,

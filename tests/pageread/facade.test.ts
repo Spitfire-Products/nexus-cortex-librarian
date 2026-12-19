@@ -17,7 +17,7 @@ describe('contract version 1 gains optional fields only', () => {
   it('refresh() carries pageRead only for a library with an enabled (or refused, or invalid) block; its keys are fixed', async () => {
     const w = await world(); const off = await w.lib(w.config(undefined)).refresh(w.id); expect(Object.keys(off).sort()).toEqual(['chunks', 'extracted', 'files', 'id', 'ms', 'unchanged', 'unreadable']);
     const r: RefreshResult = await w.lib().refresh(w.id); const pr: RefreshPageRead = r.pageRead!;
-    expect(Object.keys(pr).sort()).toEqual(['blank', 'cached', 'deferred', 'failed', 'files', 'gaveUp', 'host', 'model', 'pagesNoText', 'private', 'rasteriser', 'read', 'seconds', 'sent', 'skipped', 'state', 'unreadable', 'unsure'].sort());
+    expect(Object.keys(pr).sort()).toEqual(['accepted', 'blank', 'cached', 'deferred', 'failed', 'files', 'gaveUp', 'host', 'model', 'pagesNoText', 'private', 'rasteriser', 'read', 'seconds', 'sent', 'skipped', 'state', 'unreadable', 'unsure'].sort());
     expect(Object.keys(r).sort()).toEqual([...Object.keys(off), 'pageRead'].sort()); expect(JSON.parse(JSON.stringify(r)).pageRead.state).toBe('on');
     const refused = await w.lib(w.config({ enabled: true, endpoint: 'https://ocr.example.com/v1', model: 'm' })).refresh(w.id); expect(refused.pageRead).toMatchObject({ state: 'refused', sent: 0, host: 'ocr.example.com', private: false }); expect(refused.pageRead!.reason).toContain('ocr.example.com');
   });

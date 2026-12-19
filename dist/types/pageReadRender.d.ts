@@ -15,10 +15,14 @@ export declare const resetPdftoppmVersions: () => void;
 export declare class RenderError extends Error {
     constructor(message: string);
 }
-/** Page `page` (1-based) of the PDF at `pdf` as PNG bytes, at `dpi`. Throws RenderError (the reason is one line). */
+/** Width and height from the header of a PNG, or null when the bytes are not a PNG with a header. */
+export declare function pngSize(b: Uint8Array): [number, number] | null;
+/** Page `page` (1-based) of the PDF at `pdf` as PNG bytes, drawn at `dpi` (the upper bound). When the picture is larger than `maxPixels` on its longest side (a big sheet: 1875 x 2790 pt is 4255 x 6015 px at 150 dpi, a 10 MB PNG), the page is drawn again with pdftoppm's own
+ *  `-scale-to maxPixels`, so the cap lowers the resolution of THAT page only. Throws RenderError (the reason is one line). */
 export declare function renderPage(bin: string, pdf: string, page: number, dpi: number, o?: {
     env?: NodeJS.ProcessEnv;
     timeoutSec?: number;
+    maxPixels?: number;
 }): Promise<Uint8Array>;
 /** The pages (ascending) of a PDF that have no text layer at all, and the pages it has. Only the first `maxPages` pages are looked at (the extraction's own page limit). Throws when the PDF cannot be read. */
 export declare function pdfNoTextPages(bytes: Uint8Array, o?: {

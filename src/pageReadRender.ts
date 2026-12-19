@@ -35,22 +35,34 @@ export const resetPdftoppmVersions = (): void => { versions.clear(); };
 export class RenderError extends Error { constructor(message: string) { super(message); this.name = 'RenderError'; } }
 const oneLine = (s: string, n = 120): string => { const t = s.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
 
-/** Page `page` (1-based) of the PDF at `pdf` as PNG bytes, at `dpi`. Throws RenderError (the reason is one line). */
-export async function renderPage(bin: string, pdf: string, page: number, dpi: number, o: { env?: NodeJS.ProcessEnv; timeoutSec?: number } = {}): Promise<Uint8Array> {
+/** Run `pdftoppm` once for one page into `prefix`.png; `size` is `{ dpi }` or `{ scaleTo }` (longest side in pixels). */
+function draw(bin: string, pdf: string, page: number, size: { dpi: number } | { scaleTo: number }, prefix: string, o: { env?: NodeJS.ProcessEnv; timeoutSec?: number }): Promise<void> {
+  const scale = 'dpi' in size ? ['-r', String(size.dpi)] : ['-scale-to', String(size.scaleTo)];
+  return new Promise<void>((resolve, reject) => {
+    const child = spawn(bin, ['-png', ...scale, '-f', String(page), '-l', String(page), '-singlefile', pdf, prefix], { env: o.env ?? process.env, stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
+    let err = ''; let done = false; child.stderr?.on('data', (d: Buffer) => { if (err.length < 400) err += d.toString('utf8'); });
+    const timer = setTimeout(() => { if (done) return; done = true; child.kill('SIGKILL'); reject(new RenderError(`drawing page ${page} took longer than ${o.timeoutSec ?? 120} s and was stopped`)); }, Math.max(1, o.timeoutSec ?? 120) * 1000); timer.unref();
+    child.on('error', (e) => { if (done) return; done = true; clearTimeout(timer); reject(new RenderError(`the rasteriser could not be started (${oneLine(String((e as Error).message))})`)); });
+    child.on('close', (code) => { if (done) return; done = true; clearTimeout(timer); if (code === 0) resolve(); else reject(new RenderError(`the rasteriser failed on page ${page} (exit ${code}${err ? ': ' + oneLine(err) : ''})`)); });
+  });
+}
+/** Width and height from the header of a PNG, or null when the bytes are not a PNG with a header. */
+export function pngSize(b: Uint8Array): [number, number] | null {
+  if (b.length < 24 || !PNG_SIGNATURE.every((x, i) => b[i] === x) || String.fromCharCode(b[12]!, b[13]!, b[14]!, b[15]!) !== 'IHDR') return null;
+  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength); return [dv.getUint32(16), dv.getUint32(20)];
+}
+
+/** Page `page` (1-based) of the PDF at `pdf` as PNG bytes, drawn at `dpi` (the upper bound). When the picture is larger than `maxPixels` on its longest side (a big sheet: 1875 x 2790 pt is 4255 x 6015 px at 150 dpi, a 10 MB PNG), the page is drawn again with pdftoppm's own
+ *  `-scale-to maxPixels`, so the cap lowers the resolution of THAT page only. Throws RenderError (the reason is one line). */
+export async function renderPage(bin: string, pdf: string, page: number, dpi: number, o: { env?: NodeJS.ProcessEnv; timeoutSec?: number; maxPixels?: number } = {}): Promise<Uint8Array> {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'librarian-page-')); fs.chmodSync(tmp, 0o700);
   try {
-    const prefix = path.join(tmp, 'p');
-    await new Promise<void>((resolve, reject) => {
-      const child = spawn(bin, ['-png', '-r', String(dpi), '-f', String(page), '-l', String(page), '-singlefile', pdf, prefix], { env: o.env ?? process.env, stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
-      let err = ''; let done = false; child.stderr?.on('data', (d: Buffer) => { if (err.length < 400) err += d.toString('utf8'); });
-      const timer = setTimeout(() => { if (done) return; done = true; child.kill('SIGKILL'); reject(new RenderError(`drawing page ${page} took longer than ${o.timeoutSec ?? 120} s and was stopped`)); }, Math.max(1, o.timeoutSec ?? 120) * 1000); timer.unref();
-      child.on('error', (e) => { if (done) return; done = true; clearTimeout(timer); reject(new RenderError(`the rasteriser could not be started (${oneLine(String((e as Error).message))})`)); });
-      child.on('close', (code) => { if (done) return; done = true; clearTimeout(timer); if (code === 0) resolve(); else reject(new RenderError(`the rasteriser failed on page ${page} (exit ${code}${err ? ': ' + oneLine(err) : ''})`)); });
-    });
-    const file = path.join(tmp, 'p.png'); let bytes: Buffer;
-    try { bytes = fs.readFileSync(file); } catch { throw new RenderError(`the rasteriser wrote no picture for page ${page}`); }
-    if (bytes.length > MAX_PNG_BYTES) throw new RenderError(`page ${page} drawn at ${dpi} dpi is larger than ${Math.round(MAX_PNG_BYTES / 1024 / 1024)} MB: lower "dpi"`);
-    if (!PNG_SIGNATURE.every((b, i) => bytes[i] === b)) throw new RenderError(`the rasteriser wrote something that is not a PNG picture for page ${page}`);
+    const prefix = path.join(tmp, 'p'); const file = path.join(tmp, 'p.png');
+    const read = (): Buffer => { let b: Buffer; try { b = fs.readFileSync(file); } catch { throw new RenderError(`the rasteriser wrote no picture for page ${page}`); } if (!PNG_SIGNATURE.every((x, i) => b[i] === x)) throw new RenderError(`the rasteriser wrote something that is not a PNG picture for page ${page}`); return b; };
+    await draw(bin, pdf, page, { dpi }, prefix, o); let bytes = read();
+    const sz = pngSize(bytes);
+    if (o.maxPixels && sz && Math.max(sz[0], sz[1]) > o.maxPixels) { fs.unlinkSync(file); await draw(bin, pdf, page, { scaleTo: o.maxPixels }, prefix, o); bytes = read(); }
+    if (bytes.length > MAX_PNG_BYTES) throw new RenderError(`page ${page} drawn at ${dpi} dpi is larger than ${Math.round(MAX_PNG_BYTES / 1024 / 1024)} MB: lower "dpi" or "maxPixels"`);
     return new Uint8Array(bytes);
   } finally { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* best effort */ } }
 }

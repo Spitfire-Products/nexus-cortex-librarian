@@ -10,9 +10,9 @@
 import { createHash } from 'node:crypto';
 import type { CorpusConfig, LibrarianConfig } from './config.js';
 
-export const VISION_DEFAULTS = { maxPages: 40, maxPagesPerRun: 200, timeoutSec: 90, dpi: 150, concurrency: 1 } as const;
+export const VISION_DEFAULTS = { maxPages: 40, maxPagesPerRun: 200, timeoutSec: 90, dpi: 150, concurrency: 1, maxPixels: 4000, imageFirst: true } as const;
 /** Bump when what a stored page means changes (the way a page is drawn or the reply is read): every stored page is then read again. */
-export const PAGE_READ_FORMAT_VERSION = 1;
+export const PAGE_READ_FORMAT_VERSION = 2;   // 2 (0.7.1): the picture is sent before the prompt by default, and the picture's longest side is capped (`maxPixels`): both are in the key, so a page read under 0.7.0 is read again
 /** The prompt used when the block names none: a plain transcription, with `[?]` for a word the reader cannot make out. A specialist model with a native prompt sets its own. */
 export const DEFAULT_VISION_PROMPT = 'Transcribe this page exactly as written, in reading order, as plain text. Do not summarise, translate, correct or add anything. Mark a word you cannot read with [?]. If the page has no writing on it, reply with nothing.';
 
@@ -26,7 +26,9 @@ export interface VisionConfig {
   /** at most this many pages of ONE file are ever read (default 40); the rest stay unread and are reported */ maxPages?: number;
   /** at most this many pages are sent by one `index` / `refresh` (default 200); the rest wait for the next run */ maxPagesPerRun?: number;
   /** one request is stopped after this many seconds (default 90) */ timeoutSec?: number;
-  /** the resolution a page is drawn at (default 150) */ dpi?: number;
+  /** the resolution a page is drawn at (default 150); the upper bound: `maxPixels` can only lower it for a large page */ dpi?: number;
+  /** the longest side of a drawn page in pixels (default 4000): a page that would be larger at `dpi` is drawn smaller, so a large sheet never makes a picture too big to send */ maxPixels?: number;
+  /** true (default): the message holds the picture first and the prompt after it (a small OCR model reads better so); false: the prompt first. A changed order changes the answer, so it is part of the key of a stored page */ imageFirst?: boolean;
   /** the instruction sent with the picture (default: a plain transcription) */ prompt?: string;
   /** pages sent at the same time (default 1) */ concurrency?: number;
   /** set by the cleaner, never read from a file as such: what was wrong in the block */ _problems?: string[];
@@ -34,7 +36,7 @@ export interface VisionConfig {
 
 const isObj = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
-const KNOWN = ['enabled', 'endpoint', 'model', 'apiKeyEnv', 'private', 'sensitive', 'maxPages', 'maxPagesPerRun', 'timeoutSec', 'dpi', 'prompt', 'concurrency', '_problems'] as const;
+const KNOWN = ['enabled', 'endpoint', 'model', 'apiKeyEnv', 'private', 'sensitive', 'maxPages', 'maxPagesPerRun', 'timeoutSec', 'dpi', 'maxPixels', 'imageFirst', 'prompt', 'concurrency', '_problems'] as const;
 const isInt = (v: unknown, lo: number, hi: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= hi;
 
 /** A `vision` value from a configuration file: `false` (off for this library), or a block. Mistakes are collected in `_problems`; a bad value is dropped (and the block is then invalid, see above). */
@@ -45,13 +47,13 @@ export function cleanVisionBlock(raw: unknown): VisionConfig | false | undefined
   const problems: string[] = Array.isArray(raw['_problems']) ? (raw['_problems'] as unknown[]).filter((x): x is string => typeof x === 'string') : [];
   const out: VisionConfig = {}; const known = new Set<string>(KNOWN);
   for (const k of Object.keys(raw)) if (!known.has(k)) problems.push(`unknown key "${k.slice(0, 40)}" in the vision block`);
-  const bool = (k: 'enabled' | 'private' | 'sensitive'): void => { const v = raw[k]; if (v === undefined) return; if (typeof v === 'boolean') out[k] = v; else problems.push(`"${k}" must be true or false`); };
-  bool('enabled'); bool('private'); bool('sensitive');
+  const bool = (k: 'enabled' | 'private' | 'sensitive' | 'imageFirst'): void => { const v = raw[k]; if (v === undefined) return; if (typeof v === 'boolean') out[k] = v; else problems.push(`"${k}" must be true or false`); };
+  bool('enabled'); bool('private'); bool('sensitive'); bool('imageFirst');
   const str = (k: 'endpoint' | 'model', max: number): void => { const v = raw[k]; if (v === undefined) return; if (typeof v === 'string' && v.trim() && v.length <= max) out[k] = v.trim(); else problems.push(`"${k}" must be a non-empty text of at most ${max} characters`); };
   str('endpoint', 500); str('model', 200);
   if (raw['apiKeyEnv'] !== undefined) { const v = raw['apiKeyEnv']; if (typeof v === 'string' && ENV_NAME.test(v)) out.apiKeyEnv = v; else problems.push('"apiKeyEnv" must be the NAME of an environment variable (the key itself must never be written in a configuration file)'); }
-  const int = (k: 'maxPages' | 'maxPagesPerRun' | 'dpi' | 'concurrency', lo: number, hi: number): void => { const v = raw[k]; if (v === undefined) return; if (isInt(v, lo, hi)) out[k] = v; else problems.push(`"${k}" must be a whole number from ${lo} to ${hi}`); };
-  int('maxPages', 1, 10000); int('maxPagesPerRun', 1, 100000); int('dpi', 72, 600); int('concurrency', 1, 8);
+  const int = (k: 'maxPages' | 'maxPagesPerRun' | 'dpi' | 'maxPixels' | 'concurrency', lo: number, hi: number): void => { const v = raw[k]; if (v === undefined) return; if (isInt(v, lo, hi)) out[k] = v; else problems.push(`"${k}" must be a whole number from ${lo} to ${hi}`); };
+  int('maxPages', 1, 10000); int('maxPagesPerRun', 1, 100000); int('dpi', 72, 600); int('maxPixels', 500, 20000); int('concurrency', 1, 8);
   if (raw['timeoutSec'] !== undefined) { const v = raw['timeoutSec']; if (typeof v === 'number' && Number.isFinite(v) && v >= 1 && v <= 3600) out.timeoutSec = v; else problems.push('"timeoutSec" must be a number from 1 to 3600'); }
   if (raw['prompt'] !== undefined) { const v = raw['prompt']; if (typeof v === 'string' && v.trim() && v.length <= 4000) out.prompt = v; else problems.push('"prompt" must be a non-empty text of at most 4000 characters'); }
   if (problems.length) out._problems = [...new Set(problems)];
@@ -88,7 +90,7 @@ export interface VisionSettings {
   /** the `private` setting (default true) */ requirePrivate: boolean;
   /** the library is sensitive (its own flag or `vision.sensitive`) */ sensitive: boolean;
   model: string; apiKeyEnv?: string;
-  maxPages: number; maxPagesPerRun: number; timeoutSec: number; dpi: number; concurrency: number;
+  maxPages: number; maxPagesPerRun: number; timeoutSec: number; dpi: number; maxPixels: number; imageFirst: boolean; concurrency: number;
   prompt: string; promptIsDefault: boolean;
   /** the first 16 hex digits of the SHA-256 of the prompt (part of the key of a stored page) */ promptHash: string;
 }
@@ -132,10 +134,10 @@ export function resolveVision(cfg: Pick<LibrarianConfig, 'vision'>, corpus: Pick
   const prompt = m.prompt ?? DEFAULT_VISION_PROMPT;
   return { kind: 'on', s: {
     chatUrl: chat ? base : `${base}/chat/completions`, modelsUrl: `${root}/models`, host, private: priv, requirePrivate, sensitive, model: m.model!, ...(m.apiKeyEnv ? { apiKeyEnv: m.apiKeyEnv } : {}),
-    maxPages: m.maxPages ?? VISION_DEFAULTS.maxPages, maxPagesPerRun: m.maxPagesPerRun ?? VISION_DEFAULTS.maxPagesPerRun, timeoutSec: m.timeoutSec ?? VISION_DEFAULTS.timeoutSec, dpi: m.dpi ?? VISION_DEFAULTS.dpi, concurrency: m.concurrency ?? VISION_DEFAULTS.concurrency,
+    maxPages: m.maxPages ?? VISION_DEFAULTS.maxPages, maxPagesPerRun: m.maxPagesPerRun ?? VISION_DEFAULTS.maxPagesPerRun, timeoutSec: m.timeoutSec ?? VISION_DEFAULTS.timeoutSec, dpi: m.dpi ?? VISION_DEFAULTS.dpi, maxPixels: m.maxPixels ?? VISION_DEFAULTS.maxPixels, imageFirst: m.imageFirst ?? VISION_DEFAULTS.imageFirst, concurrency: m.concurrency ?? VISION_DEFAULTS.concurrency,
     prompt, promptIsDefault: m.prompt === undefined, promptHash: sha16(prompt),
   } };
 }
 
-/** The key of a stored page: the model, the prompt, the resolution and the format of a stored page. A page stored under another key is read again. */
-export const pageKeyOf = (s: Pick<VisionSettings, 'model' | 'promptHash' | 'dpi'>): string => sha16(`${s.model}\0${s.promptHash}\0${s.dpi}\0${PAGE_READ_FORMAT_VERSION}`);
+/** The key of a stored page: the model, the prompt, the resolution, the pixel cap, the order of picture and prompt, and the format of a stored page. A page stored under another key is read again. */
+export const pageKeyOf = (s: Pick<VisionSettings, 'model' | 'promptHash' | 'dpi' | 'maxPixels' | 'imageFirst'>): string => sha16(`${s.model}\0${s.promptHash}\0${s.dpi}\0${s.maxPixels}\0${s.imageFirst ? 1 : 0}\0${PAGE_READ_FORMAT_VERSION}`);

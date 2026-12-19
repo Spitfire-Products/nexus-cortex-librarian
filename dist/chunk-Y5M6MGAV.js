@@ -38,7 +38,7 @@ import {
   writePdfCopyFile,
   writePrivateBytes,
   writePrivateJson
-} from "./chunk-7AZTJA3X.js";
+} from "./chunk-VKTLBHS3.js";
 import {
   DEFAULT_EXCLUDES,
   LEGACY_SETUP_EXTENSIONS,
@@ -76,7 +76,7 @@ import {
 } from "./chunk-XWAT7PTQ.js";
 
 // src/version.ts
-var VERSION = "0.7.0";
+var VERSION = "0.7.1";
 
 // src/extractPhase.ts
 import fs from "node:fs";
@@ -1775,11 +1775,13 @@ function formatPdfCopyReport(id, r, o = {}) {
 }
 
 // src/pageReadClient.ts
+var isConnectionLevel = (e) => e instanceof PageReadError && e.kind === "noreply";
 var PageReadError = class extends Error {
-  constructor(kind, message, status) {
+  constructor(kind, message, status, timedOut = false) {
     super(message);
     this.kind = kind;
     this.status = status;
+    this.timedOut = timedOut;
     this.name = "PageReadError";
   }
 };
@@ -1799,14 +1801,17 @@ async function askPage(s, png, o = {}) {
   const env = o.env ?? process.env;
   const fetchFn = o.fetchFn ?? fetch;
   const key = keyOf3(s, env);
-  const body = JSON.stringify({ model: s.model, temperature: 0, max_tokens: PAGE_MAX_TOKENS, stream: false, messages: [{ role: "user", content: [{ type: "text", text: s.prompt }, { type: "image_url", image_url: { url: `data:image/png;base64,${Buffer.from(png).toString("base64")}` } }] }] });
+  const promptPart = { type: "text", text: s.prompt };
+  const imagePart = { type: "image_url", image_url: { url: `data:image/png;base64,${Buffer.from(png).toString("base64")}` } };
+  const body = JSON.stringify({ model: s.model, temperature: 0, max_tokens: PAGE_MAX_TOKENS, stream: false, messages: [{ role: "user", content: s.imageFirst ? [imagePart, promptPart] : [promptPart, imagePart] }] });
   const signal = o.signal ? AbortSignal.any([o.signal, AbortSignal.timeout(s.timeoutSec * 1e3)]) : AbortSignal.timeout(s.timeoutSec * 1e3);
   let res;
   try {
     res = await fetchFn(s.chatUrl, { method: "POST", redirect: "error", signal, headers: { "content-type": "application/json", ...key ? { authorization: `Bearer ${key}` } : {} }, body });
   } catch (e) {
-    if (isAbort(e)) throw new PageReadError("timeout", `no answer within ${s.timeoutSec} s; the request was stopped`);
-    throw new PageReadError("network", `the endpoint did not answer (${redact(String(e?.cause?.code ?? e?.message ?? e), key)})`);
+    if (isAbort(e)) throw new PageReadError("noreply", `no answer within ${s.timeoutSec} s; the request was stopped`, void 0, true);
+    if (/redirect/i.test(String(e?.cause?.message ?? ""))) throw new PageReadError("http", "the endpoint answered with a redirect, which is not followed");
+    throw new PageReadError("noreply", `the endpoint did not answer (${redact(String(e?.cause?.code ?? e?.message ?? e), key)})`);
   }
   if (res.status === 401 || res.status === 403) {
     void res.body?.cancel().catch(() => void 0);
@@ -1820,7 +1825,7 @@ async function askPage(s, png, o = {}) {
   try {
     text = await res.text();
   } catch (e) {
-    throw isAbort(e) ? new PageReadError("timeout", `no complete answer within ${s.timeoutSec} s; the request was stopped`) : new PageReadError("network", "the reply could not be read");
+    throw isAbort(e) ? new PageReadError("timeout", `no complete answer within ${s.timeoutSec} s; the request was stopped`) : new PageReadError("format", "the reply could not be read (the connection ended before it was complete)");
   }
   if (text.length > MAX_REPLY_BYTES) throw new PageReadError("format", "the reply is larger than 4 MB");
   let j;
@@ -1847,12 +1852,13 @@ async function probeEndpoint(s, o = {}) {
     const res = await fetchFn(s.modelsUrl, { method: "GET", redirect: "error", signal: AbortSignal.timeout(limit), headers: { ...key ? { authorization: `Bearer ${key}` } : {} } });
     void res.body?.cancel().catch(() => void 0);
     const ms = Date.now() - t0;
-    if (res.status === 401 || res.status === 403) return { ok: false, ms, message: `the server refused the key (HTTP ${res.status}): check apiKeyEnv` };
-    if (res.status >= 500) return { ok: false, ms, message: `the server answered HTTP ${res.status}` };
-    return { ok: true, ms, ...res.status === 404 ? { message: "answered (it has no model list)" } : {} };
+    if (res.status === 401 || res.status === 403) return { ok: false, answered: true, ms, message: `the server refused the key (HTTP ${res.status}): check apiKeyEnv` };
+    if (res.status >= 500) return { ok: false, answered: true, ms, message: `the server answered HTTP ${res.status}` };
+    return { ok: true, answered: true, ms, ...res.status === 404 ? { message: "answered (it has no model list)" } : {} };
   } catch (e) {
     const ms = Date.now() - t0;
-    return { ok: false, ms, message: isAbort(e) ? `no answer within ${Math.round(limit / 100) / 10} s` : `did not answer (${redact(String(e?.cause?.code ?? e?.message ?? e), key)})` };
+    if (/redirect/i.test(String(e?.cause?.message ?? ""))) return { ok: false, answered: true, ms, message: "the server answered with a redirect, which is not followed" };
+    return { ok: false, answered: false, ms, message: isAbort(e) ? `no answer within ${Math.round(limit / 100) / 10} s` : `did not answer (${redact(String(e?.cause?.code ?? e?.message ?? e), key)})` };
   }
 }
 
@@ -1895,48 +1901,67 @@ var oneLine2 = (s, n = 120) => {
   const t = s.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").replace(/\s+/g, " ").trim();
   return t.length > n ? t.slice(0, n - 1) + "\u2026" : t;
 };
+function draw(bin, pdf, page, size, prefix, o) {
+  const scale = "dpi" in size ? ["-r", String(size.dpi)] : ["-scale-to", String(size.scaleTo)];
+  return new Promise((resolve, reject) => {
+    const child2 = spawn2(bin, ["-png", ...scale, "-f", String(page), "-l", String(page), "-singlefile", pdf, prefix], { env: o.env ?? process.env, stdio: ["ignore", "ignore", "pipe"], windowsHide: true });
+    let err = "";
+    let done = false;
+    child2.stderr?.on("data", (d) => {
+      if (err.length < 400) err += d.toString("utf8");
+    });
+    const timer = setTimeout(() => {
+      if (done) return;
+      done = true;
+      child2.kill("SIGKILL");
+      reject(new RenderError(`drawing page ${page} took longer than ${o.timeoutSec ?? 120} s and was stopped`));
+    }, Math.max(1, o.timeoutSec ?? 120) * 1e3);
+    timer.unref();
+    child2.on("error", (e) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      reject(new RenderError(`the rasteriser could not be started (${oneLine2(String(e.message))})`));
+    });
+    child2.on("close", (code) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      if (code === 0) resolve();
+      else reject(new RenderError(`the rasteriser failed on page ${page} (exit ${code}${err ? ": " + oneLine2(err) : ""})`));
+    });
+  });
+}
+function pngSize(b) {
+  if (b.length < 24 || !PNG_SIGNATURE.every((x, i) => b[i] === x) || String.fromCharCode(b[12], b[13], b[14], b[15]) !== "IHDR") return null;
+  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  return [dv.getUint32(16), dv.getUint32(20)];
+}
 async function renderPage(bin, pdf, page, dpi, o = {}) {
   const tmp = fs5.mkdtempSync(path5.join(os2.tmpdir(), "librarian-page-"));
   fs5.chmodSync(tmp, 448);
   try {
     const prefix = path5.join(tmp, "p");
-    await new Promise((resolve, reject) => {
-      const child2 = spawn2(bin, ["-png", "-r", String(dpi), "-f", String(page), "-l", String(page), "-singlefile", pdf, prefix], { env: o.env ?? process.env, stdio: ["ignore", "ignore", "pipe"], windowsHide: true });
-      let err = "";
-      let done = false;
-      child2.stderr?.on("data", (d) => {
-        if (err.length < 400) err += d.toString("utf8");
-      });
-      const timer = setTimeout(() => {
-        if (done) return;
-        done = true;
-        child2.kill("SIGKILL");
-        reject(new RenderError(`drawing page ${page} took longer than ${o.timeoutSec ?? 120} s and was stopped`));
-      }, Math.max(1, o.timeoutSec ?? 120) * 1e3);
-      timer.unref();
-      child2.on("error", (e) => {
-        if (done) return;
-        done = true;
-        clearTimeout(timer);
-        reject(new RenderError(`the rasteriser could not be started (${oneLine2(String(e.message))})`));
-      });
-      child2.on("close", (code) => {
-        if (done) return;
-        done = true;
-        clearTimeout(timer);
-        if (code === 0) resolve();
-        else reject(new RenderError(`the rasteriser failed on page ${page} (exit ${code}${err ? ": " + oneLine2(err) : ""})`));
-      });
-    });
     const file = path5.join(tmp, "p.png");
-    let bytes;
-    try {
-      bytes = fs5.readFileSync(file);
-    } catch {
-      throw new RenderError(`the rasteriser wrote no picture for page ${page}`);
+    const read = () => {
+      let b;
+      try {
+        b = fs5.readFileSync(file);
+      } catch {
+        throw new RenderError(`the rasteriser wrote no picture for page ${page}`);
+      }
+      if (!PNG_SIGNATURE.every((x, i) => b[i] === x)) throw new RenderError(`the rasteriser wrote something that is not a PNG picture for page ${page}`);
+      return b;
+    };
+    await draw(bin, pdf, page, { dpi }, prefix, o);
+    let bytes = read();
+    const sz = pngSize(bytes);
+    if (o.maxPixels && sz && Math.max(sz[0], sz[1]) > o.maxPixels) {
+      fs5.unlinkSync(file);
+      await draw(bin, pdf, page, { scaleTo: o.maxPixels }, prefix, o);
+      bytes = read();
     }
-    if (bytes.length > MAX_PNG_BYTES) throw new RenderError(`page ${page} drawn at ${dpi} dpi is larger than ${Math.round(MAX_PNG_BYTES / 1024 / 1024)} MB: lower "dpi"`);
-    if (!PNG_SIGNATURE.every((b, i) => bytes[i] === b)) throw new RenderError(`the rasteriser wrote something that is not a PNG picture for page ${page}`);
+    if (bytes.length > MAX_PNG_BYTES) throw new RenderError(`page ${page} drawn at ${dpi} dpi is larger than ${Math.round(MAX_PNG_BYTES / 1024 / 1024)} MB: lower "dpi" or "maxPixels"`);
     return new Uint8Array(bytes);
   } finally {
     try {
@@ -2056,6 +2081,7 @@ import path7 from "node:path";
 var sha16 = (s) => createHash5("sha256").update(s).digest("hex").slice(0, 16);
 var MAX_PAGE_CHARS = 6e4;
 var STOP_AFTER_FAILURES = 3;
+var NO_REPLY = "the reader did not answer; no page was counted as tried";
 function cleanPageText(raw) {
   let t = raw.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "").trim();
   const fence = /^```[A-Za-z0-9_-]*\n([\s\S]*?)\n?```$/.exec(t);
@@ -2101,7 +2127,7 @@ function stripOcrPages(md) {
   const t = out.join("\n");
   return t.trim() === "" ? "" : t;
 }
-var zero = (corpus, state) => ({ corpus, state, files: 0, pagesNoText: 0, sent: 0, read: 0, cached: 0, failed: 0, gaveUp: 0, skipped: 0, deferred: 0, blank: 0, unsure: 0, unreadable: 0, rasteriser: "present", seconds: 0 });
+var zero = (corpus, state) => ({ corpus, state, files: 0, pagesNoText: 0, sent: 0, accepted: 0, read: 0, cached: 0, failed: 0, gaveUp: 0, skipped: 0, deferred: 0, blank: 0, unsure: 0, unreadable: 0, rasteriser: "present", seconds: 0 });
 var isPdf = (f) => path7.extname(f).toLowerCase() === ".pdf";
 var relOf2 = (corpus, f) => {
   for (const r of corpus.root ? [corpus.root, ...corpus.paths] : corpus.paths) {
@@ -2289,9 +2315,17 @@ async function pageReadCorpus(corpus, cfg, store, o = {}) {
     const t1 = Date.now();
     let entry;
     try {
-      const png = await renderPage(bin.ok ? bin.path : "", plan.f, page, vs.dpi, { env, timeoutSec: Math.max(60, vs.timeoutSec) });
+      const png = await renderPage(bin.ok ? bin.path : "", plan.f, page, vs.dpi, { env, timeoutSec: Math.max(60, vs.timeoutSec), maxPixels: vs.maxPixels });
       sum.sent++;
-      const text = cleanPageText(await askPage(vs, png, { env, ...o.fetchFn ? { fetchFn: o.fetchFn } : {} }));
+      let raw;
+      try {
+        raw = await askPage(vs, png, { env, ...o.fetchFn ? { fetchFn: o.fetchFn } : {} });
+        sum.accepted++;
+      } catch (e) {
+        if (!isConnectionLevel(e)) sum.accepted++;
+        throw e;
+      }
+      const text = cleanPageText(raw);
       const unsure = (text.match(/\[\?\]/g) ?? []).length;
       entry = { key, status: "read", text, at: (/* @__PURE__ */ new Date()).toISOString(), ms: Date.now() - t1, ...unsure ? { unsure } : {} };
       sum.read++;
@@ -2299,7 +2333,21 @@ async function pageReadCorpus(corpus, cfg, store, o = {}) {
       if (unsure) sum.unsure++;
       consecutive = 0;
     } catch (e) {
-      const reason = e instanceof PageReadError || e instanceof RenderError ? e.message : `could not be read (${String(e?.message ?? e).replace(/\s+/g, " ").slice(0, 80)})`;
+      let slow = false;
+      if (isConnectionLevel(e) && e.timedOut) {
+        const pr = await probeEndpoint(vs, { env, ...o.fetchFn ? { fetchFn: o.fetchFn } : {}, timeoutMs: o.probeTimeoutMs ?? 5e3 });
+        slow = pr.answered;
+      }
+      if (isConnectionLevel(e) && !slow) {
+        stop ??= NO_REPLY;
+        sum.deferred++;
+        o.onProgress?.({ done: ++done, total, rel: plan.rel, page, status: "failed", ms: Date.now() - t1, reason: e.message });
+        return;
+      }
+      if (slow) {
+        sum.accepted++;
+      }
+      const reason = slow ? `no answer within ${vs.timeoutSec} s while the reader is running: the page needs longer than "timeoutSec" (raise it)` : e instanceof PageReadError || e instanceof RenderError ? e.message : `could not be read (${String(e?.message ?? e).replace(/\s+/g, " ").slice(0, 80)})`;
       entry = { key, status: "failed", reason, attempts: attemptOf(plan.pf, page) + 1, at: (/* @__PURE__ */ new Date()).toISOString(), ms: Date.now() - t1 };
       sum.failed++;
       consecutive++;
@@ -2360,7 +2408,7 @@ function formatPageReadSummary(s) {
   if (s.state === "invalid") return `${s.corpus}: page reading: the vision settings are invalid (${s.reason}). Nothing was sent.`;
   if (!s.files) return `${s.corpus}: page reading: no PDF with pages that have no text layer`;
   const bits = [`${s.read} read now`, `${s.cached} already read`, ...s.failed ? [`${s.failed} failed`] : [], ...s.gaveUp ? [`${s.gaveUp} gave up after ${PAGE_MAX_ATTEMPTS} attempts`] : [], ...s.skipped ? [`${s.skipped} over the page limit`] : [], ...s.deferred ? [`${s.deferred} wait for the next run`] : []];
-  const head = `${s.corpus}: page reading: ${s.pagesNoText} pages without a text layer in ${s.files} ${s.files === 1 ? "file" : "files"}: ${bits.join(", ")} (${s.sent} sent to ${s.host}${s.private ? "" : " (a PUBLIC host)"}, ${s.seconds} s)`;
+  const head = `${s.corpus}: page reading: ${s.pagesNoText} pages without a text layer in ${s.files} ${s.files === 1 ? "file" : "files"}: ${bits.join(", ")} (${s.sent > 0 && s.accepted === 0 ? `${s.sent} tried at ${s.host}${s.private ? "" : " (a PUBLIC host)"}, none was accepted` : `${s.sent} sent to ${s.host}${s.private ? "" : " (a PUBLIC host)"}`}, ${s.seconds} s)`;
   const tail = [...s.read - s.blank > 0 ? [`  read by a model (${s.model}): about 5 percent of words can be wrong${s.unsure ? `; ${s.unsure} pages have [?] marks` : ""}; check the pages cited (OCR)`] : [], ...s.reason ? [`  ${s.reason}`] : [], ...s.stopped ? [`  ${s.stopped}`] : [], ...s.unreadable ? [`  ${s.unreadable} file(s) could not be looked at (unreadable PDF)`] : []];
   return [head, ...tail].join("\n");
 }
@@ -2436,7 +2484,7 @@ function pageReadReport(cfg, corpus, store, env = process.env, probe2 = false, c
   if (rv.kind === "off") return { state: "off", reason: rv.reason, ...rv.host ? { host: rv.host, private: rv.private } : {}, ...rv.model ? { model: rv.model } : {}, pages };
   const bin = findPdftoppm(env);
   const version = bin.ok && probe2 ? pdftoppmVersion(bin.path, env) : void 0;
-  return { state: "configured", host: vs.host, private: vs.private, model: vs.model, sensitive: vs.sensitive, limits: { maxPages: vs.maxPages, maxPagesPerRun: vs.maxPagesPerRun, dpi: vs.dpi, timeoutSec: vs.timeoutSec, concurrency: vs.concurrency }, rasteriser: bin.ok ? { state: "present", path: bin.path, ...version ? { version } : {} } : { state: "absent", reason: bin.reason }, pages };
+  return { state: "configured", host: vs.host, private: vs.private, model: vs.model, sensitive: vs.sensitive, limits: { maxPages: vs.maxPages, maxPagesPerRun: vs.maxPagesPerRun, dpi: vs.dpi, maxPixels: vs.maxPixels, imageFirst: vs.imageFirst, timeoutSec: vs.timeoutSec, concurrency: vs.concurrency }, rasteriser: bin.ok ? { state: "present", path: bin.path, ...version ? { version } : {} } : { state: "absent", reason: bin.reason }, pages };
 }
 async function probeVisionReport(cfg, corpus, r, o = {}) {
   if (r.state !== "configured") return r;
@@ -3206,6 +3254,7 @@ export {
   formatPdfCopySummary,
   pdfCopyReport,
   formatPdfCopyReport,
+  isConnectionLevel,
   PageReadError,
   PAGE_MAX_TOKENS,
   askPage,
@@ -3214,11 +3263,13 @@ export {
   findPdftoppm,
   pdftoppmVersion,
   RenderError,
+  pngSize,
   renderPage,
   pdfNoTextPages,
   PAGE_MAX_ATTEMPTS,
   pageReadDir,
   readPageFile,
+  NO_REPLY,
   cleanPageText,
   ocrSection,
   mergeOcrPages,
@@ -3257,4 +3308,4 @@ export {
   formatScope,
   formatScopeChange
 };
-//# sourceMappingURL=chunk-5O5OGXRQ.js.map
+//# sourceMappingURL=chunk-Y5M6MGAV.js.map

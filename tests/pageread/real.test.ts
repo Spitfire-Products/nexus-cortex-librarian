@@ -19,4 +19,10 @@ describe.skipIf(!real)('with the real pdftoppm', () => {
     expect((await w.lib().search('zqreal')).hits[0]!.cite).toContain('(OCR)');
     const low = await w.lib(w.config(w.vision({ dpi: 72 }))).refresh(w.id); expect(low.pageRead).toMatchObject({ sent: 1 }); expect(w.server.requests[1]!.size).toEqual([612, 792]);
   });
+
+  it('maxPixels with the real rasteriser: dpi 600 on a 612 x 792 pt page would be 5100 x 6600 px; the cap draws it again at 4000 on the longest side', async () => {
+    const w = await makeScanWorld({ raster: false, systemPath: true, pdfs: { 'Real.pdf': ['scan'] } }); worlds.push(w);
+    await w.lib(w.config(w.vision({ dpi: 600 }))).refresh(w.id); expect(w.server.requests[0]!.size).toEqual([3091, 4000]);
+    await w.lib(w.config(w.vision({ dpi: 600, maxPixels: 7000 }))).refresh(w.id); expect(w.server.requests[1]!.size).toEqual([5100, 6600]);   // (a cap above the size changes nothing)
+  });
 });

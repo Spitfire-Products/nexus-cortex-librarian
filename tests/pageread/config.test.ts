@@ -15,9 +15,9 @@ const lib = (v: unknown, extra: Record<string, unknown> = {}) => ({ vision: v as
 
 describe('the block as a configuration file holds it', () => {
   it('a good block resolves with the defaults: off unless enabled, 40 pages a file, 200 a run, 90 s, 150 dpi, one at a time, the plain prompt', () => {
-    expect(VISION_DEFAULTS).toEqual({ maxPages: 40, maxPagesPerRun: 200, timeoutSec: 90, dpi: 150, concurrency: 1 });
+    expect(VISION_DEFAULTS).toEqual({ maxPages: 40, maxPagesPerRun: 200, timeoutSec: 90, dpi: 150, concurrency: 1, maxPixels: 4000, imageFirst: true });
     const s = on(resolveVision({}, lib(good)));
-    expect(s).toMatchObject({ chatUrl: 'http://127.0.0.1:8080/v1/chat/completions', modelsUrl: 'http://127.0.0.1:8080/v1/models', host: '127.0.0.1', private: true, requirePrivate: true, sensitive: false, model: 'ocr-small', maxPages: 40, maxPagesPerRun: 200, timeoutSec: 90, dpi: 150, concurrency: 1, promptIsDefault: true, prompt: DEFAULT_VISION_PROMPT });
+    expect(s).toMatchObject({ chatUrl: 'http://127.0.0.1:8080/v1/chat/completions', modelsUrl: 'http://127.0.0.1:8080/v1/models', host: '127.0.0.1', private: true, requirePrivate: true, sensitive: false, model: 'ocr-small', maxPages: 40, maxPagesPerRun: 200, timeoutSec: 90, dpi: 150, concurrency: 1, promptIsDefault: true, prompt: DEFAULT_VISION_PROMPT, maxPixels: 4000, imageFirst: true });
     expect(s.apiKeyEnv).toBeUndefined(); expect(s.promptHash).toMatch(/^[0-9a-f]{16}$/);
     expect(resolveVision({}, lib({ enabled: false, endpoint: good.endpoint, model: 'm' }))).toMatchObject({ kind: 'off', host: '127.0.0.1', private: true, model: 'm' });
     expect(resolveVision({}, lib({ endpoint: good.endpoint, model: 'm' })).kind).toBe('off');   // (enabled is false unless it says true)
@@ -25,10 +25,10 @@ describe('the block as a configuration file holds it', () => {
   });
 
   it('every setting is read: the limits, the prompt, the key NAME, a trailing path on the endpoint', () => {
-    const s = on(resolveVision({}, lib({ ...good, endpoint: 'http://ocr-box.local:9000/v1/', maxPages: 12, maxPagesPerRun: 30, timeoutSec: 20.5, dpi: 200, concurrency: 3, prompt: 'OCR:', apiKeyEnv: 'OCR_KEY' })));
-    expect(s).toMatchObject({ chatUrl: 'http://ocr-box.local:9000/v1/chat/completions', modelsUrl: 'http://ocr-box.local:9000/v1/models', host: 'ocr-box.local', private: true, maxPages: 12, maxPagesPerRun: 30, timeoutSec: 20.5, dpi: 200, concurrency: 3, prompt: 'OCR:', promptIsDefault: false, apiKeyEnv: 'OCR_KEY' });
+    const s = on(resolveVision({}, lib({ ...good, endpoint: 'http://ocr-box.local:9000/v1/', maxPages: 12, maxPagesPerRun: 30, timeoutSec: 20.5, dpi: 200, maxPixels: 3000, imageFirst: false, concurrency: 3, prompt: 'OCR:', apiKeyEnv: 'OCR_KEY' })));
+    expect(s).toMatchObject({ chatUrl: 'http://ocr-box.local:9000/v1/chat/completions', modelsUrl: 'http://ocr-box.local:9000/v1/models', host: 'ocr-box.local', private: true, maxPages: 12, maxPagesPerRun: 30, timeoutSec: 20.5, dpi: 200, maxPixels: 3000, imageFirst: false, concurrency: 3, prompt: 'OCR:', promptIsDefault: false, apiKeyEnv: 'OCR_KEY' });
     const full = on(resolveVision({}, lib({ ...good, endpoint: 'http://127.0.0.1:8080/v1/chat/completions' }))); expect(full.chatUrl).toBe('http://127.0.0.1:8080/v1/chat/completions'); expect(full.modelsUrl).toBe('http://127.0.0.1:8080/v1/models');
-    expect(pageKeyOf(s)).not.toBe(pageKeyOf({ ...s, model: 'other' })); expect(pageKeyOf(s)).not.toBe(pageKeyOf({ ...s, dpi: 150 })); expect(pageKeyOf(s)).not.toBe(pageKeyOf({ ...s, promptHash: 'x' })); expect(pageKeyOf(s)).toBe(pageKeyOf({ ...s, maxPages: 1, timeoutSec: 1 }));   // (limits are not part of the key)
+    expect(pageKeyOf(s)).not.toBe(pageKeyOf({ ...s, model: 'other' })); expect(pageKeyOf(s)).not.toBe(pageKeyOf({ ...s, dpi: 150 })); expect(pageKeyOf(s)).not.toBe(pageKeyOf({ ...s, promptHash: 'x' })); expect(pageKeyOf(s)).not.toBe(pageKeyOf({ ...s, imageFirst: true })); expect(pageKeyOf(s)).not.toBe(pageKeyOf({ ...s, maxPixels: 2500 })); expect(pageKeyOf(s)).toBe(pageKeyOf({ ...s, maxPages: 1, timeoutSec: 1 }));   // (limits are not part of the key)
   });
 
   it('an unknown key is an error that names the key, and the block is then invalid (nothing is sent)', () => {
@@ -41,7 +41,7 @@ describe('the block as a configuration file holds it', () => {
     const bad = (o: Record<string, unknown>): string => { const r = resolveVision({}, lib({ ...good, ...o })); if (r.kind !== 'invalid') throw new Error(`not invalid: ${JSON.stringify(o)} -> ${r.kind}`); return r.reason; };
     expect(bad({ enabled: 'yes' })).toBe('"enabled" must be true or false'); expect(bad({ private: 1 })).toBe('"private" must be true or false'); expect(bad({ sensitive: 'true' })).toBe('"sensitive" must be true or false');
     expect(bad({ maxPages: 0 })).toBe('"maxPages" must be a whole number from 1 to 10000'); expect(bad({ maxPages: 2.5 })).toBe('"maxPages" must be a whole number from 1 to 10000'); expect(bad({ maxPagesPerRun: 'many' })).toBe('"maxPagesPerRun" must be a whole number from 1 to 100000');
-    expect(bad({ dpi: 30 })).toBe('"dpi" must be a whole number from 72 to 600'); expect(bad({ concurrency: 9 })).toBe('"concurrency" must be a whole number from 1 to 8'); expect(bad({ timeoutSec: 0 })).toBe('"timeoutSec" must be a number from 1 to 3600'); expect(bad({ timeoutSec: 7200 })).toBe('"timeoutSec" must be a number from 1 to 3600');
+    expect(bad({ dpi: 30 })).toBe('"dpi" must be a whole number from 72 to 600'); expect(bad({ maxPixels: 100 })).toBe('"maxPixels" must be a whole number from 500 to 20000'); expect(bad({ imageFirst: 'yes' })).toBe('"imageFirst" must be true or false'); expect(bad({ concurrency: 9 })).toBe('"concurrency" must be a whole number from 1 to 8'); expect(bad({ timeoutSec: 0 })).toBe('"timeoutSec" must be a number from 1 to 3600'); expect(bad({ timeoutSec: 7200 })).toBe('"timeoutSec" must be a number from 1 to 3600');
     expect(bad({ prompt: '' })).toBe('"prompt" must be a non-empty text of at most 4000 characters'); expect(bad({ prompt: 'x'.repeat(4001) })).toMatch(/at most 4000/); expect(bad({ model: 5 })).toMatch(/"model" must be a non-empty text/); expect(bad({ endpoint: 5 })).toMatch(/"endpoint" must be a non-empty text/);
     expect(bad({ apiKeyEnv: 'sk-live-abc123def456' })).toMatch(/NAME of an environment variable/); expect(bad({ apiKeyEnv: 'my key' })).toMatch(/NAME of an environment variable/);
     expect(resolveVision({}, lib('yes')).kind).toBe('invalid'); expect(resolveVision({}, lib(true)).kind).toBe('invalid'); expect(resolveVision({}, lib([1])).kind).toBe('invalid');

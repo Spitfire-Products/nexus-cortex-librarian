@@ -2,7 +2,7 @@
   "corpus": "cortex-docs",
   "generator": "build-cortex-docs",
   "generatorVersion": 1,
-  "nexusCortexVersion": "4.141.55",
+  "nexusCortexVersion": "4.141.56",
   "counts": {
     "docs": 23,
     "settings": 514,

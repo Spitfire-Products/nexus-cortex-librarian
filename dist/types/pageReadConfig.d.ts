@@ -5,9 +5,11 @@ export declare const VISION_DEFAULTS: {
     readonly timeoutSec: 90;
     readonly dpi: 150;
     readonly concurrency: 1;
+    readonly maxPixels: 4000;
+    readonly imageFirst: true;
 };
 /** Bump when what a stored page means changes (the way a page is drawn or the reply is read): every stored page is then read again. */
-export declare const PAGE_READ_FORMAT_VERSION = 1;
+export declare const PAGE_READ_FORMAT_VERSION = 2;
 /** The prompt used when the block names none: a plain transcription, with `[?]` for a word the reader cannot make out. A specialist model with a native prompt sets its own. */
 export declare const DEFAULT_VISION_PROMPT = "Transcribe this page exactly as written, in reading order, as plain text. Do not summarise, translate, correct or add anything. Mark a word you cannot read with [?]. If the page has no writing on it, reply with nothing.";
 export interface VisionConfig {
@@ -20,7 +22,9 @@ export interface VisionConfig {
     /** at most this many pages of ONE file are ever read (default 40); the rest stay unread and are reported */ maxPages?: number;
     /** at most this many pages are sent by one `index` / `refresh` (default 200); the rest wait for the next run */ maxPagesPerRun?: number;
     /** one request is stopped after this many seconds (default 90) */ timeoutSec?: number;
-    /** the resolution a page is drawn at (default 150) */ dpi?: number;
+    /** the resolution a page is drawn at (default 150); the upper bound: `maxPixels` can only lower it for a large page */ dpi?: number;
+    /** the longest side of a drawn page in pixels (default 4000): a page that would be larger at `dpi` is drawn smaller, so a large sheet never makes a picture too big to send */ maxPixels?: number;
+    /** true (default): the message holds the picture first and the prompt after it (a small OCR model reads better so); false: the prompt first. A changed order changes the answer, so it is part of the key of a stored page */ imageFirst?: boolean;
     /** the instruction sent with the picture (default: a plain transcription) */ prompt?: string;
     /** pages sent at the same time (default 1) */ concurrency?: number;
     /** set by the cleaner, never read from a file as such: what was wrong in the block */ _problems?: string[];
@@ -44,6 +48,8 @@ export interface VisionSettings {
     maxPagesPerRun: number;
     timeoutSec: number;
     dpi: number;
+    maxPixels: number;
+    imageFirst: boolean;
     concurrency: number;
     prompt: string;
     promptIsDefault: boolean;
@@ -79,5 +85,5 @@ export type ResolvedVision = {
 };
 /** The settings that apply to one library: `none` when no `vision` block applies (the built-in docs never have one), else off / invalid / refused / on. */
 export declare function resolveVision(cfg: Pick<LibrarianConfig, 'vision'>, corpus: Pick<CorpusConfig, 'vision' | 'builtin' | 'sensitive'>): ResolvedVision;
-/** The key of a stored page: the model, the prompt, the resolution and the format of a stored page. A page stored under another key is read again. */
-export declare const pageKeyOf: (s: Pick<VisionSettings, "model" | "promptHash" | "dpi">) => string;
+/** The key of a stored page: the model, the prompt, the resolution, the pixel cap, the order of picture and prompt, and the format of a stored page. A page stored under another key is read again. */
+export declare const pageKeyOf: (s: Pick<VisionSettings, "model" | "promptHash" | "dpi" | "maxPixels" | "imageFirst">) => string;
