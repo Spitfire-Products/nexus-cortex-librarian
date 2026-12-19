@@ -63,7 +63,7 @@ import {
 } from "./chunk-3SYJYB7Y.js";
 import {
   DEFAULT_EXTRACT_CONFIG
-} from "./chunk-57OB43PK.js";
+} from "./chunk-KFCLSDCC.js";
 import {
   normalize
 } from "./chunk-RRHMZRWC.js";
@@ -73,10 +73,10 @@ import {
 } from "./chunk-5BM2ABLE.js";
 import {
   readZipSafe
-} from "./chunk-XWAT7PTQ.js";
+} from "./chunk-6ECWOCN7.js";
 
 // src/version.ts
-var VERSION = "0.7.2";
+var VERSION = "0.7.3";
 
 // src/extractPhase.ts
 import fs from "node:fs";
@@ -132,8 +132,8 @@ async function extractCorpus(corpus, storeDir, o = {}) {
     const e = prev?.files[f];
     if (e) files[f] = e;
   }
-  const reg = await import("./registry-NKNNAEMG.js");
-  const { extractFile } = await import("./extract-4CFK3OC5.js");
+  const reg = await import("./registry-PI6RA5OF.js");
+  const { extractFile } = await import("./extract-PLCNYQ2L.js");
   let textBytes = Object.entries(files).reduce((n, [, e]) => n + entryBytes(e), 0);
   const summary = { ...empty };
   const flushEvery = Math.max(1, o.flushEvery ?? 20);
@@ -250,7 +250,7 @@ async function metaCorpus(corpus, cfg, store, o = {}) {
     }
     return null;
   }
-  const { SidecarReader, readSource } = await import("./metaSource-5X5F47OR.js");
+  const { SidecarReader, readSource } = await import("./metaSource-D6PYNCDP.js");
   const idx = readIndexFile(indexPath(store, corpus.id));
   const files = listFiles(corpus);
   const prev = readMetaFile(mfile, corpus.id);
@@ -850,7 +850,7 @@ function embeddedStandsFor(asked, embedded) {
 // src/pdfCopyRead.ts
 var COPY_MAX_PAGES = 5e3;
 async function readPdfPages(bytes, o = {}) {
-  const { pdfExtractor } = await import("./pdf-HDXHNS2H.js");
+  const { pdfExtractor } = await import("./pdf-4XH2VUVK.js");
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), Math.max(1, o.timeoutSec ?? 300) * 1e3);
   timer.unref?.();
@@ -1971,8 +1971,8 @@ async function renderPage(bin, pdf, page, dpi, o = {}) {
   }
 }
 async function pdfNoTextPages(bytes, o = {}) {
-  const { pdfExtractor } = await import("./pdf-HDXHNS2H.js");
-  const { DEFAULT_EXTRACT_CONFIG: DEFAULT_EXTRACT_CONFIG2 } = await import("./core-DOEKMTEZ.js");
+  const { pdfExtractor } = await import("./pdf-4XH2VUVK.js");
+  const { DEFAULT_EXTRACT_CONFIG: DEFAULT_EXTRACT_CONFIG2 } = await import("./core-FV7PYEC3.js");
   const { sha256Hex: sha256Hex2 } = await import("./sha256-KIZKRXLM.js");
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), Math.max(1, o.timeoutSec ?? 300) * 1e3);
@@ -3308,4 +3308,4 @@ export {
   formatScope,
   formatScopeChange
 };
-//# sourceMappingURL=chunk-G7DMNSX2.js.map
+//# sourceMappingURL=chunk-5YVJCDDR.js.map

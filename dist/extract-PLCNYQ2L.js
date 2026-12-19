@@ -1,9 +1,9 @@
 import {
   EXTRACTORS,
   resolveExtractor
-} from "./chunk-27FU6NBW.js";
+} from "./chunk-UYX7KQYO.js";
 import "./chunk-7KO66BL4.js";
-import "./chunk-R6HDWNL5.js";
+import "./chunk-3524H23V.js";
 import "./chunk-3SYJYB7Y.js";
 import {
   DEFAULT_EXTRACT_CONFIG,
@@ -12,7 +12,7 @@ import {
   planExtraction,
   runExtractor,
   truncateText
-} from "./chunk-57OB43PK.js";
+} from "./chunk-KFCLSDCC.js";
 import {
   NORMALIZE_VERSION,
   locForLine,
@@ -33,7 +33,7 @@ import {
   inspectZip,
   oneLine,
   readZipSafe
-} from "./chunk-XWAT7PTQ.js";
+} from "./chunk-6ECWOCN7.js";
 
 // src/extract/index.ts
 import { createHash as createHash2 } from "node:crypto";
@@ -115,7 +115,7 @@ async function extractFile(file, config = {}, cacheDir) {
   if (plan.kind === "fail") return fail(plan.status, plan.reason, known);
   const x = EXTRACTORS.find((e) => e.id === plan.id);
   const key = cacheKey(sha256, x, configSlice(cfg));
-  const useCache = !!cacheDir && cfg.images !== true;
+  const useCache = !!cacheDir && cfg.images !== true && cfg.dedupeTextBoxes !== true;
   if (cacheDir && useCache) {
     const hit = cacheGet(cacheDir, key);
     if (hit && (hit.meta.status === "ok" || hit.meta.status === "partial" || hit.meta.status === "empty")) {
@@ -158,4 +158,4 @@ export {
   sniffFormat,
   truncateText
 };
-//# sourceMappingURL=extract-4CFK3OC5.js.map
+//# sourceMappingURL=extract-PLCNYQ2L.js.map

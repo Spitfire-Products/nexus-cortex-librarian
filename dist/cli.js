@@ -19,7 +19,7 @@ import {
   poolFor,
   refineBy,
   visionHelp
-} from "./chunk-VUNSRWVU.js";
+} from "./chunk-M2Q6GOQU.js";
 import {
   LibraryBusyError,
   SetupError,
@@ -45,7 +45,7 @@ import {
   scopeNote,
   setCorpusScope,
   withLibraryLock
-} from "./chunk-G7DMNSX2.js";
+} from "./chunk-5YVJCDDR.js";
 import {
   buildIndex,
   describePlan,
@@ -61,13 +61,13 @@ import {
 import "./chunk-GWO4SI2K.js";
 import "./chunk-7KO66BL4.js";
 import "./chunk-3SYJYB7Y.js";
-import "./chunk-57OB43PK.js";
+import "./chunk-KFCLSDCC.js";
 import "./chunk-RRHMZRWC.js";
 import "./chunk-5N6NSZWG.js";
 import "./chunk-B3UDNYKL.js";
 import "./chunk-5BM2ABLE.js";
 import "./chunk-KZNICVLK.js";
-import "./chunk-XWAT7PTQ.js";
+import "./chunk-6ECWOCN7.js";
 
 // src/cli.ts
 var args = process.argv.slice(2);

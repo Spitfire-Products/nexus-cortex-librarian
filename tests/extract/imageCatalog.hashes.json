@@ -1,0 +1,186 @@
+{
+ "ordinary": {
+  "text": "986d481eae4647e98e52a801",
+  "images": "faf75cdfc22867c925d6b72c"
+ },
+ "group": {
+  "text": "3a89de245b9241e3702d3dff",
+  "images": "d6bb08c44054226aa529de09"
+ },
+ "group no space": {
+  "text": "f9230030f31c4c1cde36ab72",
+  "images": "23085aaf09ad720b175bff4b"
+ },
+ "group ac": {
+  "text": "45aa6071df440a05b1e01f95",
+  "images": "10159c7cb308882c90eccdda"
+ },
+ "group emf": {
+  "text": "a85c74b439c789949aed1154",
+  "images": "c42b8db1f1375f7d8d26f976"
+ },
+ "group shape fill": {
+  "text": "aa02b6a48f8418fe1aa6db41",
+  "images": "5287a1f2b071c8400cb9de1b"
+ },
+ "group wrapped": {
+  "text": "5f52b627ba7f2a1717ee6e81",
+  "images": "9ffc6059ff67e011ecc5667a"
+ },
+ "text box": {
+  "text": "90b3c7b5724d0200dc37f0b0",
+  "images": "ba983415d3cfdf7109120499"
+ },
+ "text box fallback vml": {
+  "text": "604c62666ef663c9b7e7f107",
+  "images": "8246db4bed62f41813c18466"
+ },
+ "text box fallback text": {
+  "text": "604c62666ef663c9b7e7f107",
+  "images": "8246db4bed62f41813c18466"
+ },
+ "text box fallback none": {
+  "text": "3e49c0f5ca8c01033bcce8dd",
+  "images": "eb7fbefbf2e89dce4734f66d"
+ },
+ "text box fallback fallbackOnly": {
+  "text": "604c62666ef663c9b7e7f107",
+  "images": "8246db4bed62f41813c18466"
+ },
+ "text box words only": {
+  "text": "74093741a94f936f1478b853",
+  "images": "97a87c1ddbc076bd12f4e3c9"
+ },
+ "text box two pictures": {
+  "text": "cdc8f18297a45c2c7b41a734",
+  "images": "85fb388dd0639d6f7083d7f0"
+ },
+ "shape fill": {
+  "text": "517d48628b37f329544fa911",
+  "images": "eb81db7f16e24acd96de9976"
+ },
+ "shape fill bare": {
+  "text": "cf88e20cfc54c55d0981c984",
+  "images": "86f12ce0d8a7691c8bd7877f"
+ },
+ "vml": {
+  "text": "690f32a6f44fe490d3927103",
+  "images": "1a6b49010ebdc08dc4493830"
+ },
+ "plain ac": {
+  "text": "36c81e5e754d47699ba343d7",
+  "images": "37cf51b95c9b4123ce836925"
+ },
+ "missing part": {
+  "text": "7d125b0e8e32a3647fa63071",
+  "images": "b0f12ce27bba7c39fa93392a"
+ },
+ "linked": {
+  "text": "8757c759f237f2d2268a6752",
+  "images": "826d54cc4630fb7d8daf07a1"
+ },
+ "emf in box": {
+  "text": "c15e64e65bd9b9b59d3df762",
+  "images": "8fcb315cf037cebfe7ca07bc"
+ },
+ "box a anchor": {
+  "text": "2c5d75a9b0ee01f5cc4e4a65",
+  "images": "856483af35018bddf8a563d8"
+ },
+ "box a anchor (word root)": {
+  "text": "2c5d75a9b0ee01f5cc4e4a65",
+  "images": "856483af35018bddf8a563d8"
+ },
+ "box a2 inline v:rect": {
+  "text": "2c5d75a9b0ee01f5cc4e4a65",
+  "images": "856483af35018bddf8a563d8"
+ },
+ "box a2 inline v:rect (word root)": {
+  "text": "2c5d75a9b0ee01f5cc4e4a65",
+  "images": "856483af35018bddf8a563d8"
+ },
+ "box b vml": {
+  "text": "2c5d75a9b0ee01f5cc4e4a65",
+  "images": "8ce66e2ad02f175b98f9fd04"
+ },
+ "box b vml (word root)": {
+  "text": "2c5d75a9b0ee01f5cc4e4a65",
+  "images": "8ce66e2ad02f175b98f9fd04"
+ },
+ "box c nested": {
+  "text": "2c5d75a9b0ee01f5cc4e4a65",
+  "images": "f1def3a0bdec351a69a817d0"
+ },
+ "box c nested (word root)": {
+  "text": "2c5d75a9b0ee01f5cc4e4a65",
+  "images": "f1def3a0bdec351a69a817d0"
+ },
+ "box d fill": {
+  "text": "e062fb7e4e6f4883c9530242",
+  "images": "61dcd8ae030492865cb33199"
+ },
+ "box d fill (word root)": {
+  "text": "e062fb7e4e6f4883c9530242",
+  "images": "61dcd8ae030492865cb33199"
+ },
+ "box e1 wpg": {
+  "text": "2c5d75a9b0ee01f5cc4e4a65",
+  "images": "096e32b39ce33a331f19b725"
+ },
+ "box e1 wpg (word root)": {
+  "text": "2c5d75a9b0ee01f5cc4e4a65",
+  "images": "096e32b39ce33a331f19b725"
+ },
+ "box e2 wpc": {
+  "text": "2c5d75a9b0ee01f5cc4e4a65",
+  "images": "8ce66e2ad02f175b98f9fd04"
+ },
+ "box e2 wpc (word root)": {
+  "text": "2c5d75a9b0ee01f5cc4e4a65",
+  "images": "8ce66e2ad02f175b98f9fd04"
+ },
+ "box f own ns": {
+  "text": "2c5d75a9b0ee01f5cc4e4a65",
+  "images": "50d0b06be49f67d85f0d16fd"
+ },
+ "box f own ns (word root)": {
+  "text": "2c5d75a9b0ee01f5cc4e4a65",
+  "images": "50d0b06be49f67d85f0d16fd"
+ },
+ "box g1 two": {
+  "text": "7719a753a7acf29e1cde574b",
+  "images": "b975679a1fa52b4c503c717f"
+ },
+ "box g1 two (word root)": {
+  "text": "7719a753a7acf29e1cde574b",
+  "images": "b975679a1fa52b4c503c717f"
+ },
+ "box g2 cell": {
+  "text": "a6a81c854d4dcf5a1d44edf4",
+  "images": "e692be99cd31de0fc2507c82"
+ },
+ "box g2 cell (word root)": {
+  "text": "a6a81c854d4dcf5a1d44edf4",
+  "images": "e692be99cd31de0fc2507c82"
+ },
+ "text: headings lists table": {
+  "text": "5ee165f5954aa3a7d5585f89",
+  "images": "947ff52cf32d76578104ecea"
+ },
+ "text: header footer": {
+  "text": "1319568d4ff43d293d17c38e",
+  "images": "c1a5422c0bf165624cda6253"
+ },
+ "text: box words": {
+  "text": "b88cb4c879cd54d0328fd74a",
+  "images": "9b3725555eb87435fa9b2b98"
+ },
+ "text: page marks": {
+  "text": "1af45f5452234e06dacfe704",
+  "images": "0c52c2391073121219bccafb"
+ },
+ "pdf": {
+  "text": "5556924b4e7165f85d3e4197",
+  "images": "2e00da97a0ea859a433d9794"
+ }
+}

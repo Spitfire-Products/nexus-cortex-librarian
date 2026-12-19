@@ -9,7 +9,7 @@ import {
   DEFAULT_MAX_IMAGE_BYTES,
   ExtractError,
   oneLine
-} from "./chunk-XWAT7PTQ.js";
+} from "./chunk-6ECWOCN7.js";
 
 // src/extract/pdf.ts
 import { extractImages, getDocumentProxy } from "unpdf";
@@ -262,4 +262,4 @@ export {
   PDF_MIN_IMAGE_SIDE,
   pdfExtractor
 };
-//# sourceMappingURL=chunk-R6HDWNL5.js.map
+//# sourceMappingURL=chunk-3524H23V.js.map

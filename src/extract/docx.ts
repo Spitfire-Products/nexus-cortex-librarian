@@ -6,6 +6,8 @@ import mammoth from 'mammoth';
 import { htmlToBlocks, IMG_SRC_PREFIX, type HtmlItem } from './htmlBlocks.js';
 import { attrOf, docxTestHooks, flattenGroups, GROUP_TOKEN, type GroupRec } from './docxGroups.js';
 import { dropDanglingPictures, liftPictures, MARK_TOKEN, relationshipIds } from './docxShapes.js';
+import { readTwiceBoxes } from './docxTextBoxes.js';
+import { paragraphShapes, parseViewToken, tagPictureViews, VIEW_TOKEN, type PictureView } from './docxView.js';
 import { DISPLAYABLE_IMAGE_TYPES, sniffImage } from './imageInfo.js';
 import { sha256Hex } from './sha256.js';
 import { DEFAULT_MAX_IMAGE_BYTES, DEFAULT_MAX_IMAGES, ExtractError, type Anchor, type Block, type DocImage, type ImageGroup, type ExtractContext, type ExtractedDocument, type Extractor } from './types.js';
@@ -16,7 +18,7 @@ export { docxTestHooks };
 export const DOCX_EXTENSIONS = ['.docx', '.docm', '.dotx', '.dotm'];
 
 /** What the image hook read for one picture: its bytes and the marks the guarded copy gave it. */
-interface Grab { bytes?: Uint8Array; contentType: string; alt?: string; failed?: boolean; group?: { id: number; index: number }; inTextBox?: boolean; shapeFill?: boolean }
+interface Grab { bytes?: Uint8Array; contentType: string; alt?: string; failed?: boolean; group?: { id: number; index: number }; inTextBox?: boolean; shapeFill?: boolean; view?: PictureView }
 
 interface ParaRec { text: string; lr: number; br: number; boxes: string[] }
 
@@ -87,6 +89,7 @@ function coreMeta(entries: Map<string, Uint8Array>): ExtractedDocument['meta'] {
 
 /** Picture mode: the pictures in document order, with bytes, type, size, name, alt text and the place (block, row, paragraph) the body put them. Never throws; what is left out is named in a warning. */
 async function collectImages(ctx: ExtractContext, entries: Map<string, Uint8Array>, mediaNames: string[], docXml: Uint8Array, grabbed: Map<number, Grab>, placed: Array<{ n: number; blockIndex: number; row?: number; pidx: number; page?: number }>, bodyCount: number, groups: GroupRec[], unreadRids: string[], warn: (m: string) => void): Promise<DocImage[]> {
+  const detail = ctx.config.imageDetail === true; let negative = 0; let nothingLeft = 0; const shapeParas = new Set<string>();
   const maxImages = Math.max(0, ctx.config.maxImages ?? DEFAULT_MAX_IMAGES); const maxBytes = Math.max(1, ctx.config.maxImageBytes ?? DEFAULT_MAX_IMAGE_BYTES);
   // entry names by content hash (mammoth does not say which entry a picture came from)
   const nameBySha = new Map<string, string>(); const mediaShas = new Set<string>();
@@ -109,8 +112,17 @@ async function collectImages(ctx: ExtractContext, entries: Map<string, Uint8Arra
     if (p.row !== undefined) place.row = p.row; if (nextBlockIndex !== undefined) place.nextBlockIndex = nextBlockIndex; if (p.page !== undefined) place.page = p.page;
     let group: ImageGroup | undefined;
     if (rec.group) { const g = groups.find((x) => x.id === rec.group!.id); if (g) { const b = g.boxes[rec.group.index]; group = { id: g.id, index: rec.group.index, count: g.count, ...(b ? { box: b } : {}) }; returned.add(g.id); } }
-    out.push({ mediaType, bytes: rec.bytes, sha256: sha, ...(info.width ? { width: info.width, height: info.height } : {}), ...(name ? { name } : {}), ...(rec.alt ? { alt: rec.alt } : {}), place, ...(group ? { group } : {}), ...(rec.inTextBox ? { inTextBox: true } : {}), ...(rec.shapeFill ? { shapeFill: true } : {}) });
+    const v = detail ? rec.view : undefined;
+    out.push({ mediaType, bytes: rec.bytes, sha256: sha, ...(info.width ? { width: info.width, height: info.height } : {}), ...(name ? { name } : {}), ...(rec.alt ? { alt: rec.alt } : {}), place, ...(group ? { group } : {}), ...(rec.inTextBox ? { inTextBox: true } : {}), ...(rec.shapeFill ? { shapeFill: true } : {}),
+      ...(v?.crop ? { crop: v.crop } : {}), ...(v?.placed ? { placed: v.placed } : {}), ...(v?.wrap ? { wrap: v.wrap } : {}), ...(v?.shapes ? { drawnShapes: v.shapes } : {}) });
+    if (v?.flags?.includes('n')) negative++; if (v?.flags?.includes('d')) nothingLeft++;
+    if (v?.shapes) {
+      const key = `${p.blockIndex}:${p.row ?? ''}:${p.pidx}`;
+      if (!shapeParas.has(key)) { shapeParas.add(key); const label = (rec.alt ?? name ?? 'no name').slice(0, 40); warn(`picture ${out.length} (${label}): ${v.shapes} drawn shape(s) (arrows, lines, outline boxes) in its paragraph are not carried`); }
+    }
   }
+  if (negative) warn(`${negative} picture(s) have a negative crop value (padding around the picture in Word): it is read as no crop on that side`);
+  if (nothingLeft) warn(`${nothingLeft} picture(s) have a crop that leaves nothing of the picture: the crop is ignored`);
   const lost = groups.filter((g) => !returned.has(g.id)).reduce((a, g) => a + g.count, 0);
   if (lost) warn(`${lost} picture(s) inside a drawing group not extracted`);
   for (const [t, n] of unsupported) warn(`${n} image(s) of type ${t} not extracted (a browser cannot display this type; convert the picture to PNG or JPEG in the document)`);
@@ -155,7 +167,18 @@ export const docxExtractor: Extractor = {
       if (/\.(xml|rels)$/i.test(name)) { const s = stripDoctype(bytesToText(data)); if (s.stripped) { warn('a DOCTYPE/ENTITY declaration in an XML part was ignored (entities are never expanded)'); clean[name] = new TextEncoder().encode(s.xml); continue; } }
       clean[name] = data;
     }
+    // Text boxes whose words arrive twice (the box and its VML copy): counted when asked for, and read once when `dedupeTextBoxes` is on (the Fallback's words are taken out of the guarded copy; the own pass still reads the Choice)
+    if (ctx.config.dedupeTextBoxes === true || (wantImages && ctx.config.imageDetail === true)) {
+      const dd = ctx.config.dedupeTextBoxes === true; const cur = clean['word/document.xml'];
+      if (cur) {
+        const text = bytesToText(cur); const r = readTwiceBoxes(text, dd);
+        if (dd && r.twice) { clean['word/document.xml'] = new TextEncoder().encode(r.xml); warn(`${r.twice} text box(es) were read once instead of twice (dedupeTextBoxes): the words of each are in the text once, and the passages after a box start earlier than without the option`); }
+        else if (!dd && r.twice) warn(`${r.twice} text box(es) are read twice: the words of each come twice in the text (as a "Text box:" note and as a paragraph); dedupeTextBoxes: true reads each once`);
+      }
+    }
     // Picture mode: the pictures the converter does not place become ordinary inline pictures in the guarded copy: references to a part that is not in the file are dropped (the converter fails on the first), each picture of a drawing group, of a text box and of a picture-filled shape is added once in its host paragraph, VML pictures likewise
+    const detail = wantImages && ctx.config.imageDetail === true;   // option `imageDetail`: crop, placed size, wrap and drawn shapes travel with each picture
+    const shapesByPara = detail ? paragraphShapes(bytesToText(docXml)) : [];
     let groups: GroupRec[] = []; let unreadRids: string[] = [];
     const cd = clean['word/document.xml']; let plainDoc: Uint8Array | undefined;   // the guarded document.xml WITHOUT the shape rewrite (only the references that would fail the converter dropped), kept when the rewrite changed the text
     if (wantImages && cd) {
@@ -164,11 +187,12 @@ export const docxExtractor: Extractor = {
       if (dang.missing.size) warn(`${dang.missing.size} picture reference(s) point at a part that is not in the file`);
       const plainXml = x;
       if (!docxTestHooks.plainOnly) {
-        const f = flattenGroups(x); x = f.xml; if (f.groups.length) groups = f.groups; unreadRids = f.unreadRids;
+        const f = flattenGroups(x, detail); x = f.xml; if (f.groups.length) groups = f.groups; unreadRids = f.unreadRids;
         if (f.unread) warn(`${f.unread} picture(s) in a drawing group could not be read (the group's layout is not one this reader knows)`);
-        x = liftPictures(x).xml;
-        if (x !== plainXml) plainDoc = new TextEncoder().encode(plainXml);
+        x = liftPictures(x, detail).xml;
+        if (x !== plainXml) plainDoc = new TextEncoder().encode(detail ? tagPictureViews(plainXml, shapesByPara.map((q) => q.shapes)) : plainXml);
       }
+      if (detail) x = tagPictureViews(x, shapesByPara.map((q) => q.shapes));
       if (x !== before) clean['word/document.xml'] = new TextEncoder().encode(x);
     }
     let html = ''; let messages = 0; let firstMessage = '';
@@ -181,6 +205,7 @@ export const docxExtractor: Extractor = {
           let alt: string = image.altText;
           const t = GROUP_TOKEN.exec(alt); if (t) { rec.group = { id: Number(t[1]), index: Number(t[2]) }; alt = alt.slice(t[0].length); }
           const k = MARK_TOKEN.exec(alt); if (k) { if (k[1]!.includes('t')) rec.inTextBox = true; if (k[1]!.includes('s')) rec.shapeFill = true; alt = alt.slice(k[0].length); }
+          const vt = VIEW_TOKEN.exec(alt); if (vt) { rec.view = parseViewToken(vt[1]!); alt = alt.slice(vt[0].length); }
           alt = alt.trim(); if (alt) rec.alt = alt;
         }
         try { rec.bytes = new Uint8Array(await image.readAsArrayBuffer()); } catch { rec.failed = true; }
@@ -259,6 +284,7 @@ export const docxExtractor: Extractor = {
     if (mode && page !== undefined) meta.pages = 1 + (mode === 'lr' ? counters.lr : counters.br);
     const out: ExtractedDocument = { meta, blocks, quality: blocks.length ? 'native' : 'empty', warnings, extractor: { id: docxExtractor.id, version: docxExtractor.version } };
     if (wantImages) out.images = await collectImages(ctx, entries, mediaNames, docXml, grabbed, placed, bodyCount, groups, unreadRids, warn);
+    if (detail) { const free = shapesByPara.filter((q) => !q.pictures).reduce((a, q) => a + q.shapes, 0); if (free) warn(`${free} drawn shape(s) (arrows, lines, outline boxes) in paragraphs with no picture are not carried`); }
     return out;
   },
 };

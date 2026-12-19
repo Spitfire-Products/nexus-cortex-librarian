@@ -11,7 +11,7 @@ import {
 import "./chunk-5BM2ABLE.js";
 import {
   readZipSafe
-} from "./chunk-XWAT7PTQ.js";
+} from "./chunk-6ECWOCN7.js";
 
 // src/metaSource.ts
 import { createHash } from "node:crypto";
@@ -234,7 +234,7 @@ function pdfRows(items) {
   return out;
 }
 async function readPdfPage1(bytes) {
-  const { pdfHasEncrypt } = await import("./pdf-HDXHNS2H.js");
+  const { pdfHasEncrypt } = await import("./pdf-4XH2VUVK.js");
   if (pdfHasEncrypt(bytes)) return null;
   const { getDocumentProxy } = await import("unpdf");
   let timer;
@@ -385,4 +385,4 @@ export {
   readSource,
   readTextBlocks
 };
-//# sourceMappingURL=metaSource-5X5F47OR.js.map
+//# sourceMappingURL=metaSource-D6PYNCDP.js.map

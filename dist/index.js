@@ -23,10 +23,10 @@ import {
   poolFor,
   refineBy,
   sortDocuments
-} from "./chunk-VUNSRWVU.js";
+} from "./chunk-M2Q6GOQU.js";
 import {
   createLibrarianMCP
-} from "./chunk-3P6O6V4U.js";
+} from "./chunk-MCBNGSOU.js";
 import {
   BATCH_MAX,
   DEFAULT_LOCK_WAIT_SEC,
@@ -109,7 +109,7 @@ import {
   tokenize as tokenize2,
   validateRoot,
   withLibraryLock
-} from "./chunk-G7DMNSX2.js";
+} from "./chunk-5YVJCDDR.js";
 import "./chunk-AW2PJDLP.js";
 import {
   BUILTIN_CORPUS_ID,
@@ -233,13 +233,13 @@ import {
 } from "./chunk-GWO4SI2K.js";
 import "./chunk-7KO66BL4.js";
 import "./chunk-3SYJYB7Y.js";
-import "./chunk-57OB43PK.js";
+import "./chunk-KFCLSDCC.js";
 import "./chunk-RRHMZRWC.js";
 import "./chunk-5N6NSZWG.js";
 import "./chunk-B3UDNYKL.js";
 import "./chunk-5BM2ABLE.js";
 import "./chunk-KZNICVLK.js";
-import "./chunk-XWAT7PTQ.js";
+import "./chunk-6ECWOCN7.js";
 
 // src/api.ts
 import fs from "node:fs";

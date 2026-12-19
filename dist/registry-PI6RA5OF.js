@@ -2,9 +2,9 @@ import {
   EXTRACTORS,
   extractorForExtension,
   resolveExtractor
-} from "./chunk-27FU6NBW.js";
+} from "./chunk-UYX7KQYO.js";
 import "./chunk-7KO66BL4.js";
-import "./chunk-R6HDWNL5.js";
+import "./chunk-3524H23V.js";
 import "./chunk-3SYJYB7Y.js";
 import {
   hasEncryptedPackage,
@@ -13,7 +13,7 @@ import {
 import "./chunk-B3UDNYKL.js";
 import "./chunk-5BM2ABLE.js";
 import "./chunk-KZNICVLK.js";
-import "./chunk-XWAT7PTQ.js";
+import "./chunk-6ECWOCN7.js";
 export {
   EXTRACTORS,
   extractorForExtension,
@@ -21,4 +21,4 @@ export {
   resolveExtractor,
   sniffFormat
 };
-//# sourceMappingURL=registry-NKNNAEMG.js.map
+//# sourceMappingURL=registry-PI6RA5OF.js.map

@@ -11,7 +11,7 @@ import { oneLine } from './zipGuard.js';
 export { DEFAULT_EXTRACT_CONFIG, truncateText, type ExtractResult, type ExtractStatus } from './core.js';
 export { EXTRACTOR_VERSIONS, FORMAT_IDS, sniffFormat, type SniffedFormat } from './formats.js';
 export { locForLine, locForRange, NORMALIZE_VERSION, type Loc } from './normalize.js';
-export { ExtractError, DEFAULT_MAX_IMAGES, DEFAULT_MAX_IMAGE_BYTES, type Anchor, type ExtractConfig, type ExtractedDocument, type ExtractedImage, type ImageAnchor, type ImageGroup, type PageStatus } from './types.js';
+export { ExtractError, DEFAULT_MAX_IMAGES, DEFAULT_MAX_IMAGE_BYTES, type Anchor, type ExtractConfig, type ExtractedDocument, type ExtractedImage, type ImageAnchor, type ImageGroup, type ImageView, type PageStatus } from './types.js';
 export { sniffImage, type ImageInfo } from './imageInfo.js';
 export { chunkText, type Chunk, type ChunkLoc };
 

@@ -36,7 +36,7 @@ export async function extractFile(file: string, config: Partial<ExtractConfig> =
   const x = EXTRACTORS.find((e) => e.id === plan.id)!;
 
   const key = cacheKey(sha256, x, configSlice(cfg));
-  const useCache = !!cacheDir && cfg.images !== true;   // a result with pictures is never read from or written to the text cache (it holds markdown and meta only)
+  const useCache = !!cacheDir && cfg.images !== true && cfg.dedupeTextBoxes !== true;   // a result with pictures, or with the text boxes read once, is never read from or written to the text cache (it holds markdown and meta only; the cache key does not name these options)
   if (cacheDir && useCache) {
     const hit = cacheGet<Partial<ExtractResult> & { status: ExtractStatus }>(cacheDir, key);
     if (hit && (hit.meta.status === 'ok' || hit.meta.status === 'partial' || hit.meta.status === 'empty')) {

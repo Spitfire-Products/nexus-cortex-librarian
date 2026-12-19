@@ -18812,47 +18812,11 @@ function htmlToBlocks(html, opts = {}) {
   return items;
 }
 
-// src/extract/docxGroups.ts
-var GROUP_TOKEN = /^nxg:(\d+):(\d+)\|/;
-var docxTestHooks = { plainOnly: false, undeclaredNs: false };
-function rangesOf(s, name) {
-  const out = [];
-  const re = new RegExp(`<${name}(?=[\\s>/])`, "g");
-  let m;
-  while (m = re.exec(s)) {
-    const e = findClose(s, name, m.index);
-    if (e < 0) break;
-    out.push([m.index, e]);
-    re.lastIndex = e;
-  }
-  return out;
-}
-function stripEmitted(s, emitted) {
-  let out = s.replace(/<v:imagedata(?=[\s/>])[^>]*?(?:\/>|>\s*<\/v:imagedata>|>)/g, (t) => {
-    const rid = attrOf(t, "r:id");
-    return rid !== void 0 && emitted.has(rid) ? "" : t;
-  });
-  const ds = rangesOf(out, "w:drawing").filter(([a, b]) => {
-    const seg = out.slice(a, b);
-    if (!seg.includes("<pic:pic")) return false;
-    const rids = [...seg.matchAll(/<a:blip\b[^>]*>/g)].map((m) => attrOf(m[0], "r:embed"));
-    return rids.length > 0 && rids.every((r) => r !== void 0 && emitted.has(r));
-  });
-  for (let i = ds.length - 1; i >= 0; i--) out = out.slice(0, ds[i][0]) + out.slice(ds[i][1]);
-  return out;
-}
-var escAttr = (s) => s.replace(/"/g, "&quot;");
+// src/extract/docxXml.ts
 var attrOf = (tag, name) => {
   const m = new RegExp(`(?<![\\w:.-])${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`).exec(tag);
   return m ? m[1] ?? m[2] : void 0;
 };
-var DRAWING_NS = 'xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
-var num = (v) => {
-  if (v === void 0) return void 0;
-  const n = Number(v);
-  return Number.isFinite(n) ? n : void 0;
-};
-var round = (n) => Math.round(n * 1e6) / 1e6;
 function findClose(s, name, open) {
   const re = new RegExp(`<(/?)${name}(?=[\\s/>])[^>]*?(/?)>`, "g");
   re.lastIndex = open;
@@ -18868,6 +18832,210 @@ function findClose(s, name, open) {
   }
   return -1;
 }
+function rangesOf(s, name) {
+  const out = [];
+  const re = new RegExp(`<${name}(?=[\\s>/])`, "g");
+  let m;
+  while (m = re.exec(s)) {
+    const e = findClose(s, name, m.index);
+    if (e < 0) break;
+    out.push([m.index, e]);
+    re.lastIndex = e;
+  }
+  return out;
+}
+
+// src/extract/docxView.ts
+var VIEW_TOKEN = /^nxv:([^|]*)\|/;
+var round4 = (n) => Math.round(n * 1e4) / 1e4;
+var round1 = (n) => Math.round(n * 10) / 10;
+function cropOf(blipFill) {
+  const tag = /<a:srcRect\b[^>]*>/.exec(blipFill)?.[0];
+  if (!tag) return { flags: "" };
+  let neg = false;
+  const v = (k) => {
+    const raw = attrOf(tag, k);
+    if (raw === void 0) return 0;
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return 0;
+    if (n < 0) {
+      neg = true;
+      return 0;
+    }
+    return Math.min(1, n / 1e5);
+  };
+  const c = { l: v("l"), t: v("t"), r: v("r"), b: v("b") };
+  const flags = neg ? "n" : "";
+  if (c.l + c.r >= 1 || c.t + c.b >= 1) return { flags: flags + "d" };
+  if (!c.l && !c.t && !c.r && !c.b) return { flags };
+  return { crop: { l: round4(c.l), t: round4(c.t), r: round4(c.r), b: round4(c.b) }, flags };
+}
+function placedOf(drawing) {
+  const tag = /<wp:extent\b[^>]*>/.exec(drawing)?.[0];
+  if (!tag) return void 0;
+  const cx = Number(attrOf(tag, "cx")), cy = Number(attrOf(tag, "cy"));
+  if (!Number.isFinite(cx) || !Number.isFinite(cy) || cx <= 0 || cy <= 0) return void 0;
+  const w = round1(cx / 36e3), h = round1(cy / 36e3);
+  return w > 0 && h > 0 ? { wMm: w, hMm: h } : void 0;
+}
+function wrapOf(drawing) {
+  const a = drawing.search(/<wp:anchor(?=[\s>/])/), i = drawing.search(/<wp:inline(?=[\s>/])/);
+  if (a >= 0 && (i < 0 || a < i)) return "float";
+  if (i >= 0) return "inline";
+  return void 0;
+}
+function blipFillAround(seg, at) {
+  for (const name of ["pic:blipFill", "a:blipFill", "wpg:blipFill"]) for (const [s, e] of rangesOf(seg, name)) if (at > s && at < e) return seg.slice(s, e);
+  return "";
+}
+function viewToken(v) {
+  const crop = v.crop ? `${v.crop.l},${v.crop.t},${v.crop.r},${v.crop.b}` : "-";
+  const placed = v.placed ? `${v.placed.wMm},${v.placed.hMm}` : "-";
+  const body = [crop, placed, v.wrap ?? "-", v.shapes ? String(v.shapes) : "-", v.flags || "-"].join(";");
+  return body === "-;-;-;-;-" ? "" : `nxv:${body}|`;
+}
+function parseViewToken(body) {
+  const [c, p, w, s, f] = body.split(";");
+  const v = {};
+  if (c && c !== "-") {
+    const [l, t, r, b] = c.split(",").map(Number);
+    if ([l, t, r, b].every((x) => Number.isFinite(x))) v.crop = { l, t, r, b };
+  }
+  if (p && p !== "-") {
+    const [w2, h2] = p.split(",").map(Number);
+    if (Number.isFinite(w2) && Number.isFinite(h2)) v.placed = { wMm: w2, hMm: h2 };
+  }
+  if (w === "inline" || w === "float") v.wrap = w;
+  if (s && s !== "-" && Number.isFinite(Number(s))) v.shapes = Number(s);
+  if (f && f !== "-") v.flags = f;
+  return v;
+}
+function viewOfDrawing(drawing) {
+  if (!/<wp:extent(?=[\s/>])/.test(drawing)) return {};
+  const at = drawing.search(/<a:blip(?=[\s>/])/);
+  const fill = at >= 0 ? blipFillAround(drawing, at) : "";
+  const c = fill ? cropOf(fill) : { flags: "" };
+  const v = {};
+  if (c.crop) v.crop = c.crop;
+  const p = placedOf(drawing);
+  if (p) v.placed = p;
+  const w = wrapOf(drawing);
+  if (w) v.wrap = w;
+  if (c.flags) v.flags = c.flags;
+  return v;
+}
+var wordsIn = (s) => [...s.matchAll(/<w:t(?=[\s>])[^>]*>([\s\S]*?)<\/w:t>/g)].map((m) => decodeEntities(m[1])).join("").trim();
+var holdsPicture = (s) => /<(a:blip|v:imagedata)\b/.test(s) || /<v:fill\b[^>]*\br:id=/.test(s);
+var carried = (seg) => rangesOf(seg, "w:txbxContent").some(([s, e]) => wordsIn(seg.slice(s, e)) || holdsPicture(seg.slice(s, e))) || /<(a:blipFill|v:imagedata)\b/.test(seg) || /<v:fill\b[^>]*\btype\s*=\s*["'](frame|tile)["']/.test(seg);
+function withoutFallbacks(p) {
+  if (!p.includes("<mc:Fallback")) return p;
+  let out = "";
+  let pos = 0;
+  for (const [s, e] of rangesOf(p, "mc:AlternateContent")) {
+    const seg = p.slice(s, e);
+    if (!seg.includes("<mc:Choice")) continue;
+    const fs = seg.indexOf("<mc:Fallback");
+    const fe = fs >= 0 ? findClose(seg, "mc:Fallback", fs) : -1;
+    if (fs < 0 || fe <= fs) continue;
+    out += p.slice(pos, s) + seg.slice(0, fs) + seg.slice(fe);
+    pos = e;
+  }
+  return out + p.slice(pos);
+}
+function countDrawnShapes(paragraph) {
+  const p = withoutFallbacks(paragraph);
+  let n = 0;
+  if (p.includes("<wps:wsp")) {
+    for (const [s, e] of rangesOf(p, "wps:wsp")) if (!carried(p.slice(s, e))) n++;
+  }
+  n += (p.match(/<[a-z]+:cxnSp(?=[\s>/])/g) ?? []).length;
+  const vml = /<v:(line|polyline|oval|rect|roundrect|curve|arc|shape)(?=[\s>/])/g;
+  let m;
+  while (m = vml.exec(p)) {
+    const end = findClose(p, `v:${m[1]}`, m.index);
+    const seg = end > 0 ? p.slice(m.index, end) : p.slice(m.index, m.index + 200);
+    if (m[1] === "shape" && /\btype\s*=\s*["']#_x0000_t75["']/.test(seg)) continue;
+    if (!carried(seg) && !holdsPicture(seg)) n++;
+    if (end > 0) vml.lastIndex = m.index + 1;
+  }
+  return n;
+}
+function paragraphShapes(xml) {
+  return rangesOf(xml, "w:p").map(([s, e]) => {
+    const p = xml.slice(s, e);
+    return { shapes: countDrawnShapes(p), pictures: holdsPicture(withoutFallbacks(p)) };
+  });
+}
+var PIC_DRAWING = /<w:drawing(?=[\s>])/g;
+var withShapes = (body, n) => {
+  const parts = body.split(";");
+  while (parts.length < 5) parts.push("-");
+  parts[3] = String(n);
+  return parts.join(";");
+};
+function tagPictureViews(xml, shapes) {
+  const paras = rangesOf(xml, "w:p");
+  if (shapes && shapes.length !== paras.length) shapes = void 0;
+  const parOf = (at) => paras.findIndex(([s, e]) => at >= s && at < e);
+  let out = "";
+  let pos = 0;
+  let m;
+  PIC_DRAWING.lastIndex = 0;
+  while (m = PIC_DRAWING.exec(xml)) {
+    const end = findClose(xml, "w:drawing", m.index);
+    if (end < 0) break;
+    const seg = xml.slice(m.index, end);
+    if (!seg.includes("<pic:pic") || seg.includes("<wpg:wgp") || seg.includes("<wps:wsp")) continue;
+    const par = shapes ? parOf(m.index) : -1;
+    const n = par >= 0 ? shapes[par] ?? 0 : 0;
+    const dp = /<wp:docPr\b[^>]*>/.exec(seg);
+    if (!dp) continue;
+    const descr = attrOf(dp[0], "descr");
+    const title = attrOf(dp[0], "title");
+    const lead = /^((?:nxg:\d+:\d+\|)?(?:nxm:[ts]+\|)?)(nxv:[^|]*\|)?/.exec(descr ?? "");
+    let tokenBody;
+    if (lead[2]) tokenBody = lead[2].slice(4, -1);
+    else {
+      const tok = viewToken(viewOfDrawing(seg));
+      tokenBody = tok ? tok.slice(4, -1) : "-;-;-;-;-";
+    }
+    if (n > 0) tokenBody = withShapes(tokenBody, n);
+    if (tokenBody === "-;-;-;-;-" || lead[2] && n === 0) continue;
+    const rest2 = lead[2] ? (descr ?? "").slice(lead[0].length) : descr?.trim() ? descr : title ?? "";
+    const newDescr = `${lead[2] ? lead[1] : ""}nxv:${tokenBody}|${rest2}`;
+    const tag = descr !== void 0 ? dp[0].replace(/(?<![\w:.-])descr\s*=\s*(?:"[^"]*"|'[^']*')/, () => `descr="${newDescr}"`) : dp[0].replace(/\/?>$/, (e) => ` descr="${newDescr}"${e}`);
+    out += xml.slice(pos, m.index) + seg.replace(dp[0], () => tag);
+    pos = end;
+    PIC_DRAWING.lastIndex = end;
+  }
+  return pos ? out + xml.slice(pos) : xml;
+}
+
+// src/extract/docxGroups.ts
+var GROUP_TOKEN = /^nxg:(\d+):(\d+)\|/;
+var docxTestHooks = { plainOnly: false, undeclaredNs: false };
+function stripEmitted(s, emitted) {
+  let out = s.replace(/<v:imagedata(?=[\s/>])[^>]*?(?:\/>|>\s*<\/v:imagedata>|>)/g, (t) => {
+    const rid = attrOf(t, "r:id");
+    return rid !== void 0 && emitted.has(rid) ? "" : t;
+  });
+  const ds = rangesOf(out, "w:drawing").filter(([a, b]) => {
+    const seg = out.slice(a, b);
+    if (!seg.includes("<pic:pic")) return false;
+    const rids = [...seg.matchAll(/<a:blip\b[^>]*>/g)].map((m) => attrOf(m[0], "r:embed"));
+    return rids.length > 0 && rids.every((r) => r !== void 0 && emitted.has(r));
+  });
+  for (let i = ds.length - 1; i >= 0; i--) out = out.slice(0, ds[i][0]) + out.slice(ds[i][1]);
+  return out;
+}
+var escAttr = (s) => s.replace(/"/g, "&quot;");
+var DRAWING_NS = 'xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
+var num = (v) => {
+  if (v === void 0) return void 0;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : void 0;
+};
+var round = (n) => Math.round(n * 1e6) / 1e6;
 function box(pic, space) {
   if (!space) return void 0;
   const sp = /<pic:spPr\b[\s\S]*?<\/pic:spPr>/.exec(pic)?.[0];
@@ -18896,14 +19064,29 @@ function shapeFill(wsp) {
   const np = /<wps:cNvPr\b[^>]*>/.exec(wsp)?.[0] ?? "";
   const alt = attrOf(np, "descr")?.trim() ? attrOf(np, "descr") : attrOf(np, "title")?.trim() ? attrOf(np, "title") : void 0;
   const spPic = sp.replace(/<(\/?)wps:spPr(?=[\s/>])/g, "<$1pic:spPr").replace(/<a:blipFill[\s\S]*?<\/a:blipFill>/, "");
-  return { pic: `<pic:pic xmlns:pic="${PIC_NS}"><pic:blipFill><a:blip r:embed="${rid}"/></pic:blipFill>${spPic}</pic:pic>`, rid, ...alt ? { alt } : {} };
+  return { pic: `<pic:pic xmlns:pic="${PIC_NS}"><pic:blipFill><a:blip r:embed="${rid}"/></pic:blipFill>${spPic}</pic:pic>`, rid, blipFill: bf, ...alt ? { alt } : {} };
 }
 function asPicPic(xml, name) {
   if (name === "pic:pic") return xml;
   const t = xml.replace(/<(\/?)wpg:(pic|nvPicPr|cNvPr|cNvPicPr|blipFill|spPr)(?=[\s/>])/g, "<$1pic:$2");
   return withPicNs(t);
 }
-function flattenDrawing(d, id) {
+function memberView(p, box2, d) {
+  const fill = p.fill ?? (() => {
+    const at = p.xml.search(/<a:blip(?=[\s>/])/);
+    return at >= 0 ? blipFillAround(p.xml, at) : "";
+  })();
+  const c = fill ? cropOf(fill) : { flags: "" };
+  const v = {};
+  if (c.crop) v.crop = c.crop;
+  if (c.flags) v.flags = c.flags;
+  const g = placedOf(d);
+  if (g && box2) v.placed = { wMm: Math.round(box2.w * g.wMm * 10) / 10, hMm: Math.round(box2.h * g.hMm * 10) / 10 };
+  const w = wrapOf(d);
+  if (w) v.wrap = w;
+  return viewToken(v);
+}
+function flattenDrawing(d, id, detail = false) {
   const docPr = /<wp:docPr\b[^>]*>/.exec(d)?.[0] ?? "";
   const groupAlt = attrOf(docPr, "descr")?.trim() ? attrOf(docPr, "descr") : attrOf(docPr, "title") ?? "";
   const grp = /<wpg:grpSpPr\b[\s\S]*?<\/wpg:grpSpPr>/.exec(d)?.[0] ?? "";
@@ -18932,7 +19115,7 @@ function flattenDrawing(d, id) {
     const seg = d.slice(m.index, end);
     if (m[2] === "wps:wsp") {
       const sp = shapeFill(seg);
-      if (sp && !inBox(m.index)) pics.push({ xml: sp.pic, depth, boxXml: sp.pic, shape: true, ...sp.alt ? { alt: sp.alt } : {} });
+      if (sp && !inBox(m.index)) pics.push({ xml: sp.pic, depth, boxXml: sp.pic, shape: true, fill: sp.blipFill, ...sp.alt ? { alt: sp.alt } : {} });
       continue;
     }
     re.lastIndex = end;
@@ -18957,11 +19140,11 @@ function flattenDrawing(d, id) {
     rec.boxes.push(p.depth === 1 && !p.tb ? box(p.boxXml, space) : void 0);
     const own = /<pic:cNvPr\b[^>]*>/.exec(p.xml)?.[0] ?? "";
     const alt = attrOf(own, "descr")?.trim() ? attrOf(own, "descr") : attrOf(own, "title")?.trim() ? attrOf(own, "title") : p.alt ?? groupAlt;
-    return `<w:drawing><wp:inline ${DRAWING_NS}><wp:docPr id="0" name="nxg" descr="nxg:${id}:${i}|${p.shape || p.tb ? `nxm:${p.shape ? "s" : ""}${p.tb ? "t" : ""}|` : ""}${escAttr(alt)}"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">${p.xml}</a:graphicData></a:graphic></wp:inline></w:drawing>`;
+    return `<w:drawing><wp:inline ${DRAWING_NS}><wp:docPr id="0" name="nxg" descr="nxg:${id}:${i}|${p.shape || p.tb ? `nxm:${p.shape ? "s" : ""}${p.tb ? "t" : ""}|` : ""}${detail ? memberView(p, rec.boxes[i], d) : ""}${escAttr(alt)}"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">${p.xml}</a:graphicData></a:graphic></wp:inline></w:drawing>`;
   });
   return { drawings, rec };
 }
-function flattenGroups(xml) {
+function flattenGroups(xml, detail = false) {
   if (!xml.includes("<wpg:wgp")) return { xml, groups: [], unread: 0, unreadRids: [] };
   const groups = [];
   let out = "";
@@ -18982,7 +19165,7 @@ function flattenGroups(xml) {
       continue;
     }
     if (name === "w:drawing") {
-      const f = flattenDrawing(seg, groups.length + 1);
+      const f = flattenDrawing(seg, groups.length + 1, detail);
       re.lastIndex = end;
       if (!f) {
         unread += embeds(seg);
@@ -19008,7 +19191,7 @@ function flattenGroups(xml) {
       dre.lastIndex = de;
       const dseg = choice.slice(dm.index, de);
       if (!dseg.includes("<wpg:wgp")) continue;
-      const f = flattenDrawing(dseg, groups.length + 1);
+      const f = flattenDrawing(dseg, groups.length + 1, detail);
       if (!f) {
         unread += embeds(dseg);
         unreadRids.push(...ridsOf(dseg));
@@ -19041,10 +19224,10 @@ function relationshipIds(relsXml) {
 }
 function dropDanglingPictures(xml, ok) {
   const missing = /* @__PURE__ */ new Set();
-  if (!/<(a:blip|v:imagedata)(?=[\s/>])/.test(xml)) return { xml, missing };
+  if (!/<(a:blip|v:imagedata|v:fill)(?=[\s/>])/.test(xml)) return { xml, missing };
   let out = "";
   let pos = 0;
-  const re = /<(a:blip|v:imagedata)(?=[\s/>])[^>]*>/g;
+  const re = /<(a:blip|v:imagedata|v:fill)(?=[\s/>])[^>]*>/g;
   let m;
   while (m = re.exec(xml)) {
     const rid = attrOf(m[0], m[1] === "a:blip" ? "r:embed" : "r:id");
@@ -19068,13 +19251,25 @@ var partOf = (seg, name) => {
   const e = findClose(seg, name, i);
   return e > i ? seg.slice(i, e) : "";
 };
-function drawingPics(seg, at, kinds) {
+function drawingPics(seg, at, kinds, detail = false) {
   if (!seg.includes("<pic:pic")) return [];
   const alt = docPrAlt(seg);
   const out = [];
   for (const b of seg.matchAll(/<a:blip\b[^>]*>/g)) {
     const rid = attrOf(b[0], "r:embed");
-    if (rid) out.push({ rid, alt, at, kinds });
+    if (!rid) continue;
+    const p = { rid, alt, at, kinds };
+    if (detail) {
+      const v = viewOfDrawing(seg);
+      const c = cropOf(blipFillAround(seg, b.index));
+      if (c.crop) v.crop = c.crop;
+      else delete v.crop;
+      if (c.flags) v.flags = c.flags;
+      else delete v.flags;
+      const t = viewToken(v);
+      if (t) p.view = t;
+    }
+    out.push(p);
   }
   return out;
 }
@@ -19082,7 +19277,7 @@ var vmlPics = (seg, at, kinds) => [...seg.matchAll(/<v:imagedata\b[^>]*>/g)].fla
   const rid = attrOf(b[0], "r:id");
   return rid ? [{ rid, alt: attrOf(b[0], "o:title") ?? "", at, kinds }] : [];
 });
-function picturesIn(c, at) {
+function picturesIn(c, at, detail = false) {
   const out = [];
   const re = /<(mc:AlternateContent|w:drawing|w:pict)(?=[\s/>])/g;
   let m;
@@ -19091,17 +19286,17 @@ function picturesIn(c, at) {
     if (end < 0) break;
     const seg = c.slice(m.index, end);
     re.lastIndex = end;
-    if (m[1] === "w:drawing") out.push(...drawingPics(seg, at, "t"));
+    if (m[1] === "w:drawing") out.push(...drawingPics(seg, at, "t", detail));
     else if (m[1] === "w:pict") out.push(...vmlPics(seg, at, "t"));
     else {
-      const d = rangesOf(partOf(seg, "mc:Choice"), "w:drawing").flatMap(([s, e]) => drawingPics(partOf(seg, "mc:Choice").slice(s, e), at, "t"));
+      const d = rangesOf(partOf(seg, "mc:Choice"), "w:drawing").flatMap(([s, e]) => drawingPics(partOf(seg, "mc:Choice").slice(s, e), at, "t", detail));
       out.push(...d.length ? d : vmlPics(partOf(seg, "mc:Fallback"), at, "t"));
     }
   }
   return out;
 }
-var inline2 = (p) => `<w:drawing><wp:inline${docxTestHooks.undeclaredNs ? "" : " " + DRAWING_NS}><wp:docPr id="0" name="nxm" descr="${p.kinds ? `nxm:${p.kinds}|` : ""}${escAttr(p.alt)}"/><a:graphic><a:graphicData uri="${PIC_NS2}"><pic:pic xmlns:pic="${PIC_NS2}"><pic:blipFill><a:blip r:embed="${p.rid}"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing>`;
-function liftHost(seg, kind) {
+var inline2 = (p) => `<w:drawing><wp:inline${docxTestHooks.undeclaredNs ? "" : " " + DRAWING_NS}><wp:docPr id="0" name="nxm" descr="${p.kinds ? `nxm:${p.kinds}|` : ""}${p.view ?? ""}${escAttr(p.alt)}"/><a:graphic><a:graphicData uri="${PIC_NS2}"><pic:pic xmlns:pic="${PIC_NS2}"><pic:blipFill><a:blip r:embed="${p.rid}"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing>`;
+function liftHost(seg, kind, detail = false) {
   if (kind === "w:pict") {
     const boxes2 = rangesOf(seg, "w:txbxContent");
     const pics2 = [];
@@ -19109,7 +19304,14 @@ function liftHost(seg, kind) {
       const rid = attrOf(b[0], "r:id");
       if (rid) pics2.push({ rid, alt: attrOf(b[0], "o:title") ?? "", at: b.index, kinds: boxes2.some(([s, e]) => b.index > s && b.index < e) ? "t" : "" });
     }
-    for (const d of rangesOf(seg, "w:drawing")) if (boxes2.some(([s, e]) => d[0] > s && d[0] < e)) pics2.push(...drawingPics(seg.slice(d[0], d[1]), d[0], "t"));
+    for (const d of rangesOf(seg, "w:drawing")) if (boxes2.some(([s, e]) => d[0] > s && d[0] < e)) pics2.push(...drawingPics(seg.slice(d[0], d[1]), d[0], "t", detail));
+    for (const f of seg.matchAll(/<v:fill\b[^>]*>/g)) {
+      const rid = attrOf(f[0], "r:id");
+      const type = attrOf(f[0], "type");
+      if (!rid || type !== "frame" && type !== "tile" || pics2.some((x) => x.rid === rid)) continue;
+      const title = attrOf(f[0], "o:title")?.trim();
+      pics2.push({ rid, alt: title ?? "", at: f.index, kinds: boxes2.some(([s, e]) => f.index > s && f.index < e) ? "ts" : "s" });
+    }
     return pics2.length ? { pics: pics2.sort((a, b) => a.at - b.at), text: stripEmitted(seg, new Set(pics2.map((p) => p.rid))) } : void 0;
   }
   let src = seg;
@@ -19120,7 +19322,7 @@ function liftHost(seg, kind) {
     if (!src) {
       const fb = partOf(seg, "mc:Fallback");
       if (seg.includes("<mc:Choice") || !fb.includes("<w:txbxContent")) return void 0;
-      const r = liftHost(fb, "w:pict");
+      const r = liftHost(fb, "w:pict", detail);
       return r && { pics: r.pics, text: seg.replace(fb, () => r.text) };
     }
   }
@@ -19130,11 +19332,26 @@ function liftHost(seg, kind) {
   for (const [s, e] of rangesOf(src, "wps:wsp")) {
     if (inBox(s)) continue;
     const f = shapeFill(src.slice(s, e));
-    if (f) pics.push({ rid: f.rid, alt: docPrAlt(src) || f.alt || "", at: s, kinds: "s" });
+    if (f) {
+      const p = { rid: f.rid, alt: docPrAlt(src) || f.alt || "", at: s, kinds: "s" };
+      if (detail) {
+        const c = cropOf(f.blipFill);
+        const v = {};
+        if (c.crop) v.crop = c.crop;
+        if (c.flags) v.flags = c.flags;
+        const pl = placedOf(src);
+        if (pl) v.placed = pl;
+        const w = wrapOf(src);
+        if (w) v.wrap = w;
+        const t = viewToken(v);
+        if (t) p.view = t;
+      }
+      pics.push(p);
+    }
   }
-  for (const [s, e] of boxes) pics.push(...picturesIn(src.slice(s, e), s));
+  for (const [s, e] of boxes) pics.push(...picturesIn(src.slice(s, e), s, detail));
   if (isAc && !pics.length) {
-    for (const [s, e] of rangesOf(src, "w:drawing")) if (!inBox(s)) pics.push(...drawingPics(src.slice(s, e), s, ""));
+    for (const [s, e] of rangesOf(src, "w:drawing")) if (!inBox(s)) pics.push(...drawingPics(src.slice(s, e), s, "", detail));
   }
   if (!pics.length) return void 0;
   pics.sort((a, b) => a.at - b.at);
@@ -19143,8 +19360,8 @@ function liftHost(seg, kind) {
   const fe = fs >= 0 ? findClose(seg, "mc:Fallback", fs) : -1;
   return { pics, text: fe > fs && fs >= 0 ? seg.slice(0, fs) + stripEmitted(seg.slice(fs, fe), new Set(pics.map((p) => p.rid))) + seg.slice(fe) : seg };
 }
-function liftPictures(xml) {
-  if (!/<(w:txbxContent|wps:wsp|v:imagedata|mc:AlternateContent)/.test(xml)) return { xml, lifted: 0 };
+function liftPictures(xml, detail = false) {
+  if (!/<(w:txbxContent|wps:wsp|v:imagedata|v:fill|mc:AlternateContent)/.test(xml)) return { xml, lifted: 0 };
   let out = "";
   let pos = 0;
   let lifted = 0;
@@ -19156,13 +19373,53 @@ function liftPictures(xml) {
     const seg = xml.slice(m.index, end);
     re.lastIndex = end;
     if (seg.includes("<wpg:wgp")) continue;
-    const r = liftHost(seg, m[1]);
+    const r = liftHost(seg, m[1], detail);
     if (!r) continue;
     out += xml.slice(pos, m.index) + r.text + r.pics.map(inline2).join("");
     pos = end;
     lifted += r.pics.length;
   }
   return lifted ? { xml: out + xml.slice(pos), lifted } : { xml, lifted: 0 };
+}
+
+// src/extract/docxTextBoxes.ts
+var norm = (s) => s.replace(/\s+/g, " ").trim();
+var wordsOf = (content) => norm([...content.matchAll(/<w:t(?=[\s>])[^>]*>([\s\S]*?)<\/w:t>/g)].map((m) => decodeEntities(m[1])).join(" "));
+var boxesOf = (part) => rangesOf(part, "w:txbxContent").map(([s, e]) => ({ s, e, words: wordsOf(part.slice(s, e)) }));
+function readTwiceBoxes(xml, blank) {
+  if (!xml.includes("<mc:Fallback") || !xml.includes("w:txbxContent")) return { xml, twice: 0 };
+  let out = "";
+  let pos = 0;
+  let twice = 0;
+  const re = /<mc:AlternateContent(?=[\s>])/g;
+  let m;
+  while (m = re.exec(xml)) {
+    const end = findClose(xml, "mc:AlternateContent", m.index);
+    if (end < 0) break;
+    const seg = xml.slice(m.index, end);
+    re.lastIndex = end;
+    const cs = seg.indexOf("<mc:Choice");
+    const ce = cs >= 0 ? findClose(seg, "mc:Choice", cs) : -1;
+    const fs = seg.indexOf("<mc:Fallback");
+    const fe = fs >= 0 ? findClose(seg, "mc:Fallback", fs) : -1;
+    if (cs < 0 || ce <= cs || fs < 0 || fe <= fs) continue;
+    const choice = boxesOf(seg.slice(cs, ce));
+    const fb = seg.slice(fs, fe);
+    const fbox = boxesOf(fb);
+    if (!choice.length || choice.length !== fbox.length || choice.some((b, i) => !b.words || b.words !== fbox[i].words)) continue;
+    twice += choice.length;
+    if (!blank) continue;
+    let nf = "";
+    let at = 0;
+    for (const b of fbox) {
+      nf += fb.slice(at, b.s) + fb.slice(b.s, b.e).replace(/<w:t(?=[\s>])[^>]*>[\s\S]*?<\/w:t>/g, "");
+      at = b.e;
+    }
+    nf += fb.slice(at);
+    out += xml.slice(pos, m.index) + seg.slice(0, fs) + nf + seg.slice(fe);
+    pos = end;
+  }
+  return { xml: pos ? out + xml.slice(pos) : xml, twice };
 }
 
 // src/extract/docx.ts
@@ -19247,7 +19504,7 @@ function mammothInput(zipped) {
   const ab = zipped.byteOffset === 0 && zipped.byteLength === zipped.buffer.byteLength ? zipped.buffer : zipped.buffer.slice(zipped.byteOffset, zipped.byteOffset + zipped.byteLength);
   return { buffer: zipped, arrayBuffer: ab };
 }
-var norm = (s) => s.replace(/\s+/g, " ").trim();
+var norm2 = (s) => s.replace(/\s+/g, " ").trim();
 function headerFooterNotes(entries, warn) {
   const out = [];
   const seen = /* @__PURE__ */ new Set();
@@ -19261,7 +19518,7 @@ function headerFooterNotes(entries, warn) {
       warn(`could not read ${n}`);
       continue;
     }
-    const t = norm(recs.map((r) => r.text).join(" "));
+    const t = norm2(recs.map((r) => r.text).join(" "));
     if (!t || seen.has(t)) continue;
     seen.add(t);
     out.push((/header/i.test(n) ? "Header: " : "Footer: ") + t);
@@ -19275,7 +19532,7 @@ function coreMeta(entries) {
   const x = stripDoctype(bytesToText(raw)).xml;
   const pick = (tag) => {
     const m = new RegExp(`<${tag}[^>]*>([\\s\\S]*?)</${tag}>`).exec(x);
-    const v = m ? norm(decodeEntities(m[1])) : "";
+    const v = m ? norm2(decodeEntities(m[1])) : "";
     return v || void 0;
   };
   const title = pick("dc:title"), author = pick("dc:creator"), created = pick("dcterms:created");
@@ -19285,6 +19542,10 @@ function coreMeta(entries) {
   return meta;
 }
 async function collectImages(ctx, entries, mediaNames, docXml, grabbed, placed, bodyCount, groups, unreadRids, warn) {
+  const detail = ctx.config.imageDetail === true;
+  let negative = 0;
+  let nothingLeft = 0;
+  const shapeParas = /* @__PURE__ */ new Set();
   const maxImages = Math.max(0, ctx.config.maxImages ?? DEFAULT_MAX_IMAGES);
   const maxBytes = Math.max(1, ctx.config.maxImageBytes ?? DEFAULT_MAX_IMAGE_BYTES);
   const nameBySha = /* @__PURE__ */ new Map();
@@ -19341,8 +19602,36 @@ async function collectImages(ctx, entries, mediaNames, docXml, grabbed, placed, 
         returned.add(g.id);
       }
     }
-    out.push({ mediaType, bytes: rec.bytes, sha256: sha, ...info.width ? { width: info.width, height: info.height } : {}, ...name ? { name } : {}, ...rec.alt ? { alt: rec.alt } : {}, place, ...group2 ? { group: group2 } : {}, ...rec.inTextBox ? { inTextBox: true } : {}, ...rec.shapeFill ? { shapeFill: true } : {} });
+    const v = detail ? rec.view : void 0;
+    out.push({
+      mediaType,
+      bytes: rec.bytes,
+      sha256: sha,
+      ...info.width ? { width: info.width, height: info.height } : {},
+      ...name ? { name } : {},
+      ...rec.alt ? { alt: rec.alt } : {},
+      place,
+      ...group2 ? { group: group2 } : {},
+      ...rec.inTextBox ? { inTextBox: true } : {},
+      ...rec.shapeFill ? { shapeFill: true } : {},
+      ...v?.crop ? { crop: v.crop } : {},
+      ...v?.placed ? { placed: v.placed } : {},
+      ...v?.wrap ? { wrap: v.wrap } : {},
+      ...v?.shapes ? { drawnShapes: v.shapes } : {}
+    });
+    if (v?.flags?.includes("n")) negative++;
+    if (v?.flags?.includes("d")) nothingLeft++;
+    if (v?.shapes) {
+      const key = `${p.blockIndex}:${p.row ?? ""}:${p.pidx}`;
+      if (!shapeParas.has(key)) {
+        shapeParas.add(key);
+        const label = (rec.alt ?? name ?? "no name").slice(0, 40);
+        warn(`picture ${out.length} (${label}): ${v.shapes} drawn shape(s) (arrows, lines, outline boxes) in its paragraph are not carried`);
+      }
+    }
   }
+  if (negative) warn(`${negative} picture(s) have a negative crop value (padding around the picture in Word): it is read as no crop on that side`);
+  if (nothingLeft) warn(`${nothingLeft} picture(s) have a crop that leaves nothing of the picture: the crop is ignored`);
   const lost = groups.filter((g) => !returned.has(g.id)).reduce((a, g) => a + g.count, 0);
   if (lost) warn(`${lost} picture(s) inside a drawing group not extracted`);
   for (const [t, n] of unsupported) warn(`${n} image(s) of type ${t} not extracted (a browser cannot display this type; convert the picture to PNG or JPEG in the document)`);
@@ -19408,6 +19697,20 @@ var docxExtractor = {
       }
       clean2[name] = data;
     }
+    if (ctx.config.dedupeTextBoxes === true || wantImages && ctx.config.imageDetail === true) {
+      const dd = ctx.config.dedupeTextBoxes === true;
+      const cur = clean2["word/document.xml"];
+      if (cur) {
+        const text2 = bytesToText(cur);
+        const r = readTwiceBoxes(text2, dd);
+        if (dd && r.twice) {
+          clean2["word/document.xml"] = new TextEncoder().encode(r.xml);
+          warn(`${r.twice} text box(es) were read once instead of twice (dedupeTextBoxes): the words of each are in the text once, and the passages after a box start earlier than without the option`);
+        } else if (!dd && r.twice) warn(`${r.twice} text box(es) are read twice: the words of each come twice in the text (as a "Text box:" note and as a paragraph); dedupeTextBoxes: true reads each once`);
+      }
+    }
+    const detail = wantImages && ctx.config.imageDetail === true;
+    const shapesByPara = detail ? paragraphShapes(bytesToText(docXml)) : [];
     let groups = [];
     let unreadRids = [];
     const cd = clean2["word/document.xml"];
@@ -19420,14 +19723,15 @@ var docxExtractor = {
       if (dang.missing.size) warn(`${dang.missing.size} picture reference(s) point at a part that is not in the file`);
       const plainXml = x;
       if (!docxTestHooks.plainOnly) {
-        const f = flattenGroups(x);
+        const f = flattenGroups(x, detail);
         x = f.xml;
         if (f.groups.length) groups = f.groups;
         unreadRids = f.unreadRids;
         if (f.unread) warn(`${f.unread} picture(s) in a drawing group could not be read (the group's layout is not one this reader knows)`);
-        x = liftPictures(x).xml;
-        if (x !== plainXml) plainDoc = new TextEncoder().encode(plainXml);
+        x = liftPictures(x, detail).xml;
+        if (x !== plainXml) plainDoc = new TextEncoder().encode(detail ? tagPictureViews(plainXml, shapesByPara.map((q) => q.shapes)) : plainXml);
       }
+      if (detail) x = tagPictureViews(x, shapesByPara.map((q) => q.shapes));
       if (x !== before2) clean2["word/document.xml"] = new TextEncoder().encode(x);
     }
     let html = "";
@@ -19450,6 +19754,11 @@ var docxExtractor = {
           if (k[1].includes("t")) rec.inTextBox = true;
           if (k[1].includes("s")) rec.shapeFill = true;
           alt = alt.slice(k[0].length);
+        }
+        const vt = VIEW_TOKEN.exec(alt);
+        if (vt) {
+          rec.view = parseViewToken(vt[1]);
+          alt = alt.slice(vt[0].length);
         }
         alt = alt.trim();
         if (alt) rec.alt = alt;
@@ -19507,7 +19816,7 @@ var docxExtractor = {
         for (const t of p.boxes) {
           const anchor = { headingPath: [...path] };
           if (at !== void 0) anchor.page = at;
-          blocks2.push({ kind: "note", text: "Text box: " + norm(t), anchor });
+          blocks2.push({ kind: "note", text: "Text box: " + norm2(t), anchor });
         }
       };
       for (const it of its) {
@@ -19516,10 +19825,10 @@ var docxExtractor = {
           continue;
         }
         let hostBoxes = null;
-        const k = norm(it.key).slice(0, 40);
+        const k = norm2(it.key).slice(0, 40);
         if (k && ptr < paras.length) {
           let j = -1;
-          for (let q = ptr; q < Math.min(paras.length, ptr + 80); q++) if (norm(paras[q].text).startsWith(k)) {
+          for (let q = ptr; q < Math.min(paras.length, ptr + 80); q++) if (norm2(paras[q].text).startsWith(k)) {
             j = q;
             break;
           }
@@ -19577,6 +19886,10 @@ var docxExtractor = {
     if (mode && page !== void 0) meta.pages = 1 + (mode === "lr" ? counters.lr : counters.br);
     const out = { meta, blocks, quality: blocks.length ? "native" : "empty", warnings, extractor: { id: docxExtractor.id, version: docxExtractor.version } };
     if (wantImages) out.images = await collectImages(ctx, entries, mediaNames, docXml, grabbed, placed, bodyCount, groups, unreadRids, warn);
+    if (detail) {
+      const free = shapesByPara.filter((q) => !q.pictures).reduce((a, q) => a + q.shapes, 0);
+      if (free) warn(`${free} drawn shape(s) (arrows, lines, outline boxes) in paragraphs with no picture are not carried`);
+    }
     return out;
   }
 };

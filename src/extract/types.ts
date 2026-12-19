@@ -28,6 +28,10 @@ export interface ExtractConfig {
   maxImages?: number;
   /** With `images`: a picture larger than this many bytes is skipped with a warning. Default 8 MiB. */
   maxImageBytes?: number;
+  /** Word: read each text box ONCE. Word writes a text box twice (a DrawingML box and a VML copy) and, by default, its words are in the text twice (a "Text box:" note and a paragraph). With this on, the copy is left out of the text, a warning says how many boxes it was done for, and the passages after a box move up by the lines the copy took. Default off: today's text, byte for byte (so a document already read keeps its passages). Not part of the text cache key: a result with it on is not cached. */
+  dedupeTextBoxes?: boolean;
+  /** With `images`: also return, for each Word picture, the crop (`crop`), the size it is placed at (`placed`), whether it floats (`wrap`) and the drawn shapes (arrows, lines, boxes) around it (`drawnShapes`); also say in the warnings how many text boxes are read twice and how many drawn shapes are not carried. Default off: the pictures carry none of these fields and the warnings are today's. */
+  imageDetail?: boolean;
 }
 
 export const DEFAULT_MAX_IMAGES = 100;
@@ -97,7 +101,18 @@ export interface ImageGroup {
   /** Where the picture sits inside the group's box, as fractions 0..1 of the group's width and height (`x`, `y` = top left corner, `w`, `h` = size), from the group's child offsets and extents. Absent when the file does not carry them, or for a picture in a group nested inside the group. */
   box?: { x: number; y: number; w: number; h: number };
 }
-export interface DocImage { mediaType: string; bytes: Uint8Array; sha256: string; width?: number; height?: number; name?: string; alt?: string; place: ImagePlace; group?: ImageGroup; inTextBox?: boolean; shapeFill?: boolean }
+/** Only with `imageDetail`. How a Word picture is shown, as data (nothing is cut or resized in the bytes). */
+export interface ImageView {
+  /** The crop the author applied in Word (`a:srcRect`): the fraction of the STORED picture cut from each side, 0..1, rounded to 4 places. Absent when the picture is not cropped. A negative value in the file (padding) is read as 0 on that side and a warning says so; a crop that leaves nothing is ignored (also warned). */
+  crop?: { l: number; t: number; r: number; b: number };
+  /** The size the picture is placed at in the document (`wp:extent`), in millimetres, rounded to 0.1. For a picture of a drawing group: its box in the group times the group's size. Absent when unknown. */
+  placed?: { wMm: number; hMm: number };
+  /** `inline` = in the text line, `float` = anchored (beside the text, behind or in front of it). Absent when the picture is neither (a VML picture, a picture-filled VML shape). */
+  wrap?: 'inline' | 'float';
+  /** Drawn shapes (arrows, lines, outline boxes: not text boxes, not picture fills) in the same paragraph as this picture. They are NOT carried; their number is here and in the warnings. Absent when none. */
+  drawnShapes?: number;
+}
+export interface DocImage extends ImageView { mediaType: string; bytes: Uint8Array; sha256: string; width?: number; height?: number; name?: string; alt?: string; place: ImagePlace; group?: ImageGroup; inTextBox?: boolean; shapeFill?: boolean }
 
 /** Where a picture sits in `ExtractResult.markdown`. All line numbers are 1-based lines of that exact text (the numbering passage locators use). */
 export interface ImageAnchor {
@@ -113,7 +128,7 @@ export interface ImageAnchor {
   bbox?: [number, number, number, number];
 }
 /** One picture of a document, in document order. */
-export interface ExtractedImage {
+export interface ExtractedImage extends ImageView {
   /** Stable: `img-` + the first 12 hex digits of `sha256`; a picture used again gets `-2`, `-3` ... in order. */
   id: string;
   /** 0-based position in the returned list (document order). */

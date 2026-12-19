@@ -1,10 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Spitfire-Commercial
 // Copyright (c) 2025-2026 Spitfire Products. See LICENSE and LICENSE-COMMERCIAL.md.
 // DOCX extractor: headings with level, paragraphs, lists, tables, header/footer, text boxes, page hints, macros as data, entity safety.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { extractBytes } from '../../src/extract/browser.js';
+import { extractFile } from '../../src/extract/index.js';
 import { docxExtractor } from '../../src/extract/docx.js';
 import { ExtractError, type Block, type ExtractedDocument } from '../../src/extract/types.js';
 import { ctxOf, docxFixture, textBoxPara, wp, wtable, zipOf } from './helpers.js';
+import { docxWithPictures, pngOf, textBoxPara as picBoxPara } from './imageFixtures.js';
 
 const run = (bytes: Uint8Array, name = 'f.docx'): Promise<ExtractedDocument> => docxExtractor.extract(ctxOf(bytes, name));
 const find = (d: ExtractedDocument, token: string): Block => { const b = d.blocks.find((x) => JSON.stringify(x).includes(token)); if (!b) throw new Error('token not found: ' + token + ' in ' + JSON.stringify(d.blocks)); return b; };
@@ -90,5 +96,59 @@ describe('docx extractor', () => {
     expect(await code(zipOf({ '[Content_Types].xml': '<Types/>' }))).toBe('corrupt');             // no word/document.xml
     expect(await code(new TextEncoder().encode('not a zip'))).toBe('corrupt');
     expect(await code(zipOf({ '[Content_Types].xml': '<Types/>', '../x.xml': '<x/>' }))).toBe('unsafe');
+  });
+});
+
+describe('text boxes read once (dedupeTextBoxes)', () => {
+  const NS = 'xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"';
+  /** A text box as Word writes it: the box in the Choice, a VML copy in the Fallback (`fallbackText` = what the copy says; absent = the same words; null = no Fallback). */
+  const boxRun = (text: string, fallbackText?: string | null): string => {
+    const inner = (t: string): string => `<w:txbxContent><w:p><w:r><w:t>${t}</w:t></w:r></w:p></w:txbxContent>`;
+    const fb = fallbackText === null ? '' : `<mc:Fallback><w:pict><v:shape type="#_x0000_t202"><v:textbox>${inner(fallbackText ?? text)}</v:textbox></v:shape></w:pict></mc:Fallback>`;
+    return `<w:p><w:r><mc:AlternateContent><mc:Choice Requires="wps"><w:drawing><wp:anchor><a:graphic><a:graphicData><wps:wsp ${NS}><wps:txbx>${inner(text)}</wps:txbx></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></mc:Choice>${fb}</mc:AlternateContent></w:r></w:p>`;
+  };
+  const doc = (...boxes: string[]): Uint8Array => docxFixture({ body: wp('Lead ZQL') + boxes.join('') + wp('Tail ZQT') });
+  const count = (md: string, token: string): number => md.split(token).length - 1;
+
+  it('by default the words of a box are in the text twice (a paragraph and a "Text box:" note) and nothing is said', async () => {
+    const r = await extractBytes({ name: 'b.docx', bytes: doc(boxRun('Torque ZQB1')) });
+    expect(count(r.markdown!, 'ZQB1')).toBe(2); expect(r.markdown).toContain('> Text box: Torque ZQB1'); expect(r.warnings.join('|')).not.toMatch(/text box/i);
+  });
+  it('with the option each box is read once: the note stays, the paragraph goes, a warning counts the boxes, the passages after it move up', async () => {
+    const bytes = doc(boxRun('Torque ZQB1'), boxRun('Gauge ZQB2'));
+    const before = await extractBytes({ name: 'b.docx', bytes }); const after = await extractBytes({ name: 'b.docx', bytes }, { dedupeTextBoxes: true });
+    expect(count(after.markdown!, 'ZQB1')).toBe(1); expect(count(after.markdown!, 'ZQB2')).toBe(1); expect(after.markdown).toContain('> Text box: Torque ZQB1');
+    expect(after.warnings.join('|')).toMatch(/2 text box\(es\) were read once instead of twice \(dedupeTextBoxes\)/);
+    const line = (md: string): number => md.split('\n').findIndex((l) => l.includes('ZQT')) + 1;
+    expect(line(after.markdown!)).toBeLessThan(line(before.markdown!));
+    expect(before.markdown!.replace(/\n\nTorque ZQB1|\n\nGauge ZQB2/g, '')).toBe(after.markdown);   // the only difference is the copies
+  });
+  it('a box whose copy says something else, or has no copy, is left alone and not counted', async () => {
+    const r = await extractBytes({ name: 'b.docx', bytes: doc(boxRun('Torque ZQB1', 'Other words ZQB2'), boxRun('Solo ZQB3', null)) }, { dedupeTextBoxes: true });
+    expect(count(r.markdown!, 'ZQB1')).toBe(1); expect(count(r.markdown!, 'ZQB2')).toBe(1); expect(count(r.markdown!, 'ZQB3')).toBe(1);   // a Fallback with other words is still read as a paragraph
+    expect(r.warnings.join('|')).not.toMatch(/read once instead of twice/);
+  });
+  it('pictures are returned the same with and without the option, and a picture in the copy is not lost', async () => {
+    const A = pngOf(40, 30, [200, 30, 30]);
+    const bytes = docxWithPictures(wp('Lead ZQL') + picBoxPara({ text: 'Box ZQB4', pics: [{ rid: 'rIdImg0', alt: 'In the box' }], fallback: 'vml' }) + wp('Tail ZQT'), [{ name: 'a.png', bytes: A }]);
+    const a = await extractBytes({ name: 'p.docx', bytes }, { images: true }); const b = await extractBytes({ name: 'p.docx', bytes }, { images: true, dedupeTextBoxes: true });
+    expect(b.images!.map((x) => [x.sha256, x.inTextBox, x.alt])).toEqual(a.images!.map((x) => [x.sha256, x.inTextBox, x.alt]));
+    expect(count(b.markdown!, 'ZQB4')).toBe(1); expect(count(a.markdown!, 'ZQB4')).toBe(2);
+  });
+  it('imageDetail counts the boxes read twice and changes no text; dedupeTextBoxes alone changes no picture field', async () => {
+    const bytes = docxWithPictures(wp('Lead') + picBoxPara({ text: 'Box ZQB5', pics: [{ rid: 'rIdImg0' }], fallback: 'vml' }), [{ name: 'a.png', bytes: pngOf(40, 30, [1, 2, 3]) }]);
+    const plain = await extractBytes({ name: 'p.docx', bytes }, { images: true }); const detail = await extractBytes({ name: 'p.docx', bytes }, { images: true, imageDetail: true });
+    expect(detail.markdown).toBe(plain.markdown); expect(detail.warnings.join('|')).toMatch(/1 text box\(es\) are read twice: .*dedupeTextBoxes: true reads each once/);
+    expect(plain.warnings.join('|')).not.toMatch(/read twice/);
+  });
+  it('a result with the option is not read from or written to the text cache', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'librarian-dedupe-')); const file = path.join(dir, 'b.docx'); fs.writeFileSync(file, doc(boxRun('Torque ZQB6'))); const cache = path.join(dir, 'cache');
+    try {
+      const plain = await extractFile(file, {}, cache); const cached = await extractFile(file, {}, cache);
+      expect([plain.cached, cached.cached]).toEqual([false, true]); expect(count(cached.markdown!, 'ZQB6')).toBe(2);
+      const once = await extractFile(file, { dedupeTextBoxes: true }, cache); const again = await extractFile(file, { dedupeTextBoxes: true }, cache);
+      expect([once.cached, again.cached]).toEqual([false, false]); expect(count(again.markdown!, 'ZQB6')).toBe(1);
+      expect(count((await extractFile(file, {}, cache)).markdown!, 'ZQB6')).toBe(2);   // the plain entry is the one that was cached
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 });
