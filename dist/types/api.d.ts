@@ -1,5 +1,6 @@
 import { type LibrarianConfig } from './config.js';
 import { type DoctorReport } from './doctor.js';
+import type { RerankInfo } from './rerank.js';
 import type { AnswerLeg } from './levelReport.js';
 import type { DocumentInfo, DocumentMeta, MetaFilter } from './metaTypes.js';
 /** The version of the shapes in this file. It changes only when a shape changes in a way that can break a caller (see the promise above). */
@@ -54,6 +55,7 @@ export interface LibrarianHit {
     /** only with `loc`: where to open the original (the same as `Librarian.open(hit)` without `headingPath`) */ open?: HitOpen;
     /** only with `dedupe: 'stem'`, and only when siblings were folded into this hit: their paths relative to the library's folder (for example `Manual.pdf` for a hit on `Manual.docx`) */ alsoIn?: string[];
     /** only when a `metadata` block applies to the library and `refresh` has read the document: its document metadata (doc_id, revision, status ... with the source of each field and the fields that held only placeholder text) */ meta?: DocumentMeta;
+    /** only when a top-level `rerank` block is configured and the reranker scored this passage: its own score (the scale is the endpoint's, 0 to 1 or a logit: only the order of the scores means something). `score` stays the fused score, and the hits are in the order `SearchResult.rerank.order` names. */ rerankScore?: number;
 }
 /** Document files of a library that are not extracted yet: a search never extracts them, `refresh` does. */
 export interface NotExtracted {
@@ -70,7 +72,8 @@ export interface SearchResult {
     /** the passages, best first, at most 20 */ hits: LibrarianHit[];
     /** ids of the libraries that were read */ searched: string[];
     /** ids of the libraries visible to this Librarian that were left out because they are out of scope from the working directory (the same list as `notSearched` in `search --json`, ids only). Always empty with an allow-list, and when `corpus` / `filter` name the libraries. Never names a library the allow-list hides. */ notSearched: string[];
-    /** present only when a configured neural embedding leg did not fully answer: what happened and what answered instead */ note?: string;
+    /** present only when a configured neural embedding leg did not fully answer, or a configured reranker did not answer: what happened and what answered instead */ note?: string;
+    /** present only when a top-level `rerank` block is configured: how the reranking went and the order the hits are in (`blend` = the fused top passages reordered by the reranker blended with the fused order; `fused` = untouched, with `reason`) */ rerank?: RerankInfo;
     /** present only when document files in the searched libraries are not extracted yet (their text cannot be found until `refresh`) */ notExtracted?: NotExtracted[];
     /** present only when a library that was not read matches the question clearly better: `{ corpus, file }` */ better?: {
         corpus: string;
@@ -124,8 +127,10 @@ export interface AnswerResult {
         corpus: string;
         file: string;
     };
-    /** only when a configured neural embedding leg did not fully answer */
+    /** only when a configured neural embedding leg did not fully answer, or a configured reranker did not answer */
     note?: string;
+    /** only when a top-level `rerank` block is configured (see `SearchResult.rerank`) */
+    rerank?: RerankInfo;
 }
 /** One library, as `list()` shows it. */
 export interface LibraryInfo {

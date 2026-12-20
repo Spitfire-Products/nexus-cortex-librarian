@@ -21,7 +21,7 @@ import {
   poolFor,
   refineBy,
   visionHelp
-} from "./chunk-HXWGSYPA.js";
+} from "./chunk-SWESL2ZR.js";
 import {
   LibraryBusyError,
   SetupError,
@@ -47,7 +47,7 @@ import {
   scopeNote,
   setCorpusScope,
   withLibraryLock
-} from "./chunk-2ENBRBOP.js";
+} from "./chunk-OYUB77NQ.js";
 import {
   buildIndex,
   describePlan,
@@ -60,7 +60,7 @@ import {
   planJson,
   storeRoot,
   validateMetaFilter
-} from "./chunk-5CFT5LFF.js";
+} from "./chunk-PKGPM4TZ.js";
 import "./chunk-GWO4SI2K.js";
 import "./chunk-7KO66BL4.js";
 import "./chunk-3SYJYB7Y.js";
@@ -84,7 +84,7 @@ if (cmd === "documents" && (args.includes("--help") || args.includes("-h"))) {
   process.exit(0);
 }
 if (cmd === "serve" || cmd === "key") {
-  const { runHttpCommand } = await import("./command-Y3VZJLGW.js");
+  const { runHttpCommand } = await import("./command-CCBURBBZ.js");
   process.exit(await runHttpCommand(args));
 }
 if (cmd === void 0 || args.includes("--help") || args.includes("-h") || cmd === "help") {
@@ -278,11 +278,12 @@ switch (cmd) {
     const hits = found.hits;
     const better = lib.better(q, hits, plan);
     const pend = lib.pending(plan);
-    console.log(has("--json") ? JSON.stringify({ hits: refine ? hits.map((h) => ({ ...h, docKey: h.rel })) : hits, ...planJson(plan), ...pend.length ? { notExtracted: pend } : {}, ...better ? { better: { corpus: better.corpus, file: better.rel } } : {}, ...found.note ? { note: found.note } : {} }, null, 2) : `${hits.map((h) => `[${h.n}] ${h.cite ?? `${h.rel}${h.heading ? " \u203A " + h.heading : ""}:${h.start}-${h.end}`}  (${h.score}, ${h.via.join("+")})
+    console.log(has("--json") ? JSON.stringify({ hits: refine ? hits.map((h) => ({ ...h, docKey: h.rel })) : hits, ...planJson(plan), ...pend.length ? { notExtracted: pend } : {}, ...better ? { better: { corpus: better.corpus, file: better.rel } } : {}, ...found.note ? { note: found.note } : {}, ...found.rerank ? { rerank: found.rerank } : {} }, null, 2) : `${hits.map((h) => `[${h.n}] ${h.cite ?? `${h.rel}${h.heading ? " \u203A " + h.heading : ""}:${h.start}-${h.end}`}  (${h.score}, ${h.via.join("+")}${h.rerankScore !== void 0 ? `, rerank ${h.rerankScore}` : ""})
     ${h.text.replace(/\s+/g, " ").slice(0, 200)}`).join("\n") || "No matches."}
 
 ${describePlan(plan, "cli", better, pend).join("\n")}${found.note ? `
-${found.note}` : ""}`);
+${found.note}` : ""}${found.rerank?.state === "ok" ? `
+Ordered by the reranker blended with the fused order (blend ${found.rerank.blend}; the first ${found.rerank.candidates} passages were reranked).` : ""}`);
     break;
   }
   case "ask": {
@@ -290,7 +291,7 @@ ${found.note}` : ""}`);
     if (!q) usage();
     unknownCorpus();
     const r = await lib.ask(q, { ...corpus ? { corpus } : {}, k, ...all ? { all } : {} });
-    console.log(has("--json") ? JSON.stringify({ answer: r.answer, sources: r.answer.sources, hits: r.hits, ...planJson(r.plan), ...lib.pending(r.plan).length ? { notExtracted: lib.pending(r.plan) } : {}, ...r.better ? { better: { corpus: r.better.corpus, file: r.better.rel } } : {}, ...r.note ? { note: r.note } : {} }, null, 2) : `${formatAnswer(r.answer)}
+    console.log(has("--json") ? JSON.stringify({ answer: r.answer, sources: r.answer.sources, hits: r.hits, ...planJson(r.plan), ...lib.pending(r.plan).length ? { notExtracted: lib.pending(r.plan) } : {}, ...r.better ? { better: { corpus: r.better.corpus, file: r.better.rel } } : {}, ...r.note ? { note: r.note } : {}, ...r.rerank ? { rerank: r.rerank } : {} }, null, 2) : `${formatAnswer(r.answer)}
 
 ${describePlan(r.plan, "cli", r.better, lib.pending(r.plan)).join("\n")}${r.note ? `
 ${r.note}` : ""}`);

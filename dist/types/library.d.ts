@@ -1,6 +1,7 @@
 import { type Answer } from './answer.js';
 import { type CorpusConfig, type LibrarianConfig } from './config.js';
 import { type Hit } from './retrieve.js';
+import { type RerankInfo } from './rerank.js';
 import type { MetaFilter } from './metaTypes.js';
 export interface ListedCorpus {
     id: string;
@@ -37,7 +38,8 @@ export interface Library {
     search(query: string, opts?: SearchOptions): Hit[]; /** the same search for a caller that can await, with the neural embedding leg when an `embedding` block applies to a library (see retrieve.ts searchAsync); without one the passages are exactly those of `search`. `note` is present only when a block applies and its leg did not fully answer. */
     searchAsync(query: string, opts?: SearchOptions): Promise<{
         hits: Hit[];
-        note?: string;
+        note?: string; /** only when a top-level `rerank` block is configured: how the reranking went (see rerank.ts); the passages are then in blend order when `order` is `blend` */
+        rerank?: RerankInfo;
     }>; /** which libraries a search with these options reads, and which registered ones it does not (scope) */
     plan(opts?: {
         corpus?: string;
@@ -50,8 +52,9 @@ export interface Library {
         answer: Answer;
         hits: Hit[];
         plan: SearchPlan;
-        better: Better | null; /** only when an `embedding` block applies and its leg did not fully answer */
-        note?: string;
+        better: Better | null; /** only when an `embedding` block applies and its leg did not fully answer, or a configured reranker did not answer */
+        note?: string; /** only when a top-level `rerank` block is configured */
+        rerank?: RerankInfo;
     }>;
 }
 /** Is `inner` the same directory as `outer` or below it? */
@@ -103,5 +106,9 @@ export declare function planJson(plan: SearchPlan): {
         builtin?: true;
     }>;
 };
-export declare function openLibrary(cfg?: LibrarianConfig, env?: NodeJS.ProcessEnv): Library;
+/** `rerankFetch`: the `fetch` the reranker call uses (tests inject a fake; default: the global one). */
+export interface OpenLibraryOptions {
+    rerankFetch?: typeof fetch;
+}
+export declare function openLibrary(cfg?: LibrarianConfig, env?: NodeJS.ProcessEnv, lo?: OpenLibraryOptions): Library;
 export declare function formatAnswer(a: Answer): string;

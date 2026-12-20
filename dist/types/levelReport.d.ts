@@ -28,6 +28,7 @@ export interface LevelDetailInput {
         reason?: string;
     };
     /** a top-level or library `embedding` block exists at all (a switched-off block still counts) */ hasEmbeddingBlock: boolean;
+    /** absent = no top-level `rerank` block (the sentence is the one it always was); `on` = a `rerank` block with valid settings (and, in `doctor`, an endpoint that answered); `not-working` = a block that is switched off, invalid or does not answer */ rerank?: 'on' | 'not-working';
 }
 /** The three extra facts about one library, from the facts `levelOf` was given. */
 export declare function levelDetails(cfg: LibrarianConfig, c: Pick<CorpusConfig, 'sensitive'>, i: LevelDetailInput, env?: NodeJS.ProcessEnv): LevelDetails;

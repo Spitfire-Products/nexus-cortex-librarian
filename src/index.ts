@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Spitfire-Commercial
 // Copyright (c) 2025-2026 Spitfire Products. See LICENSE and LICENSE-COMMERCIAL.md.
-export { loadConfig, loadConfigFile, mergeConfigs, applySgrepPath, sgrepHintOf, configFiles, storeRoot, packageDir, builtinCorpusDir, builtinCorpus, BUILTIN_CORPUS_ID, type CorpusConfig, type AnswerConfig, type LibrarianConfig, type EmbeddingConfig, type SemanticConfig, type SemanticEngine } from './config.js';
+export { loadConfig, loadConfigFile, mergeConfigs, applySgrepPath, sgrepHintOf, configFiles, storeRoot, packageDir, builtinCorpusDir, builtinCorpus, BUILTIN_CORPUS_ID, type CorpusConfig, type AnswerConfig, type LibrarianConfig, type EmbeddingConfig, type RerankConfig, type SemanticConfig, type SemanticEngine } from './config.js';
 export { chunkText, type Chunk } from './chunk.js';
 export { Bm25, tokenize } from './bm25.js';
 export { buildIndex, buildIndexAsync, listFiles } from './store.js';
 export { search, searchAsync, type Hit, type AsyncSearch } from './retrieve.js';
 export { answer, extractiveAnswer, type Answer } from './answer.js';
-export { openLibrary, formatAnswer, resolveScope, planSearch, describePlan, planJson, isInside, type Library, type ListedCorpus, type SearchOptions, type Scope, type SearchPlan, type PlanEntry } from './library.js';
+export { openLibrary, formatAnswer, resolveScope, type OpenLibraryOptions, planSearch, describePlan, planJson, isInside, type Library, type ListedCorpus, type SearchOptions, type Scope, type SearchPlan, type PlanEntry } from './library.js';
 export { evaluate, evaluateAsync, parseCases, loadCases, type EvalResult } from './eval.js';
 export { createLibrarianMCP, type LibrarianMcpOptions } from './mcp.js';
 export { libraryStatus, formatStatus, type StatusReport, type LibraryStatus } from './status.js';
@@ -17,6 +17,8 @@ export { doctorReport, doctorReportAsync, doctorScope, doctorExitCode, formatDoc
 export { resolveEmbedding, embeddingKilled, engineOf, embedTexts, embedQuery, l2normalize, EmbedError, DEFAULT_QUERY_TIMEOUT_MS, DEFAULT_INDEX_TIMEOUT_MS, DEFAULT_BATCH, DEFAULT_SEMANTIC_MIN, type EmbeddingSettings, type ResolvedEmbedding } from './embed.js';
 export { readVectors, writeVectors, chunkKey, quantizeInt8, vectorCompat, VECTORS_BIN, VECTORS_META, type VectorMeta, type VectorSet } from './vectors.js';
 export { embedIndex, neuralHealth, resetNeuralHealth, neuralReport, probeNeural, type NeuralReport, type NeuralState, type NeuralOutcome, type EmbedIndexResult, type EmbedIndexOptions } from './neural.js';
+// Optional reranking (README: "Optional reranking"): the settings, the endpoint client, the blend and the window rule.
+export { resolveRerank, rerankKilled, rerankHits, rerankScores, parseScores, blendOrder, arrangeWindow, rerankReport, probeRerank, formatRerank, RerankError, DEFAULT_RERANK_TOP_N, DEFAULT_RERANK_BLEND, DEFAULT_RERANK_MAX_CHARS, DEFAULT_RERANK_TIMEOUT_MS, RERANK_FUSED_KEEP, type RerankSettings, type ResolvedRerank, type RerankInfo, type Reranked, type RerankReport, type RerankState } from './rerank.js';
 export { levelOf, formatLevel, type Level, type LevelInput } from './level.js';
 export { answerLegOf, levelDetails, summarizeLevels, formatLevelDetails, formatLevelSummary, type AnswerLeg, type LevelDetails, type LevelDetailInput, type LevelSummary, type LevelRow } from './levelReport.js';
 // The programmatic API (contract v1) and the allow-list that limits a caller to some libraries (README: "Programmatic API (contract v1)").

@@ -2,7 +2,7 @@
   "corpus": "cortex-docs",
   "generator": "build-cortex-docs",
   "generatorVersion": 1,
-  "nexusCortexVersion": "4.141.60",
+  "nexusCortexVersion": "4.141.61",
   "counts": {
     "docs": 23,
     "settings": 518,
@@ -13,13 +13,13 @@
     {
       "path": "packages/cli/bin/cortex.js",
       "as": "commands.md",
-      "sha256": "19ae59b654f207783307d6e2a7141247ab122128d44e41ff6f855b265c3d7ea5",
-      "bytes": 51433
+      "sha256": "4816dd0615536fb377ed814bd5d8927c1d307c6f8c26dc50961c764687bf709b",
+      "bytes": 51689
     },
     {
       "path": "packages/cli/src/index.ts",
       "as": "commands.md",
-      "sha256": "ac8d6cc14aaff767ad1dd803b16cd45161761a4e7fce420d9cf111a280680dd6",
+      "sha256": "b6b8ee5f6bbfd1e1308f8705bce41028ed4c7d522dba82c8d376c81b7bbe9d70",
       "bytes": 83346
     },
     {
@@ -43,7 +43,7 @@
     {
       "path": "docs/AUTORESEARCH.md",
       "as": "docs/AUTORESEARCH.md",
-      "sha256": "3671e394bbdbe62db77ff90cbd6597c836a33fca27405f4b2b248d96f26dd381",
+      "sha256": "66b2fdb2196808cf79ba0febc008dcd21cdf239636cf06d566308aa50085f4ab",
       "bytes": 39857
     },
     {
@@ -61,8 +61,8 @@
     {
       "path": "docs/configuration.md",
       "as": "docs/configuration.md",
-      "sha256": "dda6c261a6d2417d08b0051e83eef9f5db77a05d345b2b7dec89f4781b58cc97",
-      "bytes": 20522
+      "sha256": "0d339169196581c29b73cd55365444d9ebec58a7d29ef69b656f728b654d37dc",
+      "bytes": 20576
     },
     {
       "path": "docs/HARNESS_ONBOARDING.md",
@@ -109,14 +109,14 @@
     {
       "path": "docs/user-guide.md",
       "as": "docs/user-guide.md",
-      "sha256": "337f0bcc0b931ae8621433e042eb4489e1682b230b71fd40125d169c71c5989b",
-      "bytes": 22043
+      "sha256": "39d179808054dd02859f875d605b7a24bee573b6f2304f5847e2709320c2462f",
+      "bytes": 23215
     },
     {
       "path": ".env.defaults",
       "as": "levers.md",
-      "sha256": "9fab08cb272f79375f59e8c34a3321795d1ada0142dfa20efe98c27070bfc536",
-      "bytes": 396657
+      "sha256": "0cfc4b6ae114c426ea0a1b80a7334870b4ed4e8013e044e8a4a6e44a6321b231",
+      "bytes": 397728
     },
     {
       "path": "packages/canon/README.md",
@@ -169,14 +169,14 @@
     {
       "path": "README.md",
       "as": "README.md",
-      "sha256": "3008f39ccee0a0fdec4d2c167d4204f4285a37c4ff9acd47cb50c30c1b6c6e39",
-      "bytes": 13572
+      "sha256": "163431674789453623b46d928fea305cf7997bcaf8285940ed513fd2837b21b3",
+      "bytes": 13713
     }
   ],
   "files": [
     {
       "path": "commands.md",
-      "sha256": "2dbd52bed74e636602e73abe75a3e5f7c03656a49d3d38f966517fe266d37028",
+      "sha256": "d31ba87dc12a3727485a3c1d5c1fd7767039f30bb1b1c770c4ce8ab3a4a0fdde",
       "bytes": 68126
     },
     {
@@ -191,7 +191,7 @@
     },
     {
       "path": "docs/AUTORESEARCH.md",
-      "sha256": "3671e394bbdbe62db77ff90cbd6597c836a33fca27405f4b2b248d96f26dd381",
+      "sha256": "66b2fdb2196808cf79ba0febc008dcd21cdf239636cf06d566308aa50085f4ab",
       "bytes": 39857
     },
     {
@@ -206,8 +206,8 @@
     },
     {
       "path": "docs/configuration.md",
-      "sha256": "dda6c261a6d2417d08b0051e83eef9f5db77a05d345b2b7dec89f4781b58cc97",
-      "bytes": 20522
+      "sha256": "0d339169196581c29b73cd55365444d9ebec58a7d29ef69b656f728b654d37dc",
+      "bytes": 20576
     },
     {
       "path": "docs/HARNESS_ONBOARDING.md",
@@ -246,13 +246,13 @@
     },
     {
       "path": "docs/user-guide.md",
-      "sha256": "337f0bcc0b931ae8621433e042eb4489e1682b230b71fd40125d169c71c5989b",
-      "bytes": 22043
+      "sha256": "39d179808054dd02859f875d605b7a24bee573b6f2304f5847e2709320c2462f",
+      "bytes": 23215
     },
     {
       "path": "levers.md",
-      "sha256": "3c5e684889da1e051307b230b3c29d20c50b54c69185e5d5c13a1b02e5e153cc",
-      "bytes": 242234
+      "sha256": "355e67a3d6278e84dcbe8ae0f652ead8b849dc197e9deb68c0e66fdc7a2efbf7",
+      "bytes": 243009
     },
     {
       "path": "packages/canon.md",
@@ -296,8 +296,8 @@
     },
     {
       "path": "README.md",
-      "sha256": "3008f39ccee0a0fdec4d2c167d4204f4285a37c4ff9acd47cb50c30c1b6c6e39",
-      "bytes": 13572
+      "sha256": "163431674789453623b46d928fea305cf7997bcaf8285940ed513fd2837b21b3",
+      "bytes": 13713
     }
   ]
 }

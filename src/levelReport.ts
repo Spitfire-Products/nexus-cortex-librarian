@@ -41,6 +41,7 @@ export interface LevelDetailInput {
   id: string; level: Level; semanticOff: boolean; engine: SemanticEngine; sgrep: SgrepLeg;
   /** the neural leg: absent = no `embedding` block applies; `off` = a block exists and is switched off (reason in `reason`) */ neural?: { state: NeuralLeg | 'off'; reason?: string };
   /** a top-level or library `embedding` block exists at all (a switched-off block still counts) */ hasEmbeddingBlock: boolean;
+  /** absent = no top-level `rerank` block (the sentence is the one it always was); `on` = a `rerank` block with valid settings (and, in `doctor`, an endpoint that answered); `not-working` = a block that is switched off, invalid or does not answer */ rerank?: 'on' | 'not-working';
 }
 
 /** The three extra facts about one library, from the facts `levelOf` was given. */
@@ -74,7 +75,7 @@ function nextLevelOf(i: LevelDetailInput, a: AnswerLeg, neural: NeuralLeg | unde
   if (a.why === 'not-configured') return 'retrieval is at the highest level this package has; add an "answer" block (an OpenAI-compatible chat endpoint) for model-written answers, or keep the extractive answers that need no model.';
   if (a.why === 'incomplete') return 'retrieval is at the highest level this package has; the "answer" block needs a baseUrl and a model for model-written answers.';
   if (a.why === 'sensitive') return 'retrieval is at the highest level this package has; for a model answer on this sensitive library point the "answer" block at an endpoint on this machine or a private network.';
-  return 'none: this is the highest level this package has (no reranking and no entity graph).';
+  return i.rerank === 'on' ? 'none: this is the highest level this package has (reranking is on; no entity graph).' : i.rerank === 'not-working' ? 'none: this is the highest level this package has (reranking is configured but not working: see the rerank line; no entity graph).' : 'none: this is the highest level this package has (no reranking and no entity graph).';
 }
 
 // ---- the whole install ----------------------------------------------------------------------------------------------------------------------------------------------------------------------

@@ -610,7 +610,7 @@ FLAGS:
   --pr MODE           PR management (review, list, create)
 
 ENVIRONMENT:
-  CORTEX_URL          Server URL (default: http://localhost:4000)
+  CORTEX_URL          Server URL (default: http://127.0.0.1:4000)
   PORT                Server port (default: 4000)
   SERVER_IDLE_TIMEOUT Server auto-shutdown after N seconds idle (default: 0 = off)
 
@@ -653,7 +653,7 @@ SERVER:
 Global options of every subcommand:
 
 - `-V, --version` — output the version number
-- `--server <url>` — Server URL (default http://localhost:4000)
+- `--server <url>` — Server URL (default http://127.0.0.1:4000)
 - `--debug` — Enable debug logging
 - `--json` — Output JSON format
 - `--no-color` — Disable colored output
@@ -1378,7 +1378,7 @@ Options:
 - `--strategy <label>` — arm persona/strategy label recorded with each run (effectiveness layer; else inherits CORTEX_ARM_STRATEGY)
 - `--harness-ref <ref>` — override the auto-stamped git SHA (single-box base/candidate sim)
 - `--benchmark-source <src>` — benchmark source label (default: cortex-bench)
-- `--server-url <url>` — cortex server URL (default: $CORTEX_SERVER_URL or http://localhost:4000)
+- `--server-url <url>` — cortex server URL (default: $CORTEX_SERVER_URL or http://127.0.0.1:4000)
 - `--run-cmd <template>` — NON-CORTEX target: grade a shell command per task ({prompt}/{case} substituted) instead of a cortex server — pair with numeric verifiers
 - `--build-cmd <cmd>` — one-shot build, run once in --cwd before benching a --run-cmd target
 - `--cwd <dir>` — working dir for --run-cmd/--build-cmd (default: project root)

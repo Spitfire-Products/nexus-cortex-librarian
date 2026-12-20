@@ -324,6 +324,16 @@ function cleanEmbeddingBlock(raw) {
   }
   return out;
 }
+var RERANK_KEYS = ["provider", "baseUrl", "model", "apiKeyEnv", "topN", "blend", "maxChars", "timeoutMs", "private"];
+function cleanRerankBlock(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return void 0;
+  const out = {};
+  for (const k of RERANK_KEYS) {
+    const v = raw[k];
+    if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") out[k] = v;
+  }
+  return out;
+}
 function configFiles(env = process.env, cwd = process.cwd()) {
   const home = env.CORTEX_HOME || env.HOME || os2.homedir();
   const files = [path2.join(home, ".cortex", "corpora.json"), path2.join(cwd, ".cortex", "corpora.json")];
@@ -405,6 +415,7 @@ function mergeFiles(files, env) {
   const byId = /* @__PURE__ */ new Map();
   let answer2;
   let embedding;
+  let rerank;
   let semantic;
   let metadata;
   let pdfCopy;
@@ -438,6 +449,10 @@ function mergeFiles(files, env) {
       if (e) embedding = { ...embedding, ...e };
     }
     {
+      const r = cleanRerankBlock(c.rerank);
+      if (r) rerank = { ...rerank, ...r };
+    }
+    {
       const sc = cleanSemantic(c.semantic, f, env);
       if (sc && typeof sc === "object" && !Array.isArray(sc)) semantic = { ...semantic, ...sc };
     }
@@ -456,9 +471,9 @@ function mergeFiles(files, env) {
     if (c.storeDir) storeDir = c.storeDir;
     if (typeof c.builtin === "boolean") builtin = c.builtin;
   }
-  return { corpora: byId, ...answer2 ? { answer: answer2 } : {}, ...embedding ? { embedding } : {}, ...semantic ? { semantic } : {}, ...metadata ? { metadata } : {}, ...pdfCopy ? { pdfCopy } : {}, ...vision ? { vision } : {}, ...storeDir ? { storeDir } : {}, ...builtin !== void 0 ? { builtin } : {} };
+  return { corpora: byId, ...answer2 ? { answer: answer2 } : {}, ...embedding ? { embedding } : {}, ...rerank ? { rerank } : {}, ...semantic ? { semantic } : {}, ...metadata ? { metadata } : {}, ...pdfCopy ? { pdfCopy } : {}, ...vision ? { vision } : {}, ...storeDir ? { storeDir } : {}, ...builtin !== void 0 ? { builtin } : {} };
 }
-var assemble = (m, corpora) => ({ corpora, ...m.answer ? { answer: m.answer } : {}, ...m.embedding ? { embedding: m.embedding } : {}, ...m.semantic ? { semantic: m.semantic } : {}, ...m.metadata ? { metadata: m.metadata } : {}, ...m.pdfCopy ? { pdfCopy: m.pdfCopy } : {}, ...m.vision ? { vision: m.vision } : {}, ...m.storeDir ? { storeDir: m.storeDir } : {}, ...m.builtin !== void 0 ? { builtin: m.builtin } : {} });
+var assemble = (m, corpora) => ({ corpora, ...m.answer ? { answer: m.answer } : {}, ...m.embedding ? { embedding: m.embedding } : {}, ...m.rerank ? { rerank: m.rerank } : {}, ...m.semantic ? { semantic: m.semantic } : {}, ...m.metadata ? { metadata: m.metadata } : {}, ...m.pdfCopy ? { pdfCopy: m.pdfCopy } : {}, ...m.vision ? { vision: m.vision } : {}, ...m.storeDir ? { storeDir: m.storeDir } : {}, ...m.builtin !== void 0 ? { builtin: m.builtin } : {} });
 function loadConfig(env = process.env, cwd = process.cwd(), builtinDir = void 0, allowedCorpora = void 0) {
   const m = mergeFiles(configFiles(env, cwd), env);
   const dir = m.builtin === false ? null : builtinDir === void 0 ? builtinCorpusDir() : builtinDir;
@@ -483,12 +498,13 @@ function mergeConfigs(base, over) {
   const answer2 = base.answer || over.answer ? { ...base.answer, ...over.answer } : void 0;
   const embedding = base.embedding || over.embedding ? { ...base.embedding, ...over.embedding } : void 0;
   const semantic = base.semantic || over.semantic ? { ...base.semantic, ...over.semantic } : void 0;
+  const rerank = base.rerank || over.rerank ? { ...base.rerank, ...over.rerank } : void 0;
   const metadata = mergeMetadataBlocks(base.metadata, over.metadata);
   const pdfCopy = mergePdfCopyBlocks(base.pdfCopy, over.pdfCopy);
   const vision = mergeVisionBlocks(base.vision, over.vision);
   const storeDir = over.storeDir ?? base.storeDir;
   const builtin = over.builtin ?? base.builtin;
-  return { corpora: [...byId.values()], ...answer2 ? { answer: answer2 } : {}, ...embedding ? { embedding } : {}, ...semantic ? { semantic } : {}, ...metadata ? { metadata } : {}, ...pdfCopy ? { pdfCopy } : {}, ...vision ? { vision } : {}, ...storeDir ? { storeDir } : {}, ...builtin !== void 0 ? { builtin } : {} };
+  return { corpora: [...byId.values()], ...answer2 ? { answer: answer2 } : {}, ...embedding ? { embedding } : {}, ...rerank ? { rerank } : {}, ...semantic ? { semantic } : {}, ...metadata ? { metadata } : {}, ...pdfCopy ? { pdfCopy } : {}, ...vision ? { vision } : {}, ...storeDir ? { storeDir } : {}, ...builtin !== void 0 ? { builtin } : {} };
 }
 function storeRoot(cfg, env = process.env) {
   return cfg.storeDir ?? path2.join(env.CORTEX_HOME || env.HOME || os2.homedir(), ".cortex", "librarian");
@@ -2014,6 +2030,266 @@ async function searchAsync(corpus, cfg, query, k, storeDir, env = process.env, c
   return { hits, ...note ? { note } : {} };
 }
 
+// src/rerank.ts
+var DEFAULT_RERANK_TOP_N = 24;
+var DEFAULT_RERANK_BLEND = 0.5;
+var DEFAULT_RERANK_MAX_CHARS = 2e3;
+var DEFAULT_RERANK_TIMEOUT_MS = 6e3;
+var RERANK_FUSED_KEEP = 3;
+var MAX_REPLY_BYTES = 1e6;
+var MAX_QUERY_CHARS = 2e3;
+function rerankKilled(env = process.env) {
+  return ["1", "true", "yes", "on"].includes(String(env["LIBRARIAN_NO_RERANK"] ?? "").trim().toLowerCase());
+}
+var ENV_NAME3 = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
+var isInt3 = (v, lo, hi) => typeof v === "number" && Number.isInteger(v) && v >= lo && v <= hi;
+var isNum2 = (v, lo, hi) => typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
+function resolveRerank(cfg, searched, env = process.env) {
+  const b = cfg.rerank;
+  if (!b) return { kind: "none" };
+  if (rerankKilled(env)) return { kind: "off", reason: "switched off with LIBRARIAN_NO_RERANK=1", killed: true };
+  const bad2 = (reason) => ({ kind: "invalid", reason });
+  if (b.provider !== void 0 && b.provider !== "cohere-compatible" && b.provider !== "tei") return bad2('provider must be "cohere-compatible" or "tei"');
+  const provider = b.provider ?? "cohere-compatible";
+  if (typeof b.baseUrl !== "string" || !b.baseUrl) return bad2("baseUrl is required (for example http://127.0.0.1:8080)");
+  let url;
+  try {
+    url = new URL(b.baseUrl);
+  } catch {
+    return bad2("baseUrl is not a valid URL");
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return bad2("baseUrl must start with http:// or https://");
+  if (url.username || url.password) return bad2("baseUrl must not contain a user name or password (put the key in an environment variable and name it in apiKeyEnv)");
+  if (provider === "cohere-compatible" && (typeof b.model !== "string" || !b.model.trim())) return bad2('model is required for the "cohere-compatible" provider');
+  if (b.model !== void 0 && (typeof b.model !== "string" || b.model.length > 200)) return bad2("model must be a text of at most 200 characters");
+  if (b.apiKeyEnv !== void 0 && (typeof b.apiKeyEnv !== "string" || !ENV_NAME3.test(b.apiKeyEnv))) return bad2("apiKeyEnv must be the NAME of an environment variable (the key itself must never be written in a configuration file)");
+  if (b.topN !== void 0 && !isInt3(b.topN, 2, 50)) return bad2("topN must be a whole number between 2 and 50");
+  if (b.blend !== void 0 && !isNum2(b.blend, 0, 1)) return bad2("blend must be a number between 0 (the fused order) and 1 (the reranker order)");
+  if (b.maxChars !== void 0 && !isInt3(b.maxChars, 100, 2e4)) return bad2("maxChars must be a whole number between 100 and 20000");
+  if (b.timeoutMs !== void 0 && !isNum2(b.timeoutMs, 100, 6e5)) return bad2("timeoutMs must be between 100 and 600000");
+  if (b.private !== void 0 && typeof b.private !== "boolean") return bad2("private must be true or false");
+  const isPrivate = isPrivateEndpoint(b.baseUrl);
+  if (!isPrivate) {
+    if (searched.some((c) => c.sensitive === true)) return { kind: "invalid", refusal: true, reason: "a library read by this search is marked sensitive: its passages may only go to a rerank endpoint on this machine or a private network (no setting lifts this)" };
+    if (b.private !== false) return { kind: "invalid", refusal: true, reason: 'the endpoint is not on this machine or a private network, and "private" is true (the default): the passages of every search would be sent there. Use a local or private-network server, or set "private": false if you accept that' };
+    if (url.protocol !== "https:") return { kind: "invalid", refusal: true, reason: "an endpoint outside this machine and private networks needs https" };
+  }
+  const s = {
+    provider,
+    baseUrl: b.baseUrl.replace(/\/+$/, ""),
+    host: url.host,
+    private: isPrivate,
+    ...typeof b.model === "string" && b.model.trim() ? { model: b.model.trim() } : {},
+    ...b.apiKeyEnv ? { apiKeyEnv: b.apiKeyEnv } : {},
+    topN: b.topN ?? DEFAULT_RERANK_TOP_N,
+    blend: b.blend ?? DEFAULT_RERANK_BLEND,
+    maxChars: b.maxChars ?? DEFAULT_RERANK_MAX_CHARS,
+    timeoutMs: b.timeoutMs ?? DEFAULT_RERANK_TIMEOUT_MS
+  };
+  return { kind: "on", s };
+}
+var RerankError = class extends Error {
+  constructor(state, message, status) {
+    super(message);
+    this.state = state;
+    this.status = status;
+    this.name = "RerankError";
+  }
+};
+var redact2 = (msg, key) => {
+  let m = msg;
+  if (key && key.length >= 4) m = m.split(key).join("***");
+  return m.replace(/Bearer\s+\S+/gi, "Bearer ***").slice(0, 160);
+};
+var isAbort2 = (e) => {
+  const n = e?.name;
+  return n === "TimeoutError" || n === "AbortError";
+};
+var secs = (ms) => `${Math.round(ms / 100) / 10} s`.replace(/\.0 s$/, " s");
+async function readCapped(res) {
+  const rd = res.body?.getReader();
+  if (!rd) {
+    const t = await res.text();
+    if (t.length > MAX_REPLY_BYTES) throw new RerankError("error", "the reply is too large");
+    return t;
+  }
+  const parts = [];
+  let n = 0;
+  for (; ; ) {
+    const { done, value } = await rd.read();
+    if (done) break;
+    n += value.length;
+    if (n > MAX_REPLY_BYTES) {
+      try {
+        await rd.cancel();
+      } catch {
+      }
+      throw new RerankError("error", "the reply is too large");
+    }
+    parts.push(value);
+  }
+  return Buffer.concat(parts).toString("utf8");
+}
+function parseScores(json, want) {
+  const rows = Array.isArray(json) ? json : json?.results;
+  if (!Array.isArray(rows)) throw new RerankError("error", "the reply holds no list of scores");
+  if (rows.length !== want) throw new RerankError("error", `the reply holds ${rows.length} scores for ${want} passages`);
+  const out = new Array(want).fill(Number.NaN);
+  const seen = /* @__PURE__ */ new Set();
+  for (const r of rows) {
+    const o = r ?? {};
+    if (typeof o.index !== "number" || !Number.isInteger(o.index) || o.index < 0 || o.index >= want) throw new RerankError("error", "a score names a passage that was not sent");
+    if (seen.has(o.index)) throw new RerankError("error", "a passage is scored twice");
+    const sc = typeof o.relevance_score === "number" ? o.relevance_score : o.score;
+    if (typeof sc !== "number" || !Number.isFinite(sc)) throw new RerankError("error", "a score is not a number");
+    seen.add(o.index);
+    out[o.index] = sc;
+  }
+  return out;
+}
+async function rerankScores(s, query, docs, o) {
+  const fetchFn = o.fetchFn ?? fetch;
+  const key = s.apiKeyEnv ? o.env[s.apiKeyEnv] : void 0;
+  const q = query.slice(0, MAX_QUERY_CHARS);
+  const body = JSON.stringify(s.provider === "tei" ? { query: q, texts: docs, truncate: true } : { model: s.model, query: q, documents: docs, top_n: docs.length });
+  const timeoutMsg = `the endpoint did not answer within ${secs(s.timeoutMs)}`;
+  const ctl = new AbortController();
+  let timer;
+  const dead = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      ctl.abort();
+      reject(new RerankError("timeout", timeoutMsg));
+    }, s.timeoutMs);
+  });
+  const work = (async () => {
+    let res;
+    try {
+      res = await fetchFn(s.baseUrl + "/rerank", { method: "POST", redirect: "error", signal: ctl.signal, headers: { "content-type": "application/json", ...key ? { authorization: `Bearer ${key}` } : {} }, body });
+    } catch (e) {
+      if (isAbort2(e)) throw new RerankError("timeout", timeoutMsg);
+      const cause = e?.cause;
+      const code = cause?.code ?? cause?.errors?.[0]?.code;
+      throw new RerankError("error", redact2(`cannot reach the endpoint${code ? ` (${code})` : ""}`, key));
+    }
+    if (!res.ok) {
+      try {
+        await res.arrayBuffer();
+      } catch {
+      }
+      throw new RerankError("error", res.status === 401 || res.status === 403 ? `HTTP ${res.status}: the endpoint refused the credentials (is the variable named in apiKeyEnv set?)` : `HTTP ${res.status} from the endpoint`, res.status);
+    }
+    let json;
+    try {
+      json = JSON.parse(await readCapped(res));
+    } catch (e) {
+      if (e instanceof RerankError) throw e;
+      if (isAbort2(e)) throw new RerankError("timeout", timeoutMsg);
+      throw new RerankError("error", "the endpoint answered with something that is not JSON");
+    }
+    return parseScores(json, docs.length);
+  })();
+  work.catch(() => void 0);
+  try {
+    return await Promise.race([work, dead]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+function blendOrder(scores, blend) {
+  const n = scores.length;
+  const idx = scores.map((_, i) => i);
+  const byRerank = [...idx].sort((a, b) => scores[b] - scores[a] || a - b);
+  const rr = new Array(n);
+  byRerank.forEach((c, pos) => {
+    rr[c] = pos;
+  });
+  const norm = (rank) => n > 1 ? 1 - rank / (n - 1) : 1;
+  const total = idx.map((i) => (1 - blend) * norm(i) + blend * norm(rr[i]));
+  return idx.sort((a, b) => total[b] - total[a] || scores[b] - scores[a] || a - b);
+}
+function arrangeWindow(order, pool, k) {
+  const head = order.length;
+  const full = [...order, ...Array.from({ length: Math.max(0, pool - head) }, (_, i) => head + i)];
+  const g = Math.max(0, Math.min(RERANK_FUSED_KEEP, Math.floor(k / 2), head));
+  const take = /* @__PURE__ */ new Set();
+  for (let i = 0; i < g; i++) take.add(i);
+  for (const i of full) {
+    if (take.size >= k) break;
+    take.add(i);
+  }
+  return full.filter((i) => take.has(i));
+}
+var textOf = (h, maxChars) => (h.heading ? `${h.heading}
+${h.text}` : h.text).slice(0, maxChars);
+var cut = (pool, k) => pool.slice(0, k).map((h, i) => ({ ...h, n: i + 1 }));
+var fusedKept = (reason, state, hits, k, note) => ({ hits: cut(hits, k), info: { state, order: "fused", reason }, ...note ? { note } : {} });
+async function rerankHits(resolved, query, pool, k, o) {
+  if (resolved.kind === "none") return { hits: cut(pool, k), info: { state: "skipped", order: "fused" } };
+  if (resolved.kind === "off") return fusedKept(resolved.reason, "off", pool, k, `rerank: off (${resolved.reason}); the fused order is kept.`);
+  if (resolved.kind === "invalid") return fusedKept(resolved.reason, "failed", pool, k, `rerank: failed (${resolved.refusal ? "refused: " : "settings: "}${resolved.reason}); the fused order is kept.`);
+  const s = resolved.s;
+  if (o.lexical) return fusedKept("words-only search", "skipped", pool, k);
+  const head = pool.slice(0, s.topN);
+  if (head.length < 2) return fusedKept("fewer than two passages", "skipped", pool, k);
+  try {
+    const scores = await rerankScores(s, query, head.map((h) => textOf(h, s.maxChars)), o);
+    const order = blendOrder(scores, s.blend);
+    const picked = arrangeWindow(order, pool.length, k);
+    const hits = picked.map((i, pos) => ({ ...pool[i], n: pos + 1, ...i < head.length ? { rerankScore: Math.round(scores[i] * 1e5) / 1e5 } : {} }));
+    return { hits, info: { state: "ok", order: "blend", blend: s.blend, candidates: head.length } };
+  } catch (e) {
+    const reason = e instanceof RerankError ? e.message : "the reranker failed";
+    return fusedKept(reason, "failed", pool, k, `rerank: failed (${reason}); the fused order is kept.`);
+  }
+}
+function rerankReport(cfg, libraries, env = process.env) {
+  const r = resolveRerank(cfg, libraries, env);
+  if (r.kind === "none") return void 0;
+  const b = cfg.rerank;
+  const safeHost = (() => {
+    try {
+      return new URL(b.baseUrl ?? "").host || void 0;
+    } catch {
+      return void 0;
+    }
+  })();
+  const named = { ...b.provider === "tei" || b.provider === "cohere-compatible" ? { provider: b.provider } : {}, ...safeHost ? { host: safeHost } : {} };
+  if (r.kind === "off") return { state: "off", reason: r.reason, ...named };
+  if (r.kind === "invalid") return { state: "invalid", reason: r.reason, ...named };
+  const s = r.s;
+  return { state: "configured", provider: s.provider, host: s.host, private: s.private, ...s.model ? { model: s.model } : {}, topN: s.topN, blend: s.blend, maxChars: s.maxChars, timeoutMs: s.timeoutMs, ...s.apiKeyEnv ? { keySet: !!env[s.apiKeyEnv] } : {} };
+}
+async function probeRerank(cfg, libraries, env, report, probeQuery, o = {}) {
+  if (report.state !== "configured") return report;
+  const r = resolveRerank(cfg, libraries, env);
+  if (r.kind !== "on") return report;
+  const t0 = Date.now();
+  try {
+    await rerankScores(r.s, probeQuery, ["an overview of the main topics", "a list of unrelated items"], { env, ...o.fetchFn ? { fetchFn: o.fetchFn } : {} });
+    return { ...report, state: "ok", probe: { state: "ok", ms: Date.now() - t0 } };
+  } catch (e) {
+    const ee = e;
+    const timeout = ee instanceof RerankError && ee.state === "timeout";
+    return { ...report, state: timeout ? "timeout" : "error", probe: { state: timeout ? "timeout" : "error", ms: Date.now() - t0, message: ee instanceof RerankError ? ee.message : "the endpoint failed" } };
+  }
+}
+function formatRerank(r) {
+  if (!r) return [];
+  const where = r.host ? `${r.model ? `${r.model} at ` : ""}${r.host}${r.private === false ? " (NOT a private network: the passages of every search are sent there)" : ""}` : "";
+  const ms = r.probe ? `${String(r.probe.ms).padStart(6)} ms  ` : "";
+  switch (r.state) {
+    case "off":
+      return [`rerank off: ${r.reason ?? "not used"}`];
+    case "invalid":
+      return [`rerank invalid: the settings cannot be used: ${r.reason}. Results keep the fused order meanwhile.`];
+    case "timeout":
+    case "error":
+      return [`rerank ${r.state}  ${ms}${r.probe?.message ?? "the endpoint did not work"} (${where}): results keep the fused order.`];
+    default:
+      return [`rerank ${r.state}  ${ms}${where} (top ${r.topN} passages of at most ${r.maxChars} characters, blend ${r.blend})${r.state === "configured" ? "; the endpoint is not probed here (nexus-librarian doctor)" : ""}${r.keySet === false ? "; the variable named in apiKeyEnv is not set" : ""}`];
+  }
+}
+
 // src/metaFilter.ts
 var ISO = /^(\d{4})-(\d{2})-(\d{2})$/;
 var validIso = (s) => {
@@ -2193,7 +2469,7 @@ function betterElsewhere(cfg, store, env, query, hits, plan) {
   }
   return best ?? also;
 }
-function openLibrary(cfg = loadConfig(), env = process.env) {
+function openLibrary(cfg = loadConfig(), env = process.env, lo = {}) {
   const store = storeRoot(cfg, env);
   const pick = (opts = {}) => opts.corpus ? cfg.corpora.filter((c) => c.id === opts.corpus) : resolveScope(cfg, opts.cwd ?? process.cwd(), opts.all === true).corpora;
   const metaFor = (c, filter) => {
@@ -2220,10 +2496,12 @@ function openLibrary(cfg = loadConfig(), env = process.env) {
     const merged = [];
     const notes = [];
     const ctx = { queries: /* @__PURE__ */ new Map() };
-    const take = Math.max(opts.perFile ? k * 4 : k, opts.pool ? Math.min(Math.floor(opts.pool), 60) : 0);
+    const picked = pick(opts);
+    const rr = cfg.rerank ? resolveRerank(cfg, picked, env) : { kind: "none" };
+    const take = Math.max(opts.perFile ? k * 4 : k, opts.pool ? Math.min(Math.floor(opts.pool), 60) : 0, rr.kind === "on" && !opts.lexical ? rr.s.topN : 0);
     const none = [];
     const unread = [];
-    for (const c of pick(opts)) {
+    for (const c of picked) {
       const mo = metaFor(c, opts.meta);
       if (mo === "left-out") {
         none.push(c.id);
@@ -2239,7 +2517,10 @@ function openLibrary(cfg = loadConfig(), env = process.env) {
     const ranked = merged.sort((a, b) => b.score - a.score);
     const sorted = opts.refine ? opts.refine(ranked) : ranked;
     const kept = opts.perFile ? sorted.filter((h, i) => sorted.slice(0, i).filter((x) => x.file === h.file).length < opts.perFile) : sorted;
-    return { hits: kept.slice(0, k).map((h, i) => ({ ...h, n: i + 1 })), ...notes.length ? { note: notes.join(" ") } : {} };
+    if (rr.kind === "none") return { hits: kept.slice(0, k).map((h, i) => ({ ...h, n: i + 1 })), ...notes.length ? { note: notes.join(" ") } : {} };
+    const rk = await rerankHits(rr, query, kept, k, { env, ...opts.lexical ? { lexical: true } : {}, ...lo.rerankFetch ? { fetchFn: lo.rerankFetch } : {} });
+    if (rk.note) notes.push(rk.note);
+    return { hits: rk.hits, ...notes.length ? { note: notes.join(" ") } : {}, rerank: rk.info };
   };
   return {
     cfg,
@@ -2266,7 +2547,7 @@ function openLibrary(cfg = loadConfig(), env = process.env) {
       const sens = plan.searched.some((p) => cfg.corpora.find((c) => c.id === p.id)?.sensitive === true);
       const blocked = sens && cfg.answer?.provider === "openai-compatible" && !isPrivateEndpoint(cfg.answer.baseUrl);
       const answer2 = await answer(query, hits, blocked ? { ...cfg.answer, provider: "extractive" } : cfg.answer, env, fetch, plan.searched.map((c) => c.id));
-      return { hits, plan, better, ...found.note ? { note: found.note } : {}, answer: blocked ? { ...answer2, note: "a library searched here is marked sensitive and the answer model is not on this machine or a private network, so no passage was sent to it; showing the extracted passages" } : answer2 };
+      return { hits, plan, better, ...found.note ? { note: found.note } : {}, ...found.rerank ? { rerank: found.rerank } : {}, answer: blocked ? { ...answer2, note: "a library searched here is marked sensitive and the answer model is not on this machine or a private network, so no passage was sent to it; showing the extracted passages" } : answer2 };
     }
   };
 }
@@ -2382,6 +2663,22 @@ export {
   search,
   relTo,
   searchAsync,
+  DEFAULT_RERANK_TOP_N,
+  DEFAULT_RERANK_BLEND,
+  DEFAULT_RERANK_MAX_CHARS,
+  DEFAULT_RERANK_TIMEOUT_MS,
+  RERANK_FUSED_KEEP,
+  rerankKilled,
+  resolveRerank,
+  RerankError,
+  parseScores,
+  rerankScores,
+  blendOrder,
+  arrangeWindow,
+  rerankHits,
+  rerankReport,
+  probeRerank,
+  formatRerank,
   validateMetaFilter,
   compileMetaFilter,
   parseMetaFlags,
@@ -2393,4 +2690,4 @@ export {
   openLibrary,
   formatAnswer
 };
-//# sourceMappingURL=chunk-5CFT5LFF.js.map
+//# sourceMappingURL=chunk-PKGPM4TZ.js.map

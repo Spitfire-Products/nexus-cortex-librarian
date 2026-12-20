@@ -19,8 +19,8 @@ export async function runReadOp(lib: Library, op: ReadOp, a: ReadArgs): Promise<
     const res = await lib.searchAsync(query, { ...scope, ...(k ? { k } : {}), ...(lexical ? { lexical: true } : {}) }); const found = res.hits;   // (the same passages as lib.search unless an `embedding` block applies; `res.note` exists only then)
     const better = lexical ? null : lib.better(query, found, plan); const lines = describePlan(plan, 'tool', better, lib.pending(plan)); const noteLines = [...lines.slice(1), ...(res.note ? [res.note] : [])];
     // a passage of an extracted document (docx, xlsx, pdf, csv) also carries loc (page / sheet range / heading path), cite (the citation to show) and open (where to open the original); `lines` then index the extracted text
-    const hits = found.map((h) => ({ n: h.n, corpus: h.corpus, file: h.rel, heading: h.heading, lines: `${h.start}-${h.end}`, score: h.score, passage: h.text.slice(0, 700), ...(h.loc ? { loc: h.loc, ...(h.cite ? { cite: h.cite } : {}), open: openAt(h.loc) } : {}), ...(h.meta ? { meta: h.meta } : {}) }));
-    return { ...planJson(plan), ...(noteLines.length ? { note: noteLines.join(' ') } : {}), ...(better ? { better: { corpus: better.corpus, file: better.rel } } : {}), hits };
+    const hits = found.map((h) => ({ n: h.n, corpus: h.corpus, file: h.rel, heading: h.heading, lines: `${h.start}-${h.end}`, score: h.score, passage: h.text.slice(0, 700), ...(h.loc ? { loc: h.loc, ...(h.cite ? { cite: h.cite } : {}), open: openAt(h.loc) } : {}), ...(h.meta ? { meta: h.meta } : {}), ...(h.rerankScore !== undefined ? { rerankScore: h.rerankScore } : {}) }));
+    return { ...planJson(plan), ...(noteLines.length ? { note: noteLines.join(' ') } : {}), ...(res.rerank ? { rerank: res.rerank } : {}), ...(better ? { better: { corpus: better.corpus, file: better.rel } } : {}), hits };
   }
   const r = await lib.ask(query, { ...scope, ...(k ? { k } : {}) });
   return `${formatAnswer(r.answer)}\n\n${describePlan(r.plan, 'tool', r.better, lib.pending(r.plan)).join('\n')}${r.note ? `\n${r.note}` : ''}`;

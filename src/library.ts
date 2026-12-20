@@ -7,6 +7,7 @@ import { answer as makeAnswer, isPrivateEndpoint, type Answer } from './answer.j
 import { loadConfig, storeRoot, type CorpusConfig, type LibrarianConfig } from './config.js';
 import type { NeuralCtx } from './neural.js';
 import { search as searchCorpus, searchAsync as searchCorpusAsync, type Hit, type SearchMeta } from './retrieve.js';
+import { rerankHits, resolveRerank, type RerankInfo } from './rerank.js';
 import { buildIndex } from './store.js';
 import { resolveMetadata } from './metaConfig.js';
 import { compileMetaFilter } from './metaFilter.js';
@@ -16,7 +17,7 @@ import type { MetaFilter } from './metaTypes.js';
 export interface ListedCorpus { id: string; title: string; paths: string[]; builtin?: true; /** only when the configuration has set-up corpora (any `root`): the directory this corpus was made from */ root?: string; /** only when the configuration has set-up corpora: is it searched by default from the current directory? */ inScope?: boolean; /** only when the configuration has set-up corpora: true = searched from every directory (added with --everywhere / `scope <id> --everywhere`) */ everywhere?: boolean; }
 export interface SearchOptions { corpus?: string; k?: number; perFile?: number; /** words only: no semantic leg, no sgrep process (fast, deterministic) */ lexical?: boolean; /** search every corpus the default rule would reach, whatever the directory */ all?: boolean; /** the working directory to scope from (default: process.cwd() at call time) */ cwd?: string; /** (programmatic API) take this many passages per library, at most 60, before `refine` and the cut to `k` (default: k) */ pool?: number; /** (programmatic API) applied to the merged candidates, best first, BEFORE the cut to `k` (the dedupe by document); returns the ones to keep, in the same order, and may set `alsoIn` */ refine?: (hits: Hit[]) => Hit[]; /** only passages of documents whose metadata matches (a library without a `metadata` block has none: it is left out, and `note` says so); the field names are NOT checked here (the faces check them) */ meta?: MetaFilter; }
 export interface Better { corpus: string; title: string; rel: string; /** share of the question's rarity mass its words cover there */ cover: number; /** true = not a BETTER match: the out-of-scope built-in docs match the question about as well as what was searched (named so a user library never hides them) */ also?: true }
-export interface Library { cfg: LibrarianConfig; list(opts?: { cwd?: string }): ListedCorpus[]; search(query: string, opts?: SearchOptions): Hit[]; /** the same search for a caller that can await, with the neural embedding leg when an `embedding` block applies to a library (see retrieve.ts searchAsync); without one the passages are exactly those of `search`. `note` is present only when a block applies and its leg did not fully answer. */ searchAsync(query: string, opts?: SearchOptions): Promise<{ hits: Hit[]; note?: string }>; /** which libraries a search with these options reads, and which registered ones it does not (scope) */ plan(opts?: { corpus?: string; all?: boolean; cwd?: string }): SearchPlan; /** when the passages found are weak and a library that was NOT searched here (the built-in docs included) matches the question clearly better: where to ask instead */ better(query: string, hits: Hit[], plan: SearchPlan): Better | null; /** the searched libraries that hold document files (docx, xlsx, pdf, csv) with no up-to-date extraction yet: a search never extracts them, `nexus-librarian index` does */ pending(plan: SearchPlan): PendingExtraction[]; ask(query: string, opts?: Omit<SearchOptions, 'perFile'>): Promise<{ answer: Answer; hits: Hit[]; plan: SearchPlan; better: Better | null; /** only when an `embedding` block applies and its leg did not fully answer */ note?: string }>; }
+export interface Library { cfg: LibrarianConfig; list(opts?: { cwd?: string }): ListedCorpus[]; search(query: string, opts?: SearchOptions): Hit[]; /** the same search for a caller that can await, with the neural embedding leg when an `embedding` block applies to a library (see retrieve.ts searchAsync); without one the passages are exactly those of `search`. `note` is present only when a block applies and its leg did not fully answer. */ searchAsync(query: string, opts?: SearchOptions): Promise<{ hits: Hit[]; note?: string; /** only when a top-level `rerank` block is configured: how the reranking went (see rerank.ts); the passages are then in blend order when `order` is `blend` */ rerank?: RerankInfo }>; /** which libraries a search with these options reads, and which registered ones it does not (scope) */ plan(opts?: { corpus?: string; all?: boolean; cwd?: string }): SearchPlan; /** when the passages found are weak and a library that was NOT searched here (the built-in docs included) matches the question clearly better: where to ask instead */ better(query: string, hits: Hit[], plan: SearchPlan): Better | null; /** the searched libraries that hold document files (docx, xlsx, pdf, csv) with no up-to-date extraction yet: a search never extracts them, `nexus-librarian index` does */ pending(plan: SearchPlan): PendingExtraction[]; ask(query: string, opts?: Omit<SearchOptions, 'perFile'>): Promise<{ answer: Answer; hits: Hit[]; plan: SearchPlan; better: Better | null; /** only when an `embedding` block applies and its leg did not fully answer, or a configured reranker did not answer */ note?: string; /** only when a top-level `rerank` block is configured */ rerank?: RerankInfo }>; }
 
 /** The real path when it can be resolved, else the lexical one (a vanished root must not throw). */
 const canon = (p: string): string => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
@@ -105,7 +106,10 @@ function betterElsewhere(cfg: LibrarianConfig, store: string, env: NodeJS.Proces
   return best ?? also;
 }
 
-export function openLibrary(cfg: LibrarianConfig = loadConfig(), env: NodeJS.ProcessEnv = process.env): Library {
+/** `rerankFetch`: the `fetch` the reranker call uses (tests inject a fake; default: the global one). */
+export interface OpenLibraryOptions { rerankFetch?: typeof fetch }
+
+export function openLibrary(cfg: LibrarianConfig = loadConfig(), env: NodeJS.ProcessEnv = process.env, lo: OpenLibraryOptions = {}): Library {
   const store = storeRoot(cfg, env);
   // Default scope (no --corpus): see resolveScope. The built-in nexus-cortex docs join the default scope ONLY when the user has configured no corpus of
   // their own (a fresh install) — a company SOP library must not be answered from the harness manual. `--corpus cortex-docs` always works.
@@ -125,11 +129,14 @@ export function openLibrary(cfg: LibrarianConfig = loadConfig(), env: NodeJS.Pro
     return kept.slice(0, k).map((h, i) => ({ ...h, n: i + 1 }));
   };
   // The same search with the neural leg. It mirrors `search` above (the per-library result comes from retrieve.ts searchAsync, which IS the synchronous search when no embedding block applies); one question is embedded once, however many libraries are read.
-  const searchAsync = async (query: string, opts: SearchOptions = {}): Promise<{ hits: Hit[]; note?: string }> => {
+  const searchAsync = async (query: string, opts: SearchOptions = {}): Promise<{ hits: Hit[]; note?: string; rerank?: RerankInfo }> => {
     const k = Math.max(1, Math.min(opts.k ?? 6, 20)); const merged: Hit[] = []; const notes: string[] = []; const ctx: NeuralCtx = { queries: new Map() };
-    const take = Math.max(opts.perFile ? k * 4 : k, opts.pool ? Math.min(Math.floor(opts.pool), 60) : 0);
+    const picked = pick(opts);
+    // a top-level `rerank` block (and only then): the fused top passages are reranked, so the candidate list must be at least that long. Without a block `rr` is `none` and nothing below differs from before.
+    const rr = cfg.rerank ? resolveRerank(cfg, picked, env) : ({ kind: 'none' } as const);
+    const take = Math.max(opts.perFile ? k * 4 : k, opts.pool ? Math.min(Math.floor(opts.pool), 60) : 0, rr.kind === 'on' && !opts.lexical ? rr.s.topN : 0);
     const none: string[] = []; const unread: string[] = [];
-    for (const c of pick(opts)) {
+    for (const c of picked) {
       const mo = metaFor(c, opts.meta); if (mo === 'left-out') { none.push(c.id); continue; } if (opts.meta && mo && mo.docs.size === 0) unread.push(c.id);
       const r = await searchCorpusAsync(opts.lexical ? { ...c, semantic: false } : c, cfg, query, take, store, env, ctx, mo); merged.push(...r.hits); if (r.note) notes.push(r.note);
     }
@@ -137,7 +144,9 @@ export function openLibrary(cfg: LibrarianConfig = loadConfig(), env: NodeJS.Pro
     if (unread.length) notes.push(`No document of ${unread.join(', ')} has its metadata read yet, so the metadata filter matched nothing there: run nexus-librarian index.`);
     const ranked = merged.sort((a, b) => b.score - a.score); const sorted = opts.refine ? opts.refine(ranked) : ranked;
     const kept = opts.perFile ? sorted.filter((h, i) => sorted.slice(0, i).filter((x) => x.file === h.file).length < opts.perFile!) : sorted;
-    return { hits: kept.slice(0, k).map((h, i) => ({ ...h, n: i + 1 })), ...(notes.length ? { note: notes.join(' ') } : {}) };
+    if (rr.kind === 'none') return { hits: kept.slice(0, k).map((h, i) => ({ ...h, n: i + 1 })), ...(notes.length ? { note: notes.join(' ') } : {}) };
+    const rk = await rerankHits(rr, query, kept, k, { env, ...(opts.lexical ? { lexical: true } : {}), ...(lo.rerankFetch ? { fetchFn: lo.rerankFetch } : {}) }); if (rk.note) notes.push(rk.note);
+    return { hits: rk.hits, ...(notes.length ? { note: notes.join(' ') } : {}), rerank: rk.info };
   };
   return {
     cfg,
@@ -154,7 +163,7 @@ export function openLibrary(cfg: LibrarianConfig = loadConfig(), env: NodeJS.Pro
     ask: async (query, opts) => { const found = await searchAsync(query, opts); const hits = found.hits; const plan = planSearch(cfg, opts ?? {}); const better = betterElsewhere(cfg, store, env, query, hits, plan); // a library marked `sensitive` never sends a passage to an answer model that is not on this machine or a private network: the answer stays extractive and says so
       const sens = plan.searched.some((p) => cfg.corpora.find((c) => c.id === p.id)?.sensitive === true); const blocked = sens && cfg.answer?.provider === 'openai-compatible' && !isPrivateEndpoint(cfg.answer.baseUrl);
       const answer = await makeAnswer(query, hits, blocked ? { ...cfg.answer, provider: 'extractive' } : cfg.answer, env, fetch, plan.searched.map((c) => c.id));
-      return { hits, plan, better, ...(found.note ? { note: found.note } : {}), answer: blocked ? { ...answer, note: 'a library searched here is marked sensitive and the answer model is not on this machine or a private network, so no passage was sent to it; showing the extracted passages' } : answer }; },
+      return { hits, plan, better, ...(found.note ? { note: found.note } : {}), ...(found.rerank ? { rerank: found.rerank } : {}), answer: blocked ? { ...answer, note: 'a library searched here is marked sensitive and the answer model is not on this machine or a private network, so no passage was sent to it; showing the extracted passages' } : answer }; },
   };
 }
 

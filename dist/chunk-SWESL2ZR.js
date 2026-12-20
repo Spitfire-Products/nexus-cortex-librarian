@@ -8,7 +8,7 @@ import {
   pageReadReport,
   pdfCopyReport,
   probeVisionReport
-} from "./chunk-2ENBRBOP.js";
+} from "./chunk-OYUB77NQ.js";
 import {
   LibrarianError,
   buildIndex,
@@ -16,6 +16,7 @@ import {
   configFiles,
   copyNameFor,
   engineOf,
+  formatRerank,
   formatSgrep,
   formatSkippedLinks,
   indexPath,
@@ -28,8 +29,10 @@ import {
   pdfCopyDir,
   pdfCopyView,
   probeNeural,
+  probeRerank,
   readIndexFile,
   relTo,
+  rerankReport,
   resolvePdfCopy,
   resolveScope,
   restrictConfig,
@@ -39,7 +42,7 @@ import {
   sgrepSearch,
   sgrepTimeoutMs,
   storeRoot
-} from "./chunk-5CFT5LFF.js";
+} from "./chunk-PKGPM4TZ.js";
 import {
   DEFAULT_FIELD_NAMES,
   LEGACY_SETUP_EXTENSIONS,
@@ -114,7 +117,7 @@ function nextLevelOf(i, a, neural) {
   if (a.why === "not-configured") return 'retrieval is at the highest level this package has; add an "answer" block (an OpenAI-compatible chat endpoint) for model-written answers, or keep the extractive answers that need no model.';
   if (a.why === "incomplete") return 'retrieval is at the highest level this package has; the "answer" block needs a baseUrl and a model for model-written answers.';
   if (a.why === "sensitive") return 'retrieval is at the highest level this package has; for a model answer on this sensitive library point the "answer" block at an endpoint on this machine or a private network.';
-  return "none: this is the highest level this package has (no reranking and no entity graph).";
+  return i.rerank === "on" ? "none: this is the highest level this package has (reranking is on; no entity graph)." : i.rerank === "not-working" ? "none: this is the highest level this package has (reranking is configured but not working: see the rerank line; no entity graph)." : "none: this is the highest level this package has (no reranking and no entity graph).";
 }
 var plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 function summarizeLevels(rows) {
@@ -256,6 +259,8 @@ function libraryStatus(cwd = process.cwd(), o = {}, cfg) {
   const c = restrictConfig(cfg ?? loadConfig(env, cwd, o.builtinDir), o.allowedCorpora);
   const store = storeRoot(c, env);
   const here = new Set(resolveScope(c, cwd).corpora.map((x) => x.id));
+  const rerank = c.rerank ? rerankReport(c, c.corpora, env) : void 0;
+  const rerankLeg = rerank ? rerank.state === "configured" ? "on" : "not-working" : void 0;
   const libraries = c.corpora.map((x) => {
     const idx = indexInfo(indexPath(store, x.id));
     let otherTypes;
@@ -282,13 +287,13 @@ function libraryStatus(cwd = process.cwd(), o = {}, cfg) {
     const hint = sgrepHintOf(x);
     const sg = sgrepResolve(env, hint);
     const lv = levelOf({ semanticOff: x.semantic === false, engine: engineOf(c, x), sgrep: sg.binary ? "installed" : "absent", ...on ? { neural: { state: neural.state, embedded: neural.embedded, total: neural.total } } : {} });
-    const detail = levelDetails(c, x, { id: x.id, level: lv, semanticOff: x.semantic === false, engine: engineOf(c, x), sgrep: sg.binary ? "installed" : "absent", hasEmbeddingBlock: hasBlock, ...neural ? { neural: { state: neural.state, ...neural.reason ? { reason: neural.reason } : {} } } : {} }, env);
+    const detail = levelDetails(c, x, { id: x.id, level: lv, semanticOff: x.semantic === false, engine: engineOf(c, x), sgrep: sg.binary ? "installed" : "absent", hasEmbeddingBlock: hasBlock, ...rerankLeg ? { rerank: rerankLeg } : {}, ...neural ? { neural: { state: neural.state, ...neural.reason ? { reason: neural.reason } : {} } } : {} }, env);
     const pdfCopy = o.light ? void 0 : pdfCopyReport(c, x, store, env, false);
     const vision = pageReadReport(c, x, store, env, false, !o.light);
     return { id: x.id, title: x.title ?? x.id, ...x.root ? { root: x.root } : {}, ...x.builtin ? { builtin: true } : {}, inScope: here.has(x.id), everywhere: !x.builtin && (x.everywhere === true || !x.root), files: idx?.files ?? null, passages: idx?.passages ?? null, lastIndexed: idx?.lastIndexed ?? null, ...otherTypes ? { otherTypes } : {}, ...extraction ? { extraction } : {}, ...pdfCopy ? { pdfCopy } : {}, ...vision ? { vision } : {}, level: lv.level, levelNote: lv.note, answerLeg: detail.answerLeg, notConfigured: detail.notConfigured, nextLevel: detail.nextLevel, ...neural ? { neural } : {}, ...hint ? { sgrep: sg } : {} };
   });
   const levelSummary = summarizeLevels(libraries);
-  return { cwd, registered: libraries.length, searchedHere: libraries.filter((l) => l.inScope).length, libraries, ...levelSummary ? { levelSummary } : {} };
+  return { cwd, registered: libraries.length, searchedHere: libraries.filter((l) => l.inScope).length, libraries, ...levelSummary ? { levelSummary } : {}, ...rerank ? { rerank } : {} };
 }
 function formatStatus(r) {
   if (!r.libraries.length) return "No library is registered. Add a folder of documents: nexus-librarian add <folder>";
@@ -310,6 +315,7 @@ function formatStatus(r) {
     if (l.sgrep) lines.push(`    ${formatSgrep(l.sgrep)}`);
   }
   const out = r.libraries.filter((l) => !l.inScope && !l.builtin).map((l) => l.id);
+  lines.push(...formatRerank(r.rerank));
   lines.push(...formatLevelSummary(r.levelSummary));
   if (out.length) lines.push(`Not searched from here: ${out.join(", ")}. Include them with --all, name one with --corpus <id>, or make one searched from every directory: nexus-librarian scope <id> --everywhere.`);
   return lines.join("\n");
@@ -414,14 +420,14 @@ var worst = (states) => {
 var isNeuralOn = (n) => !!n && n.state !== "none" && n.state !== "off";
 var neuralUsable = (n) => !!n && (n.state === "ready" || n.state === "stale" || n.state === "ok");
 var asSemantic = (n) => n.state === "timeout" ? "timeout" : n.state === "absent" ? "absent" : "error";
-function derive(cfg, c, engine, folders, neural, env, extractedText) {
+function derive(cfg, c, engine, folders, neural, env, extractedText, rerank) {
   const sgrepBad = worst(folders.map((f) => f.state));
   const on = isNeuralOn(neural);
   const usable = neuralUsable(neural);
   const sgrepLeg = sgrepBad ?? (extractedText && !folders.length ? extractedText : "ok");
   const lv = levelOf({ semanticOff: c.semantic === false, engine, sgrep: sgrepLeg, ...on ? { neural: { state: neural.state, embedded: neural.embedded, total: neural.total } } : {} });
   const hasBlock = !!cfg.embedding || typeof c.embedding === "object" && c.embedding !== null;
-  const det = levelDetails(cfg, c, { id: c.id, level: lv, semanticOff: c.semantic === false, engine, sgrep: sgrepLeg, hasEmbeddingBlock: hasBlock, ...neural && neural.state !== "none" ? { neural: { state: neural.state, ...neural.reason ? { reason: neural.reason } : {} } } : {} }, env);
+  const det = levelDetails(cfg, c, { id: c.id, level: lv, semanticOff: c.semantic === false, engine, sgrep: sgrepLeg, hasEmbeddingBlock: hasBlock, ...rerank ? { rerank } : {}, ...neural && neural.state !== "none" ? { neural: { state: neural.state, ...neural.reason ? { reason: neural.reason } : {} } } : {} }, env);
   const more = { answerLeg: det.answerLeg, notConfigured: det.notConfigured, nextLevel: det.nextLevel };
   if (c.semantic === false) return { status: "off", level: lv.level, levelNote: lv.note, ...more };
   let degraded = sgrepBad;
@@ -481,7 +487,8 @@ function checkCorpus(cfg, c, store, env, inScope) {
     extraction = extractionCoverage(c, store);
   } catch {
   }
-  const d = derive(cfg, c, engine, folders, neural, env, extractedText);
+  const rk = cfg.rerank ? rerankReport(cfg, [c], env) : void 0;
+  const d = derive(cfg, c, engine, folders, neural, env, extractedText, rk ? rk.state === "configured" ? "on" : "not-working" : void 0);
   const metadata = metaReport(cfg, c, store, idx.reused + idx.reparsed + idx.pending);
   const pdfCopy = pdfCopyReport(cfg, c, store, env, true);
   const vision = pageReadReport(cfg, c, store, env, true);
@@ -517,7 +524,7 @@ function checkCorpus(cfg, c, store, env, inScope) {
     ...own ? { sgrep: sgrepResolve(env, own) } : {}
   };
 }
-function assemble(cfg, corpora, o) {
+function assemble(cfg, corpora, o, probedRerank) {
   const env = o.env ?? process.env;
   const inScope = new Set(resolveScope(cfg, o.cwd ?? process.cwd()).corpora.map((c) => c.id));
   const checkedIds = new Map(corpora.map((c) => [c.id, c]));
@@ -530,7 +537,8 @@ function assemble(cfg, corpora, o) {
   const top = cfg.semantic?.sgrepPath ? { path: cfg.semantic.sgrepPath, from: cfg.semantic.sgrepFrom === "option" ? "option" : "config" } : void 0;
   const sg = sgrepResolve(env, top);
   const levelSummary = summarizeLevels(corpora);
-  return { sgrep: { binary: sg.binary, timeoutMs: sgrepTimeoutMs(env), ...top ? { ...sg.source ? { source: sg.source } : {}, ...sg.configured ? { configured: sg.configured } : {} } : {} }, probe: PROBE_QUERY, corpora, libraries, ok: corpora.every((c) => c.status !== "degraded"), selected, ...levelSummary ? { levelSummary } : {}, configRead: cfg.allowedCorpora ? [] : o.configRead ? o.configRead : configFiles(env, o.cwd ?? process.cwd()).filter((f) => {
+  const rerank = probedRerank ?? (cfg.rerank ? rerankReport(cfg, cfg.corpora.filter((c) => checkedIds.has(c.id)), env) : void 0);
+  return { sgrep: { binary: sg.binary, timeoutMs: sgrepTimeoutMs(env), ...top ? { ...sg.source ? { source: sg.source } : {}, ...sg.configured ? { configured: sg.configured } : {} } : {} }, probe: PROBE_QUERY, corpora, libraries, ok: corpora.every((c) => c.status !== "degraded"), selected, ...levelSummary ? { levelSummary } : {}, ...rerank ? { rerank } : {}, configRead: cfg.allowedCorpora ? [] : o.configRead ? o.configRead : configFiles(env, o.cwd ?? process.cwd()).filter((f) => {
     try {
       return fs3.statSync(f).isFile();
     } catch {
@@ -550,24 +558,28 @@ async function doctorReportAsync(cfg0, o = {}) {
   const r = doctorReport(cfg, o);
   const neuralToo = r.corpora.some((c) => c.neural && (c.neural.state === "ready" || c.neural.state === "stale"));
   const visionToo = r.corpora.some((c) => c.vision?.state === "configured");
-  if (!neuralToo && !visionToo) return r;
+  const rerankToo = r.rerank?.state === "configured";
+  if (!neuralToo && !visionToo && !rerankToo) return r;
   const env = o.env ?? process.env;
   const corpora = [];
+  const rerank = rerankToo ? await probeRerank(cfg, cfg.corpora.filter((c) => r.corpora.some((x) => x.id === c.id)), env, r.rerank, PROBE_QUERY, { ...o.fetchFn ? { fetchFn: o.fetchFn } : {} }) : r.rerank;
+  const rerankLeg = rerank ? rerank.state === "ok" ? "on" : "not-working" : void 0;
   for (const dc0 of r.corpora) {
     const c = cfg.corpora.find((x) => x.id === dc0.id);
     let dc = dc0;
     if (c && dc.vision?.state === "configured") dc = { ...dc, vision: await probeVisionReport(cfg, c, dc.vision, { env, ...o.fetchFn ? { fetchFn: o.fetchFn } : {} }) };
+    if (c && rerankLeg) dc = { ...dc, nextLevel: derive(cfg, c, engineOf(cfg, c), dc.folders, dc.neural, env, dc.extractedText, rerankLeg).nextLevel };
     if (!c || !dc.neural || dc.neural.state !== "ready" && dc.neural.state !== "stale") {
       corpora.push(dc);
       continue;
     }
     const neural = await probeNeural(cfg, c, env, dc.neural, PROBE_QUERY, { ...o.fetchFn ? { fetchFn: o.fetchFn } : {}, ...o.sleep ? { sleep: o.sleep } : {} });
-    const d = derive(cfg, c, engineOf(cfg, c), dc.folders, neural, env, dc.extractedText);
+    const d = derive(cfg, c, engineOf(cfg, c), dc.folders, neural, env, dc.extractedText, rerankLeg);
     const { degraded: _drop, ...rest } = dc;
     void _drop;
     corpora.push({ ...rest, status: d.status, ...d.degraded ? { degraded: d.degraded } : {}, level: d.level, levelNote: d.levelNote, answerLeg: d.answerLeg, notConfigured: d.notConfigured, nextLevel: d.nextLevel, neural });
   }
-  return assemble(cfg, corpora, o);
+  return assemble(cfg, corpora, o, rerank);
 }
 var doctorExitCode = (r) => r.ok ? 0 : 1;
 var secs = (ms) => ms < 1e3 ? `${ms} ms` : `${Math.round(ms / 100) / 10} s`.replace(/\.0 s$/, " s");
@@ -659,6 +671,7 @@ function formatDoctor(r) {
     lines.push(`Semantic search is degraded for ${bad.length === checked.length ? checked.length === 1 ? "the 1 library" : `all ${checked.length} libraries` : `${bad.length} of the ${checked.length} libraries`} checked (${names(bad)}): ${viaNeural ? "see the neural lines above" : "word matching only"} (exit code 1).${notChecked.length ? ` Not checked: ${names(notChecked)}.` : ""}`);
   } else if (!notChecked.length) lines.push(`Semantic search is working (or off by choice) for all ${total} registered ${total === 1 ? "library" : "libraries"} (${names(checked)}).`);
   else lines.push(`Semantic search is working (or off by choice) for ${checked.length} of ${total} registered ${total === 1 ? "library" : "libraries"} (${names(checked)}). Not checked: ${names(notChecked)} (${r.selected === "corpus" ? "only the named library was asked for" : "out of scope here; run with --all to check them"}).`);
+  lines.push(...formatRerank(r.rerank));
   lines.push(...formatLevelSummary(r.levelSummary));
   return lines.join("\n");
 }
@@ -853,4 +866,4 @@ export {
   documentsCsv,
   formatDocuments
 };
-//# sourceMappingURL=chunk-HXWGSYPA.js.map
+//# sourceMappingURL=chunk-SWESL2ZR.js.map

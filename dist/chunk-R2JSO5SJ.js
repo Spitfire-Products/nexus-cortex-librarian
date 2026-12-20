@@ -5,7 +5,7 @@ import {
   openAt,
   openLibrary,
   planJson
-} from "./chunk-5CFT5LFF.js";
+} from "./chunk-PKGPM4TZ.js";
 
 // src/ops.ts
 async function runReadOp(lib, op, a) {
@@ -18,8 +18,8 @@ async function runReadOp(lib, op, a) {
     const better = lexical ? null : lib.better(query, found, plan);
     const lines = describePlan(plan, "tool", better, lib.pending(plan));
     const noteLines = [...lines.slice(1), ...res.note ? [res.note] : []];
-    const hits = found.map((h) => ({ n: h.n, corpus: h.corpus, file: h.rel, heading: h.heading, lines: `${h.start}-${h.end}`, score: h.score, passage: h.text.slice(0, 700), ...h.loc ? { loc: h.loc, ...h.cite ? { cite: h.cite } : {}, open: openAt(h.loc) } : {}, ...h.meta ? { meta: h.meta } : {} }));
-    return { ...planJson(plan), ...noteLines.length ? { note: noteLines.join(" ") } : {}, ...better ? { better: { corpus: better.corpus, file: better.rel } } : {}, hits };
+    const hits = found.map((h) => ({ n: h.n, corpus: h.corpus, file: h.rel, heading: h.heading, lines: `${h.start}-${h.end}`, score: h.score, passage: h.text.slice(0, 700), ...h.loc ? { loc: h.loc, ...h.cite ? { cite: h.cite } : {}, open: openAt(h.loc) } : {}, ...h.meta ? { meta: h.meta } : {}, ...h.rerankScore !== void 0 ? { rerankScore: h.rerankScore } : {} }));
+    return { ...planJson(plan), ...noteLines.length ? { note: noteLines.join(" ") } : {}, ...res.rerank ? { rerank: res.rerank } : {}, ...better ? { better: { corpus: better.corpus, file: better.rel } } : {}, hits };
   }
   const r = await lib.ask(query, { ...scope, ...k ? { k } : {} });
   return `${formatAnswer(r.answer)}
@@ -35,4 +35,4 @@ export {
   runReadOp,
   runConfigured
 };
-//# sourceMappingURL=chunk-BUALTHCB.js.map
+//# sourceMappingURL=chunk-R2JSO5SJ.js.map

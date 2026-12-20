@@ -1,7 +1,7 @@
 import {
   CONTRACT_VERSION,
   createLibrarian
-} from "./chunk-45NPEC2Q.js";
+} from "./chunk-RDRC3KI7.js";
 import {
   evaluate,
   evaluateAsync,
@@ -32,10 +32,10 @@ import {
   refineBy,
   sortDocuments,
   summarizeLevels
-} from "./chunk-HXWGSYPA.js";
+} from "./chunk-SWESL2ZR.js";
 import {
   createLibrarianMCP
-} from "./chunk-NTDGASUE.js";
+} from "./chunk-FLKKBNKT.js";
 import {
   BATCH_MAX,
   DEFAULT_LOCK_WAIT_SEC,
@@ -118,14 +118,18 @@ import {
   tokenize as tokenize2,
   validateRoot,
   withLibraryLock
-} from "./chunk-2ENBRBOP.js";
-import "./chunk-BUALTHCB.js";
+} from "./chunk-OYUB77NQ.js";
+import "./chunk-R2JSO5SJ.js";
 import {
   BUILTIN_CORPUS_ID,
   Bm25,
   DEFAULT_BATCH,
   DEFAULT_INDEX_TIMEOUT_MS,
   DEFAULT_QUERY_TIMEOUT_MS,
+  DEFAULT_RERANK_BLEND,
+  DEFAULT_RERANK_MAX_CHARS,
+  DEFAULT_RERANK_TIMEOUT_MS,
+  DEFAULT_RERANK_TOP_N,
   DEFAULT_SEMANTIC_MIN,
   DEFAULT_SGREP_TIMEOUT_MS,
   DEFAULT_VISION_PROMPT,
@@ -134,11 +138,15 @@ import {
   PAGE_READ_FORMAT_VERSION,
   PDF_COPY_DEFAULT_TIMEOUT_SEC,
   PDF_COPY_WORD_EXTENSIONS,
+  RERANK_FUSED_KEEP,
+  RerankError,
   VECTORS_BIN,
   VECTORS_META,
   VISION_DEFAULTS,
   answer,
   applySgrepPath,
+  arrangeWindow,
+  blendOrder,
   buildIndex,
   buildIndexAsync,
   builtinCorpus,
@@ -157,6 +165,7 @@ import {
   engineOf,
   extractiveAnswer,
   formatAnswer,
+  formatRerank,
   formatSgrep,
   isInside,
   isPrivateHost,
@@ -174,18 +183,25 @@ import {
   packageDir,
   pageKeyOf,
   parseMetaFlags,
+  parseScores,
   pdfCopyDir,
   pdfCopyPathFor,
   pdfCopyView,
   planJson,
   planSearch,
   probeNeural,
+  probeRerank,
   quantizeInt8,
   readVectors,
+  rerankHits,
+  rerankKilled,
+  rerankReport,
+  rerankScores,
   resetNeuralHealth,
   resetSemanticHealth,
   resolveEmbedding,
   resolvePdfCopy,
+  resolveRerank,
   resolveScope,
   resolveVision,
   restrictConfig,
@@ -202,7 +218,7 @@ import {
   validateMetaFilter,
   vectorCompat,
   writeVectors
-} from "./chunk-5CFT5LFF.js";
+} from "./chunk-PKGPM4TZ.js";
 import {
   DEFAULT_CLASS_MAP,
   DEFAULT_EXCLUDES,
@@ -260,6 +276,10 @@ export {
   DEFAULT_INDEX_TIMEOUT_MS,
   DEFAULT_LOCK_WAIT_SEC,
   DEFAULT_QUERY_TIMEOUT_MS,
+  DEFAULT_RERANK_BLEND,
+  DEFAULT_RERANK_MAX_CHARS,
+  DEFAULT_RERANK_TIMEOUT_MS,
+  DEFAULT_RERANK_TOP_N,
   DEFAULT_SEMANTIC_MIN,
   DEFAULT_SGREP_TIMEOUT_MS,
   DEFAULT_SOURCES,
@@ -286,7 +306,9 @@ export {
   PageReadError,
   READER_VERSION,
   REFUSED_PATHS,
+  RERANK_FUSED_KEEP,
   RenderError,
+  RerankError,
   SETUP_DEFAULT_EXTENSIONS,
   STALE_MS,
   SetupError,
@@ -299,7 +321,9 @@ export {
   answer,
   answerLegOf,
   applySgrepPath,
+  arrangeWindow,
   askPage,
+  blendOrder,
   buildIndex,
   buildIndexAsync,
   builtinCorpus,
@@ -360,6 +384,7 @@ export {
   formatPdfCopyReport,
   formatPdfCopySummary,
   formatRefresh,
+  formatRerank,
   formatScope,
   formatScopeChange,
   formatSetupSummary,
@@ -414,6 +439,7 @@ export {
   tokenize2 as pageWords,
   parseCases,
   parseMetaFlags,
+  parseScores,
   pdfCopyCorpus,
   pdfCopyDir,
   pdfCopyPathFor,
@@ -428,6 +454,7 @@ export {
   poolFor,
   probeEndpoint,
   probeNeural,
+  probeRerank,
   quantizeInt8,
   readBlocks,
   readHeaderBlock,
@@ -440,6 +467,10 @@ export {
   registryPath,
   removeCorpus,
   renderPage,
+  rerankHits,
+  rerankKilled,
+  rerankReport,
+  rerankScores,
   resetNeuralHealth,
   resetSemanticHealth,
   resolveBlocks,
@@ -447,6 +478,7 @@ export {
   resolveFont,
   resolveMetadata,
   resolvePdfCopy,
+  resolveRerank,
   resolveScope,
   resolveVision,
   restrictConfig,

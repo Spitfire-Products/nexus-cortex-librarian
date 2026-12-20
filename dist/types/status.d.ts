@@ -1,6 +1,7 @@
 import { type LibrarianConfig } from './config.js';
 import { type AnswerLeg, type LevelSummary } from './levelReport.js';
 import { type NeuralReport } from './neural.js';
+import { type RerankReport } from './rerank.js';
 import { type SgrepResolution } from './sgrep.js';
 import { type ExtractionCoverage } from './coverage.js';
 import { type PdfCopyReport } from './pdfCopyPhase.js';
@@ -32,7 +33,8 @@ export interface StatusReport {
     registered: number;
     searchedHere: number;
     libraries: LibraryStatus[]; /** the install as a whole (the lowest level, how answers are made, what is not configured, the next step); absent when no library is registered */
-    levelSummary?: LevelSummary;
+    levelSummary?: LevelSummary; /** only when a top-level `rerank` block is configured: its settings, host and whether the host is private (nothing is probed here; `doctor` asks the endpoint) */
+    rerank?: RerankReport;
 }
 export interface StatusOptions {
     env?: NodeJS.ProcessEnv;

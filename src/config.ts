@@ -26,7 +26,9 @@ export type SemanticEngine = 'auto' | 'sgrep' | 'embedding' | 'both';
 export interface SemanticConfig { engine?: SemanticEngine; sgrepPath?: string; sgrepFrom?: 'option' | 'config'; }
 /** Optional neural embeddings from any OpenAI-compatible `/v1/embeddings` endpoint (a local server or a hosted one). `apiKeyEnv` is the NAME of an environment variable: the key itself is never in a configuration file. Defaults: batch 32, timeoutMs 4000 for a query / 30000 for an indexing batch, quantize 'int8', semanticMin 0.30 (calibrate per model with `nexus-librarian eval`). */
 export interface EmbeddingConfig { provider?: 'openai-compatible'; baseUrl?: string; model?: string; apiKeyEnv?: string; dimensions?: number; queryPrefix?: string; documentPrefix?: string; batch?: number; timeoutMs?: number; quantize?: 'int8' | 'float32'; semanticMin?: number; }
-export interface LibrarianConfig { corpora: CorpusConfig[]; answer?: AnswerConfig; /** only when an `embedding` block is configured */ embedding?: EmbeddingConfig; /** only when a `semantic` block is configured */ semantic?: SemanticConfig; /** only when a top-level `metadata` block is configured: per-document metadata for every library that does not say otherwise */ metadata?: MetadataConfig; /** only when a top-level `pdfCopy` block is configured: Word files are rendered to a PDF copy and their passages get the page of the copy, for every library that does not say otherwise */ pdfCopy?: PdfCopyConfig; /** only when a top-level `vision` block is configured: the default for every library that does not say otherwise (a library's own block is laid over it field by field) */ vision?: VisionConfig; storeDir?: string; /** false = do not add the built-in cortex-docs corpus */ builtin?: boolean; /** Set ONLY by `restrictConfig` (allow.ts), never read from a file: the caller of this configuration is limited to the libraries listed, `corpora` already holds nothing else, and the default search covers all of them whatever the directory. */ allowedCorpora?: readonly string[]; }
+/** Optional reranking of the fused top passages by a reranker model at a `cohere-compatible` (`POST {baseUrl}/rerank` with `{ model, query, documents, top_n }`) or `tei` (`{ query, texts }`) endpoint. `apiKeyEnv` is the NAME of an environment variable: the key itself is never in a configuration file. `private` (default true): the endpoint host must be this machine or a private network; `false` lets a library that is not `sensitive` use an https endpoint elsewhere. Defaults: topN 24, blend 0.5, maxChars 2000, timeoutMs 6000. Top level only. */
+export interface RerankConfig { provider?: 'cohere-compatible' | 'tei'; baseUrl?: string; model?: string; apiKeyEnv?: string; topN?: number; blend?: number; maxChars?: number; timeoutMs?: number; private?: boolean; }
+export interface LibrarianConfig { corpora: CorpusConfig[]; answer?: AnswerConfig; /** only when an `embedding` block is configured */ embedding?: EmbeddingConfig; /** only when a top-level `rerank` block is configured */ rerank?: RerankConfig; /** only when a `semantic` block is configured */ semantic?: SemanticConfig; /** only when a top-level `metadata` block is configured: per-document metadata for every library that does not say otherwise */ metadata?: MetadataConfig; /** only when a top-level `pdfCopy` block is configured: Word files are rendered to a PDF copy and their passages get the page of the copy, for every library that does not say otherwise */ pdfCopy?: PdfCopyConfig; /** only when a top-level `vision` block is configured: the default for every library that does not say otherwise (a library's own block is laid over it field by field) */ vision?: VisionConfig; storeDir?: string; /** false = do not add the built-in cortex-docs corpus */ builtin?: boolean; /** Set ONLY by `restrictConfig` (allow.ts), never read from a file: the caller of this configuration is limited to the libraries listed, `corpora` already holds nothing else, and the default search covers all of them whatever the directory. */ allowedCorpora?: readonly string[]; }
 
 export const DEFAULT_EXTENSIONS = ['.md', '.mdx', '.txt', '.rst', '.html', '.htm'];
 
@@ -41,6 +43,15 @@ export function cleanEmbeddingBlock(raw: unknown): EmbeddingConfig | undefined {
   const out: Record<string, unknown> = {};
   for (const k of EMBEDDING_KEYS) { const v = (raw as Record<string, unknown>)[k]; if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') out[k] = v; }
   return out as EmbeddingConfig;
+}
+
+const RERANK_KEYS = ['provider', 'baseUrl', 'model', 'apiKeyEnv', 'topN', 'blend', 'maxChars', 'timeoutMs', 'private'] as const;
+/** The known keys of a `rerank` block, primitive values only; validation happens where the block is used (rerank.ts), so a mistake is REPORTED rather than silently replaced by a default. */
+export function cleanRerankBlock(raw: unknown): RerankConfig | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const out: Record<string, unknown> = {};
+  for (const k of RERANK_KEYS) { const v = (raw as Record<string, unknown>)[k]; if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') out[k] = v; }
+  return out as RerankConfig;
 }
 
 /** The configuration files in precedence order (later wins by corpus id). Two locations that resolve to ONE real file (a project folder that is the home folder, a symlink,
@@ -112,10 +123,10 @@ export function applySgrepPath(cfg: LibrarianConfig, explicit?: string): Librari
   return { ...cfg, corpora, ...(top ? { semantic: { ...cfg.semantic, sgrepPath: top, sgrepFrom: topFrom } } : {}) };
 }
 
-interface Merged { corpora: Map<string, CorpusConfig>; answer?: AnswerConfig; embedding?: EmbeddingConfig; semantic?: SemanticConfig; metadata?: MetadataConfig; pdfCopy?: PdfCopyConfig; vision?: VisionConfig; storeDir?: string; builtin?: boolean }
+interface Merged { corpora: Map<string, CorpusConfig>; answer?: AnswerConfig; embedding?: EmbeddingConfig; rerank?: RerankConfig; semantic?: SemanticConfig; metadata?: MetadataConfig; pdfCopy?: PdfCopyConfig; vision?: VisionConfig; storeDir?: string; builtin?: boolean }
 /** The configuration files, in order, merged: later files win by corpus id, the top-level blocks merge key by key. */
 function mergeFiles(files: string[], env: NodeJS.ProcessEnv): Merged {
-  const byId = new Map<string, CorpusConfig>(); let answer: AnswerConfig | undefined; let embedding: EmbeddingConfig | undefined; let semantic: SemanticConfig | undefined; let metadata: MetadataConfig | undefined; let pdfCopy: PdfCopyConfig | undefined; let vision: VisionConfig | undefined; let storeDir: string | undefined; let builtin: boolean | undefined;
+  const byId = new Map<string, CorpusConfig>(); let answer: AnswerConfig | undefined; let embedding: EmbeddingConfig | undefined; let rerank: RerankConfig | undefined; let semantic: SemanticConfig | undefined; let metadata: MetadataConfig | undefined; let pdfCopy: PdfCopyConfig | undefined; let vision: VisionConfig | undefined; let storeDir: string | undefined; let builtin: boolean | undefined;
   for (const f of files) {
     const c = readJson(f); if (!c) continue;
     for (const corpus of c.corpora ?? []) {
@@ -133,6 +144,7 @@ function mergeFiles(files: string[], env: NodeJS.ProcessEnv): Merged {
     }
     if (c.answer) answer = { ...answer, ...c.answer };
     { const e = cleanEmbeddingBlock((c as { embedding?: unknown }).embedding); if (e) embedding = { ...embedding, ...e }; }
+    { const r = cleanRerankBlock((c as { rerank?: unknown }).rerank); if (r) rerank = { ...rerank, ...r }; }
     { const sc = cleanSemantic((c as { semantic?: unknown }).semantic, f, env); if (sc && typeof sc === 'object' && !Array.isArray(sc)) semantic = { ...semantic, ...(sc as SemanticConfig) }; }
     { const m = cleanMetadataBlock((c as { metadata?: unknown }).metadata); if (m && typeof m === 'object') metadata = mergeMetadataBlocks(metadata, m); }   // (a top-level `false` means nothing: a library says it for itself)
     { const pc = cleanPdfCopyBlock((c as { pdfCopy?: unknown }).pdfCopy, { file: f, env }); if (pc && typeof pc === 'object') pdfCopy = mergePdfCopyBlocks(pdfCopy, pc); }   // (a top-level `false` means nothing: a library says it for itself)
@@ -140,9 +152,9 @@ function mergeFiles(files: string[], env: NodeJS.ProcessEnv): Merged {
     if (c.storeDir) storeDir = c.storeDir;
     if (typeof c.builtin === 'boolean') builtin = c.builtin;
   }
-  return { corpora: byId, ...(answer ? { answer } : {}), ...(embedding ? { embedding } : {}), ...(semantic ? { semantic } : {}), ...(metadata ? { metadata } : {}), ...(pdfCopy ? { pdfCopy } : {}), ...(vision ? { vision } : {}), ...(storeDir ? { storeDir } : {}), ...(builtin !== undefined ? { builtin } : {}) };
+  return { corpora: byId, ...(answer ? { answer } : {}), ...(embedding ? { embedding } : {}), ...(rerank ? { rerank } : {}), ...(semantic ? { semantic } : {}), ...(metadata ? { metadata } : {}), ...(pdfCopy ? { pdfCopy } : {}), ...(vision ? { vision } : {}), ...(storeDir ? { storeDir } : {}), ...(builtin !== undefined ? { builtin } : {}) };
 }
-const assemble = (m: Merged, corpora: CorpusConfig[]): LibrarianConfig => ({ corpora, ...(m.answer ? { answer: m.answer } : {}), ...(m.embedding ? { embedding: m.embedding } : {}), ...(m.semantic ? { semantic: m.semantic } : {}), ...(m.metadata ? { metadata: m.metadata } : {}), ...(m.pdfCopy ? { pdfCopy: m.pdfCopy } : {}), ...(m.vision ? { vision: m.vision } : {}), ...(m.storeDir ? { storeDir: m.storeDir } : {}), ...(m.builtin !== undefined ? { builtin: m.builtin } : {}) });
+const assemble = (m: Merged, corpora: CorpusConfig[]): LibrarianConfig => ({ corpora, ...(m.answer ? { answer: m.answer } : {}), ...(m.embedding ? { embedding: m.embedding } : {}), ...(m.rerank ? { rerank: m.rerank } : {}), ...(m.semantic ? { semantic: m.semantic } : {}), ...(m.metadata ? { metadata: m.metadata } : {}), ...(m.pdfCopy ? { pdfCopy: m.pdfCopy } : {}), ...(m.vision ? { vision: m.vision } : {}), ...(m.storeDir ? { storeDir: m.storeDir } : {}), ...(m.builtin !== undefined ? { builtin: m.builtin } : {}) });
 
 /** builtinDir: undefined = the installed package's snapshot (default); null = none (tests, embedders that want only their own corpora). allowedCorpora: when given, the configuration returned holds ONLY the libraries with exactly these ids (see allow.ts: the choke point); `[]` holds none; undefined = no restriction (the result is exactly what it was before this parameter existed). */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env, cwd = process.cwd(), builtinDir: string | null | undefined = undefined, allowedCorpora: readonly string[] | undefined = undefined): LibrarianConfig {
@@ -167,9 +179,9 @@ export function loadConfigFile(file: string, env: NodeJS.ProcessEnv = process.en
 /** `over` laid on top of `base`, the way a later configuration file is laid on an earlier one: libraries by id (`over` wins), the top-level blocks key by key, `storeDir` and `builtin` from `over` when it has them. */
 export function mergeConfigs(base: LibrarianConfig, over: LibrarianConfig): LibrarianConfig {
   const byId = new Map(base.corpora.map((c) => [c.id, c] as const)); for (const c of over.corpora) byId.set(c.id, c);
-  const answer = base.answer || over.answer ? { ...base.answer, ...over.answer } : undefined; const embedding = base.embedding || over.embedding ? { ...base.embedding, ...over.embedding } : undefined; const semantic = base.semantic || over.semantic ? { ...base.semantic, ...over.semantic } : undefined;
+  const answer = base.answer || over.answer ? { ...base.answer, ...over.answer } : undefined; const embedding = base.embedding || over.embedding ? { ...base.embedding, ...over.embedding } : undefined; const semantic = base.semantic || over.semantic ? { ...base.semantic, ...over.semantic } : undefined; const rerank = base.rerank || over.rerank ? { ...base.rerank, ...over.rerank } : undefined;
   const metadata = mergeMetadataBlocks(base.metadata, over.metadata); const pdfCopy = mergePdfCopyBlocks(base.pdfCopy, over.pdfCopy); const vision = mergeVisionBlocks(base.vision, over.vision); const storeDir = over.storeDir ?? base.storeDir; const builtin = over.builtin ?? base.builtin;
-  return { corpora: [...byId.values()], ...(answer ? { answer } : {}), ...(embedding ? { embedding } : {}), ...(semantic ? { semantic } : {}), ...(metadata ? { metadata } : {}), ...(pdfCopy ? { pdfCopy } : {}), ...(vision ? { vision } : {}), ...(storeDir ? { storeDir } : {}), ...(builtin !== undefined ? { builtin } : {}) };
+  return { corpora: [...byId.values()], ...(answer ? { answer } : {}), ...(embedding ? { embedding } : {}), ...(rerank ? { rerank } : {}), ...(semantic ? { semantic } : {}), ...(metadata ? { metadata } : {}), ...(pdfCopy ? { pdfCopy } : {}), ...(vision ? { vision } : {}), ...(storeDir ? { storeDir } : {}), ...(builtin !== undefined ? { builtin } : {}) };
 }
 
 export function storeRoot(cfg: LibrarianConfig, env: NodeJS.ProcessEnv = process.env): string {

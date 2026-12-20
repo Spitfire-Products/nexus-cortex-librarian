@@ -19,7 +19,8 @@ export interface Hit {
     cite?: string; /** only with `loc`: where to open the original (file, page or sheet and range, one sentence for a person) */
     open?: OpenAt; /** only set by the programmatic API's dedupe by file-name stem: the relative paths of the sibling files (X.docx / X.pdf) that were folded into this hit */
     alsoIn?: string[]; /** only when a `metadata` block applies to the library and the document was read by `index` / `refresh`: its document metadata */
-    meta?: DocumentMeta;
+    meta?: DocumentMeta; /** only when a `rerank` block is configured and the passage was one of the fused top passages the reranker scored: the reranker's own score (its scale is the endpoint's: 0 to 1 or a logit; only the order of the scores means something). `score` stays the fused score. */
+    rerankScore?: number;
 }
 /** The metadata of a library for one search (library.ts builds it, only for a library with a `metadata` block): the stored reading of each document by the path of the original file, and, with a filter, the test a document must pass: the search then looks ONLY at passages of documents that pass (before the cut to k, so a filter never leaves the result short). */
 export interface SearchMeta {

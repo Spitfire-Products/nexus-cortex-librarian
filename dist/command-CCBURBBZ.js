@@ -1,18 +1,18 @@
 import {
   CONTRACT_VERSION,
   createLibrarian
-} from "./chunk-45NPEC2Q.js";
+} from "./chunk-RDRC3KI7.js";
 import {
   libraryStatus
-} from "./chunk-HXWGSYPA.js";
+} from "./chunk-SWESL2ZR.js";
 import {
   VERSION
-} from "./chunk-2ENBRBOP.js";
+} from "./chunk-OYUB77NQ.js";
 import {
   LibrarianError,
   loadConfig,
   storeRoot
-} from "./chunk-5CFT5LFF.js";
+} from "./chunk-PKGPM4TZ.js";
 import "./chunk-GWO4SI2K.js";
 import "./chunk-7KO66BL4.js";
 import "./chunk-3SYJYB7Y.js";
@@ -550,16 +550,16 @@ function createHttpServer(o) {
     } catch {
     }
     const token = tokens.issue({ kid: key.id, library: h.corpus, rel: h.rel, cite: h.cite, heading: h.heading, ...target.headingPath ? { headingPath: target.headingPath } : {}, start: h.start, end: h.end, ...h.loc?.page !== void 0 ? { page: h.loc.page } : {}, ...h.loc?.pageEnd !== void 0 ? { pageEnd: h.loc.pageEnd } : {}, ...h.loc?.sheet !== void 0 ? { sheet: h.loc.sheet } : {}, ...h.loc?.range !== void 0 ? { range: h.loc.range } : {}, hint: scrub(hint, cfg), text: h.text });
-    return { n: h.n, library: h.corpus, rel: h.rel, docKey: h.docKey, heading: h.heading, start: h.start, end: h.end, text: h.text, score: h.score, via: h.via, cover: h.cover, cite: h.cite, ...h.loc ? { loc: locOf(h.loc) } : {}, open: { token, hint: scrub(hint, cfg), ...target.page !== void 0 ? { page: target.page } : {}, ...target.sheet !== void 0 ? { sheet: target.sheet } : {}, ...target.range !== void 0 ? { range: target.range } : {}, ...target.kind ? { kind: target.kind } : {} }, ...h.alsoIn ? { alsoIn: h.alsoIn } : {} };
+    return { n: h.n, library: h.corpus, rel: h.rel, docKey: h.docKey, heading: h.heading, start: h.start, end: h.end, text: h.text, score: h.score, via: h.via, cover: h.cover, cite: h.cite, ...h.loc ? { loc: locOf(h.loc) } : {}, open: { token, hint: scrub(hint, cfg), ...target.page !== void 0 ? { page: target.page } : {}, ...target.sheet !== void 0 ? { sheet: target.sheet } : {}, ...target.range !== void 0 ? { range: target.range } : {}, ...target.kind ? { kind: target.kind } : {} }, ...h.alsoIn ? { alsoIn: h.alsoIn } : {}, ...h.rerankScore !== void 0 ? { rerankScore: h.rerankScore } : {} };
   };
   const hostedResult = (h) => {
     const rel = String(h["rel"]);
     const name = rel.split("/").pop() ?? rel;
     const dot = name.lastIndexOf(".");
     const loc = h["loc"];
-    return { chunkId: `${String(h["library"])}:${rel}:${String(h["start"])}-${String(h["end"])}`, documentId: `${String(h["library"])}:${rel}`, title: dot > 0 ? name.slice(0, dot) : name, kind: dot > 0 ? name.slice(dot + 1).toLowerCase() : "", ...loc?.page !== void 0 ? { page: loc.page } : {}, heading: h["heading"], passage: h["text"], drivePath: rel, score: h["score"], cite: h["cite"] };
+    return { chunkId: `${String(h["library"])}:${rel}:${String(h["start"])}-${String(h["end"])}`, documentId: `${String(h["library"])}:${rel}`, title: dot > 0 ? name.slice(0, dot) : name, kind: dot > 0 ? name.slice(dot + 1).toLowerCase() : "", ...loc?.page !== void 0 ? { page: loc.page } : {}, heading: h["heading"], passage: h["text"], drivePath: rel, score: h["score"], cite: h["cite"], ...h["rerankScore"] !== void 0 ? { rerank: h["rerankScore"] } : {} };
   };
-  const notes = (r, cfg) => ({ ...r.note ? { note: scrub(r.note, cfg) } : {}, ...r.notExtracted?.length ? { notExtracted: r.notExtracted.map((x) => ({ library: x.corpus, pending: x.pending, total: x.total })) } : {} });
+  const notes = (r, cfg) => ({ ...r.note ? { note: scrub(r.note, cfg) } : {}, ...r.rerank ? { rerank: { ...r.rerank } } : {}, ...r.notExtracted?.length ? { notExtracted: r.notExtracted.map((x) => ({ library: x.corpus, pending: x.pending, total: x.total })) } : {} });
   const doSearch = async (key, p, withAnswer) => {
     const t0 = now();
     const { lib, cfg } = librarianFor(key, p.extractive);
@@ -949,4 +949,4 @@ export {
   looseKeyFileMode,
   runHttpCommand
 };
-//# sourceMappingURL=command-Y3VZJLGW.js.map
+//# sourceMappingURL=command-CCBURBBZ.js.map

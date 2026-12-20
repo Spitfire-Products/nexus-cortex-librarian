@@ -66,10 +66,23 @@ export interface EmbeddingConfig {
     quantize?: 'int8' | 'float32';
     semanticMin?: number;
 }
+/** Optional reranking of the fused top passages by a reranker model at a `cohere-compatible` (`POST {baseUrl}/rerank` with `{ model, query, documents, top_n }`) or `tei` (`{ query, texts }`) endpoint. `apiKeyEnv` is the NAME of an environment variable: the key itself is never in a configuration file. `private` (default true): the endpoint host must be this machine or a private network; `false` lets a library that is not `sensitive` use an https endpoint elsewhere. Defaults: topN 24, blend 0.5, maxChars 2000, timeoutMs 6000. Top level only. */
+export interface RerankConfig {
+    provider?: 'cohere-compatible' | 'tei';
+    baseUrl?: string;
+    model?: string;
+    apiKeyEnv?: string;
+    topN?: number;
+    blend?: number;
+    maxChars?: number;
+    timeoutMs?: number;
+    private?: boolean;
+}
 export interface LibrarianConfig {
     corpora: CorpusConfig[];
     answer?: AnswerConfig; /** only when an `embedding` block is configured */
-    embedding?: EmbeddingConfig; /** only when a `semantic` block is configured */
+    embedding?: EmbeddingConfig; /** only when a top-level `rerank` block is configured */
+    rerank?: RerankConfig; /** only when a `semantic` block is configured */
     semantic?: SemanticConfig; /** only when a top-level `metadata` block is configured: per-document metadata for every library that does not say otherwise */
     metadata?: MetadataConfig; /** only when a top-level `pdfCopy` block is configured: Word files are rendered to a PDF copy and their passages get the page of the copy, for every library that does not say otherwise */
     pdfCopy?: PdfCopyConfig; /** only when a top-level `vision` block is configured: the default for every library that does not say otherwise (a library's own block is laid over it field by field) */
@@ -81,6 +94,8 @@ export interface LibrarianConfig {
 export declare const DEFAULT_EXTENSIONS: string[];
 /** The known keys of an `embedding` block, primitive values only (a nested object or array is dropped); validation (types, ranges, the URL) happens where the block is used, so a mistake is REPORTED (doctor, search note) rather than silently replaced by a default. */
 export declare function cleanEmbeddingBlock(raw: unknown): EmbeddingConfig | undefined;
+/** The known keys of a `rerank` block, primitive values only; validation happens where the block is used (rerank.ts), so a mistake is REPORTED rather than silently replaced by a default. */
+export declare function cleanRerankBlock(raw: unknown): RerankConfig | undefined;
 /** The configuration files in precedence order (later wins by corpus id). Two locations that resolve to ONE real file (a project folder that is the home folder, a symlink,
  *  $LIBRARIAN_CONFIG pointing at the user file) are listed once, at the LAST position (where the file would have won anyway); a path that does not exist compares by its absolute path. */
 export declare function configFiles(env?: NodeJS.ProcessEnv, cwd?: string): string[];

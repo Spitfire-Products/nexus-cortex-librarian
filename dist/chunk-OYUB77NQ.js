@@ -38,7 +38,7 @@ import {
   writePdfCopyFile,
   writePrivateBytes,
   writePrivateJson
-} from "./chunk-5CFT5LFF.js";
+} from "./chunk-PKGPM4TZ.js";
 import {
   DEFAULT_EXCLUDES,
   LEGACY_SETUP_EXTENSIONS,
@@ -76,7 +76,7 @@ import {
 } from "./chunk-KMMJQDIJ.js";
 
 // src/version.ts
-var VERSION = "0.8.1";
+var VERSION = "0.9.0";
 
 // src/extractPhase.ts
 import fs from "node:fs";
@@ -3308,4 +3308,4 @@ export {
   formatScope,
   formatScopeChange
 };
-//# sourceMappingURL=chunk-2ENBRBOP.js.map
+//# sourceMappingURL=chunk-OYUB77NQ.js.map

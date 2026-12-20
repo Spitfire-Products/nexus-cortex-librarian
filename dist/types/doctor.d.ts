@@ -1,6 +1,7 @@
 import { type CorpusConfig, type LibrarianConfig } from './config.js';
 import { type AnswerLeg, type LevelSummary } from './levelReport.js';
 import { type NeuralReport } from './neural.js';
+import { type RerankReport } from './rerank.js';
 import { type SemanticState, type SgrepResolution } from './sgrep.js';
 import { type ExtractionCoverage } from './coverage.js';
 import { type MetaReport } from './metaPhase.js';
@@ -88,7 +89,8 @@ export interface DoctorReport {
     ok: boolean; /** how this call chose what to check */
     selected: 'corpus' | 'all' | 'scope'; /** the configuration files that exist and were read (corpora.json) */
     configRead: string[]; /** the install as a whole, over the libraries that were checked (the lowest level, how answers are made, what is not configured, the next step); absent when none was checked */
-    levelSummary?: LevelSummary;
+    levelSummary?: LevelSummary; /** only when a top-level `rerank` block is configured: the state of reranking for this install (settings, host, and for `doctor` the probe of the endpoint); a reranker that does not answer never changes `ok` or the exit code: results keep the fused order */
+    rerank?: RerankReport;
 }
 export interface DoctorOptions {
     corpus?: string; /** every corpus, the built-in docs included */

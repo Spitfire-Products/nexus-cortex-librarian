@@ -10,6 +10,7 @@ import { resolveScope } from './library.js';
 import { formatLevel, levelOf, type NeuralLeg } from './level.js';
 import { formatLevelDetails, formatLevelSummary, levelDetails, summarizeLevels, type AnswerLeg, type LevelSummary } from './levelReport.js';
 import { neuralReport, type NeuralReport } from './neural.js';
+import { formatRerank, rerankReport, type RerankReport } from './rerank.js';
 import { formatSgrep, sgrepResolve, type SgrepResolution } from './sgrep.js';
 import { indexPath, readIndexFile } from './store.js';
 import { LEGACY_SETUP_EXTENSIONS, scanDirectory } from './scan.js';
@@ -35,7 +36,7 @@ export interface LibraryStatus {
   /** only when a `vision` block applies: reading scanned pages: off / on (not asked here) / refused / invalid, the host and whether it is private, the model, and the pages without a text layer, read, and that the next refresh would send (nothing is run; `doctor` asks the endpoint) */ vision?: VisionReport;
   /** only when the library names an sgrep path (`semantic.sgrepPath`, or the `sgrepPath` option of `createLibrarian`): the binary in use, where it was found, and whether the path named was usable */ sgrep?: SgrepResolution;
 }
-export interface StatusReport { cwd: string; registered: number; searchedHere: number; libraries: LibraryStatus[]; /** the install as a whole (the lowest level, how answers are made, what is not configured, the next step); absent when no library is registered */ levelSummary?: LevelSummary; }
+export interface StatusReport { cwd: string; registered: number; searchedHere: number; libraries: LibraryStatus[]; /** the install as a whole (the lowest level, how answers are made, what is not configured, the next step); absent when no library is registered */ levelSummary?: LevelSummary; /** only when a top-level `rerank` block is configured: its settings, host and whether the host is private (nothing is probed here; `doctor` asks the endpoint) */ rerank?: RerankReport; }
 export interface StatusOptions { env?: NodeJS.ProcessEnv; builtinDir?: string | null; /** report only the libraries with exactly these ids (allow.ts, the choke point); the others are not in the report, not counted and not named */ allowedCorpora?: readonly string[]; /** skip the two folder walks (file types left out, extraction coverage): `otherTypes` and `extraction` are then absent. Used by the programmatic `list()`; the default is the full report of `nexus-librarian status`. */ light?: boolean }
 
 function indexInfo(file: string): { files: number; passages: number; lastIndexed: string } | null {
@@ -49,6 +50,7 @@ function indexInfo(file: string): { files: number; passages: number; lastIndexed
 export function libraryStatus(cwd: string = process.cwd(), o: StatusOptions = {}, cfg?: LibrarianConfig): StatusReport {
   const env = o.env ?? process.env; const c = restrictConfig(cfg ?? loadConfig(env, cwd, o.builtinDir), o.allowedCorpora); const store = storeRoot(c, env);
   const here = new Set(resolveScope(c, cwd).corpora.map((x) => x.id));
+  const rerank = c.rerank ? rerankReport(c, c.corpora, env) : undefined; const rerankLeg: 'on' | 'not-working' | undefined = rerank ? (rerank.state === 'configured' ? 'on' : 'not-working') : undefined;
   const libraries = c.corpora.map((x): LibraryStatus => {
     const idx = indexInfo(indexPath(store, x.id));
     let otherTypes: Record<string, number> | undefined; if (x.root && !x.builtin && !o.light) { try { const t = scanDirectory(x.root, { extensions: x.extensions ?? LEGACY_SETUP_EXTENSIONS, exclude: x.exclude ?? [], enforceCaps: true, ...(x.extract ? { extract: x.extract } : {}) }).otherTypes; if (Object.keys(t).length) otherTypes = t; } catch { /* folder gone */ } }
@@ -59,13 +61,13 @@ export function libraryStatus(cwd: string = process.cwd(), o: StatusOptions = {}
     const on = !!neural && neural.state !== 'off';
     const hint = sgrepHintOf(x); const sg = sgrepResolve(env, hint);
     const lv = levelOf({ semanticOff: x.semantic === false, engine: engineOf(c, x), sgrep: sg.binary ? 'installed' : 'absent', ...(on ? { neural: { state: neural!.state as NeuralLeg, embedded: neural!.embedded, total: neural!.total } } : {}) });
-    const detail = levelDetails(c, x, { id: x.id, level: lv, semanticOff: x.semantic === false, engine: engineOf(c, x), sgrep: sg.binary ? 'installed' : 'absent', hasEmbeddingBlock: hasBlock, ...(neural ? { neural: { state: neural.state as NeuralLeg | 'off', ...(neural.reason ? { reason: neural.reason } : {}) } } : {}) }, env);
+    const detail = levelDetails(c, x, { id: x.id, level: lv, semanticOff: x.semantic === false, engine: engineOf(c, x), sgrep: sg.binary ? 'installed' : 'absent', hasEmbeddingBlock: hasBlock, ...(rerankLeg ? { rerank: rerankLeg } : {}), ...(neural ? { neural: { state: neural.state as NeuralLeg | 'off', ...(neural.reason ? { reason: neural.reason } : {}) } } : {}) }, env);
     const pdfCopy = o.light ? undefined : pdfCopyReport(c, x, store, env, false);
     const vision = pageReadReport(c, x, store, env, false, !o.light);   // (light: the state of the block only; the page counts need the stored index)
     return { id: x.id, title: x.title ?? x.id, ...(x.root ? { root: x.root } : {}), ...(x.builtin ? { builtin: true as const } : {}), inScope: here.has(x.id), everywhere: !x.builtin && (x.everywhere === true || !x.root), files: idx?.files ?? null, passages: idx?.passages ?? null, lastIndexed: idx?.lastIndexed ?? null, ...(otherTypes ? { otherTypes } : {}), ...(extraction ? { extraction } : {}), ...(pdfCopy ? { pdfCopy } : {}), ...(vision ? { vision } : {}), level: lv.level, levelNote: lv.note, answerLeg: detail.answerLeg, notConfigured: detail.notConfigured, nextLevel: detail.nextLevel, ...(neural ? { neural } : {}), ...(hint ? { sgrep: sg } : {}) };
   });
   const levelSummary = summarizeLevels(libraries);
-  return { cwd, registered: libraries.length, searchedHere: libraries.filter((l) => l.inScope).length, libraries, ...(levelSummary ? { levelSummary } : {}) };
+  return { cwd, registered: libraries.length, searchedHere: libraries.filter((l) => l.inScope).length, libraries, ...(levelSummary ? { levelSummary } : {}), ...(rerank ? { rerank } : {}) };
 }
 
 export function formatStatus(r: StatusReport): string {
@@ -87,6 +89,7 @@ export function formatStatus(r: StatusReport): string {
     if (l.sgrep) lines.push(`    ${formatSgrep(l.sgrep)}`);
   }
   const out = r.libraries.filter((l) => !l.inScope && !l.builtin).map((l) => l.id);
+  lines.push(...formatRerank(r.rerank));
   lines.push(...formatLevelSummary(r.levelSummary));
   if (out.length) lines.push(`Not searched from here: ${out.join(', ')}. Include them with --all, name one with --corpus <id>, or make one searched from every directory: nexus-librarian scope <id> --everywhere.`);
   return lines.join('\n');

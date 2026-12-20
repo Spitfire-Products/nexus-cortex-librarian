@@ -21,6 +21,7 @@ import { LibrarianError } from './errors.js';
 import { isInside, openLibrary } from './library.js';
 import { poolFor, refineBy } from './perDocument.js';
 import type { Hit } from './retrieve.js';
+import type { RerankInfo } from './rerank.js';
 import type { Answer } from './answer.js';
 import { refreshCorpus, SetupError } from './setup.js';
 import { libraryStatus } from './status.js';
@@ -86,6 +87,7 @@ export interface LibrarianHit {
   /** only with `loc`: where to open the original (the same as `Librarian.open(hit)` without `headingPath`) */ open?: HitOpen;
   /** only with `dedupe: 'stem'`, and only when siblings were folded into this hit: their paths relative to the library's folder (for example `Manual.pdf` for a hit on `Manual.docx`) */ alsoIn?: string[];
   /** only when a `metadata` block applies to the library and `refresh` has read the document: its document metadata (doc_id, revision, status ... with the source of each field and the fields that held only placeholder text) */ meta?: DocumentMeta;
+  /** only when a top-level `rerank` block is configured and the reranker scored this passage: its own score (the scale is the endpoint's, 0 to 1 or a logit: only the order of the scores means something). `score` stays the fused score, and the hits are in the order `SearchResult.rerank.order` names. */ rerankScore?: number;
 }
 
 /** Document files of a library that are not extracted yet: a search never extracts them, `refresh` does. */
@@ -104,7 +106,8 @@ export interface SearchResult {
   /** the passages, best first, at most 20 */ hits: LibrarianHit[];
   /** ids of the libraries that were read */ searched: string[];
   /** ids of the libraries visible to this Librarian that were left out because they are out of scope from the working directory (the same list as `notSearched` in `search --json`, ids only). Always empty with an allow-list, and when `corpus` / `filter` name the libraries. Never names a library the allow-list hides. */ notSearched: string[];
-  /** present only when a configured neural embedding leg did not fully answer: what happened and what answered instead */ note?: string;
+  /** present only when a configured neural embedding leg did not fully answer, or a configured reranker did not answer: what happened and what answered instead */ note?: string;
+  /** present only when a top-level `rerank` block is configured: how the reranking went and the order the hits are in (`blend` = the fused top passages reordered by the reranker blended with the fused order; `fused` = untouched, with `reason`) */ rerank?: RerankInfo;
   /** present only when document files in the searched libraries are not extracted yet (their text cannot be found until `refresh`) */ notExtracted?: NotExtracted[];
   /** present only when a library that was not read matches the question clearly better: `{ corpus, file }` */ better?: { corpus: string; file: string };
 }
@@ -153,8 +156,10 @@ export interface AnswerResult {
   notExtracted?: NotExtracted[];
   /** only when a library that was not read matches the question clearly better */
   better?: { corpus: string; file: string };
-  /** only when a configured neural embedding leg did not fully answer */
+  /** only when a configured neural embedding leg did not fully answer, or a configured reranker did not answer */
   note?: string;
+  /** only when a top-level `rerank` block is configured (see `SearchResult.rerank`) */
+  rerank?: RerankInfo;
 }
 
 /** One library, as `list()` shows it. */
@@ -382,7 +387,7 @@ const copyLoc = (l: ChunkLoc): HitLocation => ({ ...(l.page !== undefined ? { pa
 const copyOpen = (o: NonNullable<Hit['open']>): HitOpen => ({ path: o.path, ...(o.page !== undefined ? { page: o.page } : {}), ...(o.sheet !== undefined ? { sheet: o.sheet } : {}), ...(o.range !== undefined ? { range: o.range } : {}), hint: o.hint, ...(o.kind ? { kind: o.kind } : {}), ...(o.original !== undefined ? { original: o.original } : {}) });
 /** The citation of a passage that has no location in an extracted document (a text file): its heading trail when it has one, else its lines. Never empty. */
 const textCite = (rel: string, heading: string, start: number, end: number): string => (heading ? `${rel} › ${heading}` : `${rel}, lines ${start}-${end}`);
-const toHit = (h: Hit): LibrarianHit => ({ n: h.n, corpus: h.corpus, file: h.file, rel: h.rel, heading: h.heading, start: h.start, end: h.end, text: h.text, score: h.score, docKey: h.rel, via: [...h.via], cover: h.cover, ...(h.loc ? { loc: copyLoc(h.loc) } : {}), cite: h.cite ?? textCite(h.rel, h.heading, h.start, h.end), ...(h.open ? { open: copyOpen(h.open) } : {}), ...(h.alsoIn?.length ? { alsoIn: [...h.alsoIn] } : {}), ...(h.meta ? { meta: copyMeta(h.meta) } : {}) });
+const toHit = (h: Hit): LibrarianHit => ({ n: h.n, corpus: h.corpus, file: h.file, rel: h.rel, heading: h.heading, start: h.start, end: h.end, text: h.text, score: h.score, docKey: h.rel, via: [...h.via], cover: h.cover, ...(h.loc ? { loc: copyLoc(h.loc) } : {}), cite: h.cite ?? textCite(h.rel, h.heading, h.start, h.end), ...(h.open ? { open: copyOpen(h.open) } : {}), ...(h.alsoIn?.length ? { alsoIn: [...h.alsoIn] } : {}), ...(h.meta ? { meta: copyMeta(h.meta) } : {}), ...(h.rerankScore !== undefined ? { rerankScore: h.rerankScore } : {}) });
 
 const toSource = (s: Answer['sources'][number]): AnswerSource => ({ n: s.n, rel: s.rel, heading: s.heading, start: s.start, end: s.end, ...(s.loc ? { loc: copyLoc(s.loc) } : {}), cite: s.cite ?? textCite(s.rel, s.heading, s.start, s.end), ...(s.open ? { open: copyOpen(s.open) } : {}) });
 const toNotExtracted = (p: Array<{ corpus: string; pending: number; total: number }>): { notExtracted?: NotExtracted[] } => (p.length ? { notExtracted: p.map((x) => ({ corpus: x.corpus, pending: x.pending, total: x.total })) } : {});
@@ -462,7 +467,7 @@ export function createLibrarian(opts: LibrarianOptions = {}): Librarian {
       const lib = openLibrary(scoped, env); const scope = scopeOf(p); const plan = lib.plan(scope); const meta = metaOf(scoped, plan.searched.map((e) => e.id), p);
       const found = await lib.searchAsync(q, engine(p, scope, meta));
       const better = p.lexical ? null : lib.better(q, found.hits, plan); const searched = plan.searched.map((e) => e.id);
-      return { query, hits: found.hits.map(toHit), searched, notSearched: plan.notSearched.map((e) => e.id), ...(found.note ? { note: found.note } : {}), ...toNotExtracted(lib.pending(plan)), ...(better ? { better: { corpus: better.corpus, file: better.rel } } : {}) };
+      return { query, hits: found.hits.map(toHit), searched, notSearched: plan.notSearched.map((e) => e.id), ...(found.note ? { note: found.note } : {}), ...(found.rerank ? { rerank: { ...found.rerank } } : {}), ...toNotExtracted(lib.pending(plan)), ...(better ? { better: { corpus: better.corpus, file: better.rel } } : {}) };
     }),
 
     answer: (query, o) => guard(async () => {
@@ -470,7 +475,7 @@ export function createLibrarian(opts: LibrarianOptions = {}): Librarian {
       const lib = openLibrary(scoped, env); const scope = scopeOf(p); const meta = metaOf(scoped, lib.plan(scope).searched.map((e) => e.id), p);
       const r = await lib.ask(q, engine(p, scope, meta));
       const searched = r.plan.searched.map((e) => e.id); const sources = r.answer.sources.map(toSource);
-      return { query, answer: { text: r.answer.text, mode: r.answer.mode, sources: r.answer.sources.map(toSource), ...(r.answer.note ? { note: r.answer.note } : {}) }, sources, hits: r.hits.map(toHit), searched, notSearched: r.plan.notSearched.map((e) => e.id), ...toNotExtracted(lib.pending(r.plan)), ...(r.better ? { better: { corpus: r.better.corpus, file: r.better.rel } } : {}), ...(r.note ? { note: r.note } : {}) };
+      return { query, answer: { text: r.answer.text, mode: r.answer.mode, sources: r.answer.sources.map(toSource), ...(r.answer.note ? { note: r.answer.note } : {}) }, sources, hits: r.hits.map(toHit), searched, notSearched: r.plan.notSearched.map((e) => e.id), ...toNotExtracted(lib.pending(r.plan)), ...(r.better ? { better: { corpus: r.better.corpus, file: r.better.rel } } : {}), ...(r.note ? { note: r.note } : {}), ...(r.rerank ? { rerank: { ...r.rerank } } : {}) };
     }),
 
     open: (hit) => guardSync((): OpenTarget => {

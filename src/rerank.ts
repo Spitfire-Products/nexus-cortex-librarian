@@ -1,0 +1,227 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Spitfire-Commercial
+// Copyright (c) 2025-2026 Spitfire Products. See LICENSE and LICENSE-COMMERCIAL.md.
+/** Optional reranking: the settings of a top-level `rerank` block (validated, privacy-checked), the client of a `cohere-compatible` (`POST {baseUrl}/rerank` with `{ model, query, documents, top_n }`) or `tei`
+ *  (`{ query, texts }`) endpoint, and the arithmetic that puts the reranker's opinion next to the fused order. Nothing here runs unless a block is configured, and only on the asynchronous search path
+ *  (`Library.searchAsync` / `ask`): the synchronous search is never touched. The API key is read from the environment variable NAMED by `apiKeyEnv` at call time, sent in the Authorization header and nowhere
+ *  else (never logged, never stored, never in an error message or a result). Package-level kill switch: LIBRARIAN_NO_RERANK=1. A reranker that fails in any way leaves the fused order as it is, and says so. */
+import { isPrivateEndpoint } from './answer.js';
+import type { CorpusConfig, LibrarianConfig, RerankConfig } from './config.js';
+import type { Hit } from './retrieve.js';
+
+export const DEFAULT_RERANK_TOP_N = 24;
+export const DEFAULT_RERANK_BLEND = 0.5;
+export const DEFAULT_RERANK_MAX_CHARS = 2000;
+export const DEFAULT_RERANK_TIMEOUT_MS = 6000;
+/** How many of the best passages of the FUSED order are always kept in the answer window, whatever the reranker thinks (a table scores near zero with a reranker); at most half of the window. */
+export const RERANK_FUSED_KEEP = 3;
+const MAX_REPLY_BYTES = 1_000_000;
+const MAX_QUERY_CHARS = 2000;
+
+export interface RerankSettings {
+  provider: 'cohere-compatible' | 'tei'; baseUrl: string; /** host[:port] of baseUrl: all that is ever stored or printed of it (a URL may carry a path or a token) */ host: string; /** loopback or private network */ private: boolean;
+  model?: string; apiKeyEnv?: string; topN: number; blend: number; maxChars: number; timeoutMs: number;
+}
+/** none = no `rerank` block (nothing to report, ever); off = a block exists but is not used (reason; `killed` = the package kill switch, worth a note); invalid = the block cannot be used (reason; `refusal` = the privacy rule). */
+export type ResolvedRerank =
+  | { kind: 'none' }
+  | { kind: 'off'; reason: string; killed?: true }
+  | { kind: 'invalid'; reason: string; refusal?: true }
+  | { kind: 'on'; s: RerankSettings };
+
+/** LIBRARIAN_NO_RERANK=1 (also true, yes, on): no rerank call is made. A package-level variable, not a harness lever. */
+export function rerankKilled(env: NodeJS.ProcessEnv = process.env): boolean { return ['1', 'true', 'yes', 'on'].includes(String(env['LIBRARIAN_NO_RERANK'] ?? '').trim().toLowerCase()); }
+
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
+const isInt = (v: unknown, lo: number, hi: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= hi;
+const isNum = (v: unknown, lo: number, hi: number): v is number => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
+
+/** The settings for a search that reads `searched`. Privacy: an endpoint on this machine or a private network is used as it is; any other endpoint needs `"private": false` AND https, and is never used when a library that
+ *  is read is marked `sensitive` (nothing lifts that). The sentences name no host: a search result may reach a caller who must not learn where the reranker is (`doctor` shows the host). */
+export function resolveRerank(cfg: LibrarianConfig, searched: readonly Pick<CorpusConfig, 'sensitive'>[], env: NodeJS.ProcessEnv = process.env): ResolvedRerank {
+  const b: RerankConfig | undefined = cfg.rerank;
+  if (!b) return { kind: 'none' };
+  if (rerankKilled(env)) return { kind: 'off', reason: 'switched off with LIBRARIAN_NO_RERANK=1', killed: true };
+  const bad = (reason: string): ResolvedRerank => ({ kind: 'invalid', reason });
+  if (b.provider !== undefined && b.provider !== 'cohere-compatible' && b.provider !== 'tei') return bad('provider must be "cohere-compatible" or "tei"');
+  const provider = b.provider ?? 'cohere-compatible';
+  if (typeof b.baseUrl !== 'string' || !b.baseUrl) return bad('baseUrl is required (for example http://127.0.0.1:8080)');
+  let url: URL; try { url = new URL(b.baseUrl); } catch { return bad('baseUrl is not a valid URL'); }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return bad('baseUrl must start with http:// or https://');
+  if (url.username || url.password) return bad('baseUrl must not contain a user name or password (put the key in an environment variable and name it in apiKeyEnv)');
+  if (provider === 'cohere-compatible' && (typeof b.model !== 'string' || !b.model.trim())) return bad('model is required for the "cohere-compatible" provider');
+  if (b.model !== undefined && (typeof b.model !== 'string' || b.model.length > 200)) return bad('model must be a text of at most 200 characters');
+  if (b.apiKeyEnv !== undefined && (typeof b.apiKeyEnv !== 'string' || !ENV_NAME.test(b.apiKeyEnv))) return bad('apiKeyEnv must be the NAME of an environment variable (the key itself must never be written in a configuration file)');
+  if (b.topN !== undefined && !isInt(b.topN, 2, 50)) return bad('topN must be a whole number between 2 and 50');
+  if (b.blend !== undefined && !isNum(b.blend, 0, 1)) return bad('blend must be a number between 0 (the fused order) and 1 (the reranker order)');
+  if (b.maxChars !== undefined && !isInt(b.maxChars, 100, 20000)) return bad('maxChars must be a whole number between 100 and 20000');
+  if (b.timeoutMs !== undefined && !isNum(b.timeoutMs, 100, 600000)) return bad('timeoutMs must be between 100 and 600000');
+  if (b.private !== undefined && typeof b.private !== 'boolean') return bad('private must be true or false');
+  const isPrivate = isPrivateEndpoint(b.baseUrl);
+  if (!isPrivate) {
+    if (searched.some((c) => c.sensitive === true)) return { kind: 'invalid', refusal: true, reason: 'a library read by this search is marked sensitive: its passages may only go to a rerank endpoint on this machine or a private network (no setting lifts this)' };
+    if (b.private !== false) return { kind: 'invalid', refusal: true, reason: 'the endpoint is not on this machine or a private network, and "private" is true (the default): the passages of every search would be sent there. Use a local or private-network server, or set "private": false if you accept that' };
+    if (url.protocol !== 'https:') return { kind: 'invalid', refusal: true, reason: 'an endpoint outside this machine and private networks needs https' };
+  }
+  const s: RerankSettings = {
+    provider, baseUrl: b.baseUrl.replace(/\/+$/, ''), host: url.host, private: isPrivate, ...(typeof b.model === 'string' && b.model.trim() ? { model: b.model.trim() } : {}), ...(b.apiKeyEnv ? { apiKeyEnv: b.apiKeyEnv } : {}),
+    topN: b.topN ?? DEFAULT_RERANK_TOP_N, blend: b.blend ?? DEFAULT_RERANK_BLEND, maxChars: b.maxChars ?? DEFAULT_RERANK_MAX_CHARS, timeoutMs: b.timeoutMs ?? DEFAULT_RERANK_TIMEOUT_MS,
+  };
+  return { kind: 'on', s };
+}
+
+// ---- the client ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+/** timeout = the endpoint did not answer in time; error = anything else (refused, HTTP error, a reply that is not a list of scores for these passages). The message never contains the key. */
+export class RerankError extends Error { constructor(readonly state: 'timeout' | 'error', message: string, readonly status?: number) { super(message); this.name = 'RerankError'; } }
+
+export interface RerankCall { env: NodeJS.ProcessEnv; fetchFn?: typeof fetch }
+
+const redact = (msg: string, key: string | undefined): string => { let m = msg; if (key && key.length >= 4) m = m.split(key).join('***'); return m.replace(/Bearer\s+\S+/gi, 'Bearer ***').slice(0, 160); };
+const isAbort = (e: unknown): boolean => { const n = (e as { name?: string } | null)?.name; return n === 'TimeoutError' || n === 'AbortError'; };
+const secs = (ms: number): string => `${Math.round(ms / 100) / 10} s`.replace(/\.0 s$/, ' s');
+
+async function readCapped(res: Response): Promise<string> {
+  const rd = res.body?.getReader();
+  if (!rd) { const t = await res.text(); if (t.length > MAX_REPLY_BYTES) throw new RerankError('error', 'the reply is too large'); return t; }
+  const parts: Uint8Array[] = []; let n = 0;
+  for (;;) { const { done, value } = await rd.read(); if (done) break; n += value.length; if (n > MAX_REPLY_BYTES) { try { await rd.cancel(); } catch { /* closing */ } throw new RerankError('error', 'the reply is too large'); } parts.push(value); }
+  return Buffer.concat(parts).toString('utf8');
+}
+
+/** One score per document, in the order the documents were sent. Accepts the cohere shape `{ results: [{ index, relevance_score }] }`, the TEI shape `[{ index, score }]` and `{ results: [{ index, score }] }`.
+ *  Every document must be scored exactly once with a finite number: anything else is an error (a half-trusted reply would order passages by chance). */
+export function parseScores(json: unknown, want: number): number[] {
+  const rows = Array.isArray(json) ? json : (json as { results?: unknown } | null)?.results;
+  if (!Array.isArray(rows)) throw new RerankError('error', 'the reply holds no list of scores');
+  if (rows.length !== want) throw new RerankError('error', `the reply holds ${rows.length} scores for ${want} passages`);
+  const out = new Array<number>(want).fill(Number.NaN); const seen = new Set<number>();
+  for (const r of rows) {
+    const o = (r ?? {}) as { index?: unknown; relevance_score?: unknown; score?: unknown };
+    if (typeof o.index !== 'number' || !Number.isInteger(o.index) || o.index < 0 || o.index >= want) throw new RerankError('error', 'a score names a passage that was not sent');
+    if (seen.has(o.index)) throw new RerankError('error', 'a passage is scored twice');
+    const sc = typeof o.relevance_score === 'number' ? o.relevance_score : o.score;
+    if (typeof sc !== 'number' || !Number.isFinite(sc)) throw new RerankError('error', 'a score is not a number');
+    seen.add(o.index); out[o.index] = sc;
+  }
+  return out;
+}
+
+/** POST {baseUrl}/rerank; returns one score per document, in order. One call, no retry (a search waits for it); redirects are never followed. Throws RerankError. */
+export async function rerankScores(s: RerankSettings, query: string, docs: string[], o: RerankCall): Promise<number[]> {
+  const fetchFn = o.fetchFn ?? fetch; const key = s.apiKeyEnv ? o.env[s.apiKeyEnv] : undefined; const q = query.slice(0, MAX_QUERY_CHARS);
+  const body = JSON.stringify(s.provider === 'tei' ? { query: q, texts: docs, truncate: true } : { model: s.model, query: q, documents: docs, top_n: docs.length });
+  const timeoutMsg = `the endpoint did not answer within ${secs(s.timeoutMs)}`;
+  const ctl = new AbortController(); let timer: ReturnType<typeof setTimeout> | undefined;
+  const dead = new Promise<never>((_, reject) => { timer = setTimeout(() => { ctl.abort(); reject(new RerankError('timeout', timeoutMsg)); }, s.timeoutMs); });
+  const work = (async (): Promise<number[]> => {
+    let res: Response;
+    try { res = await fetchFn(s.baseUrl + '/rerank', { method: 'POST', redirect: 'error', signal: ctl.signal, headers: { 'content-type': 'application/json', ...(key ? { authorization: `Bearer ${key}` } : {}) }, body }); }
+    catch (e) {
+      if (isAbort(e)) throw new RerankError('timeout', timeoutMsg);
+      const cause = (e as { cause?: { code?: string; errors?: Array<{ code?: string }> } } | null)?.cause; const code = cause?.code ?? cause?.errors?.[0]?.code;
+      throw new RerankError('error', redact(`cannot reach the endpoint${code ? ` (${code})` : ''}`, key));
+    }
+    if (!res.ok) { try { await res.arrayBuffer(); } catch { /* the body of an error is not used */ } throw new RerankError('error', res.status === 401 || res.status === 403 ? `HTTP ${res.status}: the endpoint refused the credentials (is the variable named in apiKeyEnv set?)` : `HTTP ${res.status} from the endpoint`, res.status); }
+    let json: unknown;
+    try { json = JSON.parse(await readCapped(res)); } catch (e) { if (e instanceof RerankError) throw e; if (isAbort(e)) throw new RerankError('timeout', timeoutMsg); throw new RerankError('error', 'the endpoint answered with something that is not JSON'); }
+    return parseScores(json, docs.length);
+  })();
+  work.catch(() => undefined);
+  try { return await Promise.race([work, dead]); } finally { if (timer) clearTimeout(timer); }
+}
+
+// ---- the arithmetic ------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+/** The order of the candidates (indices into the fused list, best first) after blending the fused order with the reranker's, BY RANK: the fused score (a reciprocal-rank sum, about 0.03 to 0.05) and a reranker
+ *  score (0 to 1, or a logit) are on unrelated scales, so neither is added to the other. Each candidate gets, in each list, `1 - rank / (n - 1)` (1 for the first, 0 for the last; ties of the reranker break
+ *  by fused order), and `total = (1 - blend) * fused + blend * reranker`. Best total first; equal totals: the higher reranker score, then the better fused rank. blend 0 = the fused order exactly, 1 = the reranker order. */
+export function blendOrder(scores: readonly number[], blend: number): number[] {
+  const n = scores.length; const idx = scores.map((_, i) => i);
+  const byRerank = [...idx].sort((a, b) => scores[b]! - scores[a]! || a - b); const rr = new Array<number>(n); byRerank.forEach((c, pos) => { rr[c] = pos; });
+  const norm = (rank: number): number => (n > 1 ? 1 - rank / (n - 1) : 1);
+  const total = idx.map((i) => (1 - blend) * norm(i) + blend * norm(rr[i]!));
+  return idx.sort((a, b) => total[b]! - total[a]! || scores[b]! - scores[a]! || a - b);
+}
+
+/** Which passages, in which order, a search of `k` returns. `order` = the blend order of the reranked head (indices 0..head-1 of the fused list); the fused list continues after it (`pool` passages in all, in fused order).
+ *  THE TABLE RULE: the first `min(RERANK_FUSED_KEEP, floor(k / 2), head)` passages of the FUSED order are always in the result, wherever the reranker puts them (a reranker scores a table near zero); the other places are
+ *  filled from the blend order, best first. The result is shown in blend order. So the result is the union of (the top by blend) and (the top by fused rank). */
+export function arrangeWindow(order: readonly number[], pool: number, k: number): number[] {
+  const head = order.length; const full = [...order, ...Array.from({ length: Math.max(0, pool - head) }, (_, i) => head + i)];
+  const g = Math.max(0, Math.min(RERANK_FUSED_KEEP, Math.floor(k / 2), head)); const take = new Set<number>(); for (let i = 0; i < g; i++) take.add(i);
+  for (const i of full) { if (take.size >= k) break; take.add(i); }
+  return full.filter((i) => take.has(i));
+}
+
+// ---- reranking a result ---------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+/** How a search's reranking went (present on a result only when a `rerank` block is configured). `order`: `blend` = the passages are in blend order (the first `candidates` were reranked), `fused` = the fused order, untouched.
+ *  The reason names no host and no model. */
+export interface RerankInfo { state: 'ok' | 'failed' | 'off' | 'skipped'; order: 'blend' | 'fused'; /** why, for a state that is not ok */ reason?: string; /** ok only */ blend?: number; /** ok only: how many passages were sent */ candidates?: number }
+export interface Reranked { hits: Hit[]; info: RerankInfo; /** only when the reranker is configured and did not answer (or is switched off): the sentence for the result's `note` */ note?: string }
+
+const textOf = (h: Hit, maxChars: number): string => (h.heading ? `${h.heading}\n${h.text}` : h.text).slice(0, maxChars);
+const cut = (pool: Hit[], k: number): Hit[] => pool.slice(0, k).map((h, i) => ({ ...h, n: i + 1 }));
+const fusedKept = (reason: string, state: RerankInfo['state'], hits: Hit[], k: number, note?: string): Reranked => ({ hits: cut(hits, k), info: { state, order: 'fused', reason }, ...(note ? { note } : {}) });
+
+/** Rerank the fused top of `pool` (all passages, best first, already deduplicated) and return at most `k`. Never throws: every failure keeps the fused order and is reported in `info` and `note`. */
+export async function rerankHits(resolved: ResolvedRerank, query: string, pool: Hit[], k: number, o: RerankCall & { lexical?: boolean }): Promise<Reranked> {
+  if (resolved.kind === 'none') return { hits: cut(pool, k), info: { state: 'skipped', order: 'fused' } };
+  if (resolved.kind === 'off') return fusedKept(resolved.reason, 'off', pool, k, `rerank: off (${resolved.reason}); the fused order is kept.`);
+  if (resolved.kind === 'invalid') return fusedKept(resolved.reason, 'failed', pool, k, `rerank: failed (${resolved.refusal ? 'refused: ' : 'settings: '}${resolved.reason}); the fused order is kept.`);
+  const s = resolved.s;
+  if (o.lexical) return fusedKept('words-only search', 'skipped', pool, k);
+  const head = pool.slice(0, s.topN);
+  if (head.length < 2) return fusedKept('fewer than two passages', 'skipped', pool, k);
+  try {
+    const scores = await rerankScores(s, query, head.map((h) => textOf(h, s.maxChars)), o);
+    const order = blendOrder(scores, s.blend); const picked = arrangeWindow(order, pool.length, k);
+    const hits = picked.map((i, pos): Hit => ({ ...pool[i]!, n: pos + 1, ...(i < head.length ? { rerankScore: Math.round(scores[i]! * 1e5) / 1e5 } : {}) }));
+    return { hits, info: { state: 'ok', order: 'blend', blend: s.blend, candidates: head.length } };
+  } catch (e) {
+    const reason = e instanceof RerankError ? e.message : 'the reranker failed';
+    return fusedKept(reason, 'failed', pool, k, `rerank: failed (${reason}); the fused order is kept.`);
+  }
+}
+
+// ---- the report side (status, doctor) ------------------------------------------------------------------------------------------------------------------------------------------------------
+
+/** off = switched off (reason); invalid = the block cannot be used (reason); configured = settings are valid (the endpoint is not probed: `status`); ok | timeout | error = the endpoint answered a probe or not (`doctor`). */
+export type RerankState = 'off' | 'invalid' | 'configured' | 'ok' | 'timeout' | 'error';
+export interface RerankReport {
+  state: RerankState; reason?: string; provider?: 'cohere-compatible' | 'tei'; host?: string; private?: boolean; model?: string; topN?: number; blend?: number; maxChars?: number; timeoutMs?: number;
+  /** a key variable is named and is (not) set in the environment: its value is never shown */ keySet?: boolean; probe?: { state: 'ok' | 'timeout' | 'error'; ms: number; message?: string };
+}
+
+/** The state of reranking from the configuration alone (no network); undefined when no `rerank` block exists. `libraries` are the libraries the report covers (a sensitive one forbids a public endpoint). */
+export function rerankReport(cfg: LibrarianConfig, libraries: readonly Pick<CorpusConfig, 'sensitive'>[], env: NodeJS.ProcessEnv = process.env): RerankReport | undefined {
+  const r = resolveRerank(cfg, libraries, env); if (r.kind === 'none') return undefined;
+  const b = cfg.rerank!; const safeHost = ((): string | undefined => { try { return new URL(b.baseUrl ?? '').host || undefined; } catch { return undefined; } })();
+  const named = { ...(b.provider === 'tei' || b.provider === 'cohere-compatible' ? { provider: b.provider } : {}), ...(safeHost ? { host: safeHost } : {}) };
+  if (r.kind === 'off') return { state: 'off', reason: r.reason, ...named };
+  if (r.kind === 'invalid') return { state: 'invalid', reason: r.reason, ...named };
+  const s = r.s;
+  return { state: 'configured', provider: s.provider, host: s.host, private: s.private, ...(s.model ? { model: s.model } : {}), topN: s.topN, blend: s.blend, maxChars: s.maxChars, timeoutMs: s.timeoutMs, ...(s.apiKeyEnv ? { keySet: !!env[s.apiKeyEnv] } : {}) };
+}
+
+/** The fixed probe: two tiny passages and the doctor's neutral question. Only a report that is `configured` is probed; any other report is returned as it is. */
+export async function probeRerank(cfg: LibrarianConfig, libraries: readonly Pick<CorpusConfig, 'sensitive'>[], env: NodeJS.ProcessEnv, report: RerankReport, probeQuery: string, o: { fetchFn?: typeof fetch } = {}): Promise<RerankReport> {
+  if (report.state !== 'configured') return report;
+  const r = resolveRerank(cfg, libraries, env); if (r.kind !== 'on') return report;
+  const t0 = Date.now();
+  try { await rerankScores(r.s, probeQuery, ['an overview of the main topics', 'a list of unrelated items'], { env, ...(o.fetchFn ? { fetchFn: o.fetchFn } : {}) }); return { ...report, state: 'ok', probe: { state: 'ok', ms: Date.now() - t0 } }; }
+  catch (e) { const ee = e as RerankError; const timeout = ee instanceof RerankError && ee.state === 'timeout'; return { ...report, state: timeout ? 'timeout' : 'error', probe: { state: timeout ? 'timeout' : 'error', ms: Date.now() - t0, message: ee instanceof RerankError ? ee.message : 'the endpoint failed' } }; }
+}
+
+/** The lines `doctor` and `status` print for the reranking of the install (nothing when no block exists). */
+export function formatRerank(r: RerankReport | undefined): string[] {
+  if (!r) return [];
+  const where = r.host ? `${r.model ? `${r.model} at ` : ''}${r.host}${r.private === false ? ' (NOT a private network: the passages of every search are sent there)' : ''}` : '';
+  const ms = r.probe ? `${String(r.probe.ms).padStart(6)} ms  ` : '';
+  switch (r.state) {
+    case 'off': return [`rerank off: ${r.reason ?? 'not used'}`];
+    case 'invalid': return [`rerank invalid: the settings cannot be used: ${r.reason}. Results keep the fused order meanwhile.`];
+    case 'timeout': case 'error': return [`rerank ${r.state}  ${ms}${r.probe?.message ?? 'the endpoint did not work'} (${where}): results keep the fused order.`];
+    default: return [`rerank ${r.state}  ${ms}${where} (top ${r.topN} passages of at most ${r.maxChars} characters, blend ${r.blend})${r.state === 'configured' ? '; the endpoint is not probed here (nexus-librarian doctor)' : ''}${r.keySet === false ? '; the variable named in apiKeyEnv is not set' : ''}`];
+  }
+}
