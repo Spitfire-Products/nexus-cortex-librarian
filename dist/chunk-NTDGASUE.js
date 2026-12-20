@@ -9,17 +9,17 @@ import {
   removeCorpus,
   scopeNote,
   setCorpusScope
-} from "./chunk-5XUFK4HY.js";
+} from "./chunk-2ENBRBOP.js";
 import {
   runConfigured,
   runReadOp
-} from "./chunk-SV2VVSQY.js";
+} from "./chunk-BUALTHCB.js";
 import {
   loadConfig,
   normalizeAllowList,
   openLibrary,
   restrictConfig
-} from "./chunk-YEOV6FHN.js";
+} from "./chunk-5CFT5LFF.js";
 
 // src/mcp.ts
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -327,4 +327,4 @@ function createLibrarianMCP(lib, opts = {}) {
 export {
   createLibrarianMCP
 };
-//# sourceMappingURL=chunk-H7B7PSMH.js.map
+//# sourceMappingURL=chunk-NTDGASUE.js.map

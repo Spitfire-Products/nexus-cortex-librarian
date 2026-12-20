@@ -18860,6 +18860,27 @@ function altParts(seg) {
   }
   return out;
 }
+var MAX_ALTERNATE_CONTENT_DEPTH = 8;
+var MAX_ALTERNATE_CONTENT_COUNT = 1e5;
+function alternateContentLimit(xml) {
+  if (!xml.includes("<mc:AlternateContent")) return void 0;
+  const re = /<(\/?)mc:AlternateContent(?=[\s>/])[^>]*?(\/?)>/g;
+  let depth = 0;
+  let count = 0;
+  let m;
+  while (m = re.exec(xml)) {
+    if (m[1]) {
+      if (depth > 0) depth--;
+      continue;
+    }
+    if (++count > MAX_ALTERNATE_CONTENT_COUNT) return `this file is too complex to read (more than ${MAX_ALTERNATE_CONTENT_COUNT} alternate-content elements in one part)`;
+    if (!m[2]) {
+      depth++;
+      if (depth > MAX_ALTERNATE_CONTENT_DEPTH) return `this file is nested too deeply to read (alternate content inside alternate content more than ${MAX_ALTERNATE_CONTENT_DEPTH} levels)`;
+    }
+  }
+  return void 0;
+}
 
 // src/extract/docxView.ts
 var VIEW_TOKEN = /^nxv:([^|]*)\|/;
@@ -19750,11 +19771,16 @@ async function collectImages(ctx, entries, mediaNames, docXml, grabbed, placed, 
     const e = entries.get(target.startsWith("/") ? target.slice(1) : "word/" + target);
     if (e && mediaNames.includes(target.startsWith("/") ? target.slice(1) : "word/" + target)) shaOfRid.set(id, await sha256Hex(e));
   }
-  const referenced = /* @__PURE__ */ new Set();
-  for (const m of xml.matchAll(/(?<![\w:.-])r:(?:embed|id|link)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
-    const h = shaOfRid.get(m[1] ?? m[2]);
-    if (h) referenced.add(h);
-  }
+  const refsOf = (text2) => {
+    const set = /* @__PURE__ */ new Set();
+    for (const m of text2.matchAll(/(?<![\w:.-])r:(?:embed|id|link)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
+      const h = shaOfRid.get(m[1] ?? m[2]);
+      if (h) set.add(h);
+    }
+    return set;
+  };
+  const referenced = refsOf(dropInkFallbackPictures(xml));
+  const inkOnly = new Set([...refsOf(xml)].filter((h) => !referenced.has(h)));
   const unreadShas = /* @__PURE__ */ new Set();
   for (const id of unreadRids) {
     const h = shaOfRid.get(id);
@@ -19780,7 +19806,7 @@ async function collectImages(ctx, entries, mediaNames, docXml, grabbed, placed, 
   }
   const onlyHeader = [...mediaShas].filter((h) => !grabbedShas.has(h) && !referenced.has(h) && headerShas.has(h)).length;
   if (detail && onlyHeader) headerFooterImages = onlyHeader;
-  const notInBody = [...mediaShas].filter((h) => !grabbedShas.has(h) && !referenced.has(h) && !headerShas.has(h)).length;
+  const notInBody = [...mediaShas].filter((h) => !grabbedShas.has(h) && !referenced.has(h) && !headerShas.has(h) && !inkOnly.has(h)).length;
   if (notInBody) warn(`${notInBody} picture file(s) in the package are not in the document body (header, footer, text box or unused) and are not extracted`);
   return { images: out, ...headerFooterImages ? { headerFooterImages } : {} };
 }
@@ -19800,6 +19826,10 @@ var docxExtractor = {
     if (!entries.has("[Content_Types].xml")) throw new ExtractError("corrupt", "not an OOXML package (no [Content_Types].xml)");
     const docXml = entries.get("word/document.xml");
     if (!docXml) throw new ExtractError("corrupt", "no word/document.xml (not a Word document)");
+    for (const [name, data] of entries) if (/^word\/[^/]+\.xml$/i.test(name)) {
+      const why = alternateContentLimit(bytesToText(data));
+      if (why) throw new ExtractError("unsafe", why);
+    }
     if ([...entries.keys()].some((n) => /vbaProject\.bin$/i.test(n))) warn("macro project (vbaProject.bin) present: read as data only, never parsed or run");
     const wantImages = ctx.config.images === true;
     const mediaNames = [...entries.keys()].filter((n) => /^word\/media\//i.test(n));

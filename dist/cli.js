@@ -21,7 +21,7 @@ import {
   poolFor,
   refineBy,
   visionHelp
-} from "./chunk-3TGTBKQC.js";
+} from "./chunk-HXWGSYPA.js";
 import {
   LibraryBusyError,
   SetupError,
@@ -47,7 +47,7 @@ import {
   scopeNote,
   setCorpusScope,
   withLibraryLock
-} from "./chunk-5XUFK4HY.js";
+} from "./chunk-2ENBRBOP.js";
 import {
   buildIndex,
   describePlan,
@@ -60,7 +60,7 @@ import {
   planJson,
   storeRoot,
   validateMetaFilter
-} from "./chunk-YEOV6FHN.js";
+} from "./chunk-5CFT5LFF.js";
 import "./chunk-GWO4SI2K.js";
 import "./chunk-7KO66BL4.js";
 import "./chunk-3SYJYB7Y.js";
@@ -84,7 +84,7 @@ if (cmd === "documents" && (args.includes("--help") || args.includes("-h"))) {
   process.exit(0);
 }
 if (cmd === "serve" || cmd === "key") {
-  const { runHttpCommand } = await import("./command-K66ACJ2M.js");
+  const { runHttpCommand } = await import("./command-Y3VZJLGW.js");
   process.exit(await runHttpCommand(args));
 }
 if (cmd === void 0 || args.includes("--help") || args.includes("-h") || cmd === "help") {

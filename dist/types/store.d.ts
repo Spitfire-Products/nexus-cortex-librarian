@@ -20,7 +20,8 @@ export interface FileEntry {
         sparse?: number;
         cut?: number;
     };
-    textTruncated?: true; /** only with a `pdfCopy` block: the key of the PDF copy and mapping this entry's chunks were last given their pages from (pdfCopyPhase.ts); an entry without it (or with another one) is mapped again by the next `index` */
+    textTruncated?: true; /** only a text file's entry: the rule version of its line ranges (CHUNK_RULE_VERSION) */
+    chunkv?: number; /** only with a `pdfCopy` block: the key of the PDF copy and mapping this entry's chunks were last given their pages from (pdfCopyPhase.ts); an entry without it (or with another one) is mapped again by the next `index` */
     pdfStamp?: string; /** only with an enabled `vision` block, once pages of this PDF that have no text layer were read from their pictures (pageReadPhase.ts): the key of that reading (so it is made again only when it changes), the model, how many of those pages are covered (blank pages included), the pages that hold text, and the status and reason the extraction had given, kept to put back when the reading is switched off */
     pageRead?: {
         stamp: string;
@@ -36,6 +37,8 @@ export interface FileEntry {
 }
 /** Bump when the way a chunk's location (page range, sheet range) is computed changes: 2 = pages without text no longer appear in a passage's page range (0.2.1). */
 export declare const LOC_RULE_VERSION = 2;
+/** Rule version of the line ranges of a TEXT file's chunks (chunk.ts). 2 (0.8.1): the `end` of every pack after the first in one section is its own last line (0.1 to 0.8.0 stored an `end` too large, and a `start` that missed blank lines). A text entry without this stamp, or with an older one, is re-read and re-chunked by the next build (search or `index`); nothing is deleted and no extracted file is touched. */
+export declare const CHUNK_RULE_VERSION = 2;
 /** Version 2 (0.2.0) added `extractor` and `hash` to FileEntry. A version 1 index is ignored and rebuilt; it is never an error. */
 export declare const INDEX_VERSION = 2;
 export interface IndexFile {

@@ -38,7 +38,7 @@ import {
   writePdfCopyFile,
   writePrivateBytes,
   writePrivateJson
-} from "./chunk-YEOV6FHN.js";
+} from "./chunk-5CFT5LFF.js";
 import {
   DEFAULT_EXCLUDES,
   LEGACY_SETUP_EXTENSIONS,
@@ -76,7 +76,7 @@ import {
 } from "./chunk-KMMJQDIJ.js";
 
 // src/version.ts
-var VERSION = "0.8.0";
+var VERSION = "0.8.1";
 
 // src/extractPhase.ts
 import fs from "node:fs";
@@ -132,8 +132,8 @@ async function extractCorpus(corpus, storeDir, o = {}) {
     const e = prev?.files[f];
     if (e) files[f] = e;
   }
-  const reg = await import("./registry-TYV6DJ5D.js");
-  const { extractFile } = await import("./extract-K4I6NRU6.js");
+  const reg = await import("./registry-4BPRKSEV.js");
+  const { extractFile } = await import("./extract-67B2Z6ZK.js");
   let textBytes = Object.entries(files).reduce((n, [, e]) => n + entryBytes(e), 0);
   const summary = { ...empty };
   const flushEvery = Math.max(1, o.flushEvery ?? 20);
@@ -3308,4 +3308,4 @@ export {
   formatScope,
   formatScopeChange
 };
-//# sourceMappingURL=chunk-5XUFK4HY.js.map
+//# sourceMappingURL=chunk-2ENBRBOP.js.map

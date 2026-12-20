@@ -511,30 +511,51 @@ function chunkText(file, raw, ext = ".md", maxChars = MAX, opts = {}) {
   let start = 1;
   let heading = "";
   const flush = (endLine) => {
-    const text = buf.join("\n").trim();
+    const sec = buf;
+    const base = start;
     buf = [];
-    if (text.length < 20) {
-      start = endLine + 1;
-      return;
-    }
-    const paras = text.split(/\n{2,}/);
-    let cur = "";
-    let curStart = start;
-    let used = 0;
+    start = endLine + 1;
+    const text = sec.join("\n").trim();
+    if (text.length < 20) return;
+    const paras = [];
+    let run = [];
+    const close = () => {
+      if (!run.length) return;
+      let s;
+      let e;
+      for (const i of run) if (sec[i].trim()) {
+        if (s === void 0) s = base + i;
+        e = base + i;
+      }
+      paras.push({ text: run.map((i) => sec[i]).join("\n"), ...s !== void 0 ? { s, e } : {} });
+      run = [];
+    };
+    sec.forEach((l, i) => {
+      if (l === "") close();
+      else run.push(i);
+    });
+    close();
+    if (!paras.length) return;
+    paras[0].text = paras[0].text.replace(/^\s+/, "");
+    paras[paras.length - 1].text = paras[paras.length - 1].text.replace(/\s+$/, "");
+    let cur = [];
+    let len = 0;
     const push = () => {
-      if (cur.trim()) out.push({ id: "", file, heading, start: curStart, end: Math.min(endLine, curStart + cur.split("\n").length - 1 + (opts.src === void 0 ? used : 0)), text: cur.trim() });
+      const t = cur.map((p) => p.text).join("\n\n").trim();
+      const first = cur.find((p) => p.s !== void 0);
+      const last = [...cur].reverse().find((p) => p.e !== void 0);
+      if (t && first && last) out.push({ id: "", file, heading, start: first.s, end: last.e, text: t });
     };
     for (const p of paras) {
-      if (cur && cur.length + p.length + 2 > maxChars) {
+      if (cur.length && len + p.text.length + 2 > maxChars) {
         push();
-        used += cur.split("\n").length + 1;
-        curStart = start + used;
-        cur = "";
+        cur = [];
+        len = 0;
       }
-      cur = cur ? cur + "\n\n" + p : p;
+      len = cur.length ? len + 2 + p.text.length : p.text.length;
+      cur.push(p);
     }
     push();
-    start = endLine + 1;
   };
   lines.forEach((line, i) => {
     const m = (ext === ".adoc" ? ADOC_HEADING : MD_HEADING).exec(line);
@@ -564,6 +585,7 @@ function chunkText(file, raw, ext = ".md", maxChars = MAX, opts = {}) {
 
 // src/bm25.ts
 var STOP = /* @__PURE__ */ new Set(["is", "of", "to", "in", "on", "at", "be", "it", "as", "by", "or", "an", "do", "if", "we", "my", "me", "so", "no", "the", "and", "for", "are", "but", "not", "you", "all", "can", "was", "with", "this", "that", "from", "have", "what", "how", "does", "into", "its", "our", "out", "who", "where", "which", "when", "there", "their", "than", "then", "them", "been", "will", "would", "should", "could"]);
+var MASS_MIN_N = 3;
 var MIN_MASS = Number(process.env["LIBRARIAN_MIN_MASS"] ?? 0.5);
 var stemWord = (w) => {
   if (!/^[a-z]{5,}$/.test(w)) return w;
@@ -624,7 +646,8 @@ var Bm25 = class {
     const N = this.chunks.length;
     const out = [];
     if (!N || !q.length) return out;
-    const idfOf = (t) => Math.log(1 + (N - (this.df.get(t) ?? 0) + 0.5) / ((this.df.get(t) ?? 0) + 0.5));
+    const Nm = Math.max(N, MASS_MIN_N);
+    const idfOf = (t) => Math.log(1 + (Nm - (this.df.get(t) ?? 0) + 0.5) / ((this.df.get(t) ?? 0) + 0.5));
     const idfAll = q.reduce((a, t) => a + idfOf(t), 0);
     for (let i = 0; i < N; i++) {
       if (allow && !allow(this.chunks[i])) continue;
@@ -650,6 +673,7 @@ import { randomBytes } from "node:crypto";
 import fs2 from "node:fs";
 import path3 from "node:path";
 var LOC_RULE_VERSION = 2;
+var CHUNK_RULE_VERSION = 2;
 var INDEX_VERSION = 2;
 var SKIP_DIRS = /* @__PURE__ */ new Set(["node_modules", ".git", ".hg", ".svn", "dist", ".cache"]);
 var realOrSelf = (p) => {
@@ -800,7 +824,7 @@ function* buildSteps(corpus, storeDir) {
       }
       continue;
     }
-    if (current) {
+    if (current && old.chunkv === CHUNK_RULE_VERSION) {
       files[f] = old;
       reused++;
       continue;
@@ -811,7 +835,7 @@ function* buildSteps(corpus, storeDir) {
     } catch {
       continue;
     }
-    files[f] = { mtimeMs: st.mtimeMs, size: st.size, chunks: chunkText(f, raw, path3.extname(f).toLowerCase()) };
+    files[f] = { mtimeMs: st.mtimeMs, size: st.size, chunks: chunkText(f, raw, path3.extname(f).toLowerCase()), chunkv: CHUNK_RULE_VERSION };
     reparsed++;
     yield;
   }
@@ -2369,4 +2393,4 @@ export {
   openLibrary,
   formatAnswer
 };
-//# sourceMappingURL=chunk-YEOV6FHN.js.map
+//# sourceMappingURL=chunk-5CFT5LFF.js.map

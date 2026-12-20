@@ -2,7 +2,7 @@ import {
   EXTRACTORS,
   extractorForExtension,
   resolveExtractor
-} from "./chunk-ZX4OLI7S.js";
+} from "./chunk-X6TD367P.js";
 import "./chunk-7KO66BL4.js";
 import "./chunk-KD5RGWPI.js";
 import "./chunk-3SYJYB7Y.js";
@@ -21,4 +21,4 @@ export {
   resolveExtractor,
   sniffFormat
 };
-//# sourceMappingURL=registry-TYV6DJ5D.js.map
+//# sourceMappingURL=registry-4BPRKSEV.js.map

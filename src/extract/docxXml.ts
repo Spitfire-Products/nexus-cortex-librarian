@@ -37,3 +37,19 @@ export function altParts(seg: string): { choice?: [number, number]; fallback?: [
   }
   return out;
 }
+
+/** The deepest nesting of `mc:AlternateContent` a Word part may have (a text box holding a drawing that is itself an AlternateContent holding a text box ...). The 148 real Word files of a field check nested them at most 1 deep; the passes that read pictures walk every nested element again, so a crafted file that nests them 14 deep (and writes each level twice) took 38 seconds. */
+export const MAX_ALTERNATE_CONTENT_DEPTH = 8;
+/** The most `mc:AlternateContent` elements one Word part may hold (a real long document has some hundreds). */
+export const MAX_ALTERNATE_CONTENT_COUNT = 100_000;
+/** One linear pass over the text of a Word part: a one-line reason when it nests `mc:AlternateContent` deeper than MAX_ALTERNATE_CONTENT_DEPTH or holds more than MAX_ALTERNATE_CONTENT_COUNT of them, else undefined. It stops at the first element that breaks a limit, so a hostile file is refused after a few kilobytes of text. */
+export function alternateContentLimit(xml: string): string | undefined {
+  if (!xml.includes('<mc:AlternateContent')) return undefined;
+  const re = /<(\/?)mc:AlternateContent(?=[\s>/])[^>]*?(\/?)>/g; let depth = 0; let count = 0; let m: RegExpExecArray | null;
+  while ((m = re.exec(xml))) {
+    if (m[1]) { if (depth > 0) depth--; continue; }
+    if (++count > MAX_ALTERNATE_CONTENT_COUNT) return `this file is too complex to read (more than ${MAX_ALTERNATE_CONTENT_COUNT} alternate-content elements in one part)`;
+    if (!m[2]) { depth++; if (depth > MAX_ALTERNATE_CONTENT_DEPTH) return `this file is nested too deeply to read (alternate content inside alternate content more than ${MAX_ALTERNATE_CONTENT_DEPTH} levels)`; }
+  }
+  return undefined;
+}

@@ -2,7 +2,7 @@
   "corpus": "cortex-docs",
   "generator": "build-cortex-docs",
   "generatorVersion": 1,
-  "nexusCortexVersion": "4.141.57",
+  "nexusCortexVersion": "4.141.60",
   "counts": {
     "docs": 23,
     "settings": 518,
@@ -13,8 +13,8 @@
     {
       "path": "packages/cli/bin/cortex.js",
       "as": "commands.md",
-      "sha256": "38e8ab610f5f21f66fec9dca3cf107e4babceddb3040db1d3b918eef2b1c296a",
-      "bytes": 47894
+      "sha256": "19ae59b654f207783307d6e2a7141247ab122128d44e41ff6f855b265c3d7ea5",
+      "bytes": 51433
     },
     {
       "path": "packages/cli/src/index.ts",
@@ -61,8 +61,8 @@
     {
       "path": "docs/configuration.md",
       "as": "docs/configuration.md",
-      "sha256": "f14f1db8106e629ec7c5f945212e97fe0434e8d97bb6ed05721e40225c5f71f1",
-      "bytes": 19312
+      "sha256": "dda6c261a6d2417d08b0051e83eef9f5db77a05d345b2b7dec89f4781b58cc97",
+      "bytes": 20522
     },
     {
       "path": "docs/HARNESS_ONBOARDING.md",
@@ -109,8 +109,8 @@
     {
       "path": "docs/user-guide.md",
       "as": "docs/user-guide.md",
-      "sha256": "943125faf4744caac9ccbf91e3562188fc28ffad86d2636d4b6cc2f26d7682ca",
-      "bytes": 20212
+      "sha256": "337f0bcc0b931ae8621433e042eb4489e1682b230b71fd40125d169c71c5989b",
+      "bytes": 22043
     },
     {
       "path": ".env.defaults",
@@ -169,8 +169,8 @@
     {
       "path": "README.md",
       "as": "README.md",
-      "sha256": "efe57010a831cb5943dea8b0112823536e9263d76a2a00e3de1b4d82b25507aa",
-      "bytes": 13231
+      "sha256": "3008f39ccee0a0fdec4d2c167d4204f4285a37c4ff9acd47cb50c30c1b6c6e39",
+      "bytes": 13572
     }
   ],
   "files": [
@@ -206,8 +206,8 @@
     },
     {
       "path": "docs/configuration.md",
-      "sha256": "f14f1db8106e629ec7c5f945212e97fe0434e8d97bb6ed05721e40225c5f71f1",
-      "bytes": 19312
+      "sha256": "dda6c261a6d2417d08b0051e83eef9f5db77a05d345b2b7dec89f4781b58cc97",
+      "bytes": 20522
     },
     {
       "path": "docs/HARNESS_ONBOARDING.md",
@@ -246,8 +246,8 @@
     },
     {
       "path": "docs/user-guide.md",
-      "sha256": "943125faf4744caac9ccbf91e3562188fc28ffad86d2636d4b6cc2f26d7682ca",
-      "bytes": 20212
+      "sha256": "337f0bcc0b931ae8621433e042eb4489e1682b230b71fd40125d169c71c5989b",
+      "bytes": 22043
     },
     {
       "path": "levers.md",
@@ -296,8 +296,8 @@
     },
     {
       "path": "README.md",
-      "sha256": "efe57010a831cb5943dea8b0112823536e9263d76a2a00e3de1b4d82b25507aa",
-      "bytes": 13231
+      "sha256": "3008f39ccee0a0fdec4d2c167d4204f4285a37c4ff9acd47cb50c30c1b6c6e39",
+      "bytes": 13572
     }
   ]
 }

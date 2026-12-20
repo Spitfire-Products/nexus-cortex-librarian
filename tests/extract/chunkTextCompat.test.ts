@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Spitfire-Commercial
 // Copyright (c) 2025-2026 Spitfire Products. See LICENSE and LICENSE-COMMERCIAL.md.
-// Text formats keep the 0.1 behaviour byte-for-byte: chunkBaseline01.json was produced by the 0.1.2 chunker BEFORE the extraction layer touched it.
+// Text formats keep the 0.1 behaviour: chunkBaseline01.json was produced by the 0.1.2 chunker BEFORE the extraction layer touched it. Ids, headings and TEXT are byte-for-byte those of 0.1.2. Only the `end` line of a second or later pack inside one section was corrected in 0.8.1 (0.1.2 to 0.8.0 over-extended it by the lines already used; the old file pinned the defect).
 import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import { chunkText } from '../../src/chunk.js';

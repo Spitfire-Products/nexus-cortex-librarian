@@ -269,30 +269,51 @@ function chunkText(file, raw, ext = ".md", maxChars = MAX, opts = {}) {
   let start = 1;
   let heading = "";
   const flush = (endLine) => {
-    const text = buf.join("\n").trim();
+    const sec = buf;
+    const base = start;
     buf = [];
-    if (text.length < 20) {
-      start = endLine + 1;
-      return;
-    }
-    const paras = text.split(/\n{2,}/);
-    let cur = "";
-    let curStart = start;
-    let used = 0;
+    start = endLine + 1;
+    const text = sec.join("\n").trim();
+    if (text.length < 20) return;
+    const paras = [];
+    let run = [];
+    const close = () => {
+      if (!run.length) return;
+      let s;
+      let e;
+      for (const i of run) if (sec[i].trim()) {
+        if (s === void 0) s = base + i;
+        e = base + i;
+      }
+      paras.push({ text: run.map((i) => sec[i]).join("\n"), ...s !== void 0 ? { s, e } : {} });
+      run = [];
+    };
+    sec.forEach((l, i) => {
+      if (l === "") close();
+      else run.push(i);
+    });
+    close();
+    if (!paras.length) return;
+    paras[0].text = paras[0].text.replace(/^\s+/, "");
+    paras[paras.length - 1].text = paras[paras.length - 1].text.replace(/\s+$/, "");
+    let cur = [];
+    let len = 0;
     const push = () => {
-      if (cur.trim()) out.push({ id: "", file, heading, start: curStart, end: Math.min(endLine, curStart + cur.split("\n").length - 1 + (opts.src === void 0 ? used : 0)), text: cur.trim() });
+      const t = cur.map((p) => p.text).join("\n\n").trim();
+      const first = cur.find((p) => p.s !== void 0);
+      const last = [...cur].reverse().find((p) => p.e !== void 0);
+      if (t && first && last) out.push({ id: "", file, heading, start: first.s, end: last.e, text: t });
     };
     for (const p of paras) {
-      if (cur && cur.length + p.length + 2 > maxChars) {
+      if (cur.length && len + p.text.length + 2 > maxChars) {
         push();
-        used += cur.split("\n").length + 1;
-        curStart = start + used;
-        cur = "";
+        cur = [];
+        len = 0;
       }
-      cur = cur ? cur + "\n\n" + p : p;
+      len = cur.length ? len + 2 + p.text.length : p.text.length;
+      cur.push(p);
     }
     push();
-    start = endLine + 1;
   };
   lines.forEach((line, i) => {
     const m = (ext === ".adoc" ? ADOC_HEADING : MD_HEADING2).exec(line);
@@ -511,7 +532,7 @@ async function runExtractor(x, notes, file, bytes, sha256, cfg, base, known) {
 
 // src/extract/browser.ts
 var LOADERS = {
-  "docx-mammoth": async () => (await import("./chunks/docx-IGDGI2LZ.js")).docxExtractor,
+  "docx-mammoth": async () => (await import("./chunks/docx-7RXVELP5.js")).docxExtractor,
   "xlsx-own": async () => (await import("./chunks/xlsx-QLGZWO5Z.js")).xlsxExtractor,
   "pdf-pdfjs": async () => (await import("./chunks/pdf-CQHG6UQQ.js")).pdfExtractor,
   "csv-table": async () => (await import("./chunks/csv-LAZVIS3A.js")).csvExtractor

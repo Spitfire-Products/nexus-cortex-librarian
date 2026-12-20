@@ -12,3 +12,9 @@ export declare function altParts(seg: string): {
     choice?: [number, number];
     fallback?: [number, number];
 };
+/** The deepest nesting of `mc:AlternateContent` a Word part may have (a text box holding a drawing that is itself an AlternateContent holding a text box ...). The 148 real Word files of a field check nested them at most 1 deep; the passes that read pictures walk every nested element again, so a crafted file that nests them 14 deep (and writes each level twice) took 38 seconds. */
+export declare const MAX_ALTERNATE_CONTENT_DEPTH = 8;
+/** The most `mc:AlternateContent` elements one Word part may hold (a real long document has some hundreds). */
+export declare const MAX_ALTERNATE_CONTENT_COUNT = 100000;
+/** One linear pass over the text of a Word part: a one-line reason when it nests `mc:AlternateContent` deeper than MAX_ALTERNATE_CONTENT_DEPTH or holds more than MAX_ALTERNATE_CONTENT_COUNT of them, else undefined. It stops at the first element that breaks a limit, so a hostile file is refused after a few kilobytes of text. */
+export declare function alternateContentLimit(xml: string): string | undefined;

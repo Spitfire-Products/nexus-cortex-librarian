@@ -1,7 +1,7 @@
 import {
   EXTRACTORS,
   resolveExtractor
-} from "./chunk-ZX4OLI7S.js";
+} from "./chunk-X6TD367P.js";
 import "./chunk-7KO66BL4.js";
 import "./chunk-KD5RGWPI.js";
 import "./chunk-3SYJYB7Y.js";
@@ -158,4 +158,4 @@ export {
   sniffFormat,
   truncateText
 };
-//# sourceMappingURL=extract-K4I6NRU6.js.map
+//# sourceMappingURL=extract-67B2Z6ZK.js.map

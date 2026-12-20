@@ -5,6 +5,7 @@ import { zipSync } from 'fflate';
 import mammoth from 'mammoth';
 import { htmlToBlocks, IMG_SRC_PREFIX, type HtmlItem } from './htmlBlocks.js';
 import { attrOf, docxTestHooks, flattenGroups, GROUP_TOKEN, type GroupRec } from './docxGroups.js';
+import { alternateContentLimit } from './docxXml.js';
 import { dropDanglingPictures, dropInkFallbackPictures, liftPictures, MARK_TOKEN, relationshipIds } from './docxShapes.js';
 import { readTwiceBoxes } from './docxTextBoxes.js';
 import { paragraphShapes, parseViewToken, tagPictureViews, VIEW_TOKEN, type PictureView } from './docxView.js';
@@ -134,7 +135,9 @@ async function collectImages(ctx: ExtractContext, entries: Map<string, Uint8Arra
     const id = attrOf(m[0], 'Id'); const target = attrOf(m[0], 'Target'); if (!id || !target || /\bTargetMode\s*=\s*["']External["']/i.test(m[0])) continue;
     const e = entries.get(target.startsWith('/') ? target.slice(1) : 'word/' + target); if (e && mediaNames.includes(target.startsWith('/') ? target.slice(1) : 'word/' + target)) shaOfRid.set(id, await sha256Hex(e));
   }
-  const referenced = new Set<string>(); for (const m of xml.matchAll(/(?<![\w:.-])r:(?:embed|id|link)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) { const h = shaOfRid.get((m[1] ?? m[2])!); if (h) referenced.add(h); }
+  // a picture file that only the fallback of a pen-ink block names (a PNG of the strokes) is a mark of the document, not a picture: it is neither "not followed" nor "not in the body" (the ink count itself is made elsewhere and stays)
+  const refsOf = (text: string): Set<string> => { const set = new Set<string>(); for (const m of text.matchAll(/(?<![\w:.-])r:(?:embed|id|link)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) { const h = shaOfRid.get((m[1] ?? m[2])!); if (h) set.add(h); } return set; };
+  const referenced = refsOf(dropInkFallbackPictures(xml)); const inkOnly = new Set([...refsOf(xml)].filter((h) => !referenced.has(h)));
   const unreadShas = new Set<string>(); for (const id of unreadRids) { const h = shaOfRid.get(id); if (h) unreadShas.add(h); }
   const notFollowed = [...referenced].filter((h) => !grabbedShas.has(h) && !unreadShas.has(h)).length;
   if (notFollowed) warn(`${notFollowed} picture(s) in the document body are in a place this reader does not follow and are not extracted`);
@@ -151,7 +154,7 @@ async function collectImages(ctx: ExtractContext, entries: Map<string, Uint8Arra
   }
   const onlyHeader = [...mediaShas].filter((h) => !grabbedShas.has(h) && !referenced.has(h) && headerShas.has(h)).length;
   if (detail && onlyHeader) headerFooterImages = onlyHeader;
-  const notInBody = [...mediaShas].filter((h) => !grabbedShas.has(h) && !referenced.has(h) && !headerShas.has(h)).length;
+  const notInBody = [...mediaShas].filter((h) => !grabbedShas.has(h) && !referenced.has(h) && !headerShas.has(h) && !inkOnly.has(h)).length;
   if (notInBody) warn(`${notInBody} picture file(s) in the package are not in the document body (header, footer, text box or unused) and are not extracted`);
   return { images: out, ...(headerFooterImages ? { headerFooterImages } : {}) };
 }
@@ -166,6 +169,8 @@ export const docxExtractor: Extractor = {
     if (!entries.has('[Content_Types].xml')) throw new ExtractError('corrupt', 'not an OOXML package (no [Content_Types].xml)');
     const docXml = entries.get('word/document.xml');
     if (!docXml) throw new ExtractError('corrupt', 'no word/document.xml (not a Word document)');
+    // a crafted file that nests drawings inside drawings (each level written twice) is refused here, before any pass that walks the nested elements again
+    for (const [name, data] of entries) if (/^word\/[^/]+\.xml$/i.test(name)) { const why = alternateContentLimit(bytesToText(data)); if (why) throw new ExtractError('unsafe', why); }
     if ([...entries.keys()].some((n) => /vbaProject\.bin$/i.test(n))) warn('macro project (vbaProject.bin) present: read as data only, never parsed or run');
     const wantImages = ctx.config.images === true;
     const mediaNames = [...entries.keys()].filter((n) => /^word\/media\//i.test(n));

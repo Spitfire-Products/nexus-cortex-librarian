@@ -25,16 +25,32 @@ export function chunkText(file: string, raw: string, ext = '.md', maxChars = MAX
   const lines = src.split(/\r?\n/); const out: Chunk[] = []; const trail: string[] = [];
   let buf: string[] = []; let start = 1; let heading = '';
   const flush = (endLine: number): void => {
-    const text = buf.join('\n').trim(); buf = [];
-    if (text.length < 20) { start = endLine + 1; return; }
-    // long section → paragraph packs
-    const paras = text.split(/\n{2,}/); let cur = ''; let curStart = start; let used = 0;
-    const push = (): void => { if (cur.trim()) out.push({ id: '', file, heading, start: curStart, end: Math.min(endLine, curStart + cur.split('\n').length - 1 + (opts.src === undefined ? used : 0)), text: cur.trim() }); };   // (the `+ used` of the 0.1 text path over-extends the end of every pack after the first in a section; it is kept as it was for text, and left out for an extracted document, where its pages would leak into the page range)
+    const sec = buf; const base = start; buf = []; start = endLine + 1;   // `sec[i]` is source line `base + i`
+    const text = sec.join('\n').trim();
+    if (text.length < 20) return;
+    // paragraphs = runs of lines between EMPTY lines (the same cut as splitting the section text on `\n{2,}`); each keeps the source lines it covers, so a pack's range is its own first and last line, whatever blank lines lie between the paragraphs
+    const paras: Array<{ text: string; s?: number; e?: number }> = []; let run: number[] = [];
+    const close = (): void => {
+      if (!run.length) return;
+      let s: number | undefined; let e: number | undefined;
+      for (const i of run) if (sec[i]!.trim()) { if (s === undefined) s = base + i; e = base + i; }
+      paras.push({ text: run.map((i) => sec[i]!).join('\n'), ...(s !== undefined ? { s, e } : {}) }); run = [];
+    };
+    sec.forEach((l, i) => { if (l === '') close(); else run.push(i); }); close();
+    if (!paras.length) return;
+    paras[0]!.text = paras[0]!.text.replace(/^\s+/, ''); paras[paras.length - 1]!.text = paras[paras.length - 1]!.text.replace(/\s+$/, '');
+    // long section → paragraph packs (a pack closes when the next paragraph would pass maxChars; one paragraph longer than maxChars stays whole)
+    let cur: typeof paras = []; let len = 0;
+    const push = (): void => {
+      const t = cur.map((p) => p.text).join('\n\n').trim();
+      const first = cur.find((p) => p.s !== undefined); const last = [...cur].reverse().find((p) => p.e !== undefined);
+      if (t && first && last) out.push({ id: '', file, heading, start: first.s!, end: last.e!, text: t });
+    };
     for (const p of paras) {
-      if (cur && cur.length + p.length + 2 > maxChars) { push(); used += cur.split('\n').length + 1; curStart = start + used; cur = ''; }
-      cur = cur ? cur + '\n\n' + p : p;
+      if (cur.length && len + p.text.length + 2 > maxChars) { push(); cur = []; len = 0; }
+      len = cur.length ? len + 2 + p.text.length : p.text.length; cur.push(p);
     }
-    push(); start = endLine + 1;
+    push();
   };
   lines.forEach((line, i) => {
     const m = (ext === '.adoc' ? ADOC_HEADING : MD_HEADING).exec(line);

@@ -4,6 +4,8 @@
 import type { Chunk } from './chunk.js';
 
 const STOP = new Set(['is', 'of', 'to', 'in', 'on', 'at', 'be', 'it', 'as', 'by', 'or', 'an', 'do', 'if', 'we', 'my', 'me', 'so', 'no', 'the', 'and', 'for', 'are', 'but', 'not', 'you', 'all', 'can', 'was', 'with', 'this', 'that', 'from', 'have', 'what', 'how', 'does', 'into', 'its', 'our', 'out', 'who', 'where', 'which', 'when', 'there', 'their', 'than', 'then', 'them', 'been', 'will', 'would', 'should', 'could']);
+/** The library size, in passages, below which the coverage mass is weighed as if the library had this many (see `search`). */
+const MASS_MIN_N = 3;
 const MIN_MASS = Number(process.env['LIBRARIAN_MIN_MASS'] ?? 0.5);   // calibrate per corpus with `nexus-librarian eval`
 /** Whole tokens (as before: identifiers like CORTEX_QA_MAX stay one token so exact-name queries keep their rare match) PLUS the words inside snake_case and camelCase identifiers, so a concept query ("questions per round") reaches the lever named CORTEX_..._MAX_QUESTIONS (knowledge-loop 12-06). */
 /** Light, deterministic suffix folding for plain alphabetic words only (no model, no dictionary). OFF by default: on the lever reference it added hits but also false positives; per-corpus opt-in. */
@@ -58,7 +60,9 @@ export class Bm25 {
   search(query: string, k = 10, allow?: (c: Chunk) => boolean): Scored[] {
     const q = [...new Set(tokenize(query, this.stem))]; const N = this.chunks.length; const out: Scored[] = [];
     if (!N || !q.length) return out;
-    const idfOf = (t: string): number => Math.log(1 + (N - (this.df.get(t) ?? 0) + 0.5) / ((this.df.get(t) ?? 0) + 0.5));
+    // The rarity MASS (what share of the question a passage covers) weighs a word by how rare it is in the library. In a library of 1 or 2 passages every word is in "all" of them, so a word the passage has weighs about a fifth of one it lacks (0.29 against 1.39 at N = 1) and a passage that holds 3 of the 4 words of a question fell under the coverage floor (0.8.0 and older: `hits: []`, while the same passage in a library of 6 documents was returned). For the mass only, a library counts as at least MASS_MIN_N passages, so the 1- and 2-passage libraries weigh words as a library of 3 does; the BM25 score below and every library of 3 passages or more are unchanged.
+    const Nm = Math.max(N, MASS_MIN_N);
+    const idfOf = (t: string): number => Math.log(1 + (Nm - (this.df.get(t) ?? 0) + 0.5) / ((this.df.get(t) ?? 0) + 0.5));
     const idfAll = q.reduce((a, t) => a + idfOf(t), 0);
     for (let i = 0; i < N; i++) {
       if (allow && !allow(this.chunks[i]!)) continue;
