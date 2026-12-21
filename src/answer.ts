@@ -42,23 +42,64 @@ function whyUnreachable(e: any): string {
   return 'the connection failed';
 }
 
+/** Keys of the request body the package owns: an installer cannot set them through `answer.params`. */
+const OWN_FIELDS: ReadonlySet<string> = new Set(['model', 'messages', 'stream', 'tools', 'temperature']);
+const MAX_PARAMS = 8;
+export interface AnswerSettings { temperature?: number; params: Record<string, string | number | boolean>; /** the first mistake in `temperature` or `params`, as a sentence; the block is not used while there is one */ problem?: string }
+/** The optional request settings of an `answer` block (0.11.1), checked. Nothing is sent that was not set: with neither key the request carries no temperature. */
+export function answerSettings(cfg: Pick<AnswerConfig, 'temperature' | 'params'> | undefined): AnswerSettings {
+  const out: AnswerSettings = { params: {} }; if (!cfg) return out; const bad = (problem: string): AnswerSettings => ({ params: {}, problem });
+  if (cfg.temperature !== undefined) { if (typeof cfg.temperature !== 'number' || !Number.isFinite(cfg.temperature) || cfg.temperature < 0 || cfg.temperature > 2) return bad('"temperature" in the "answer" block must be a number from 0 to 2'); out.temperature = cfg.temperature; }
+  if (cfg.params !== undefined) {
+    const p = cfg.params as unknown; if (typeof p !== 'object' || p === null || Array.isArray(p)) return bad('"params" in the "answer" block must be an object of extra request fields, for example { "reasoning_effort": "none" }');
+    const keys = Object.keys(p); if (keys.length > MAX_PARAMS) return bad(`"params" in the "answer" block may hold at most ${MAX_PARAMS} fields`);
+    for (const k of keys) {
+      if (!/^[a-z_]{1,40}$/.test(k)) return bad('a name in "params" of the "answer" block must be 1 to 40 lower-case letters or underscores');
+      if (OWN_FIELDS.has(k)) return bad(`"${k}" cannot be set in "params" of the "answer" block (${k === 'temperature' ? 'use "temperature" in the block' : 'the package sets it'})`);
+      const v = (p as Record<string, unknown>)[k]; if (!(typeof v === 'string' && v.length <= 200) && !(typeof v === 'number' && Number.isFinite(v)) && typeof v !== 'boolean') return bad(`the value of "${k}" in "params" of the "answer" block must be text (up to 200 characters), a number or true/false`);
+      out.params[k] = v as string | number | boolean;
+    }
+  }
+  return out;
+}
+/** Names only, never values: what the doctor and status lines say about the optional settings, ` (temperature 0.2; extra settings: reasoning_effort)`, or nothing. */
+export function settingsLabel(s: AnswerSettings): string {
+  const parts = [...(s.temperature !== undefined ? [`temperature ${s.temperature}`] : []), ...(Object.keys(s.params).length ? [`extra settings: ${Object.keys(s.params).join(', ')}`] : [])]; return parts.length ? ` (${parts.join('; ')})` : '';
+}
+/** Which of the settings we sent an HTTP 400 body names. Only OUR names are ever returned (the endpoint's own words are read to find them and never kept). `param` of an OpenAI-style error comes first. */
+function refusedSettings(body: string, sent: string[]): string[] {
+  let named = ''; try { const j = JSON.parse(body) as { error?: { param?: unknown } }; if (typeof j?.error?.param === 'string') named = j.error.param; } catch { /* not JSON: the words are searched */ }
+  const lower = body.toLowerCase(); const hit = sent.filter((k) => k === named || new RegExp(`(^|[^a-z_])${k}([^a-z_]|$)`).test(lower)); return hit;
+}
+
 export async function answer(query: string, hits: Hit[], cfg: AnswerConfig | undefined, env: NodeJS.ProcessEnv = process.env, fetchFn: typeof fetch = fetch, searched?: string[]): Promise<Answer> {
   const base = extractiveAnswer(query, hits, searched);
   if (!hits.length || cfg?.provider !== 'openai-compatible' || !cfg.baseUrl || !cfg.model) return base;
   const max = cfg.maxContextChars ?? 9000; let used = 0; const ctx: string[] = [];
   for (const h of hits) { const block = `[${h.n}] ${h.cite ?? `${h.rel}${h.heading ? ' › ' + h.heading : ''}`}\n${h.text}`; if (used + block.length > max) break; ctx.push(block); used += block.length; }
+  const set = answerSettings(cfg); if (set.problem) return { ...base, note: `the answer model is not used: ${set.problem}; showing the extracted passages` };
   try {
-    const key = cfg.apiKeyEnv ? env[cfg.apiKeyEnv] : undefined;
-    const res = await fetchFn(cfg.baseUrl.replace(/\/+$/, '') + '/chat/completions', {
+    const key = cfg.apiKeyEnv ? env[cfg.apiKeyEnv] : undefined; const url = cfg.baseUrl.replace(/\/+$/, '') + '/chat/completions';
+    const messages = [
+      { role: 'system', content: 'Answer the question using ONLY the numbered passages. Cite every claim as [n]. If the passages do not contain the answer, say so. Be brief.' },
+      { role: 'user', content: `Passages:\n\n${ctx.join('\n\n')}\n\nQuestion: ${query}` } ];
+    const names = [...(set.temperature !== undefined ? ['temperature'] : []), ...Object.keys(set.params)];
+    const send = (withSettings: boolean): Promise<Response> => fetchFn(url, {
       method: 'POST', signal: AbortSignal.timeout(60_000), redirect: 'error',   // (a redirect is never followed: the passages go to the endpoint that was configured and judged private, never to the host it points to)
       headers: { 'content-type': 'application/json', ...(key ? { authorization: `Bearer ${key}` } : {}) },
-      body: JSON.stringify({ model: cfg.model, temperature: 0.1, messages: [
-        { role: 'system', content: 'Answer the question using ONLY the numbered passages. Cite every claim as [n]. If the passages do not contain the answer, say so. Be brief.' },
-        { role: 'user', content: `Passages:\n\n${ctx.join('\n\n')}\n\nQuestion: ${query}` } ] }),
+      body: JSON.stringify({ model: cfg.model, ...(withSettings ? { ...(set.temperature !== undefined ? { temperature: set.temperature } : {}), ...set.params } : {}), messages }),
     });
+    let res = await send(true); let retried: string | undefined;
+    if (res.status === 400 && names.length) {
+      // the endpoint refused the request and it carried optional settings: ask once more without them; the body is read only to find which of OUR setting names it complains about
+      let text = ''; try { text = (await res.text()).slice(0, 4000); } catch { /* unreadable: every setting is named */ }
+      const named = refusedSettings(text, names); const which = (named.length ? named : names).slice(0, 3).join(', ').slice(0, 120);
+      res = await send(false);
+      if (res.ok) retried = `the answer model refused the setting${(named.length ? named : names).length === 1 ? '' : 's'} ${which}; remove ${(named.length ? named : names).slice(0, 3).map((k) => `"${k}"`).join(', ')} from the answer block (this answer was made without ${(named.length ? named : names).length === 1 ? 'it' : 'them'})`.slice(0, 220);
+    }
     if (!res.ok) return { ...base, note: `answer model returned HTTP ${res.status}; showing the extracted passages` };
     const body = await res.json() as { choices?: Array<{ message?: { content?: string } }> };
     const text = body.choices?.[0]?.message?.content?.trim();
-    return text ? { text, mode: 'model', sources: sources(hits) } : { ...base, note: 'answer model returned no text; showing the extracted passages' };
+    return text ? { text, mode: 'model', sources: sources(hits), ...(retried ? { note: retried } : {}) } : { ...base, note: 'answer model returned no text; showing the extracted passages' };
   } catch (e: any) { return { ...base, note: `answer model unreachable (${whyUnreachable(e)}); showing the extracted passages` }; }
 }

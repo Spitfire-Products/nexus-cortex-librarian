@@ -13,7 +13,7 @@ export const tokenState = (id: number): number[] => Array.from({ length: FAKE_DI
 
 export interface FakeOptions { /** block the thread for this long on every run (a real run does) */ busyMs?: number; runtime?: string; /** throw on the n-th run (1-based) */ failOnRun?: number }
 export class FakeBackend implements LocalBackend {
-  runs: Array<{ batch: number; length: number }> = []; closed = false; runtime: string;
+  runs: Array<{ batch: number; length: number }> = []; closed = false; closes = 0; runtime: string;
   constructor(private readonly o: FakeOptions = {}) { this.runtime = o.runtime ?? 'fake-runtime@0.0.1'; }
   async run(input: BackendInput): Promise<BackendOutput> {
     this.runs.push({ batch: input.batch, length: input.length });
@@ -30,7 +30,7 @@ export class FakeBackend implements LocalBackend {
     }
     return { data, dim: FAKE_DIM };
   }
-  close(): void { this.closed = true; }
+  close(): void { this.closed = true; this.closes++; }
 }
 export const fakeFactory = (o: FakeOptions = {}): BackendFactory & { made: FakeBackend[] } => { const made: FakeBackend[] = []; const f = Object.assign(async () => { const b = new FakeBackend(o); made.push(b); return b as LocalBackend; }, { made }); return f; };
 

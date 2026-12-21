@@ -1,23 +1,24 @@
 import {
   CONTRACT_VERSION,
   createLibrarian
-} from "./chunk-BUAFHACR.js";
+} from "./chunk-FPRTIOON.js";
 import {
   libraryStatus
-} from "./chunk-EF3JC5EM.js";
+} from "./chunk-O6ZTJQ4X.js";
 import {
   VERSION
-} from "./chunk-NSOXSIKI.js";
+} from "./chunk-B6CKDZCG.js";
 import "./chunk-OLXVLXZK.js";
 import {
   LibrarianError,
+  closeLocalEmbedders,
   graphActive,
   loadConfig,
   storeRoot
-} from "./chunk-U2ETARWZ.js";
+} from "./chunk-WYNREHPJ.js";
 import "./chunk-RRHMZRWC.js";
 import "./chunk-GWO4SI2K.js";
-import "./chunk-P2MSPM2W.js";
+import "./chunk-QQR6TL6P.js";
 import "./chunk-5N6NSZWG.js";
 import "./chunk-7KO66BL4.js";
 import "./chunk-B3UDNYKL.js";
@@ -955,7 +956,7 @@ Send it as:  Authorization: Bearer <key>.  Revoke it with:  nexus-librarian key 
   for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => {
     if (stopping) return;
     stopping = true;
-    void s.close().then(() => stop(0));
+    void s.close().then(() => closeLocalEmbedders()).catch(() => void 0).then(() => stop(0));
   });
   let where;
   try {
@@ -974,4 +975,4 @@ export {
   looseKeyFileMode,
   runHttpCommand
 };
-//# sourceMappingURL=command-VK7ROJ4D.js.map
+//# sourceMappingURL=command-CIEI33NJ.js.map

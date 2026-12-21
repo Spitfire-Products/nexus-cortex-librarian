@@ -5,7 +5,7 @@
  *  and one line on how to reach the next level, per library and for the install as a whole. It only READS the configuration and the facts `status` / `doctor` already hold: no search, no answer, no network, and no change of behaviour.
  *  The answer rule is the one `Library.ask` applies (library.ts): a model answer needs an `answer` block with provider openai-compatible, a baseUrl and a model; a library marked `sensitive` never sends a passage to an endpoint that is
  *  not on this machine or a private network. Hosts are shown, never full URLs and never a key. */
-import { isPrivateEndpoint } from './answer.js';
+import { answerSettings, isPrivateEndpoint, settingsLabel } from './answer.js';
 import type { CorpusConfig, LibrarianConfig, SemanticEngine } from './config.js';
 import type { Level, NeuralLeg, SgrepLeg } from './level.js';
 
@@ -13,7 +13,7 @@ import type { Level, NeuralLeg, SgrepLeg } from './level.js';
 export interface AnswerLeg {
   mode: 'extractive' | 'model';
   /** only `model`: the model name and the host of its endpoint (no port, no path, no key), and whether that host is this machine or a private network */ model?: string; host?: string; private?: boolean;
-  /** only `extractive`: why no model is used: `not-configured` (no `answer` block), `incomplete` (the block lacks a baseUrl or a model), `sensitive` (the library is marked sensitive and the endpoint is not private) */ why?: 'not-configured' | 'incomplete' | 'sensitive';
+  /** only `extractive`: why no model is used: `not-configured` (no `answer` block), `incomplete` (the block lacks a baseUrl or a model), `invalid` (0.11.1: its `temperature` or `params` cannot be used; `problem` says why), `sensitive` (the library is marked sensitive and the endpoint is not private) */ why?: 'not-configured' | 'incomplete' | 'invalid' | 'sensitive'; /** only `invalid`: the sentence that says what to change */ problem?: string;
   /** only with `model` and an `apiKeyEnv` that is not set in the environment */ keyMissing?: true;
   /** the sentence the `answer:` line shows */ note: string;
 }
@@ -26,10 +26,11 @@ export function answerLegOf(cfg: LibrarianConfig, c: Pick<CorpusConfig, 'sensiti
   if (!a || a.provider !== 'openai-compatible') return { mode: 'extractive', why: 'not-configured', note: 'extractive (no answer model configured: the best sentences of the passages, cited; nothing leaves this machine)' };
   const host = hostOf(a.baseUrl);
   if (!a.baseUrl || !a.model || !host) return { mode: 'extractive', why: 'incomplete', note: 'extractive (the "answer" block needs a baseUrl and a model; until then no model is used)' };
+  const set = answerSettings(a); if (set.problem) return { mode: 'extractive', why: 'invalid', problem: set.problem, note: `extractive (${set.problem}; until it is fixed no model is used)` };
   const priv = isPrivateEndpoint(a.baseUrl);
   if (c.sensitive === true && !priv) return { mode: 'extractive', why: 'sensitive', host, private: false, note: `extractive (this library is marked sensitive and the answer model at ${host} is not on this machine or a private network, so no passage is sent to it)` };
   const keyMissing = !!a.apiKeyEnv && !env[a.apiKeyEnv];
-  return { mode: 'model', model: a.model, host, private: priv, ...(keyMissing ? { keyMissing: true as const } : {}), note: `model ${a.model} at ${host} (${priv ? 'this machine or a private network: passages stay inside it' : 'NOT a private network: the passages of a question are sent there'})${keyMissing ? `; the variable named in apiKeyEnv (${a.apiKeyEnv}) is not set` : ''}` };
+  return { mode: 'model', model: a.model, host, private: priv, ...(keyMissing ? { keyMissing: true as const } : {}), note: `model ${a.model}${settingsLabel(set)} at ${host} (${priv ? 'this machine or a private network: passages stay inside it' : 'NOT a private network: the passages of a question are sent there'})${keyMissing ? `; the variable named in apiKeyEnv (${a.apiKeyEnv}) is not set` : ''}` };
 }
 
 export interface LevelDetails {
@@ -60,6 +61,7 @@ export function levelDetails(cfg: LibrarianConfig, c: Pick<CorpusConfig, 'sensit
   }
   if (answerLeg.why === 'not-configured') out.push('answer model (no "answer" block: answers are extractive)');
   else if (answerLeg.why === 'incomplete') out.push('answer model (the "answer" block needs a baseUrl and a model)');
+  else if (answerLeg.why === 'invalid') out.push(`answer model (${answerLeg.problem})`);
   else if (answerLeg.why === 'sensitive') out.push('answer model (refused for a sensitive library: its endpoint is not on this machine or a private network)');
   return { answerLeg, notConfigured: out, nextLevel: nextLevelOf(i, answerLeg, nOn ? n!.state as NeuralLeg : undefined) };
 }
@@ -76,6 +78,7 @@ function nextLevelOf(i: LevelDetailInput, a: AnswerLeg, neural: NeuralLeg | unde
   }
   if (a.why === 'not-configured') return 'retrieval is at the highest level this package has; add an "answer" block (an OpenAI-compatible chat endpoint) for model-written answers, or keep the extractive answers that need no model.';
   if (a.why === 'incomplete') return 'retrieval is at the highest level this package has; the "answer" block needs a baseUrl and a model for model-written answers.';
+  if (a.why === 'invalid') return `retrieval is at the highest level this package has; ${a.problem} for model-written answers.`;
   if (a.why === 'sensitive') return 'retrieval is at the highest level this package has; for a model answer on this sensitive library point the "answer" block at an endpoint on this machine or a private network.';
   if (i.graph) {   // a `graph` block applies: the sentence says what is true of both (the entity graph is made by rules, with no model)
     const rr = i.rerank === 'on' ? 'reranking is on' : i.rerank === 'not-working' ? 'reranking is configured but not working: see the rerank line' : 'no reranking';

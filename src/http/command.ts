@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Spitfire-Commercial
 // Copyright (c) 2025-2026 Spitfire Products. See LICENSE and LICENSE-COMMERCIAL.md.
 /** `nexus-librarian serve` and `nexus-librarian key add | list | revoke` (loaded by cli.ts only when one of them is run, so every other command starts as fast as before). */
+import { closeLocalEmbedders } from '../embed/localEmbedder.js';
 import fs from 'node:fs';
 import { loadConfig } from '../config.js';
 import { addKey, keysFilePath, KeyStore, listKeys, revokeKey } from './keys.js';
@@ -104,7 +105,7 @@ export async function runHttpCommand(args: string[], env: NodeJS.ProcessEnv = pr
   const s = createHttpServer({ host, port, env, keysFile, corsOrigins: origins, allowedHosts, ...(has('--log-queries') ? { logQueries: true } : {}), limits: { ...(rate !== undefined ? { ratePerKey: rate } : {}), ...(rateAddr !== undefined ? { ratePerAddress: rateAddr } : {}), ...(timeout !== undefined ? { requestTimeoutMs: timeout * 1000 } : {}), ...(maxConn !== undefined ? { maxConnections: maxConn } : {}) } });
   // stop on SIGINT / SIGTERM: the handlers exist before the address is printed, so a signal that follows the first line is never missed
   let stop: (code: number) => void = () => undefined; const stopped = new Promise<number>((resolve) => { stop = resolve; }); let stopping = false;
-  for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => { if (stopping) return; stopping = true; void s.close().then(() => stop(0)); });
+  for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => { if (stopping) return; stopping = true; void s.close().then(() => closeLocalEmbedders()).catch(() => undefined).then(() => stop(0)); });
   let where: { host: string; port: number };
   try { where = await s.listen(); } catch (e) { return fail(1, `cannot listen on ${host}:${port}: ${(e as NodeJS.ErrnoException).code ?? (e as Error).message}`); }
   if (policy.action === 'warn') console.error(exposureWarning(`${where.host}:${where.port}`));

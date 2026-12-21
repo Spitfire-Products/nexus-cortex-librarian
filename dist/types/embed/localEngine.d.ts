@@ -43,6 +43,7 @@ export declare class LocalEngine {
     /** Check the files, create the session, hash the two files. Safe to call twice (the second call waits for the first). */
     load(): Promise<LoadedInfo>;
     embed(texts: string[], p: EmbedParams): Promise<Float32Array[]>;
+    /** Release the model. A load that is still running is waited for first, so its session is not left behind. */
     close(): Promise<void>;
 }
 export type WorkerRequest = {

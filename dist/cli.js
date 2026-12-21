@@ -21,7 +21,7 @@ import {
   metadataHelp,
   verifyAdopt,
   visionHelp
-} from "./chunk-EF3JC5EM.js";
+} from "./chunk-O6ZTJQ4X.js";
 import {
   LibraryBusyError,
   SetupError,
@@ -47,10 +47,12 @@ import {
   scopeNote,
   setCorpusScope,
   withLibraryLock
-} from "./chunk-NSOXSIKI.js";
+} from "./chunk-B6CKDZCG.js";
 import "./chunk-OLXVLXZK.js";
 import {
+  DEFAULT_LOAD_TIMEOUT_MS,
   buildIndex,
+  closeLocalEmbedders,
   describePlan,
   embedIndex,
   formatAnswer,
@@ -71,10 +73,10 @@ import {
   resolveGraph,
   storeRoot,
   validateMetaFilter
-} from "./chunk-U2ETARWZ.js";
+} from "./chunk-WYNREHPJ.js";
 import "./chunk-RRHMZRWC.js";
 import "./chunk-GWO4SI2K.js";
-import "./chunk-P2MSPM2W.js";
+import "./chunk-QQR6TL6P.js";
 import "./chunk-5N6NSZWG.js";
 import "./chunk-7KO66BL4.js";
 import "./chunk-B3UDNYKL.js";
@@ -95,7 +97,7 @@ if (cmd === "documents" && (args.includes("--help") || args.includes("-h"))) {
   process.exit(0);
 }
 if (cmd === "serve" || cmd === "key") {
-  const { runHttpCommand } = await import("./command-VK7ROJ4D.js");
+  const { runHttpCommand } = await import("./command-CIEI33NJ.js");
   process.exit(await runHttpCommand(args));
 }
 if (cmd === void 0 || args.includes("--help") || args.includes("-h") || cmd === "help") {
@@ -136,6 +138,20 @@ var metaFilter = (ids) => {
     return process.exit(2);
   }
 };
+async function finish() {
+  try {
+    await closeLocalEmbedders({ loadWaitMs: DEFAULT_LOAD_TIMEOUT_MS });
+  } catch {
+  }
+  await Promise.all([process.stdout, process.stderr].map((st) => new Promise((resolve) => {
+    try {
+      st.write("", () => resolve());
+    } catch {
+      resolve();
+    }
+  })));
+  return process.exit(process.exitCode ?? 0);
+}
 var usage = () => {
   console.error("(nexus-librarian --help shows every command with an example)\nusage: nexus-librarian list | index [corpus] [--force] [--count-pages] | search <query> | ask <query> | eval <cases.tsv> [-k N] [--corpus ID] [--all] [--json]\n       nexus-librarian documents [<id>] [--meta key=value] [--sort field] [--json | --csv]   (one row per document of a library)\n       nexus-librarian doctor [--corpus ID] [--all] [--json]   (is semantic search answering? exit 0 = ok or off by choice, 1 = degraded: word matching only)\n       nexus-librarian add <dir> [--id x] [--title t] [--ext .md,.txt] [--exclude a,b] [--project] [--everywhere] [--dry-run] [--force] [--json] | remove <id> [--delete-index] | refresh [id] [--force] | scope | scope <id> --everywhere|--local\n       nexus-librarian status [--json]   (every registered library: root, in scope here, everywhere, files, last indexed)");
   return process.exit(2);
@@ -216,7 +232,7 @@ async function setupCommand() {
     throw e;
   }
 }
-if (await setupCommand()) process.exit(process.exitCode ?? 0);
+if (await setupCommand()) await finish();
 var graphBlock = hasGraphBlock(lib.cfg);
 var graphOn = graphActive(lib.cfg);
 if (![...["list", "index", "search", "ask", "eval", "doctor", "documents"], ...graphBlock ? ["entity", "related"] : []].includes(cmd ?? "")) {
@@ -236,23 +252,67 @@ var unknownCorpus = () => {
     process.exit(3);
   }
 };
-switch (cmd) {
-  case "list":
-    console.log(JSON.stringify(lib.list(), null, 2));
-    break;
-  case "index":
-    for (const c of lib.cfg.corpora.filter((x) => !positional[0] || x.id === positional[0])) {
-      if (has("--verify-adopt")) {
-        if (!positional[0]) {
-          console.error("nexus-librarian: --verify-adopt needs a library: nexus-librarian index <library> --verify-adopt");
-          process.exitCode = 3;
-          break;
+try {
+  switch (cmd) {
+    case "list":
+      console.log(JSON.stringify(lib.list(), null, 2));
+      break;
+    case "index":
+      for (const c of lib.cfg.corpora.filter((x) => !positional[0] || x.id === positional[0])) {
+        if (has("--verify-adopt")) {
+          if (!positional[0]) {
+            console.error("nexus-librarian: --verify-adopt needs a library: nexus-librarian index <library> --verify-adopt");
+            process.exitCode = 3;
+            break;
+          }
+          try {
+            await withLibraryLock(storeRoot(lib.cfg), c.id, async () => {
+              const a = await verifyAdopt(c, lib.cfg, storeRoot(lib.cfg), process.env);
+              for (const l of a.lines) console.log(l);
+              if (a.exitCode) process.exitCode = Math.max(Number(process.exitCode ?? 0), a.exitCode);
+            }, { onWait: (h, sec) => console.error(`nexus-librarian: library "${c.id}" is being indexed by pid ${h?.pid ?? "unknown"} (started ${h?.started ?? "unknown"}); waiting up to ${sec} s for it (LIBRARIAN_LOCK_WAIT_SEC)`) });
+          } catch (err) {
+            if (err instanceof LibraryBusyError) {
+              console.error(`nexus-librarian: ${err.message}`);
+              process.exitCode = 3;
+            } else throw err;
+          }
+          continue;
+        }
+        if (has("--count-pages")) {
+          const p = await pageReadPlan(c, lib.cfg, storeRoot(lib.cfg));
+          console.log(formatPageReadPlan(p));
+          if (p.state === "none" || p.state === "invalid" || p.state === "refused") process.exitCode = 3;
+          continue;
         }
         try {
           await withLibraryLock(storeRoot(lib.cfg), c.id, async () => {
-            const a = await verifyAdopt(c, lib.cfg, storeRoot(lib.cfg), process.env);
-            for (const l of a.lines) console.log(l);
-            if (a.exitCode) process.exitCode = Math.max(Number(process.exitCode ?? 0), a.exitCode);
+            const x = await extractCorpus(c, storeRoot(lib.cfg), { ...has("--force") ? { force: true } : {}, onProgress: (p) => {
+              if (p.total <= 200 || p.done % 10 === 0 || p.status !== "ok" && p.status !== "partial" || p.done === p.total) console.error(`  [${p.done}/${p.total}] ${p.rel}  ${p.status}${p.cached ? " (unchanged or cached)" : ` (${p.ms} ms)`}`);
+            } });
+            if (x.total) console.log(formatExtractSummary(x));
+            const r = buildIndex(c, storeRoot(lib.cfg));
+            console.log(`${c.id}: ${r.chunks.length} chunks (${r.reparsed} files parsed, ${r.reused} reused, ${r.removed} removed)`);
+            if (r.skippedLinks) console.log(`${c.id}: ${formatSkippedLinks(r.skippedLinks)}`);
+            const mx = await metaCorpus(c, lib.cfg, storeRoot(lib.cfg), has("--force") ? { force: true } : {});
+            if (mx) console.log(formatMetaSummary(mx));
+            const px = await pdfCopyCorpus(c, lib.cfg, storeRoot(lib.cfg), { ...has("--force") ? { force: true } : {}, onProgress: (p) => {
+              if (p.status !== "unchanged") console.error(`  [pdf ${p.done}/${p.total}] ${p.rel}: ${p.status}${p.reason ? " (" + p.reason + ")" : ""}${p.ms ? ` (${p.ms} ms)` : ""}`);
+            } });
+            if (px) console.log(formatPdfCopySummary(px));
+            const rx = await pageReadCorpus(c, lib.cfg, storeRoot(lib.cfg), { ...has("--force") ? { force: true } : {}, onProgress: (p) => console.error(`  [page ${p.done}/${p.total}] ${p.rel} p.${p.page}: ${p.status}${p.reason ? " (" + p.reason + ")" : ""} (${p.ms} ms)`) });
+            if (rx) {
+              console.log(formatPageReadSummary(rx));
+              if (rx.state !== "on") process.exitCode = Math.max(Number(process.exitCode ?? 0), 3);
+            }
+            const gx = await graphCorpus(c, lib.cfg, storeRoot(lib.cfg), process.env, has("--force") ? { force: true } : {});
+            if (gx) {
+              console.log(formatGraphSummary(c.id, gx));
+              if (gx.state === "invalid" || gx.state === "failed") process.exitCode = Math.max(Number(process.exitCode ?? 0), 3);
+            }
+            const e = await embedIndex(c, lib.cfg, storeRoot(lib.cfg), process.env, { ...has("--yes") ? { yes: true } : {}, ...has("--dry-run") ? { dryRun: true } : {}, ...has("--force") ? { force: true } : {}, onProgress: (p) => console.error(`  embedding [${p.done}/${p.total}] passages (${p.ms} ms)`) });
+            for (const l of e.lines) console.log(l);
+            if (e.exitCode) process.exitCode = Math.max(Number(process.exitCode ?? 0), e.exitCode);
           }, { onWait: (h, sec) => console.error(`nexus-librarian: library "${c.id}" is being indexed by pid ${h?.pid ?? "unknown"} (started ${h?.started ?? "unknown"}); waiting up to ${sec} s for it (LIBRARIAN_LOCK_WAIT_SEC)`) });
         } catch (err) {
           if (err instanceof LibraryBusyError) {
@@ -260,152 +320,113 @@ switch (cmd) {
             process.exitCode = 3;
           } else throw err;
         }
-        continue;
       }
-      if (has("--count-pages")) {
-        const p = await pageReadPlan(c, lib.cfg, storeRoot(lib.cfg));
-        console.log(formatPageReadPlan(p));
-        if (p.state === "none" || p.state === "invalid" || p.state === "refused") process.exitCode = 3;
-        continue;
-      }
-      try {
-        await withLibraryLock(storeRoot(lib.cfg), c.id, async () => {
-          const x = await extractCorpus(c, storeRoot(lib.cfg), { ...has("--force") ? { force: true } : {}, onProgress: (p) => {
-            if (p.total <= 200 || p.done % 10 === 0 || p.status !== "ok" && p.status !== "partial" || p.done === p.total) console.error(`  [${p.done}/${p.total}] ${p.rel}  ${p.status}${p.cached ? " (unchanged or cached)" : ` (${p.ms} ms)`}`);
-          } });
-          if (x.total) console.log(formatExtractSummary(x));
-          const r = buildIndex(c, storeRoot(lib.cfg));
-          console.log(`${c.id}: ${r.chunks.length} chunks (${r.reparsed} files parsed, ${r.reused} reused, ${r.removed} removed)`);
-          if (r.skippedLinks) console.log(`${c.id}: ${formatSkippedLinks(r.skippedLinks)}`);
-          const mx = await metaCorpus(c, lib.cfg, storeRoot(lib.cfg), has("--force") ? { force: true } : {});
-          if (mx) console.log(formatMetaSummary(mx));
-          const px = await pdfCopyCorpus(c, lib.cfg, storeRoot(lib.cfg), { ...has("--force") ? { force: true } : {}, onProgress: (p) => {
-            if (p.status !== "unchanged") console.error(`  [pdf ${p.done}/${p.total}] ${p.rel}: ${p.status}${p.reason ? " (" + p.reason + ")" : ""}${p.ms ? ` (${p.ms} ms)` : ""}`);
-          } });
-          if (px) console.log(formatPdfCopySummary(px));
-          const rx = await pageReadCorpus(c, lib.cfg, storeRoot(lib.cfg), { ...has("--force") ? { force: true } : {}, onProgress: (p) => console.error(`  [page ${p.done}/${p.total}] ${p.rel} p.${p.page}: ${p.status}${p.reason ? " (" + p.reason + ")" : ""} (${p.ms} ms)`) });
-          if (rx) {
-            console.log(formatPageReadSummary(rx));
-            if (rx.state !== "on") process.exitCode = Math.max(Number(process.exitCode ?? 0), 3);
-          }
-          const gx = await graphCorpus(c, lib.cfg, storeRoot(lib.cfg), process.env, has("--force") ? { force: true } : {});
-          if (gx) {
-            console.log(formatGraphSummary(c.id, gx));
-            if (gx.state === "invalid" || gx.state === "failed") process.exitCode = Math.max(Number(process.exitCode ?? 0), 3);
-          }
-          const e = await embedIndex(c, lib.cfg, storeRoot(lib.cfg), process.env, { ...has("--yes") ? { yes: true } : {}, ...has("--dry-run") ? { dryRun: true } : {}, ...has("--force") ? { force: true } : {}, onProgress: (p) => console.error(`  embedding [${p.done}/${p.total}] passages (${p.ms} ms)`) });
-          for (const l of e.lines) console.log(l);
-          if (e.exitCode) process.exitCode = Math.max(Number(process.exitCode ?? 0), e.exitCode);
-        }, { onWait: (h, sec) => console.error(`nexus-librarian: library "${c.id}" is being indexed by pid ${h?.pid ?? "unknown"} (started ${h?.started ?? "unknown"}); waiting up to ${sec} s for it (LIBRARIAN_LOCK_WAIT_SEC)`) });
-      } catch (err) {
-        if (err instanceof LibraryBusyError) {
-          console.error(`nexus-librarian: ${err.message}`);
-          process.exitCode = 3;
-        } else throw err;
-      }
-    }
-    break;
-  case "search": {
-    const q = positional.join(" ");
-    if (!q) usage();
-    unknownCorpus();
-    const plan = lib.plan({ ...corpus ? { corpus } : {}, ...all ? { all } : {} });
-    const meta = metaFilter(plan.searched.map((e) => e.id));
-    const refine = refineBy(dedupe, perDocument);
-    const found = await lib.searchAsync(q, { ...corpus ? { corpus } : {}, k, ...perFile ? { perFile } : {}, ...all ? { all } : {}, ...meta ? { meta } : {}, ...refine ? { pool: poolFor(k, perDocument), refine } : {} });
-    const hits = found.hits;
-    const better = lib.better(q, hits, plan);
-    const pend = lib.pending(plan);
-    const gv = graphOn ? lib.graph(hits, plan) : null;
-    console.log(has("--json") ? JSON.stringify({ hits: refine ? hits.map((h) => ({ ...h, docKey: h.rel })) : hits, ...planJson(plan), ...pend.length ? { notExtracted: pend } : {}, ...better ? { better: { corpus: better.corpus, file: better.rel } } : {}, ...found.note ? { note: found.note } : {}, ...found.rerank ? { rerank: found.rerank } : {}, ...gv ? { graph: gv.graph, related: gv.related, ...gv.note ? { graphNote: gv.note } : {} } : {} }, null, 2) : `${hits.map((h) => `[${h.n}] ${h.cite ?? `${h.rel}${h.heading ? " \u203A " + h.heading : ""}:${h.start}-${h.end}`}  (${h.score}, ${h.via.join("+")}${h.rerankScore !== void 0 ? `, rerank ${h.rerankScore}` : ""})
+      break;
+    case "search": {
+      const q = positional.join(" ");
+      if (!q) usage();
+      unknownCorpus();
+      const plan = lib.plan({ ...corpus ? { corpus } : {}, ...all ? { all } : {} });
+      const meta = metaFilter(plan.searched.map((e) => e.id));
+      const refine = refineBy(dedupe, perDocument);
+      const found = await lib.searchAsync(q, { ...corpus ? { corpus } : {}, k, ...perFile ? { perFile } : {}, ...all ? { all } : {}, ...meta ? { meta } : {}, ...refine ? { pool: poolFor(k, perDocument), refine } : {} });
+      const hits = found.hits;
+      const better = lib.better(q, hits, plan);
+      const pend = lib.pending(plan);
+      const gv = graphOn ? lib.graph(hits, plan) : null;
+      console.log(has("--json") ? JSON.stringify({ hits: refine ? hits.map((h) => ({ ...h, docKey: h.rel })) : hits, ...planJson(plan), ...pend.length ? { notExtracted: pend } : {}, ...better ? { better: { corpus: better.corpus, file: better.rel } } : {}, ...found.note ? { note: found.note } : {}, ...found.rerank ? { rerank: found.rerank } : {}, ...gv ? { graph: gv.graph, related: gv.related, ...gv.note ? { graphNote: gv.note } : {} } : {} }, null, 2) : `${hits.map((h) => `[${h.n}] ${h.cite ?? `${h.rel}${h.heading ? " \u203A " + h.heading : ""}:${h.start}-${h.end}`}  (${h.score}, ${h.via.join("+")}${h.rerankScore !== void 0 ? `, rerank ${h.rerankScore}` : ""})
     ${h.text.replace(/\s+/g, " ").slice(0, 200)}`).join("\n") || "No matches."}
 
 ${describePlan(plan, "cli", better, pend).join("\n")}${found.note ? `
 ${found.note}` : ""}${found.rerank?.state === "ok" ? `
 Ordered by the reranker blended with the fused order (blend ${found.rerank.blend}; the first ${found.rerank.candidates} passages were reranked).` : ""}${gv ? `
 ${formatGraphView(gv).join("\n")}` : ""}`);
-    break;
-  }
-  case "ask": {
-    const q = positional.join(" ");
-    if (!q) usage();
-    unknownCorpus();
-    const r = await lib.ask(q, { ...corpus ? { corpus } : {}, k, ...all ? { all } : {} });
-    const gv = graphOn ? lib.graph(r.hits, r.plan) : null;
-    console.log(has("--json") ? JSON.stringify({ answer: r.answer, sources: r.answer.sources, hits: r.hits, ...planJson(r.plan), ...lib.pending(r.plan).length ? { notExtracted: lib.pending(r.plan) } : {}, ...r.better ? { better: { corpus: r.better.corpus, file: r.better.rel } } : {}, ...r.note ? { note: r.note } : {}, ...r.rerank ? { rerank: r.rerank } : {}, ...gv ? { graph: gv.graph, related: gv.related, ...gv.note ? { graphNote: gv.note } : {} } : {} }, null, 2) : `${formatAnswer(r.answer)}
+      break;
+    }
+    case "ask": {
+      const q = positional.join(" ");
+      if (!q) usage();
+      unknownCorpus();
+      const r = await lib.ask(q, { ...corpus ? { corpus } : {}, k, ...all ? { all } : {} });
+      const gv = graphOn ? lib.graph(r.hits, r.plan) : null;
+      console.log(has("--json") ? JSON.stringify({ answer: r.answer, sources: r.answer.sources, hits: r.hits, ...planJson(r.plan), ...lib.pending(r.plan).length ? { notExtracted: lib.pending(r.plan) } : {}, ...r.better ? { better: { corpus: r.better.corpus, file: r.better.rel } } : {}, ...r.note ? { note: r.note } : {}, ...r.rerank ? { rerank: r.rerank } : {}, ...gv ? { graph: gv.graph, related: gv.related, ...gv.note ? { graphNote: gv.note } : {} } : {} }, null, 2) : `${formatAnswer(r.answer)}
 
 ${describePlan(r.plan, "cli", r.better, lib.pending(r.plan)).join("\n")}${r.note ? `
 ${r.note}` : ""}${gv ? `
 ${formatGraphView(gv).join("\n")}` : ""}`);
-    break;
-  }
-  case "eval": {
-    const f = positional[0];
-    if (!f) usage();
-    const r = await evaluateAsync(loadCases(f), async (q) => (await lib.searchAsync(q, { ...corpus ? { corpus } : {}, k, ...perFile ? { perFile } : {} })).hits, k);
-    console.log(`cases=${r.cases} positives=${r.positives} hit@1=${r.hitAt1}/${r.positives} hit@${k}=${r.hitAtK}/${r.positives} negatives-that-fired=${r.negFire}/${r.negatives}`);
-    for (const m of r.misses) console.log("MISS", m.query.slice(0, 70), "| want", m.expected.join("|"), "| got", m.got.join(", "));
-    break;
-  }
-  case "doctor": {
-    if (corpus && !lib.cfg.corpora.some((c) => c.id === corpus)) {
-      console.error(`No corpus "${corpus}". Known: ${lib.cfg.corpora.map((c) => c.id).join(", ")}.`);
-      process.exit(3);
+      break;
     }
-    const r = await doctorReportAsync(lib.cfg, { ...corpus ? { corpus } : {}, ...all ? { all } : {} });
-    console.log(has("--json") ? JSON.stringify(r, null, 2) : formatDoctor(r));
-    process.exitCode = doctorExitCode(r);
-    break;
-  }
-  case "entity":
-  case "related": {
-    const ref = positional.join(" ");
-    if (!ref) {
-      console.error(`usage: nexus-librarian ${cmd} ${cmd === "entity" ? "<id|name>" : "<document|passage>"} [--corpus ID] [--all] [--json]`);
-      process.exit(2);
+    case "eval": {
+      const f = positional[0];
+      if (!f) usage();
+      const r = await evaluateAsync(loadCases(f), async (q) => (await lib.searchAsync(q, { ...corpus ? { corpus } : {}, k, ...perFile ? { perFile } : {} })).hits, k);
+      console.log(`cases=${r.cases} positives=${r.positives} hit@1=${r.hitAt1}/${r.positives} hit@${k}=${r.hitAtK}/${r.positives} negatives-that-fired=${r.negFire}/${r.negatives}`);
+      for (const m of r.misses) console.log("MISS", m.query.slice(0, 70), "| want", m.expected.join("|"), "| got", m.got.join(", "));
+      break;
     }
-    if (!graphOn) {
-      const why = lib.cfg.corpora.map((c) => resolveGraph(lib.cfg, c)).find((r) => r.kind === "invalid" || r.kind === "off");
-      console.error(`nexus-librarian: the entity graph is not available${why && (why.kind === "invalid" || why.kind === "off") ? `: ${why.reason}` : ""}.`);
-      process.exit(3);
+    case "doctor": {
+      if (corpus && !lib.cfg.corpora.some((c) => c.id === corpus)) {
+        console.error(`No corpus "${corpus}". Known: ${lib.cfg.corpora.map((c) => c.id).join(", ")}.`);
+        process.exit(3);
+      }
+      const r = await doctorReportAsync(lib.cfg, { ...corpus ? { corpus } : {}, ...all ? { all } : {} });
+      console.log(has("--json") ? JSON.stringify(r, null, 2) : formatDoctor(r));
+      process.exitCode = doctorExitCode(r);
+      break;
     }
-    unknownCorpus();
-    const plan = lib.plan({ ...corpus ? { corpus } : {}, ...all ? { all } : {} });
-    const ids = plan.searched.map((e) => e.id);
-    if (cmd === "entity") {
-      let r = ref.includes(":") ? lib.entity(ref, corpus ? [corpus] : void 0) : lib.entity(ref, ids);
-      if (ref.includes(":") && !r.entity && !r.matches) r = lib.entity(ref, ids);
-      console.log(has("--json") ? JSON.stringify(r, null, 2) : formatEntityResult(ref, r));
-    } else {
-      let r = lib.related(ref, ids);
-      if (!r.found && !corpus) r = lib.related(ref);
-      console.log(has("--json") ? JSON.stringify(r, null, 2) : formatRelatedResult(ref, r));
+    case "entity":
+    case "related": {
+      const ref = positional.join(" ");
+      if (!ref) {
+        console.error(`usage: nexus-librarian ${cmd} ${cmd === "entity" ? "<id|name>" : "<document|passage>"} [--corpus ID] [--all] [--json]`);
+        process.exit(2);
+      }
+      if (!graphOn) {
+        const why = lib.cfg.corpora.map((c) => resolveGraph(lib.cfg, c)).find((r) => r.kind === "invalid" || r.kind === "off");
+        console.error(`nexus-librarian: the entity graph is not available${why && (why.kind === "invalid" || why.kind === "off") ? `: ${why.reason}` : ""}.`);
+        process.exit(3);
+      }
+      unknownCorpus();
+      const plan = lib.plan({ ...corpus ? { corpus } : {}, ...all ? { all } : {} });
+      const ids = plan.searched.map((e) => e.id);
+      if (cmd === "entity") {
+        let r = ref.includes(":") ? lib.entity(ref, corpus ? [corpus] : void 0) : lib.entity(ref, ids);
+        if (ref.includes(":") && !r.entity && !r.matches) r = lib.entity(ref, ids);
+        console.log(has("--json") ? JSON.stringify(r, null, 2) : formatEntityResult(ref, r));
+      } else {
+        let r = lib.related(ref, ids);
+        if (!r.found && !corpus) r = lib.related(ref);
+        console.log(has("--json") ? JSON.stringify(r, null, 2) : formatRelatedResult(ref, r));
+      }
+      break;
     }
-    break;
-  }
-  case "documents": {
-    unknownCorpus();
-    const plan = lib.plan({ ...corpus ? { corpus } : {}, ...all ? { all } : {} });
-    const libs = lib.cfg.corpora.filter((c) => plan.searched.some((e) => e.id === c.id));
-    const meta = metaFilter(plan.searched.map((e) => e.id));
-    const sort = flag("--sort");
-    let rows;
-    try {
-      rows = listDocuments(lib.cfg, libs, process.env, { ...meta ? { filter: { meta } } : {}, ...sort ? { sort } : {} });
-    } catch (e) {
-      console.error(`nexus-librarian: ${e.message}`);
-      process.exit(2);
+    case "documents": {
+      unknownCorpus();
+      const plan = lib.plan({ ...corpus ? { corpus } : {}, ...all ? { all } : {} });
+      const libs = lib.cfg.corpora.filter((c) => plan.searched.some((e) => e.id === c.id));
+      const meta = metaFilter(plan.searched.map((e) => e.id));
+      const sort = flag("--sort");
+      let rows;
+      try {
+        rows = listDocuments(lib.cfg, libs, process.env, { ...meta ? { filter: { meta } } : {}, ...sort ? { sort } : {} });
+      } catch (e) {
+        console.error(`nexus-librarian: ${e.message}`);
+        process.exit(2);
+      }
+      if (has("--json")) console.log(JSON.stringify(rows, null, 2));
+      else if (has("--csv")) process.stdout.write(documentsCsv(rows));
+      else console.log(formatDocuments(rows));
+      if (!libs.length) console.error(describePlan(plan, "cli").join("\n"));
+      break;
     }
-    if (has("--json")) console.log(JSON.stringify(rows, null, 2));
-    else if (has("--csv")) process.stdout.write(documentsCsv(rows));
-    else console.log(formatDocuments(rows));
-    if (!libs.length) console.error(describePlan(plan, "cli").join("\n"));
-    break;
-  }
-  default:
-    console.error(`nexus-librarian: unknown command "${cmd}".
+    default:
+      console.error(`nexus-librarian: unknown command "${cmd}".
 
 ${HELP}`);
-    process.exit(2);
+      process.exit(2);
+  }
+} finally {
+  await closeLocalEmbedders({ loadWaitMs: DEFAULT_LOAD_TIMEOUT_MS });
 }
+await finish();
 //# sourceMappingURL=cli.js.map

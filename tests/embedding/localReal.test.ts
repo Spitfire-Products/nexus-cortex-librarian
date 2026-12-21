@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import * as esbuild from 'esbuild';
 import { verifyAdopt } from '../../src/embed/adopt.js';
@@ -17,7 +18,7 @@ import { embedIndex } from '../../src/neural.js';
 import { openLibrary } from '../../src/library.js';
 import { buildIndex } from '../../src/store.js';
 import { chunkKeys, embedInput, encodeRow, readVectors, VECTORS_META, writeVectors } from '../../src/vectors.js';
-import { makeFx } from './fixture.js';
+import { makeFx, PARAPHRASE } from './fixture.js';
 
 const MODEL = process.env['LIBRARIAN_TEST_MODEL_DIR']; const RT = process.env['LIBRARIAN_TEST_RUNTIME_DIR']; const ON = !!MODEL && !!RT;
 const pkg = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -63,6 +64,20 @@ describe.skipIf(!ON)('the real model, the real runtime, the real worker (opt-in)
     const lib = openLibrary(f.cfg(), f.env, { local: opts }); const found = await lib.searchAsync('How do I ask for days off from my job?', { k: 3 }); console.info(`[real] re-worded question -> ${found.hits.map((h) => h.rel).join(', ')}`);
     expect(found.hits.map((h) => h.rel)).toContain('s00.txt'); expect(found.note).toBeUndefined(); const again = await embedIndex(f.corpus(), f.cfg(), f.store, f.env, { local: opts }); expect(again).toMatchObject({ state: 'up-to-date', reused: 20 });
     const r = readVectors(f.store, 'handbook'); expect(r.state).toBe('ok');
+  }, 300000);
+
+  // 0.11.1: the 0.11.0 command line printed its answer and then did not exit (a worker thread kept the process open). The BUILT command line, as a child process, with the real model, real runtime and the real worker file beside it.
+  const cliFile = path.join(pkg, 'dist', 'cli.js'); const haveDist = fs.existsSync(cliFile) && fs.existsSync(path.join(pkg, 'dist', 'embedWorker.js'));
+  it.skipIf(!haveDist)('the built command line (index, doctor, search) exits by itself within 30 s each, with the right output', async () => {
+    const f = makeFx(scratch, 'http://127.0.0.1:1/v1', { embedding: { provider: 'local', baseUrl: undefined, apiKeyEnv: undefined, model: ref.model, modelDir: MODEL!, modelFile: 'model_optimized.onnx', runtimeDir: RT!, threads: 2, queryPrefix: ref.queryPrefix, semanticMin: 0.3 } });
+    const run = (args: string[]): Promise<{ status: number | null; signal: string | null; stdout: string; stderr: string; ms: number }> => new Promise((resolve) => {
+      const t0 = Date.now(); const p = spawn(process.execPath, [cliFile, ...args], { cwd: f.home, env: f.env }); let stdout = ''; let stderr = ''; const guard = setTimeout(() => p.kill('SIGKILL'), 60000);
+      p.stdout.on('data', (d: Buffer) => { stdout += d; }); p.stderr.on('data', (d: Buffer) => { stderr += d; }); p.on('close', (status, signal) => { clearTimeout(guard); resolve({ status, signal, stdout, stderr, ms: Date.now() - t0 }); });
+    });
+    const i = await run(['index', 'handbook']); const d = await run(['doctor']); const s = await run(['search', PARAPHRASE, '--json']);
+    console.info(`[real] built CLI as child processes: index ${i.ms} ms (exit ${i.status}), doctor ${d.ms} ms (exit ${d.status}), search ${s.ms} ms (exit ${s.status})`);
+    for (const r of [i, d, s]) { expect(r.signal, r.stderr).toBeNull(); expect(r.status, r.stderr).toBe(0); expect(r.ms).toBeLessThan(30000); }
+    expect(i.stdout).toMatch(/handbook: embedded 4 passages/); expect(d.stdout).toMatch(/neural ok/); expect((JSON.parse(s.stdout) as { hits: Array<{ rel: string }> }).hits[0]).toMatchObject({ rel: 'fire.md' });
   }, 300000);
 });
 

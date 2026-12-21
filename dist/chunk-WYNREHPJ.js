@@ -23,7 +23,7 @@ import {
   modelProblem,
   runtimeInstallLine,
   serve
-} from "./chunk-P2MSPM2W.js";
+} from "./chunk-QQR6TL6P.js";
 import {
   cleanExtractSettings,
   formatSwitchedOff,
@@ -1391,6 +1391,46 @@ function whyUnreachable(e) {
   if (/invalid url|failed to parse url|invalid_url/.test(text2) || e?.cause?.code === "ERR_INVALID_URL" || e?.code === "ERR_INVALID_URL") return "the endpoint address is not a valid URL";
   return "the connection failed";
 }
+var OWN_FIELDS = /* @__PURE__ */ new Set(["model", "messages", "stream", "tools", "temperature"]);
+var MAX_PARAMS = 8;
+function answerSettings(cfg) {
+  const out = { params: {} };
+  if (!cfg) return out;
+  const bad2 = (problem) => ({ params: {}, problem });
+  if (cfg.temperature !== void 0) {
+    if (typeof cfg.temperature !== "number" || !Number.isFinite(cfg.temperature) || cfg.temperature < 0 || cfg.temperature > 2) return bad2('"temperature" in the "answer" block must be a number from 0 to 2');
+    out.temperature = cfg.temperature;
+  }
+  if (cfg.params !== void 0) {
+    const p = cfg.params;
+    if (typeof p !== "object" || p === null || Array.isArray(p)) return bad2('"params" in the "answer" block must be an object of extra request fields, for example { "reasoning_effort": "none" }');
+    const keys = Object.keys(p);
+    if (keys.length > MAX_PARAMS) return bad2(`"params" in the "answer" block may hold at most ${MAX_PARAMS} fields`);
+    for (const k of keys) {
+      if (!/^[a-z_]{1,40}$/.test(k)) return bad2('a name in "params" of the "answer" block must be 1 to 40 lower-case letters or underscores');
+      if (OWN_FIELDS.has(k)) return bad2(`"${k}" cannot be set in "params" of the "answer" block (${k === "temperature" ? 'use "temperature" in the block' : "the package sets it"})`);
+      const v = p[k];
+      if (!(typeof v === "string" && v.length <= 200) && !(typeof v === "number" && Number.isFinite(v)) && typeof v !== "boolean") return bad2(`the value of "${k}" in "params" of the "answer" block must be text (up to 200 characters), a number or true/false`);
+      out.params[k] = v;
+    }
+  }
+  return out;
+}
+function settingsLabel(s) {
+  const parts = [...s.temperature !== void 0 ? [`temperature ${s.temperature}`] : [], ...Object.keys(s.params).length ? [`extra settings: ${Object.keys(s.params).join(", ")}`] : []];
+  return parts.length ? ` (${parts.join("; ")})` : "";
+}
+function refusedSettings(body, sent) {
+  let named = "";
+  try {
+    const j = JSON.parse(body);
+    if (typeof j?.error?.param === "string") named = j.error.param;
+  } catch {
+  }
+  const lower = body.toLowerCase();
+  const hit = sent.filter((k) => k === named || new RegExp(`(^|[^a-z_])${k}([^a-z_]|$)`).test(lower));
+  return hit;
+}
 async function answer(query, hits, cfg, env = process.env, fetchFn = fetch, searched) {
   const base = extractiveAnswer(query, hits, searched);
   if (!hits.length || cfg?.provider !== "openai-compatible" || !cfg.baseUrl || !cfg.model) return base;
@@ -1404,27 +1444,45 @@ ${h.text}`;
     ctx.push(block);
     used += block.length;
   }
+  const set = answerSettings(cfg);
+  if (set.problem) return { ...base, note: `the answer model is not used: ${set.problem}; showing the extracted passages` };
   try {
     const key = cfg.apiKeyEnv ? env[cfg.apiKeyEnv] : void 0;
-    const res = await fetchFn(cfg.baseUrl.replace(/\/+$/, "") + "/chat/completions", {
+    const url = cfg.baseUrl.replace(/\/+$/, "") + "/chat/completions";
+    const messages = [
+      { role: "system", content: "Answer the question using ONLY the numbered passages. Cite every claim as [n]. If the passages do not contain the answer, say so. Be brief." },
+      { role: "user", content: `Passages:
+
+${ctx.join("\n\n")}
+
+Question: ${query}` }
+    ];
+    const names = [...set.temperature !== void 0 ? ["temperature"] : [], ...Object.keys(set.params)];
+    const send = (withSettings) => fetchFn(url, {
       method: "POST",
       signal: AbortSignal.timeout(6e4),
       redirect: "error",
       // (a redirect is never followed: the passages go to the endpoint that was configured and judged private, never to the host it points to)
       headers: { "content-type": "application/json", ...key ? { authorization: `Bearer ${key}` } : {} },
-      body: JSON.stringify({ model: cfg.model, temperature: 0.1, messages: [
-        { role: "system", content: "Answer the question using ONLY the numbered passages. Cite every claim as [n]. If the passages do not contain the answer, say so. Be brief." },
-        { role: "user", content: `Passages:
-
-${ctx.join("\n\n")}
-
-Question: ${query}` }
-      ] })
+      body: JSON.stringify({ model: cfg.model, ...withSettings ? { ...set.temperature !== void 0 ? { temperature: set.temperature } : {}, ...set.params } : {}, messages })
     });
+    let res = await send(true);
+    let retried;
+    if (res.status === 400 && names.length) {
+      let text3 = "";
+      try {
+        text3 = (await res.text()).slice(0, 4e3);
+      } catch {
+      }
+      const named = refusedSettings(text3, names);
+      const which = (named.length ? named : names).slice(0, 3).join(", ").slice(0, 120);
+      res = await send(false);
+      if (res.ok) retried = `the answer model refused the setting${(named.length ? named : names).length === 1 ? "" : "s"} ${which}; remove ${(named.length ? named : names).slice(0, 3).map((k) => `"${k}"`).join(", ")} from the answer block (this answer was made without ${(named.length ? named : names).length === 1 ? "it" : "them"})`.slice(0, 220);
+    }
     if (!res.ok) return { ...base, note: `answer model returned HTTP ${res.status}; showing the extracted passages` };
     const body = await res.json();
     const text2 = body.choices?.[0]?.message?.content?.trim();
-    return text2 ? { text: text2, mode: "model", sources: sources(hits) } : { ...base, note: "answer model returned no text; showing the extracted passages" };
+    return text2 ? { text: text2, mode: "model", sources: sources(hits), ...retried ? { note: retried } : {} } : { ...base, note: "answer model returned no text; showing the extracted passages" };
   } catch (e) {
     return { ...base, note: `answer model unreachable (${whyUnreachable(e)}); showing the extracted passages` };
   }
@@ -1438,6 +1496,7 @@ import { Worker } from "node:worker_threads";
 var COLD_QUERY_WAIT_MS = 3e3;
 var LOAD_FAILURE_MS = 6e4;
 var DEFAULT_LOAD_TIMEOUT_MS = 6e4;
+var CLOSE_WAIT_MS = 2e3;
 function defaultEmbedWorkerFile(fromUrl = import.meta.url) {
   try {
     const f = path6.join(path6.dirname(fileURLToPath2(fromUrl)), "embedWorker.js");
@@ -1445,6 +1504,18 @@ function defaultEmbedWorkerFile(fromUrl = import.meta.url) {
   } catch {
     return null;
   }
+}
+function within2(p, ms) {
+  return new Promise((resolve) => {
+    const t = setTimeout(resolve, ms);
+    p.then(() => {
+      clearTimeout(t);
+      resolve();
+    }, () => {
+      clearTimeout(t);
+      resolve();
+    });
+  });
 }
 var InlineTransport = class {
   thread = "inline";
@@ -1455,8 +1526,8 @@ var InlineTransport = class {
   send(req) {
     return serve(this.engine, req);
   }
-  close() {
-    void this.engine.close().catch(() => void 0);
+  async close(waitMs = CLOSE_WAIT_MS) {
+    await within2(this.engine.close(), waitMs);
   }
 };
 var WorkerTransport = class {
@@ -1470,7 +1541,6 @@ var WorkerTransport = class {
   pending = /* @__PURE__ */ new Map();
   start() {
     const w = new Worker(pathToFileURL(this.file), { name: "librarian-embed" });
-    w.unref();
     w.on("message", (m) => {
       if ("type" in m) return;
       const done = this.pending.get(m.id);
@@ -1489,6 +1559,7 @@ var WorkerTransport = class {
       for (const [id, done] of all) done({ id, ok: false, error: { kind: "stopped", message: "the embedding worker stopped unexpectedly", fix: "look at the last lines the process printed; if the machine is short of memory, free some and ask again" } });
       this.onExit();
     });
+    w.unref();
     w.postMessage({ type: "init", init: this.init });
     return w;
   }
@@ -1510,10 +1581,24 @@ var WorkerTransport = class {
       }
     });
   }
-  close() {
+  closeSeq = 0;
+  async close(waitMs = CLOSE_WAIT_MS) {
     const w = this.worker;
     this.worker = null;
-    if (w) void w.terminate().catch(() => void 0);
+    if (w) {
+      const id = -++this.closeSeq;
+      const answered = new Promise((resolve) => {
+        this.pending.set(id, () => resolve());
+      });
+      try {
+        w.postMessage({ id, op: "close" });
+      } catch {
+        this.pending.delete(id);
+      }
+      await within2(answered, waitMs);
+      this.pending.delete(id);
+      await within2(w.terminate(), CLOSE_WAIT_MS);
+    }
     const all = [...this.pending];
     this.pending.clear();
     for (const [id, done] of all) done({ id, ok: false, error: { kind: "stopped", message: "the embedder was closed" } });
@@ -1531,6 +1616,11 @@ var LocalEmbedder = class {
   current = null;
   seq = 0;
   closed = false;
+  closing = null;
+  /** who named this embedder through `LocalOpts.owner` (a `createLibrarian` instance); the last one to close releases it */
+  owners = /* @__PURE__ */ new Set();
+  /** set by `getLocalEmbedder`: takes this embedder out of its registry */
+  onClosed = null;
   info = null;
   failure = null;
   loadStart = null;
@@ -1575,6 +1665,7 @@ var LocalEmbedder = class {
     });
     if (!this.info && this.loadStart === null) this.loadStart = Date.now();
     void tr.send(job.req).then((r) => {
+      if (this.closed) return;
       this.current = null;
       clearTimeout(job.timer);
       if (r.ok && r.info) {
@@ -1611,38 +1702,77 @@ var LocalEmbedder = class {
     const r = await this.enqueue({ op: "embed", texts, pooling: o.pooling, maxTokens: o.maxTokens, batch: o.batch }, o.priority, first ? Math.max(o.timeoutMs, DEFAULT_LOAD_TIMEOUT_MS) : o.timeoutMs, o.priority === "query" ? "question" : "batch");
     return r.result;
   }
-  /** Stop the worker and free the model; the next call starts it again. */
-  async close() {
+  get isClosed() {
+    return this.closed;
+  }
+  /** True while the model is being created (a native call that cannot be cancelled: stopping the thread inside it makes the runtime abort the whole process). */
+  get loading() {
+    return this.loadStart !== null && !this.info;
+  }
+  /** Release the model and stop the worker. Work waiting in the queue and the request under way are rejected as `stopped`; the worker is asked to release the model first and is stopped after at most `CLOSE_WAIT_MS`
+   *  even if it does not answer. A load that is still running is the one thing that cannot be cut off safely (the runtime aborts the process when its thread is stopped inside the native call that creates the session):
+   *  `loadWaitMs` lets a command-line run wait that long for it instead (default `CLOSE_WAIT_MS`: a host that closes while the model loads accepts that risk). A closed embedder is not handed out again (`getLocalEmbedder` makes a new one) and answers every call with `stopped`. Safe to call twice. */
+  close(o = {}) {
+    if (this.closing) return this.closing;
+    const waitMs = this.loading && o.loadWaitMs !== void 0 ? Math.max(o.loadWaitMs, CLOSE_WAIT_MS) : CLOSE_WAIT_MS;
     this.closed = true;
+    this.onClosed?.();
+    this.onClosed = null;
+    const stopped = () => new LocalEmbedError("stopped", "the embedder was closed");
     for (const j of this.queue.splice(0)) {
       clearTimeout(j.timer);
-      j.reject(new LocalEmbedError("stopped", "the embedder was closed"));
+      j.reject(stopped());
     }
-    this.transport?.close();
+    const cur = this.current;
+    this.current = null;
+    if (cur) {
+      clearTimeout(cur.timer);
+      const was = cur.state;
+      cur.state = "abandoned";
+      if (was === "sent") cur.reject(stopped());
+    }
+    const tr = this.transport;
     this.transport = null;
     this.info = null;
     this.loadStart = null;
+    return this.closing = tr ? tr.close(waitMs).catch(() => void 0) : Promise.resolve();
   }
 };
 var registry = /* @__PURE__ */ new Map();
 var byFactory = /* @__PURE__ */ new WeakMap();
+var live = /* @__PURE__ */ new Set();
 function getLocalEmbedder(t, o = {}) {
   const init = { modelDir: t.modelDir, modelFile: t.modelFile, threads: t.threads, ...t.runtimeDir ? { runtimeDir: t.runtimeDir } : {}, cwd: o.cwd ?? process.cwd(), ...o.runtimeFrom ? { runtimeFrom: o.runtimeFrom } : {}, ...o.backendModule ? { backendModule: o.backendModule } : {} };
   const key = JSON.stringify([init.modelDir, init.modelFile, init.threads, init.runtimeDir ?? "", init.runtimeFrom ?? "", init.backendModule ?? "", o.workerFile === void 0 ? "" : String(o.workerFile)]);
   const store = o.backend ? byFactory.get(o.backend) ?? byFactory.set(o.backend, /* @__PURE__ */ new Map()).get(o.backend) : registry;
   const hit = store.get(key);
-  if (hit) return hit;
+  if (hit && !hit.isClosed) {
+    if (o.owner) hit.owners.add(o.owner);
+    return hit;
+  }
   const file = o.backend ? null : o.workerFile === void 0 ? defaultEmbedWorkerFile() : o.workerFile;
-  let em;
   const make = (onExit) => file ? new WorkerTransport(file, init, onExit) : new InlineTransport(init, o.backend);
-  em = new LocalEmbedder(init, make, file ? "worker" : "inline");
+  const em = new LocalEmbedder(init, make, file ? "worker" : "inline");
   store.set(key, em);
+  live.add(em);
+  em.onClosed = () => {
+    live.delete(em);
+    if (store.get(key) === em) store.delete(key);
+  };
+  if (o.owner) em.owners.add(o.owner);
   return em;
 }
-async function closeLocalEmbedders() {
-  const all = [...registry.values()];
+async function releaseLocalEmbedders(owner) {
+  const mine = [...live].filter((e) => e.owners.has(owner));
+  await Promise.all(mine.map((e) => {
+    e.owners.delete(owner);
+    return e.owners.size === 0 ? e.close() : Promise.resolve();
+  }));
+}
+async function closeLocalEmbedders(o = {}) {
+  const all = [...live];
   registry.clear();
-  await Promise.all(all.map((e) => e.close()));
+  await Promise.all(all.map((e) => e.close(o)));
 }
 
 // src/embed.ts
@@ -4843,12 +4973,16 @@ export {
   forgetPdfCopyView,
   isPrivateEndpoint,
   extractiveAnswer,
+  answerSettings,
+  settingsLabel,
   answer,
   COLD_QUERY_WAIT_MS,
   DEFAULT_LOAD_TIMEOUT_MS,
+  CLOSE_WAIT_MS,
   defaultEmbedWorkerFile,
   LocalEmbedder,
   getLocalEmbedder,
+  releaseLocalEmbedders,
   closeLocalEmbedders,
   DEFAULT_QUERY_TIMEOUT_MS,
   DEFAULT_INDEX_TIMEOUT_MS,
@@ -4940,4 +5074,4 @@ export {
   formatEntityResult,
   formatRelatedResult
 };
-//# sourceMappingURL=chunk-U2ETARWZ.js.map
+//# sourceMappingURL=chunk-WYNREHPJ.js.map

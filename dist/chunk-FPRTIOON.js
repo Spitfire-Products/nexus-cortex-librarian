@@ -5,14 +5,14 @@ import {
   listDocuments,
   metaFieldsOf,
   verifyAdopt
-} from "./chunk-EF3JC5EM.js";
+} from "./chunk-O6ZTJQ4X.js";
 import {
   LibraryBusyError,
   SetupError,
   isReadOnly,
   refreshCorpus,
   withLibraryLock
-} from "./chunk-NSOXSIKI.js";
+} from "./chunk-B6CKDZCG.js";
 import {
   DEFAULT_LOAD_TIMEOUT_MS,
   LibrarianError,
@@ -37,6 +37,7 @@ import {
   readIndexFile,
   readVectors,
   refineBy,
+  releaseLocalEmbedders,
   resolveEmbedding,
   restrictConfig,
   storeRoot,
@@ -44,13 +45,13 @@ import {
   unknownCorpusError,
   validateMetaFilter,
   vectorCompat
-} from "./chunk-U2ETARWZ.js";
+} from "./chunk-WYNREHPJ.js";
 import {
   resolveMetadata
 } from "./chunk-GWO4SI2K.js";
 import {
   sha256File
-} from "./chunk-P2MSPM2W.js";
+} from "./chunk-QQR6TL6P.js";
 
 // src/embed/embeddingStatus.ts
 async function embeddingStatusOf(cfg, c, store, env, o = {}) {
@@ -205,7 +206,9 @@ function createLibrarian(opts = {}) {
   const hasSource = explicit !== void 0 || opts.configFile !== void 0;
   if (opts.isolated === true && !hasSource) throw invalid("isolated needs a config or a configFile to be isolated to.");
   const isolated = opts.isolated ?? hasSource;
-  const lo = () => opts.localEmbedder ? { local: opts.localEmbedder } : {};
+  const owner = {};
+  const localOpts = { ...opts.localEmbedder ?? {}, owner };
+  const lo = () => ({ local: localOpts });
   const sgrepPath = opts.sgrepPath === void 0 ? void 0 : given(opts.sgrepPath, "sgrepPath");
   const fileOf = () => opts.configFile === void 0 ? void 0 : given(opts.configFile, "configFile");
   const base = () => {
@@ -350,7 +353,7 @@ function createLibrarian(opts = {}) {
       const cfg = current();
       if (id !== void 0 && !cfg.corpora.some((c) => c.id === id)) throw unknownCorpusError(id, cfg);
       const read = filesRead();
-      return doctorReportAsync(cfg, { env, ...cwd ? { cwd } : {}, ...id !== void 0 ? { corpus: id } : {}, ...read ? { configRead: read } : {}, ...opts.localEmbedder ? { local: opts.localEmbedder } : {} });
+      return doctorReportAsync(cfg, { env, ...cwd ? { cwd } : {}, ...id !== void 0 ? { corpus: id } : {}, ...read ? { configRead: read } : {}, local: localOpts });
     }),
     embed: (id, o) => guard(async () => {
       if (typeof id !== "string" || id === "") throw invalid("embed() needs a library id (a non-empty string).");
@@ -362,7 +365,7 @@ function createLibrarian(opts = {}) {
       if (!c) throw unknownCorpusError(id, cfg);
       const store = storeRoot(cfg, env);
       try {
-        const r = await withLibraryLock(store, id, () => embedIndex(c, cfg, store, env, { ...o?.force ? { force: true } : {}, ...o?.onProgress ? { onProgress: o.onProgress } : {}, ...opts.localEmbedder ? { local: opts.localEmbedder } : {} }), { env });
+        const r = await withLibraryLock(store, id, () => embedIndex(c, cfg, store, env, { ...o?.force ? { force: true } : {}, ...o?.onProgress ? { onProgress: o.onProgress } : {}, local: localOpts }), { env });
         return { id: r.corpus, state: r.state, total: r.total, reused: r.reused, embedded: r.embedded, ms: r.ms, lines: [...r.lines] };
       } catch (e) {
         if (e instanceof LibraryBusyError) throw new LibrarianError("failed", e.message);
@@ -377,7 +380,7 @@ function createLibrarian(opts = {}) {
       if (!c) throw unknownCorpusError(id, cfg);
       const store = storeRoot(cfg, env);
       try {
-        const { corpus, exitCode: _x, ...r } = await withLibraryLock(store, id, () => verifyAdopt(c, cfg, store, env, { ...opts.localEmbedder ? { local: opts.localEmbedder } : {} }), { env });
+        const { corpus, exitCode: _x, ...r } = await withLibraryLock(store, id, () => verifyAdopt(c, cfg, store, env, { local: localOpts }), { env });
         void _x;
         return { id: corpus, ...r, lines: [...r.lines] };
       } catch (e) {
@@ -392,7 +395,7 @@ function createLibrarian(opts = {}) {
       if (id !== void 0 && !cfg.corpora.some((x) => x.id === id)) throw unknownCorpusError(id, cfg);
       const store = storeRoot(cfg, env);
       const out = [];
-      for (const c of cfg.corpora.filter((x) => id === void 0 || x.id === id)) out.push(await embeddingStatusOf(cfg, c, store, env, { ...o?.hash ? { hash: true } : {}, ...opts.localEmbedder ? { local: opts.localEmbedder } : {} }));
+      for (const c of cfg.corpora.filter((x) => id === void 0 || x.id === id)) out.push(await embeddingStatusOf(cfg, c, store, env, { ...o?.hash ? { hash: true } : {}, local: localOpts }));
       return out;
     }),
     prepare: (id) => guard(async () => {
@@ -403,7 +406,7 @@ function createLibrarian(opts = {}) {
       const r = resolveEmbedding(cfg, c, env);
       if (r.kind !== "on" || r.s.provider !== "local") throw invalid(`library "${id}" does not use the built-in embedder ("provider": "local"), so there is no model to load.`);
       try {
-        const info = await getLocalEmbedder(r.s.local, opts.localEmbedder).prepare({ retry: true, timeoutMs: DEFAULT_LOAD_TIMEOUT_MS });
+        const info = await getLocalEmbedder(r.s.local, localOpts).prepare({ retry: true, timeoutMs: DEFAULT_LOAD_TIMEOUT_MS });
         return { id, runtime: info.runtime, modelFile: info.modelFile, modelBytes: info.modelBytes, modelSha256: info.modelSha256, tokenizerSha256: info.tokenizerSha256, loadMs: info.loadMs, hashMs: info.hashMs, rssMb: Math.round(process.memoryUsage().rss / 1048576) };
       } catch (e) {
         const ee = toEmbedError(e);
@@ -432,6 +435,7 @@ function createLibrarian(opts = {}) {
       if (!graphActive(cfg, env)) return { found: false, graph: { nodes: [], edges: [] }, related: [], note: 'No entity graph is configured: add a "graph" block to the configuration and run refresh.' };
       return lib.related(target2.trim(), corpus !== void 0 ? [corpus] : void 0);
     }),
+    close: () => guard(() => releaseLocalEmbedders(owner)),
     documents: (corpusId, o) => guard(() => {
       if (corpusId !== void 0 && (typeof corpusId !== "string" || corpusId === "")) throw invalid("documents() takes a library id (a non-empty string) or nothing.");
       if (o !== void 0 && (typeof o !== "object" || o === null || Array.isArray(o))) throw invalid("options must be an object.");
@@ -461,4 +465,4 @@ export {
   CONTRACT_VERSION,
   createLibrarian
 };
-//# sourceMappingURL=chunk-BUAFHACR.js.map
+//# sourceMappingURL=chunk-FPRTIOON.js.map

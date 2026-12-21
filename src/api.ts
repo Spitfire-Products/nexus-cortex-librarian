@@ -30,7 +30,7 @@ import { libraryStatus } from './status.js';
 import { embedIndex, type EmbedIndexResult } from './neural.js';
 import { verifyAdopt, type AdoptResult } from './embed/adopt.js';
 import { embeddingStatusOf, type EmbeddingStatus } from './embed/embeddingStatus.js';
-import { getLocalEmbedder, DEFAULT_LOAD_TIMEOUT_MS, type LocalOpts } from './embed/localEmbedder.js';
+import { getLocalEmbedder, releaseLocalEmbedders, DEFAULT_LOAD_TIMEOUT_MS, type LocalOpts } from './embed/localEmbedder.js';
 import { toEmbedError, resolveEmbedding } from './embed.js';
 import { LibraryBusyError, withLibraryLock } from './lock.js';
 import { isReadOnly } from './setup.js';
@@ -390,6 +390,9 @@ export interface Librarian {
   entity(ref: string, opts?: { corpus?: string }): Promise<EntityResult>;
   /** The things the graph finds in a document (`<library>:<path inside the library>` or the path) or one passage of it (`...:<line>` or `...:<first>-<last>`) and the other documents that share them. Same conditions as `entity`. */
   related(target: string, opts?: { corpus?: string }): Promise<RelatedResult>;
+  /** Let go of what this Librarian started: for `"provider": "local"` the built-in embedder (its worker thread and the model in memory), unless another open Librarian of this process uses the same model file (the embedder is shared per model file;
+   *  the LAST one to close releases it). A script should `await librarian.close()` before it ends; a host that never calls it keeps a live server as before. Safe to call twice; the Librarian still works afterwards (a later search starts the model again). Nothing to release without a built-in embedder. */
+  close(): Promise<void>;
 }
 
 // ---- helpers ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -472,7 +475,9 @@ export function createLibrarian(opts: LibrarianOptions = {}): Librarian {
   if (opts.isolated === true && !hasSource) throw invalid('isolated needs a config or a configFile to be isolated to.');
   const isolated = opts.isolated ?? hasSource;
   /** the options of openLibrary: how the built-in embedder is run */
-  const lo = (): { local?: LocalOpts } => (opts.localEmbedder ? { local: opts.localEmbedder } : {});
+  /** this instance names itself as an owner of the embedder it uses, so `close()` can release it when no other instance still uses the same model file */
+  const owner = {}; const localOpts: LocalOpts = { ...(opts.localEmbedder ?? {}), owner };
+  const lo = (): { local?: LocalOpts } => ({ local: localOpts });
   const sgrepPath = opts.sgrepPath === undefined ? undefined : given(opts.sgrepPath, 'sgrepPath');
   const fileOf = (): string | undefined => (opts.configFile === undefined ? undefined : given(opts.configFile, 'configFile'));
   /** The configuration before the allow-list: a given object or file, alone (isolated) or laid on the usual files; or the usual files, as the CLI reads them. Read again on every call except for an object. */
@@ -582,7 +587,7 @@ export function createLibrarian(opts: LibrarianOptions = {}): Librarian {
       if (id !== undefined && (typeof id !== 'string' || id === '')) throw invalid('doctor() takes a library id (a non-empty string) or nothing.');
       const cfg = current(); if (id !== undefined && !cfg.corpora.some((c) => c.id === id)) throw unknownCorpusError(id, cfg);
       const read = filesRead();
-      return doctorReportAsync(cfg, { env, ...(cwd ? { cwd } : {}), ...(id !== undefined ? { corpus: id } : {}), ...(read ? { configRead: read } : {}), ...(opts.localEmbedder ? { local: opts.localEmbedder } : {}) });
+      return doctorReportAsync(cfg, { env, ...(cwd ? { cwd } : {}), ...(id !== undefined ? { corpus: id } : {}), ...(read ? { configRead: read } : {}), local: localOpts });
     }),
 
     embed: (id, o) => guard(async () => {
@@ -593,7 +598,7 @@ export function createLibrarian(opts: LibrarianOptions = {}): Librarian {
       const cfg = current(); const c = cfg.corpora.find((x) => x.id === id); if (!c) throw unknownCorpusError(id, cfg);
       const store = storeRoot(cfg, env);
       try {
-        const r = await withLibraryLock(store, id, () => embedIndex(c, cfg, store, env, { ...(o?.force ? { force: true } : {}), ...(o?.onProgress ? { onProgress: o.onProgress } : {}), ...(opts.localEmbedder ? { local: opts.localEmbedder } : {}) }), { env });
+        const r = await withLibraryLock(store, id, () => embedIndex(c, cfg, store, env, { ...(o?.force ? { force: true } : {}), ...(o?.onProgress ? { onProgress: o.onProgress } : {}), local: localOpts }), { env });
         return { id: r.corpus, state: r.state, total: r.total, reused: r.reused, embedded: r.embedded, ms: r.ms, lines: [...r.lines] };
       } catch (e) { if (e instanceof LibraryBusyError) throw new LibrarianError('failed', e.message); throw e; }
     }),
@@ -604,7 +609,7 @@ export function createLibrarian(opts: LibrarianOptions = {}): Librarian {
       const cfg = current(); const c = cfg.corpora.find((x) => x.id === id); if (!c) throw unknownCorpusError(id, cfg);
       const store = storeRoot(cfg, env);
       try {
-        const { corpus, exitCode: _x, ...r } = await withLibraryLock(store, id, () => verifyAdopt(c, cfg, store, env, { ...(opts.localEmbedder ? { local: opts.localEmbedder } : {}) }), { env }); void _x;
+        const { corpus, exitCode: _x, ...r } = await withLibraryLock(store, id, () => verifyAdopt(c, cfg, store, env, { local: localOpts }), { env }); void _x;
         return { id: corpus, ...r, lines: [...r.lines] };
       } catch (e) { if (e instanceof LibraryBusyError) throw new LibrarianError('failed', e.message); throw e; }
     }),
@@ -614,7 +619,7 @@ export function createLibrarian(opts: LibrarianOptions = {}): Librarian {
       if (o !== undefined && (typeof o !== 'object' || o === null || Array.isArray(o))) throw invalid('options must be an object.');
       const cfg = current(); if (id !== undefined && !cfg.corpora.some((x) => x.id === id)) throw unknownCorpusError(id, cfg);
       const store = storeRoot(cfg, env); const out: EmbeddingStatusResult[] = [];
-      for (const c of cfg.corpora.filter((x) => id === undefined || x.id === id)) out.push(await embeddingStatusOf(cfg, c, store, env, { ...(o?.hash ? { hash: true } : {}), ...(opts.localEmbedder ? { local: opts.localEmbedder } : {}) }));
+      for (const c of cfg.corpora.filter((x) => id === undefined || x.id === id)) out.push(await embeddingStatusOf(cfg, c, store, env, { ...(o?.hash ? { hash: true } : {}), local: localOpts }));
       return out;
     }),
 
@@ -623,7 +628,7 @@ export function createLibrarian(opts: LibrarianOptions = {}): Librarian {
       const cfg = current(); const c = cfg.corpora.find((x) => x.id === id); if (!c) throw unknownCorpusError(id, cfg);
       const r = resolveEmbedding(cfg, c, env);
       if (r.kind !== 'on' || r.s.provider !== 'local') throw invalid(`library "${id}" does not use the built-in embedder ("provider": "local"), so there is no model to load.`);
-      try { const info = await getLocalEmbedder(r.s.local!, opts.localEmbedder).prepare({ retry: true, timeoutMs: DEFAULT_LOAD_TIMEOUT_MS }); return { id, runtime: info.runtime, modelFile: info.modelFile, modelBytes: info.modelBytes, modelSha256: info.modelSha256, tokenizerSha256: info.tokenizerSha256, loadMs: info.loadMs, hashMs: info.hashMs, rssMb: Math.round(process.memoryUsage().rss / 1048576) }; }
+      try { const info = await getLocalEmbedder(r.s.local!, localOpts).prepare({ retry: true, timeoutMs: DEFAULT_LOAD_TIMEOUT_MS }); return { id, runtime: info.runtime, modelFile: info.modelFile, modelBytes: info.modelBytes, modelSha256: info.modelSha256, tokenizerSha256: info.tokenizerSha256, loadMs: info.loadMs, hashMs: info.hashMs, rssMb: Math.round(process.memoryUsage().rss / 1048576) }; }
       catch (e) { const ee = toEmbedError(e); throw new LibrarianError('failed', `${ee.message}${ee.fix ? `. Fix: ${ee.fix}` : ''}`); }
     }),
 
@@ -644,6 +649,8 @@ export function createLibrarian(opts: LibrarianOptions = {}): Librarian {
       const lib = openLibrary(cfg, env); if (!graphActive(cfg, env)) return { found: false, graph: { nodes: [], edges: [] }, related: [], note: 'No entity graph is configured: add a "graph" block to the configuration and run refresh.' };
       return lib.related(target.trim(), corpus !== undefined ? [corpus] : undefined);
     }),
+
+    close: () => guard(() => releaseLocalEmbedders(owner)),
 
     documents: (corpusId, o) => guard(() => {
       if (corpusId !== undefined && (typeof corpusId !== 'string' || corpusId === '')) throw invalid('documents() takes a library id (a non-empty string) or nothing.');

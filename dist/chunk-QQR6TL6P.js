@@ -462,7 +462,15 @@ var LocalEngine = class {
     await this.load();
     return embedWith(this.backend, this.tokenizer(p.maxTokens), texts, p);
   }
+  /** Release the model. A load that is still running is waited for first, so its session is not left behind. */
   async close() {
+    const l = this.loading;
+    if (l) {
+      try {
+        await l;
+      } catch {
+      }
+    }
     const b = this.backend;
     this.backend = null;
     this.info = null;
@@ -504,4 +512,4 @@ export {
   LocalEngine,
   serve
 };
-//# sourceMappingURL=chunk-P2MSPM2W.js.map
+//# sourceMappingURL=chunk-QQR6TL6P.js.map

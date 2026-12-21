@@ -43,6 +43,8 @@ export interface AnswerConfig {
     model?: string;
     apiKeyEnv?: string;
     maxContextChars?: number;
+    /** 0.11.1: sent only when set (0.11.0 always sent 0.1, which some current models refuse with HTTP 400); a number from 0 to 2 */ temperature?: number;
+    /** 0.11.1: extra fields of the request body, for a model that wants one (`{ "reasoning_effort": "none" }`, `{ "max_completion_tokens": 700 }`): at most 8, names of lower-case letters and `_`, values text, number or true/false; never `model`, `messages`, `stream` or `tools` */ params?: Record<string, string | number | boolean>;
 }
 /** Which semantic leg a search uses when an `embedding` block applies: auto = neural when its vectors match and the endpoint answers in time, else sgrep when the binary exists, else words only; sgrep | embedding = that leg alone; both = the two legs fused. */
 export type SemanticEngine = 'auto' | 'sgrep' | 'embedding' | 'both';

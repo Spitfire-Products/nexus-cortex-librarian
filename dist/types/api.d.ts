@@ -462,6 +462,9 @@ export interface Librarian {
     related(target: string, opts?: {
         corpus?: string;
     }): Promise<RelatedResult>;
+    /** Let go of what this Librarian started: for `"provider": "local"` the built-in embedder (its worker thread and the model in memory), unless another open Librarian of this process uses the same model file (the embedder is shared per model file;
+     *  the LAST one to close releases it). A script should `await librarian.close()` before it ends; a host that never calls it keeps a live server as before. Safe to call twice; the Librarian still works afterwards (a later search starts the model again). Nothing to release without a built-in embedder. */
+    close(): Promise<void>;
 }
 /** Create a Librarian. See `LibrarianOptions`. Nothing is read or indexed until a method is called. Instances are independent: each keeps its own copy of its allow-list, and instances with different lists in one process cannot see each other's libraries. */
 export declare function createLibrarian(opts?: LibrarianOptions): Librarian;

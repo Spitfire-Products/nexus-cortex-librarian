@@ -6,7 +6,8 @@ export interface AnswerLeg {
     /** only `model`: the model name and the host of its endpoint (no port, no path, no key), and whether that host is this machine or a private network */ model?: string;
     host?: string;
     private?: boolean;
-    /** only `extractive`: why no model is used: `not-configured` (no `answer` block), `incomplete` (the block lacks a baseUrl or a model), `sensitive` (the library is marked sensitive and the endpoint is not private) */ why?: 'not-configured' | 'incomplete' | 'sensitive';
+    /** only `extractive`: why no model is used: `not-configured` (no `answer` block), `incomplete` (the block lacks a baseUrl or a model), `invalid` (0.11.1: its `temperature` or `params` cannot be used; `problem` says why), `sensitive` (the library is marked sensitive and the endpoint is not private) */ why?: 'not-configured' | 'incomplete' | 'invalid' | 'sensitive'; /** only `invalid`: the sentence that says what to change */
+    problem?: string;
     /** only with `model` and an `apiKeyEnv` that is not set in the environment */ keyMissing?: true;
     /** the sentence the `answer:` line shows */ note: string;
 }

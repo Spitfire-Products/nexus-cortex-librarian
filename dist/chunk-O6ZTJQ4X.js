@@ -8,10 +8,11 @@ import {
   pageReadReport,
   pdfCopyReport,
   probeVisionReport
-} from "./chunk-NSOXSIKI.js";
+} from "./chunk-B6CKDZCG.js";
 import {
   DEFAULT_LOAD_TIMEOUT_MS,
   LibrarianError,
+  answerSettings,
   buildIndex,
   chunkKeys,
   compileMetaFilter,
@@ -52,13 +53,14 @@ import {
   restrictConfig,
   rewriteMeta,
   semanticHealth,
+  settingsLabel,
   sgrepHintOf,
   sgrepResolve,
   sgrepSearch,
   sgrepTimeoutMs,
   storeRoot,
   toEmbedError
-} from "./chunk-U2ETARWZ.js";
+} from "./chunk-WYNREHPJ.js";
 import {
   DEFAULT_FIELD_NAMES,
   LEGACY_SETUP_EXTENSIONS,
@@ -98,10 +100,12 @@ function answerLegOf(cfg, c, env = process.env) {
   if (!a || a.provider !== "openai-compatible") return { mode: "extractive", why: "not-configured", note: "extractive (no answer model configured: the best sentences of the passages, cited; nothing leaves this machine)" };
   const host = hostOf(a.baseUrl);
   if (!a.baseUrl || !a.model || !host) return { mode: "extractive", why: "incomplete", note: 'extractive (the "answer" block needs a baseUrl and a model; until then no model is used)' };
+  const set = answerSettings(a);
+  if (set.problem) return { mode: "extractive", why: "invalid", problem: set.problem, note: `extractive (${set.problem}; until it is fixed no model is used)` };
   const priv = isPrivateEndpoint(a.baseUrl);
   if (c.sensitive === true && !priv) return { mode: "extractive", why: "sensitive", host, private: false, note: `extractive (this library is marked sensitive and the answer model at ${host} is not on this machine or a private network, so no passage is sent to it)` };
   const keyMissing = !!a.apiKeyEnv && !env[a.apiKeyEnv];
-  return { mode: "model", model: a.model, host, private: priv, ...keyMissing ? { keyMissing: true } : {}, note: `model ${a.model} at ${host} (${priv ? "this machine or a private network: passages stay inside it" : "NOT a private network: the passages of a question are sent there"})${keyMissing ? `; the variable named in apiKeyEnv (${a.apiKeyEnv}) is not set` : ""}` };
+  return { mode: "model", model: a.model, host, private: priv, ...keyMissing ? { keyMissing: true } : {}, note: `model ${a.model}${settingsLabel(set)} at ${host} (${priv ? "this machine or a private network: passages stay inside it" : "NOT a private network: the passages of a question are sent there"})${keyMissing ? `; the variable named in apiKeyEnv (${a.apiKeyEnv}) is not set` : ""}` };
 }
 function levelDetails(cfg, c, i, env = process.env) {
   const answerLeg = answerLegOf(cfg, c, env);
@@ -118,6 +122,7 @@ function levelDetails(cfg, c, i, env = process.env) {
   }
   if (answerLeg.why === "not-configured") out.push('answer model (no "answer" block: answers are extractive)');
   else if (answerLeg.why === "incomplete") out.push('answer model (the "answer" block needs a baseUrl and a model)');
+  else if (answerLeg.why === "invalid") out.push(`answer model (${answerLeg.problem})`);
   else if (answerLeg.why === "sensitive") out.push("answer model (refused for a sensitive library: its endpoint is not on this machine or a private network)");
   return { answerLeg, notConfigured: out, nextLevel: nextLevelOf(i, answerLeg, nOn ? n.state : void 0) };
 }
@@ -133,6 +138,7 @@ function nextLevelOf(i, a, neural) {
   }
   if (a.why === "not-configured") return 'retrieval is at the highest level this package has; add an "answer" block (an OpenAI-compatible chat endpoint) for model-written answers, or keep the extractive answers that need no model.';
   if (a.why === "incomplete") return 'retrieval is at the highest level this package has; the "answer" block needs a baseUrl and a model for model-written answers.';
+  if (a.why === "invalid") return `retrieval is at the highest level this package has; ${a.problem} for model-written answers.`;
   if (a.why === "sensitive") return 'retrieval is at the highest level this package has; for a model answer on this sensitive library point the "answer" block at an endpoint on this machine or a private network.';
   if (i.graph) {
     const rr = i.rerank === "on" ? "reranking is on" : i.rerank === "not-working" ? "reranking is configured but not working: see the rerank line" : "no reranking";
@@ -1018,4 +1024,4 @@ export {
   documentsCsv,
   formatDocuments
 };
-//# sourceMappingURL=chunk-EF3JC5EM.js.map
+//# sourceMappingURL=chunk-O6ZTJQ4X.js.map

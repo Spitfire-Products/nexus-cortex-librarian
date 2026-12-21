@@ -19,7 +19,7 @@ export { readVectors, writeVectors, chunkKey, quantizeInt8, vectorCompat, rewrit
 // The built-in embedder (README: "A built-in embedder (no service)"): the tokenizer, the files and runtime lookup, the embedder with its queue, and `index --verify-adopt`.
 export { WordPiece, TokenizerError, type TokenBatch } from './embed/wordpiece.js';
 export { locateRuntime, modelFacts, sha256File, runtimeInstallLine, DEFAULT_MODEL_FILE, RUNTIME_PACKAGE, RUNTIME_RANGE, type RuntimeLocation, type ModelFacts } from './embed/localFiles.js';
-export { getLocalEmbedder, closeLocalEmbedders, LocalEmbedder, defaultEmbedWorkerFile, COLD_QUERY_WAIT_MS, type LocalOpts, type EmbedderState } from './embed/localEmbedder.js';
+export { getLocalEmbedder, closeLocalEmbedders, LocalEmbedder, defaultEmbedWorkerFile, COLD_QUERY_WAIT_MS, CLOSE_WAIT_MS, type LocalOpts, type EmbedderState } from './embed/localEmbedder.js';
 export { LocalEmbedError, type LocalBackend, type BackendFactory, type BackendInit, type BackendInput, type BackendOutput } from './embed/localBackend.js';
 export type { LoadedInfo } from './embed/localEngine.js';
 export { verifyAdopt, sampleKeys, ADOPT_SAMPLE, type AdoptResult } from './embed/adopt.js';

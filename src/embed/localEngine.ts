@@ -72,7 +72,8 @@ export class LocalEngine {
     await this.load(); return embedWith(this.backend!, this.tokenizer(p.maxTokens), texts, p);
   }
 
-  async close(): Promise<void> { const b = this.backend; this.backend = null; this.info = null; this.loading = null; if (b) await b.close(); }
+  /** Release the model. A load that is still running is waited for first, so its session is not left behind. */
+  async close(): Promise<void> { const l = this.loading; if (l) { try { await l; } catch { /* a failed load has nothing to release */ } } const b = this.backend; this.backend = null; this.info = null; this.loading = null; if (b) await b.close(); }
 }
 
 // ---- the protocol shared by the worker thread and the inline path ---------------------------------------------------------------------------------------------------------------------------------

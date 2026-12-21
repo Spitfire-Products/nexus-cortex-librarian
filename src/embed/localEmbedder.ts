@@ -23,10 +23,13 @@ export const COLD_QUERY_WAIT_MS = 3000;
 export const LOAD_FAILURE_MS = 60_000;
 /** Default time `prepare()` and the first indexing batch may take to load the model. */
 export const DEFAULT_LOAD_TIMEOUT_MS = 60_000;
+/** How long `close()` waits for the worker to release the model before it stops the worker anyway. */
+export const CLOSE_WAIT_MS = 2000;
 
 /** How the embedder is run: tests and hosts only. `backend` (a function, so inline only) replaces the real runtime; `backendModule` does the same inside a worker; `workerFile: null` forces the inline path;
  *  `runtimeFrom` is the file the "where the librarian is installed" lookup starts from. */
-export interface LocalOpts { workerFile?: string | null; backend?: BackendFactory; backendModule?: string; runtimeFrom?: string; cwd?: string }
+export interface LocalOpts { workerFile?: string | null; backend?: BackendFactory; backendModule?: string; runtimeFrom?: string; cwd?: string;
+  /** Who uses the embedder (a `createLibrarian` instance passes itself): `close()` of the last owner releases it. Not part of the key that picks the embedder. */ owner?: object }
 /** What the embedder needs from the settings of a library. */
 export interface LocalTarget { modelDir: string; modelFile: string; threads: number; runtimeDir?: string }
 export interface JobOptions { priority: 'query' | 'index'; pooling: Pooling; maxTokens: number; batch: number; timeoutMs: number }
@@ -37,23 +40,31 @@ export function defaultEmbedWorkerFile(fromUrl: string = import.meta.url): strin
 }
 
 type DistributiveOmit<T, K extends string> = T extends unknown ? Omit<T, K> : never;
-export interface Transport { send(req: WorkerRequest): Promise<WorkerReply>; close(): void; readonly thread: 'worker' | 'inline' }
+/** `close` asks the engine to release the model (bounded by `waitMs`), then stops the thread; it never rejects. */
+export interface Transport { send(req: WorkerRequest): Promise<WorkerReply>; close(waitMs?: number): Promise<void>; readonly thread: 'worker' | 'inline' }
+
+/** Resolve with `p`, or with nothing after `ms`. The timer DOES keep the process alive: the worker is unreferenced, so without it a run that waits for the worker's answer could end with the wait unfinished. */
+function within(p: Promise<unknown>, ms: number): Promise<void> {
+  return new Promise((resolve) => { const t = setTimeout(resolve, ms); p.then(() => { clearTimeout(t); resolve(); }, () => { clearTimeout(t); resolve(); }); });
+}
 
 class InlineTransport implements Transport {
   readonly thread = 'inline' as const; private readonly engine: LocalEngine;
   constructor(init: EngineInit, factory?: BackendFactory) { this.engine = new LocalEngine(init, factory); }
   send(req: WorkerRequest): Promise<WorkerReply> { return serve(this.engine, req); }
-  close(): void { void this.engine.close().catch(() => undefined); }
+  async close(waitMs: number = CLOSE_WAIT_MS): Promise<void> { await within(this.engine.close(), waitMs); }
 }
 
 class WorkerTransport implements Transport {
   readonly thread = 'worker' as const; private worker: Worker | null = null; private readonly pending = new Map<number, (r: WorkerReply) => void>();
   constructor(private readonly file: string, private readonly init: EngineInit, private readonly onExit: () => void) {}
   private start(): Worker {
-    const w = new Worker(pathToFileURL(this.file), { name: 'librarian-embed' }); w.unref();   // an idle worker never keeps a process alive; a waiting request does, through its own timer
+    const w = new Worker(pathToFileURL(this.file), { name: 'librarian-embed' });
     w.on('message', (m: WorkerReply | { type: 'ready' }) => { if ('type' in m) return; const done = this.pending.get(m.id); if (done) { this.pending.delete(m.id); done(m); } });
     w.on('error', () => { /* the 'exit' event that follows carries the handling */ });
     w.on('exit', () => { if (this.worker !== w) return; this.worker = null; const all = [...this.pending]; this.pending.clear(); for (const [id, done] of all) done({ id, ok: false, error: { kind: 'stopped', message: 'the embedding worker stopped unexpectedly', fix: 'look at the last lines the process printed; if the machine is short of memory, free some and ask again' } }); this.onExit(); });
+    // unref AFTER the listeners are added: adding a 'message' listener to a worker takes the reference back, and a worker that holds the process open keeps a command-line run from ending (0.11.0)
+    w.unref();   // an idle worker never keeps a process alive; a waiting request does, through its own timer
     w.postMessage({ type: 'init', init: this.init }); return w;
   }
   send(req: WorkerRequest): Promise<WorkerReply> {
@@ -62,7 +73,18 @@ class WorkerTransport implements Transport {
       this.pending.set(req.id, resolve); try { w.postMessage(req); } catch (e) { this.pending.delete(req.id); resolve({ id: req.id, ok: false, error: { kind: 'run', message: `the embedding request could not be sent: ${String((e as Error)?.message ?? e).slice(0, 120)}` } }); }
     });
   }
-  close(): void { const w = this.worker; this.worker = null; if (w) void w.terminate().catch(() => undefined); const all = [...this.pending]; this.pending.clear(); for (const [id, done] of all) done({ id, ok: false, error: { kind: 'stopped', message: 'the embedder was closed' } }); }
+  private closeSeq = 0;
+  async close(waitMs: number = CLOSE_WAIT_MS): Promise<void> {
+    const w = this.worker; this.worker = null;
+    if (w) {
+      // the worker answers its requests in order: the 'close' reply comes after the run that was under way, and after it the model is released
+      const id = -(++this.closeSeq); const answered = new Promise<void>((resolve) => { this.pending.set(id, () => resolve()); });
+      try { w.postMessage({ id, op: 'close' } satisfies WorkerRequest); } catch { this.pending.delete(id); }
+      await within(answered, waitMs); this.pending.delete(id);
+      await within(w.terminate(), CLOSE_WAIT_MS);
+    }
+    const all = [...this.pending]; this.pending.clear(); for (const [id, done] of all) done({ id, ok: false, error: { kind: 'stopped', message: 'the embedder was closed' } });
+  }
 }
 
 interface Job { req: WorkerRequest; priority: 'query' | 'index'; resolve(v: WorkerReply & { ok: true }): void; reject(e: LocalEmbedError): void; timer: NodeJS.Timeout; state: 'queued' | 'sent' | 'abandoned' }
@@ -72,7 +94,8 @@ const REMEMBERED: ReadonlySet<string> = new Set(['runtime', 'model-dir', 'model-
 export interface EmbedderState { loaded: boolean; loading: boolean; thread: 'worker' | 'inline'; info: LoadedInfo | null; /** ms since the load began, while it is running */ loadingMs?: number; failure?: { kind: string; message: string; fix?: string; at: string } }
 
 export class LocalEmbedder {
-  private transport: Transport | null = null; private queue: Job[] = []; private current: Job | null = null; private seq = 0; private closed = false;
+  private transport: Transport | null = null; private queue: Job[] = []; private current: Job | null = null; private seq = 0; private closed = false; private closing: Promise<void> | null = null;
+  /** who named this embedder through `LocalOpts.owner` (a `createLibrarian` instance); the last one to close releases it */ readonly owners = new Set<object>(); /** set by `getLocalEmbedder`: takes this embedder out of its registry */ onClosed: (() => void) | null = null;
   private info: LoadedInfo | null = null; private failure: { error: LocalEmbedError; at: number } | null = null; private loadStart: number | null = null; private threadKind: 'worker' | 'inline';
   constructor(readonly init: EngineInit, private readonly make: (onExit: () => void) => Transport, thread: 'worker' | 'inline') { this.threadKind = thread; }
 
@@ -104,6 +127,7 @@ export class LocalEmbedder {
     const tr = this.transport ??= this.make(() => { this.transport = null; this.info = null; this.loadStart = null; });
     if (!this.info && this.loadStart === null) this.loadStart = Date.now();
     void tr.send(job.req).then((r) => {
+      if (this.closed) return;   // close() already rejected this job and dropped the transport
       this.current = null; clearTimeout(job.timer);
       if (r.ok && r.info) { this.info = r.info; this.failure = null; }
       if (!r.ok) {
@@ -132,29 +156,52 @@ export class LocalEmbedder {
     return r.result as Float32Array[];
   }
 
-  /** Stop the worker and free the model; the next call starts it again. */
-  async close(): Promise<void> {
-    this.closed = true; for (const j of this.queue.splice(0)) { clearTimeout(j.timer); j.reject(new LocalEmbedError('stopped', 'the embedder was closed')); }
-    this.transport?.close(); this.transport = null; this.info = null; this.loadStart = null;
+  get isClosed(): boolean { return this.closed; }
+
+  /** True while the model is being created (a native call that cannot be cancelled: stopping the thread inside it makes the runtime abort the whole process). */
+  get loading(): boolean { return this.loadStart !== null && !this.info; }
+
+  /** Release the model and stop the worker. Work waiting in the queue and the request under way are rejected as `stopped`; the worker is asked to release the model first and is stopped after at most `CLOSE_WAIT_MS`
+   *  even if it does not answer. A load that is still running is the one thing that cannot be cut off safely (the runtime aborts the process when its thread is stopped inside the native call that creates the session):
+   *  `loadWaitMs` lets a command-line run wait that long for it instead (default `CLOSE_WAIT_MS`: a host that closes while the model loads accepts that risk). A closed embedder is not handed out again (`getLocalEmbedder` makes a new one) and answers every call with `stopped`. Safe to call twice. */
+  close(o: { loadWaitMs?: number } = {}): Promise<void> {
+    if (this.closing) return this.closing;
+    const waitMs = this.loading && o.loadWaitMs !== undefined ? Math.max(o.loadWaitMs, CLOSE_WAIT_MS) : CLOSE_WAIT_MS;
+    this.closed = true; this.onClosed?.(); this.onClosed = null;
+    const stopped = (): LocalEmbedError => new LocalEmbedError('stopped', 'the embedder was closed');
+    for (const j of this.queue.splice(0)) { clearTimeout(j.timer); j.reject(stopped()); }
+    const cur = this.current; this.current = null; if (cur) { clearTimeout(cur.timer); const was = cur.state; cur.state = 'abandoned'; if (was === 'sent') cur.reject(stopped()); }
+    const tr = this.transport; this.transport = null; this.info = null; this.loadStart = null;
+    return (this.closing = tr ? tr.close(waitMs).catch(() => undefined) : Promise.resolve());
   }
 }
 
 // ---- one embedder per model file in this process ----------------------------------------------------------------------------------------------------------------------------------------------
 
 const registry = new Map<string, LocalEmbedder>(); const byFactory = new WeakMap<BackendFactory, Map<string, LocalEmbedder>>();
+/** Every embedder not yet closed, whatever store it is in (a `backend` factory has its own store, which cannot be walked): so `closeLocalEmbedders()` reaches all of them. */
+const live = new Set<LocalEmbedder>();
 
-/** The embedder for a model file (the same one for every library and every `createLibrarian` instance of this process that names it; the folder the runtime lookup starts from is the first caller's). */
+/** The embedder for a model file (the same one for every library and every `createLibrarian` instance of this process that names it; the folder the runtime lookup starts from is the first caller's).
+ *  A closed embedder is never returned: after `close()` the next call makes a new one. */
 export function getLocalEmbedder(t: LocalTarget, o: LocalOpts = {}): LocalEmbedder {
   const init: EngineInit = { modelDir: t.modelDir, modelFile: t.modelFile, threads: t.threads, ...(t.runtimeDir ? { runtimeDir: t.runtimeDir } : {}), cwd: o.cwd ?? process.cwd(), ...(o.runtimeFrom ? { runtimeFrom: o.runtimeFrom } : {}), ...(o.backendModule ? { backendModule: o.backendModule } : {}) };
   const key = JSON.stringify([init.modelDir, init.modelFile, init.threads, init.runtimeDir ?? '', init.runtimeFrom ?? '', init.backendModule ?? '', o.workerFile === undefined ? '' : String(o.workerFile)]);
   const store = o.backend ? (byFactory.get(o.backend) ?? byFactory.set(o.backend, new Map()).get(o.backend)!) : registry;
-  const hit = store.get(key); if (hit) return hit;
+  const hit = store.get(key); if (hit && !hit.isClosed) { if (o.owner) hit.owners.add(o.owner); return hit; }
   const file = o.backend ? null : o.workerFile === undefined ? defaultEmbedWorkerFile() : o.workerFile;
-  let em: LocalEmbedder;
   const make = (onExit: () => void): Transport => (file ? new WorkerTransport(file, init, onExit) : new InlineTransport(init, o.backend));
-  em = new LocalEmbedder(init, make, file ? 'worker' : 'inline'); store.set(key, em);
+  const em = new LocalEmbedder(init, make, file ? 'worker' : 'inline'); store.set(key, em); live.add(em);
+  em.onClosed = () => { live.delete(em); if (store.get(key) === em) store.delete(key); };
+  if (o.owner) em.owners.add(o.owner);
   return em;
 }
 
-/** Stop every embedder this process started (tests and hosts that shut down; an idle worker never keeps a process alive by itself). */
-export async function closeLocalEmbedders(): Promise<void> { const all = [...registry.values()]; registry.clear(); await Promise.all(all.map((e) => e.close())); }
+/** An owner (a `createLibrarian` instance) lets go: every embedder it used and that no other owner uses is closed. Resolves when they are released. */
+export async function releaseLocalEmbedders(owner: object): Promise<void> {
+  const mine = [...live].filter((e) => e.owners.has(owner));
+  await Promise.all(mine.map((e) => { e.owners.delete(owner); return e.owners.size === 0 ? e.close() : Promise.resolve(); }));
+}
+
+/** Stop every embedder this process started, those made with a `backend` factory included, and forget them. A command-line run, a script and a host that shuts down call it at the end (an idle worker does not hold a process open, but the model is released cleanly). `loadWaitMs`: see `LocalEmbedder.close`. */
+export async function closeLocalEmbedders(o: { loadWaitMs?: number } = {}): Promise<void> { const all = [...live]; registry.clear(); await Promise.all(all.map((e) => e.close(o))); }

@@ -19,6 +19,7 @@ import { extractCorpus, formatExtractSummary } from './extractPhase.js';
 import { doctorExitCode, doctorReportAsync, formatDoctor } from './doctor.js';
 import { embedIndex } from './neural.js';
 import { verifyAdopt } from './embed/adopt.js';
+import { closeLocalEmbedders, DEFAULT_LOAD_TIMEOUT_MS } from './embed/localEmbedder.js';
 import { formatGraphSummary, graphCorpus } from './graphBuild.js';
 import { hasGraphBlock, resolveGraph } from './graphConfig.js';
 import { graphActive } from './graphQuery.js';
@@ -57,6 +58,13 @@ const metaFilter = (ids: readonly string[]): MetaFilter | undefined => {
   try { const f = metaFieldsOf(lib.cfg, lib.cfg.corpora.filter((c) => ids.includes(c.id))); return validateMetaFilter(parseMetaFlags(metaFlags), f.names, '--meta', f.dates); }
   catch (e) { console.error(`nexus-librarian: ${(e as Error).message}${/unknown metadata field/.test((e as Error).message) ? ' (--meta needs a "metadata" block in the configuration of the library it searches)' : ''}`); return process.exit(2); }
 };
+/** The end of every command: release the built-in embedder if one was started (its worker thread and the model), let stdout and stderr drain, then leave with the exit code. Nothing is waited for beyond that, so a run never hangs at its end (0.11.1). */
+async function finish(): Promise<never> {
+  // a model that is still being created (a question gave up waiting for it after 3 s) cannot be cut off safely, so the run waits for it, at most DEFAULT_LOAD_TIMEOUT_MS: the answer is already printed
+  try { await closeLocalEmbedders({ loadWaitMs: DEFAULT_LOAD_TIMEOUT_MS }); } catch { /* nothing left to release */ }
+  await Promise.all([process.stdout, process.stderr].map((st) => new Promise<void>((resolve) => { try { st.write('', () => resolve()); } catch { resolve(); } })));
+  return process.exit(process.exitCode ?? 0);
+}
 const usage = (): never => { console.error('(nexus-librarian --help shows every command with an example)\nusage: nexus-librarian list | index [corpus] [--force] [--count-pages] | search <query> | ask <query> | eval <cases.tsv> [-k N] [--corpus ID] [--all] [--json]\n       nexus-librarian documents [<id>] [--meta key=value] [--sort field] [--json | --csv]   (one row per document of a library)\n       nexus-librarian doctor [--corpus ID] [--all] [--json]   (is semantic search answering? exit 0 = ok or off by choice, 1 = degraded: word matching only)\n       nexus-librarian add <dir> [--id x] [--title t] [--ext .md,.txt] [--exclude a,b] [--project] [--everywhere] [--dry-run] [--force] [--json] | remove <id> [--delete-index] | refresh [id] [--force] | scope | scope <id> --everywhere|--local\n       nexus-librarian status [--json]   (every registered library: root, in scope here, everywhere, files, last indexed)'); return process.exit(2); };
 
 /** The set-up commands: they work with nothing configured yet (that is what they are for). */
@@ -90,12 +98,13 @@ async function setupCommand(): Promise<boolean> {
     throw e;
   }
 }
-if (await setupCommand()) process.exit(process.exitCode ?? 0);
+if (await setupCommand()) await finish();
 
 const graphBlock = hasGraphBlock(lib.cfg); const graphOn = graphActive(lib.cfg);   // `entity` and `related` exist only when a `graph` block is configured
 if (![...['list', 'index', 'search', 'ask', 'eval', 'doctor', 'documents'], ...(graphBlock ? ['entity', 'related'] : [])].includes(cmd ?? '')) { console.error(`nexus-librarian: unknown command "${cmd}".\n\n${HELP}`); process.exit(2); }
 if (!lib.cfg.corpora.length && cmd !== 'doctor') { console.error(`${NO_LIBRARY}\n(The built-in cortex-docs library is missing or switched off with "builtin": false. Config files read: ~/.cortex/corpora.json, ./.cortex/corpora.json, $LIBRARIAN_CONFIG.)`); process.exit(3); }
 const unknownCorpus = (): void => { if (corpus && !lib.cfg.corpora.some((c) => c.id === corpus)) { console.error(`No library "${corpus}". Known: ${lib.cfg.corpora.map((c) => c.id).join(', ')}.`); process.exit(3); } };
+try {
 switch (cmd) {
   case 'list': console.log(JSON.stringify(lib.list(), null, 2)); break;
   case 'index': for (const c of lib.cfg.corpora.filter((x) => !positional[0] || x.id === positional[0])) {
@@ -161,3 +170,5 @@ switch (cmd) {
   }
   default: console.error(`nexus-librarian: unknown command "${cmd}".\n\n${HELP}`); process.exit(2);
 }
+} finally { await closeLocalEmbedders({ loadWaitMs: DEFAULT_LOAD_TIMEOUT_MS }); }   // also when a command throws: the model is released, then the error ends the run as before
+await finish();
