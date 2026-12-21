@@ -4,11 +4,11 @@ import {
   libraryStatus,
   listDocuments,
   metaFieldsOf
-} from "./chunk-UEI2OIET.js";
+} from "./chunk-JA6KK4BB.js";
 import {
   SetupError,
   refreshCorpus
-} from "./chunk-72GMBVUZ.js";
+} from "./chunk-2HHPOCNK.js";
 import {
   LibrarianError,
   applySgrepPath,
@@ -29,7 +29,7 @@ import {
   storeRoot,
   unknownCorpusError,
   validateMetaFilter
-} from "./chunk-A7Z7ZB4W.js";
+} from "./chunk-M4UWRFHT.js";
 import {
   resolveMetadata
 } from "./chunk-GWO4SI2K.js";
@@ -292,7 +292,7 @@ function createLibrarian(opts = {}) {
       const pc = r.pdfCopy;
       const pr = r.pageRead;
       const gx = r.graph;
-      return { id: r.id, files: r.files, extracted, unchanged: Math.max(0, r.reused - extracted), chunks: r.chunks, unreadable: noText + (r.skipped?.unreadable ?? 0), ms: r.ms, ...gx ? { graph: { state: gx.state, ...gx.reason ? { reason: gx.reason } : {}, entities: gx.entities, relations: gx.relations, documents: gx.documents, mentions: gx.mentions, reextracted: gx.reextracted, reused: gx.reused, truncated: gx.truncated, ...gx.dropped ? { dropped: structuredClone(gx.dropped) } : {}, ...gx.mentionsCut ? { mentionsCut: { ...gx.mentionsCut } } : {}, ...gx.problems?.length ? { problems: [...gx.problems] } : {} } } : {}, ...m ? { metadata: { documents: m.documents, read: m.read, withPlaceholders: m.withPlaceholders, withoutBlock: m.withoutBlock, unchanged: m.unchanged, opened: m.opened, ...m.problems?.length ? { problems: [...m.problems] } : {} } } : {}, ...pc ? { pdfCopy: { words: pc.words, rendered: pc.rendered, converted: pc.converted, unchanged: pc.unchanged, failed: pc.failed, gaveUp: pc.gaveUp, absent: pc.absent, pending: pc.pending, mapped: pc.mapped, passages: pc.passages, approx: pc.approx, converter: pc.converter.state, batches: pc.batches, ...pc.fonts ? { fonts: { state: pc.fonts.state, checked: pc.fonts.checked, unresolved: pc.fonts.unresolved.map((u) => ({ ...u })), ...pc.fonts.installable ? { installable: pc.fonts.installable.map((u) => ({ ...u })) } : {}, ...pc.fonts.needsAlias ? { needsAlias: pc.fonts.needsAlias.map((u) => ({ ...u })) } : {}, ...pc.fonts.noFreeEquivalent ? { noFreeEquivalent: pc.fonts.noFreeEquivalent.map((u) => ({ ...u })) } : {}, ...pc.fonts.notKnown ? { notKnown: pc.fonts.notKnown.map((u) => ({ ...u })) } : {}, ...pc.fonts.reason ? { reason: pc.fonts.reason } : {} } } : {}, ...pc.problems?.length ? { problems: [...pc.problems] } : {} } } : {}, ...pr ? { pageRead: { state: pr.state, ...pr.host ? { host: pr.host } : {}, ...pr.private !== void 0 ? { private: pr.private } : {}, ...pr.model ? { model: pr.model } : {}, ...pr.reason ? { reason: pr.reason } : {}, files: pr.files, pagesNoText: pr.pagesNoText, sent: pr.sent, accepted: pr.accepted, read: pr.read, cached: pr.cached, failed: pr.failed, gaveUp: pr.gaveUp, skipped: pr.skipped, deferred: pr.deferred, blank: pr.blank, unsure: pr.unsure, unreadable: pr.unreadable, rasteriser: pr.rasteriser, ...pr.stopped ? { stopped: pr.stopped } : {}, seconds: pr.seconds } } : {} };
+      return { id: r.id, files: r.files, extracted, unchanged: Math.max(0, r.reused - extracted), chunks: r.chunks, unreadable: noText + (r.skipped?.unreadable ?? 0), ms: r.ms, ...gx ? { graph: { state: gx.state, ...gx.reason ? { reason: gx.reason } : {}, entities: gx.entities, relations: gx.relations, documents: gx.documents, ...gx.citedNumbers !== void 0 ? { citedNumbers: gx.citedNumbers } : {}, mentions: gx.mentions, reextracted: gx.reextracted, reused: gx.reused, truncated: gx.truncated, ...gx.dropped ? { dropped: structuredClone(gx.dropped) } : {}, ...gx.mentionsCut ? { mentionsCut: { ...gx.mentionsCut } } : {}, ...gx.problems?.length ? { problems: [...gx.problems] } : {} } } : {}, ...m ? { metadata: { documents: m.documents, read: m.read, withPlaceholders: m.withPlaceholders, withoutBlock: m.withoutBlock, unchanged: m.unchanged, opened: m.opened, ...m.problems?.length ? { problems: [...m.problems] } : {} } } : {}, ...pc ? { pdfCopy: { words: pc.words, rendered: pc.rendered, converted: pc.converted, unchanged: pc.unchanged, failed: pc.failed, gaveUp: pc.gaveUp, absent: pc.absent, pending: pc.pending, mapped: pc.mapped, passages: pc.passages, approx: pc.approx, converter: pc.converter.state, batches: pc.batches, ...pc.fonts ? { fonts: { state: pc.fonts.state, checked: pc.fonts.checked, unresolved: pc.fonts.unresolved.map((u) => ({ ...u })), ...pc.fonts.installable ? { installable: pc.fonts.installable.map((u) => ({ ...u })) } : {}, ...pc.fonts.needsAlias ? { needsAlias: pc.fonts.needsAlias.map((u) => ({ ...u })) } : {}, ...pc.fonts.noFreeEquivalent ? { noFreeEquivalent: pc.fonts.noFreeEquivalent.map((u) => ({ ...u })) } : {}, ...pc.fonts.notKnown ? { notKnown: pc.fonts.notKnown.map((u) => ({ ...u })) } : {}, ...pc.fonts.reason ? { reason: pc.fonts.reason } : {} } } : {}, ...pc.problems?.length ? { problems: [...pc.problems] } : {} } } : {}, ...pr ? { pageRead: { state: pr.state, ...pr.host ? { host: pr.host } : {}, ...pr.private !== void 0 ? { private: pr.private } : {}, ...pr.model ? { model: pr.model } : {}, ...pr.reason ? { reason: pr.reason } : {}, files: pr.files, pagesNoText: pr.pagesNoText, sent: pr.sent, accepted: pr.accepted, read: pr.read, cached: pr.cached, failed: pr.failed, gaveUp: pr.gaveUp, skipped: pr.skipped, deferred: pr.deferred, blank: pr.blank, unsure: pr.unsure, unreadable: pr.unreadable, rasteriser: pr.rasteriser, ...pr.stopped ? { stopped: pr.stopped } : {}, seconds: pr.seconds } } : {} };
     }),
     doctor: (id) => guard(async () => {
       if (id !== void 0 && (typeof id !== "string" || id === "")) throw invalid("doctor() takes a library id (a non-empty string) or nothing.");
@@ -351,4 +351,4 @@ export {
   CONTRACT_VERSION,
   createLibrarian
 };
-//# sourceMappingURL=chunk-W6ZKNJ7W.js.map
+//# sourceMappingURL=chunk-C27K3H64.js.map

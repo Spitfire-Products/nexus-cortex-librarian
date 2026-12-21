@@ -61,7 +61,7 @@ describe('the graph of a search result', () => {
 describe('one entity', () => {
   const entity = (ref: string, only?: string[]): EntityResult => wd.lib({}).entity(ref, only);
   it('by id: the entity, its neighbours and edges, the documents that mention it (most first) and the passages (heading and lines, no text)', () => {
-    const r = entity('handbook:term:pin-gauge'); expect(r.entity).toMatchObject({ id: 'handbook:term:pin-gauge', kind: 'term', name: 'Pin Gauge', mentions: 4, library: 'handbook' }); const { library: _l, aliases: _a, ...node } = r.entity!; void _l; void _a; conforms(node, NODE, 'entity');
+    const r = entity('handbook:term:pin-gauge'); expect(r.entity).toMatchObject({ id: 'handbook:term:pin-gauge', kind: 'term', name: 'Pin Gauge', mentions: 4, library: 'handbook' }); const { library: _l, aliases: _a, documentCount: _d, ...node } = r.entity!; void _l; void _a; expect(typeof _d).toBe('number'); expect(_d).toBe(r.documents.length); conforms(node, NODE, 'entity');
     r.nodes.forEach((n, i) => conforms(n, NODE, `nodes[${i}]`)); r.edges.forEach((e, i) => conforms(e, EDGE, `edges[${i}]`)); r.documents.forEach((d, i) => conforms(d, RELATED, `documents[${i}]`));
     expect(r.documents.map((d) => d.drivePath)).toEqual(expect.arrayContaining(['procedures/SOP-201-press-maintenance.md', 'manuals/press-manual.md'])); expect([...r.documents.map((d) => d.shared!)].sort((a, b) => b - a)).toEqual(r.documents.map((d) => d.shared!));
     expect(r.passages!.length).toBe(4); for (const p of r.passages!) { expect(Object.keys(p).sort()).toEqual(['documentId', 'heading', 'lines']); expect(p.lines).toMatch(/^\d+-\d+$/); }
@@ -78,7 +78,7 @@ describe('one entity', () => {
   });
   it('an id of a library that is not in `only` is not found; an empty `only` finds nothing', () => { expect(entity('handbook:term:pin-gauge', ['vault']).entity).toBeUndefined(); expect(entity('pin gauge', []).entity).toBeUndefined(); });
   it('a document node that IS a document of the library; a topic node for a heading', () => {
-    expect(entity('SOP-114').entity).toMatchObject({ kind: 'document', name: 'SOP-114' }); expect(entity('handbook:topic:procedures-sop-114-lockout-tagout-sop-114-lockout-tagout-definitions').entity).toMatchObject({ kind: 'topic', name: 'Definitions' });   // (the name of a topic is the heading itself; the file is in its id)
+    expect(entity('SOP-114').entity).toMatchObject({ kind: 'document', name: 'SOP-114' }); expect(entity('handbook:topic:procedures-sop-114-lockout-tagout-definitions').entity).toMatchObject({ kind: 'topic', name: 'Definitions' });   // (the name of a topic is the heading itself; the file is in its id)
   });
 });
 
@@ -109,10 +109,10 @@ describe('every name is one line of plain text, whatever the graph file holds', 
 describe('status and doctor', () => {
   it('without a block: no graph key, no graph line', () => { const cfg = wd.cfg(null); const r = libraryStatus(wd.home, { env: wd.env, light: true }, cfg); for (const l of r.libraries) expect(l).not.toHaveProperty('graph'); expect(formatStatus(r)).not.toMatch(/entity graph \(rules\)/); });
   it('built: counts, when, rules version, truncated or not; doctor adds whether the passages changed since', async () => {
-    const cfg = wd.cfg({}); const r = libraryStatus(wd.home, { env: wd.env, light: true }, cfg).libraries.find((l) => l.id === 'handbook')!.graph!; expect(r).toMatchObject({ state: 'built', mode: 'rules', entities: 38, relations: 48, documents: 5, truncated: false, rulesVersion: GRAPH_RULES_VERSION, patterns: 0 }); expect(r.builtAt).toMatch(/^\d{4}-\d\d-\d\dT/); expect(r).not.toHaveProperty('outOfDate');
+    const cfg = wd.cfg({}); const r = libraryStatus(wd.home, { env: wd.env, light: true }, cfg).libraries.find((l) => l.id === 'handbook')!.graph!; expect(r).toMatchObject({ state: 'built', mode: 'rules', entities: 36, relations: 46, documents: 5, citedNumbers: 1, truncated: false, rulesVersion: GRAPH_RULES_VERSION, patterns: 0 }); expect(r.builtAt).toMatch(/^\d{4}-\d\d-\d\dT/); expect(r).not.toHaveProperty('outOfDate');
     const d = doctorReport(cfg, { env: wd.env, cwd: wd.home, all: true }).corpora.find((c) => c.id === 'handbook')!.graph!; expect(d.outOfDate).toBe(false);
     put(path.join(wd.docs, 'manuals/glossary.md'), '# Abbreviations\n\nOne new line about ISO 1234 here for the graph to read.\n'); const d2 = doctorReport(cfg, { env: wd.env, cwd: wd.home, all: true }).corpora.find((c) => c.id === 'handbook')!.graph!; expect(d2.outOfDate).toBe(true);
-    expect(formatGraphReport('handbook', d2).join('\n')).toMatch(/entity graph \(rules\) built: 38 entities, 48 relations, 5 documents \(rules v2, made \d{4}.*; not truncated\); the passages changed since: run nexus-librarian index handbook/);
+    expect(formatGraphReport('handbook', d2).join('\n')).toMatch(/entity graph \(rules\) built: 36 entities, 46 relations; 5 documents in the library; 1 other document number is cited but is not a file here \(rules v3, made \d{4}.*; not truncated\); the passages changed since: run nexus-librarian index handbook/);
   });
   it('absent, stale (other settings), truncated, off (kill switch), invalid: each says what to do', async () => {
     const cfg = wd.cfg({}); fs.rmSync(graphPath(wd.store, 'handbook')); expect(graphReport(cfg, cfg.corpora[0]!, wd.store, wd.env)).toMatchObject({ state: 'absent' });

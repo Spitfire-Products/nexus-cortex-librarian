@@ -284,7 +284,7 @@ function guardedRunner(source, flags, budgetMs = PATTERN_BUDGET_MS) {
 
 // src/graphTypes.ts
 var GRAPH_VERSION = 1;
-var GRAPH_RULES_VERSION = 2;
+var GRAPH_RULES_VERSION = 3;
 var GRAPH_FILE = "graph.json";
 var GRAPH_DOCS_FILE = "graph.docs.json";
 
@@ -2624,10 +2624,79 @@ import path11 from "node:path";
 // src/graphRules.ts
 import crypto4 from "node:crypto";
 var CONTROL = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb]/g;
+var CLOSE_OF = { "(": ")", "[": "]", "{": "}" };
+var OPEN_OF = { ")": "(", "]": "[", "}": "{" };
+function closerOf(t, i) {
+  const o = t[i];
+  const c = CLOSE_OF[o];
+  let d = 0;
+  for (let j = i; j < t.length; j++) {
+    if (t[j] === o) d++;
+    else if (t[j] === c) {
+      d--;
+      if (d === 0) return j;
+    }
+  }
+  return -1;
+}
+function hasOpener(t, j) {
+  const c = t[j];
+  const o = OPEN_OF[c];
+  let d = 0;
+  for (let k = j; k >= 0; k--) {
+    if (t[k] === c) d++;
+    else if (t[k] === o) {
+      d--;
+      if (d === 0) return true;
+    }
+  }
+  return false;
+}
+function firstOpenBracket(t) {
+  const stack = [];
+  for (let i = 0; i < t.length; i++) {
+    const ch = t[i];
+    if (CLOSE_OF[ch]) stack.push([ch, i]);
+    else if (OPEN_OF[ch]) {
+      const k = stack.map((x) => x[0]).lastIndexOf(OPEN_OF[ch]);
+      if (k >= 0) stack.splice(k, 1);
+    }
+  }
+  return stack.length ? Math.min(...stack.map((x) => x[1])) : -1;
+}
+var EDGE_CHAR = /[\s*_`"'“”‘’«»<>#:;,.\-–—]/;
+function trimEnds(s) {
+  let t = s;
+  for (let guard = 0; guard < 60; guard++) {
+    const before = t;
+    while (t && EDGE_CHAR.test(t[0])) t = t.slice(1);
+    while (t && EDGE_CHAR.test(t[t.length - 1])) t = t.slice(0, -1);
+    if (!t) return t;
+    const f = t[0];
+    if (CLOSE_OF[f]) {
+      const m = closerOf(t, 0);
+      if (m < 0) t = t.slice(1);
+      else if (m === t.length - 1) t = t.slice(1, -1);
+    } else if (OPEN_OF[f]) t = t.slice(1);
+    if (t) {
+      const l = t[t.length - 1];
+      if (CLOSE_OF[l]) t = t.slice(0, -1);
+      else if (OPEN_OF[l] && !hasOpener(t, t.length - 1)) t = t.slice(0, -1);
+    }
+    if (t === before) break;
+  }
+  return t;
+}
 function cleanName(s) {
-  let t = s.normalize("NFKC").replace(CONTROL, " ").replace(/\s+/g, " ").trim();
-  t = t.replace(/^[\s*_`"'“”‘’«»[\](){}<>#:;,.\-–—]+/, "").replace(/[\s*_`"'“”‘’«»[\](){}<>#:;,.\-–—]+$/, "");
-  return t.length > 80 ? t.slice(0, 80).trim() : t;
+  let t = trimEnds(s.normalize("NFKC").replace(CONTROL, " ").replace(/\s+/g, " "));
+  if (t.length > 80) t = t.slice(0, 80);
+  for (let guard = 0; guard < 20; guard++) {
+    t = trimEnds(t);
+    const i = firstOpenBracket(t);
+    if (i < 0) break;
+    t = t.slice(0, i);
+  }
+  return t;
 }
 function oneLine(s, max = 160) {
   const t = s.replace(CONTROL, " ").replace(/\s+/g, " ").trim();
@@ -2670,7 +2739,48 @@ var PEOPLE_SECTION = /(?:contact|team|staff|people|personnel|author|approv|signa
 var GLOSSARY_SECTION = /(?:glossar|definition|terminology|abbreviation|acronym|terms)/i;
 var FUNCTION_WORDS = /* @__PURE__ */ new Set(["of", "and", "the", "for", "per", "to", "in", "on", "a", "an", "by", "with", "or", "de", "la", "des", "du", "von", "der", "und", "fur", "f\xFCr"]);
 var NOT_A_SUBJECT = /* @__PURE__ */ new Set(["this", "that", "it", "which", "what", "there", "these", "those", "here", "where", "when", "who", "he", "she", "they", "we", "you", "i", "also", "if", "then", "thus", "however", "therefore", "note", "because", "as", "while", "and", "but", "or", "so", "each", "any", "all", "some", "no", "one"]);
-var okTerm = (name) => {
+var ARTICLES = /* @__PURE__ */ new Set(["a", "an", "the"]);
+var ENDS_CUT = /* @__PURE__ */ new Set(["of", "and", "the", "for", "to", "in", "on", "by", "with", "or", "per", "from", "at", "as", "is", "are"]);
+var PRONOUN_START = /* @__PURE__ */ new Set(["this", "that", "these", "those", "its", "our", "your", "their", "my", "his", "her", "there", "here", "it", "they", "we", "you"]);
+var LOWER_FUNCTION_START = /* @__PURE__ */ new Set(["of", "and", "or", "for", "to", "in", "on", "by", "with", "from", "at", "as", "if", "when", "while", "since", "because", "although", "unless", "until", "than", "then", "not", "is", "are", "was", "were", "be", "been", "into", "per", "after", "before", "about", "but", "so"]);
+var PARTICIPLE_PREP = /* @__PURE__ */ new Set(["from", "to", "in", "on", "at", "by", "with", "since", "until", "after", "before", "for", "under", "over", "between", "as", "than", "into", "when", "if", "during"]);
+var AUX_WORDS = /* @__PURE__ */ new Set(["is", "are", "was", "were", "has", "have", "had", "will", "would", "can", "could", "should", "must", "shall", "does", "did"]);
+var DETERMINER_AFTER_VERB = /* @__PURE__ */ new Set(["the", "a", "an", "all", "each", "every", "any", "your", "this", "that", "these", "those", "it", "them", "to", "if", "both", "at", "in", "on", "with", "before", "after", "for", "only", "no", "not", "out", "up", "off"]);
+var UNAMBIGUOUS_VERBS = new Set("enable disable use click select enter go make create add remove delete install configure ensure verify apply paste choose pick download upload submit avoid do dont never always keep follow wait try execute invoke specify provide replace navigate visit refer consult include exclude isolate confirm collect ask tell remember please let deploy".split(/\s+/));
+var ROLE_WORDS = /* @__PURE__ */ new Set(["lead", "leader", "manager", "supervisor", "operator", "engineer", "inspector", "technician", "officer", "director", "coordinator", "administrator", "approver", "reviewer", "auditor", "specialist", "analyst", "foreman", "superintendent", "planner", "buyer", "clerk", "representative", "assistant", "associate", "executive"]);
+var ROLE_QUALIFIERS = /* @__PURE__ */ new Set(["shift", "quality", "production", "maintenance", "safety", "team", "line", "project", "plant", "site", "area", "department", "process", "senior", "junior", "chief", "general", "assistant", "deputy", "operations", "warehouse", "engineering", "manufacturing", "inspection", "material", "materials", "supply", "customer", "account", "sales", "press", "machine", "floor", "lead", "group", "unit", "section", "division", "program", "programme", "product", "test", "laboratory", "lab", "document", "compliance", "training", "health", "environment"]);
+var DOCUMENT_KINDS = /* @__PURE__ */ new Set(["work instruction", "standard operating procedure", "sop", "procedure", "policy", "form", "record", "manual", "specification", "checklist", "template", "instruction", "guideline", "job aid", "work order", "handbook", "report", "plan", "memo", "protocol", "quality manual", "quality policy"]);
+var PROCESS_FAMILY = /* @__PURE__ */ new Set(["process", "processes", "family", "families"]);
+function termNameProblem(name) {
+  const words = name.split(/\s+/).filter(Boolean);
+  if (!words.length) return "empty";
+  const w0 = words[0];
+  const k0 = w0.toLowerCase();
+  const last = words[words.length - 1].toLowerCase();
+  if (ARTICLES.has(k0)) return "starts with an article";
+  if (PRONOUN_START.has(k0)) return "starts with a pronoun or a demonstrative";
+  if (new RegExp("^\\p{Ll}", "u").test(w0) && LOWER_FUNCTION_START.has(k0)) return "starts with a lower-case function word";
+  if (words.length >= 2 && new RegExp("^\\p{L}{2,}ed$", "iu").test(w0) && PARTICIPLE_PREP.has(words[1].toLowerCase())) return "a piece of a sentence";
+  if (words.length >= 3 && words.slice(1).some((x) => AUX_WORDS.has(x.toLowerCase()))) return "a piece of a sentence";
+  if (words.length >= 2 && ENDS_CUT.has(last)) return "cut off at a function word";
+  if (words.length >= 2 && IMPERATIVE.has(k0)) {
+    if (DETERMINER_AFTER_VERB.has(words[1].toLowerCase())) return "an imperative phrase";
+    if (UNAMBIGUOUS_VERBS.has(k0)) return "starts with a verb";
+  }
+  return void 0;
+}
+function weakNameProblem(name) {
+  const words = name.split(/\s+/).filter(Boolean);
+  if (!words.length) return void 0;
+  const lw = words.map((x) => x.toLowerCase());
+  const last = lw[lw.length - 1];
+  if (ROLE_WORDS.has(last) && lw.slice(0, -1).every((x) => ROLE_QUALIFIERS.has(x))) return "the name of a role";
+  const kind = lw.join(" ");
+  if (DOCUMENT_KINDS.has(kind) || DOCUMENT_KINDS.has(kind.replace(/^(?:controlled|quality)\s+/, "")) || DOCUMENT_KINDS.has(kind.replace(/s$/, ""))) return "the name of a kind of document";
+  if (words.length >= 2 && PROCESS_FAMILY.has(last)) return "the name of a process family";
+  return void 0;
+}
+var okTerm = (name, weakOk = false) => {
   if (name.length < 2 || name.length > 60) return false;
   const words = name.split(/\s+/);
   if (words.length > 6) return false;
@@ -2678,6 +2788,8 @@ var okTerm = (name) => {
   const k = name.toLowerCase();
   if (STOP_TERMS.has(k) || FIELD_LABELS.test(name)) return false;
   if (looksLikePerson(name)) return false;
+  if (termNameProblem(name)) return false;
+  if (!weakOk && weakNameProblem(name)) return false;
   return true;
 };
 var lineAt = (text2, pos) => {
@@ -2692,20 +2804,35 @@ function isInstruction(rest) {
   if (!w.length) return false;
   return IMPERATIVE.has(w[0].replace(/[.!?]+$/, "")) && !NOUN_FOLLOW.has(w[1] ?? "");
 }
-var DEFINITION_START = /^(?:(?:a|an|the)\s|(?:means|denotes|describes|represents)\b|(?:is|are)\s+(?:a|an|the)\b|refers?\s+to\b|stands?\s+for\b)/i;
-function readsAsDefinition(name, rest) {
+var STRONG_START = /^(?:(?:means|denotes|describes|represents)\b|(?:is|are)\s+(?:a|an|the)\b|(?:is|are)\s+defined\s+as\b|refers?\s+to\b|stands?\s+for\b)/i;
+var ARTICLE_START = /^(?:a|an|the)\s/i;
+function definitionCue(name, rest) {
   const t = rest.trim().replace(/^[("'“*_`\s]+/, "");
-  if (isInstruction(t)) return false;
-  if (DEFINITION_START.test(t)) return true;
+  if (isInstruction(t)) return void 0;
+  if (STRONG_START.test(t)) return "strong";
   if (/^[A-Z][A-Z0-9/.&-]{1,11}$/.test(name)) {
     const words = t.replace(/[^\p{L}\p{N}'’\s/-]+/gu, " ").split(/\s+/).filter(Boolean);
     const want = name.replace(/[^A-Z0-9]/g, "");
     for (let n3 = Math.max(1, want.length - 1); n3 <= Math.min(words.length, want.length + 3); n3++) {
       const c = words.slice(0, n3);
-      if (c.map((x) => x[0].toUpperCase()).join("") === want || c.filter((x) => !FUNCTION_WORDS.has(x.toLowerCase())).map((x) => x[0].toUpperCase()).join("") === want) return true;
+      if (c.map((x) => x[0].toUpperCase()).join("") === want || c.filter((x) => !FUNCTION_WORDS.has(x.toLowerCase())).map((x) => x[0].toUpperCase()).join("") === want) return "strong";
     }
   }
-  return false;
+  return ARTICLE_START.test(t) ? "article" : void 0;
+}
+var STATE_START = /* @__PURE__ */ new Set(["only", "also", "shown", "displayed", "visible", "hidden", "enabled", "disabled", "optional", "required", "default", "defaults", "yes", "no", "true", "false", "none", "off", "on", "not", "if", "when", "per", "see", "as", "currently", "always", "never", "otherwise", "unless", "except"]);
+var startsWithState = (rest) => STATE_START.has(rest.trim().toLowerCase().replace(/^[("'“*_`\s]+/, "").split(/[\s,;:]+/)[0] ?? "");
+var isClause = (rest) => rest.trim().split(/\s+/).filter(Boolean).length >= 3 && !isInstruction(rest);
+var isConstantLike = (name) => /^[A-Z][A-Z0-9_]{5,}$/.test(name);
+function labelIsDefinition(name, rest, glossary) {
+  const cue = definitionCue(name, rest);
+  const one = !/\s/.test(name);
+  if (isConstantLike(name) && cue !== "strong") return false;
+  if (glossary) {
+    if (isInstruction(rest) || cue === void 0 && startsWithState(rest)) return false;
+    return !one || cue !== void 0 || isClause(rest);
+  }
+  return cue === "strong" || cue === "article" && !one;
 }
 function boldLabels(text2, inPeopleSection, glossary, out) {
   if (inPeopleSection) return;
@@ -2716,8 +2843,8 @@ function boldLabels(text2, inPeopleSection, glossary, out) {
   for (const rx of rules) for (const m of text2.matchAll(rx)) {
     const name = cleanName(m[1] ?? "");
     const rest = text2.slice((m.index ?? 0) + m[0].length, lineAt(text2, (m.index ?? 0) + m[0].length).end);
-    if (rest.trim().length < 12 || !okTerm(name)) continue;
-    if (glossary ? isInstruction(rest) : !readsAsDefinition(name, rest)) continue;
+    if (rest.trim().length < 12 || !okTerm(name, glossary || definitionCue(name, rest) === "strong")) continue;
+    if (!labelIsDefinition(name, rest, glossary)) continue;
     out.push({ kind: "term", name, pos: m.index ?? 0, def: true });
   }
 }
@@ -2733,7 +2860,7 @@ function abbreviations(text2, out) {
       const sigAll = cand.map((w) => w[0].toUpperCase()).join("");
       if ((sig === abbr || sigAll === abbr) && !FUNCTION_WORDS.has(cand[0].toLowerCase())) {
         const name = cleanName(cand.join(" "));
-        if (okTerm(name)) out.push({ kind: "term", name, aliases: [abbr], pos: m.index ?? 0, def: true });
+        if (okTerm(name, true)) out.push({ kind: "term", name, aliases: [abbr], pos: m.index ?? 0, def: true });
         break;
       }
     }
@@ -2765,7 +2892,8 @@ function glossaryTables(text2, glossary, out) {
     if (next && isSeparatorRow(next) && !isSeparatorRow(cells)) {
       const h = (cells[0] ?? "").toLowerCase();
       abbrCol = /^(?:abbreviation|acronym|abbr\.?)s?$/.test(h);
-      termCol = /^(?:term|word|name|keyword)s?$/.test(h) || abbrCol;
+      const h2 = (cells[1] ?? "").toLowerCase();
+      termCol = /^(?:term|word|keyword)s?$/.test(h) || h === "name" && /^(?:definition|meaning|explanation)s?$/.test(h2) || abbrCol;
       continue;
     }
     if (isSeparatorRow(cells) || cells.length < 2) continue;
@@ -2773,26 +2901,28 @@ function glossaryTables(text2, glossary, out) {
     const first = plainCell(cells[0]);
     const second = plainCell(cells[1]);
     if (abbrCol && /^[A-Z][A-Z0-9/.&-]{1,11}$/.test(first) && second && second.split(/\s+/).length <= 8) {
-      if (okTerm(second)) out.push({ kind: "term", name: second, aliases: [first], pos: here, def: true });
-    } else if (okTerm(first) && second.length >= 8) out.push({ kind: "term", name: first, pos: here, def: true });
+      if (okTerm(second, true)) out.push({ kind: "term", name: second, aliases: [first], pos: here, def: true });
+    } else if (okTerm(first, true) && second.length >= 8 && !(isConstantLike(first) && definitionCue(first, second) !== "strong") && (definitionCue(first, second) !== void 0 || !startsWithState(second) && (/\s/.test(first) || isClause(second)))) out.push({ kind: "term", name: first, pos: here, def: true });
   }
 }
 function means(text2, out) {
   const verb = "(?:means|shall mean|is defined as|are defined as|is the term for)";
   for (const m of text2.matchAll(new RegExp(`["\u201C]([\\p{L}][\\p{L}\\p{N} '\u2019/-]{1,50}?)["\u201D]\\s+${verb}\\b`, "gu"))) {
     const name = cleanName(m[1]);
-    if (okTerm(name)) out.push({ kind: "term", name, pos: m.index ?? 0, def: true });
+    if (okTerm(name, true)) out.push({ kind: "term", name, pos: m.index ?? 0, def: true });
   }
   for (const m of text2.matchAll(new RegExp(`(?:^|[.!?]\\s+|\\n)(?:\\*\\*|__)?(\\p{Lu}[\\p{L}\\p{N}'\u2019/-]*(?:[ \\t]+[\\p{L}\\p{N}'\u2019/-]+){0,4}?)(?:\\*\\*|__)?[ \\t]+${verb}\\b`, "gu"))) {
     const name = cleanName(m[1]);
-    if (NOT_A_SUBJECT.has(name.split(/\s+/)[0].toLowerCase()) || /^(?:the|a|an)\s/i.test(name) || !okTerm(name)) continue;
+    if (NOT_A_SUBJECT.has(name.split(/\s+/)[0].toLowerCase()) || /^(?:the|a|an)\s/i.test(name) || !okTerm(name, true)) continue;
     out.push({ kind: "term", name, pos: (m.index ?? 0) + m[0].indexOf(m[1]), def: true });
   }
 }
 function plainDefinitions(text2, out) {
   for (const m of text2.matchAll(new RegExp("^[ \\t]*(?:[-*+][ \\t]+)?(\\p{Lu}[^:\\n|]{1,50}?)[ \\t]*[:\u2013\u2014][ \\t]+(\\S[^\\n]{10,})$", "gmu"))) {
-    const name = cleanName(m[1].replace(/[*_`]/g, ""));
-    if (okTerm(name) && !/^(?:https?|mailto|see|note|example)$/i.test(name) && !isInstruction(m[2])) out.push({ kind: "term", name, pos: m.index ?? 0, def: true });
+    const raw = m[1].replace(/[*_`]/g, "");
+    if (firstOpenBracket(raw) >= 0) continue;
+    const name = cleanName(raw);
+    if (okTerm(name, true) && !/^(?:https?|mailto|see|note|example)$/i.test(name) && labelIsDefinition(name, m[2], true)) out.push({ kind: "term", name, pos: m.index ?? 0, def: true });
   }
 }
 var blankLinkTargets = (text2) => text2.replace(/\]\(([^)\n]{0,300})\)/g, (m) => "](" + " ".repeat(m.length - 3) + ")");
@@ -2800,7 +2930,35 @@ var HEADING_LINE = /^(?:#{1,6}|={1,6})\s+(.*\S)\s*#*\s*$/;
 var SECTION_REF = /\b(?:see|per|refer(?:ring)?\s+to|in\s+accordance\s+with|as\s+(?:per|described\s+in)|according\s+to)\s+(?:also\s+)?(?:the\s+)?(?:section|clause|paragraph|§)\s*(\d{1,3}(?:\.\d{1,3}){0,4})\b(?!\s+of\b)/gi;
 var LINK = /\[([^\]\n]{0,200})\]\(\s*<?([^)\s>]{1,300})>?(?:\s+"[^"\n]*")?\s*\)/g;
 function makeMatchers(s) {
-  return { runners: s.patterns.map((p) => ({ kind: p.kind, builtin: p.builtin, ...p.weak ? { weak: true } : {}, runner: p.builtin ? directRunner(p.source, p.flags) : guardedRunner(p.source, p.flags) })) };
+  return { heads: /* @__PURE__ */ new Map(), runners: s.patterns.map((p) => ({ kind: p.kind, builtin: p.builtin, ...p.weak ? { weak: true } : {}, runner: p.builtin ? directRunner(p.source, p.flags) : guardedRunner(p.source, p.flags) })) };
+}
+function headingNumber(heading, m, timeouts) {
+  const name = cleanName(joinSpaced(heading));
+  if (!name) return null;
+  const memo4 = m.heads;
+  if (memo4?.has(name)) return memo4.get(name);
+  let best = null;
+  m.runners.forEach((p, idx) => {
+    if (p.kind !== "document") return;
+    if (best && !best[2] && p.weak) return;
+    const res = p.runner.run(name);
+    if (res === "timeout") {
+      timeouts.add(idx);
+      return;
+    }
+    for (const h of res) {
+      const raw = h.group ?? h.text;
+      const at = h.group !== void 0 ? h.index + Math.max(0, h.text.indexOf(h.group)) : h.index;
+      if (at !== 0) continue;
+      const rest = name.slice(raw.length).replace(/^[\s:–—.\-|)]+/, "");
+      if (rest.split(/\s+/).filter(Boolean).length > 12) continue;
+      const num2 = cleanName(raw);
+      if (!num2) continue;
+      if (!best || best[2] && !p.weak) best = p.weak ? [name, identKey(num2), true] : [name, identKey(num2)];
+    }
+  });
+  memo4?.set(name, best);
+  return best;
 }
 function extractChunk(c, key, m, timeouts) {
   const trail = c.heading ? c.heading.split(" \u203A ").filter(Boolean) : [];
@@ -2846,19 +3004,34 @@ function extractChunk(c, key, m, timeouts) {
   for (const m2 of scan.matchAll(SECTION_REF)) refs.push({ type: "section", number: m2[1], pos: m2.index ?? 0 });
   const firstLine = text2.slice(0, text2.indexOf("\n") < 0 ? text2.length : text2.indexOf("\n")).trim();
   const hm = HEADING_LINE.exec(firstLine);
-  return { k: key, t: trail, s: c.start, e: c.end, f: found, r: refs, ...hm ? { hl: cleanName(hm[1]).slice(0, 120) } : {} };
+  const hn = [];
+  for (const h of trail) {
+    const x = headingNumber(h, m, timeouts);
+    if (x) hn.push(x);
+  }
+  return { k: key, t: trail, s: c.start, e: c.end, f: found, r: refs, ...hm ? { hl: cleanName(hm[1]).slice(0, 120) } : {}, ...hn.length ? { hn } : {} };
 }
+var OWN_NUMBER_LABEL = /\b(?:(?:document|doc)\.?\s*(?:control\s*)?(?:no\.?|nr\.?|number|num\.?|id|code|ident(?:ifier)?|ref(?:erence)?\.?|#)|(?:procedure|policy|form|instruction|specification|record|sop|work instruction|wi)\.?\s*(?:no\.?|nr\.?|number|id|code|#))\s*[:|=#.-]?\s*([^\n]{2,40})/i;
 function ownNumbers(rel, firstHeading, head, m) {
   const docRunners = m.runners.filter((p) => p.kind === "document" && !p.weak);
   const out = [];
   const stem = rel.split("/").pop().replace(/\.[^.]+$/, "");
-  const where = [stem.replace(/[_.]+/g, " ").replace(new RegExp("-(?=\\p{L})", "gu"), " "), firstHeading, (/(?:document|doc)\.?\s*(?:no\.?|number|id|#)\s*[:|]?\s*([^\n]{2,40})/i.exec(head) ?? [])[1] ?? ""];
+  const titleLine = head.split("\n").map((l) => l.replace(/^\s*#{1,6}\s+/, "").replace(/[*_`]/g, "").trim()).find((l) => l.length > 0) ?? "";
+  const title = titleLine.length <= 100 ? titleLine : "";
+  const where = [stem.replace(/[_.]+/g, " ").replace(new RegExp("-(?=\\p{L})", "gu"), " "), firstHeading, (OWN_NUMBER_LABEL.exec(head) ?? [])[1] ?? "", title];
   where.forEach((text2, i) => {
     if (!text2 || out.length) return;
     for (const p of docRunners) {
       const res = p.runner.run(text2);
       if (res === "timeout") continue;
       for (const h of res) {
+        if (i === 3) {
+          const at = h.group !== void 0 ? h.index + Math.max(0, h.text.indexOf(h.group)) : h.index;
+          const raw = h.group ?? h.text;
+          const atStart = /^[\s([]*$/.test(text2.slice(0, at));
+          const atEnd = /[-–—:|([]\s*$/.test(text2.slice(0, at)) && /^[\s)\]]*$/.test(text2.slice(at + raw.length));
+          if (!atStart && !atEnd) continue;
+        }
         const n3 = cleanName(h.group ?? h.text);
         if (n3) out.push(identKey(n3));
       }
@@ -2882,34 +3055,60 @@ function weakOwnNumbers(rel, firstHeading) {
   }
   return [...new Set(out)];
 }
-var isLetter = (t) => !!t && new RegExp("^\\p{L}$", "u").test(t);
+var LETTER_TOKEN = new RegExp(`^([("'\u201C\u2018\xAB[{]*)(\\p{L})([)"\u201D\u2019'\xBB\\]}:;,.!?]*)$`, "u");
 function joinSpaced(raw) {
   const parts = raw.split(/(\s+)/);
   const out = [];
   let i = 0;
   while (i < parts.length) {
-    if (i % 2 === 1 || !isLetter(parts[i])) {
+    const first = i % 2 === 0 ? LETTER_TOKEN.exec(parts[i]) : null;
+    if (!first) {
       out.push(parts[i]);
       i++;
       continue;
     }
-    let j = i;
-    const run = [];
+    const toks = [first];
     const gaps = [];
-    while (j < parts.length && isLetter(parts[j])) {
-      run.push(parts[j]);
-      if (isLetter(parts[j + 2])) gaps.push(parts[j + 1]);
+    let j = i;
+    while (!toks[toks.length - 1][3] && j + 2 < parts.length) {
+      const nx = LETTER_TOKEN.exec(parts[j + 2]);
+      if (!nx || nx[1]) break;
+      toks.push(nx);
+      gaps.push(parts[j + 1]);
       j += 2;
     }
-    if (run.length >= 3) {
-      let w = run[0];
-      for (let k = 1; k < run.length; k++) w += (gaps[k - 1].length >= 2 ? " " : "") + run[k];
-      out.push(w);
-    } else for (let k = 0; k < run.length; k++) {
-      out.push(run[k]);
-      if (k < gaps.length) out.push(gaps[k]);
+    if (toks.length < 3) {
+      out.push(parts[i]);
+      i++;
+      continue;
     }
-    i = j - 1;
+    const d = Math.min(...gaps.map((g) => g.length));
+    const cut2 = gaps.map((g) => g.length >= d + 2);
+    const stretches = [];
+    let from = 0;
+    cut2.forEach((c, k) => {
+      if (c) {
+        stretches.push([from, k + 1]);
+        from = k + 1;
+      }
+    });
+    stretches.push([from, toks.length]);
+    for (const [a, b] of stretches) {
+      let segStart = a;
+      for (let g = a; g < b - 1; g++) {
+        if (gaps[g].length !== d + 1) continue;
+        const left = g - segStart + 1;
+        const right = b - (g + 1);
+        if (left >= 3 && (right >= 3 || right === 1) || right >= 3 && left === 1) {
+          cut2[g] = true;
+          segStart = g + 1;
+        }
+      }
+    }
+    let w = toks[0][1] + toks[0][2];
+    for (let k = 1; k < toks.length; k++) w += (cut2[k - 1] ? " " : "") + toks[k][2];
+    out.push(w + toks[toks.length - 1][3]);
+    i = j + 1;
   }
   return out.join("");
 }
@@ -3172,6 +3371,7 @@ function entityOf(cfg, store, env, ref, only) {
   }), ...note ? { note } : {} };
   const { L, id } = found[0];
   const e = L.g.entities[id];
+  const self0 = e;
   const rels = [...L.adj.get(id) ?? []].sort(edgeRank).slice(0, ENTITY_EDGES);
   const nbr = /* @__PURE__ */ new Set();
   for (const r of rels) for (const x of [r.src, r.dst]) if (x !== id) nbr.add(x);
@@ -3187,9 +3387,9 @@ function entityOf(cfg, store, env, ref, only) {
       if (d) passages.push({ documentId: d.id, heading: text(info[3], 200), lines: `${info[1]}-${info[2]}` });
     }
   }
+  const documentCount = self0.nd ?? perDoc.size;
   const documents = [...perDoc.entries()].sort((a, b) => b[1] - a[1] || (L.g.documents[a[0]].rel < L.g.documents[b[0]].rel ? -1 : 1)).slice(0, ENTITY_DOCUMENTS).map(([di, n3]) => docOf(L, di, n3)).filter((d) => !!d);
-  const self = e;
-  return { entity: { id, kind: text(self.kind, 40), name: text(self.name, 100), mentions: self.n, ...self.aliases?.length ? { aliases: self.aliases.map((a) => text(a, 100)) } : {}, library: L.c.id }, nodes, edges: rels.map(edgeOf), documents, ...passages.length ? { passages } : {}, ...note ? { note } : {} };
+  return { entity: { id, kind: text(self0.kind, 40), name: text(self0.name, 100), mentions: self0.n, ...self0.aliases?.length ? { aliases: self0.aliases.map((a) => text(a, 100)) } : {}, library: L.c.id, documentCount }, nodes, edges: rels.map(edgeOf), documents, ...documents.length < documentCount ? { documentsCut: { listed: documents.length, of: documentCount } } : {}, ...passages.length ? { passages } : {}, ...note ? { note } : {} };
 }
 function relatedOf(cfg, store, env, target, only) {
   const none = { found: false, graph: { nodes: [], edges: [] }, related: [] };
@@ -3577,6 +3777,10 @@ var Tally = class {
     }
     a[copy] = (a[copy] ?? 0) + 1;
   }
+  /** how many documents (groups of copies) have at least one thing counted */
+  documents() {
+    return this.m.size;
+  }
   total() {
     let t = 0;
     for (const a of this.m.values()) {
@@ -3767,12 +3971,17 @@ function mergeGraph(corpus, docs, textOf2, s, meta) {
     const topicIdByPath = /* @__PURE__ */ new Map();
     const numbering = /* @__PURE__ */ new Map();
     const own = docEnt(gi).id;
-    const topicFor = (path0, rep) => {
+    const wantsDocs = !s.kinds || s.kinds.includes(DOC_KIND);
+    const numberOf = (n3, nh) => {
+      const h = nh.get(n3);
+      return h && wantsDocs && (!h.w || known.has(h.key)) ? h.key : void 0;
+    };
+    const topicFor = (path0, rep, nh) => {
       if (!s.topics) return void 0;
       const kept2 = [];
       for (const h of path0) {
         const n3 = cleanName(joinSpaced(h));
-        if (n3 && !looksLikePerson(n3) && !isRunningLine(n3) && !rep.has(foldText(n3))) kept2.push(n3);
+        if (n3 && !looksLikePerson(n3) && !isRunningLine(n3) && !rep.has(foldText(n3)) && numberOf(n3, nh) === void 0) kept2.push(n3);
       }
       if (!kept2.length) return void 0;
       const pkey = kept2.join("");
@@ -3781,7 +3990,7 @@ function mergeGraph(corpus, docs, textOf2, s, meta) {
       const id = `${corpus}:${TOPIC_KIND}:${slug(primary.rel.replace(/\.[^.]+$/, "") + " " + kept2.join(" ")) || "u-" + sha1(primary.rel, pkey).slice(0, 10)}`;
       const e = getEnt(TOPIC_KIND, kept2[kept2.length - 1], id);
       topicIdByPath.set(pkey, e.id);
-      const parent = kept2.length > 1 ? topicFor(kept2.slice(0, -1), rep) : own;
+      const parent = kept2.length > 1 ? topicFor(kept2.slice(0, -1), rep, nh) : own;
       if (parent) addRel("part_of", e.id, parent, "", "", gi, 0);
       const num2 = /^(?:section\s+|clause\s+)?(\d{1,3}(?:\.\d{1,3}){0,4})[.)]?\s/i.exec(kept2[kept2.length - 1]);
       if (num2 && !numbering.has(num2[1])) numbering.set(num2[1], e.id);
@@ -3789,21 +3998,30 @@ function mergeGraph(corpus, docs, textOf2, s, meta) {
     };
     members.forEach((di, ci) => {
       const d = docs[di];
+      const nh = /* @__PURE__ */ new Map();
+      for (const c of d.chunks) for (const x of c.hn ?? []) if (!nh.has(x[0])) nh.set(x[0], { key: x[1], ...x[2] ? { w: true } : {} });
       const heads = /* @__PURE__ */ new Map();
       for (const c of d.chunks) if (c.hl) {
         const k = foldText(cleanName(joinSpaced(c.hl)));
         heads.set(k, (heads.get(k) ?? 0) + 1);
       }
       const rep = new Set([...heads].filter(([, c]) => c >= REPEATED_HEADING).map(([k]) => k));
-      for (const c of d.chunks) topicFor(c.t, rep);
+      for (const c of d.chunks) topicFor(c.t, rep, nh);
       for (const c of d.chunks) {
         const here = /* @__PURE__ */ new Map();
         const note = (e, pos) => {
           mentionOf(e, c.k, gi, ci);
           if (!here.has(e.id) || here.get(e.id).pos > pos) here.set(e.id, { ent: e, pos });
         };
-        const leaf = topicFor(c.t, rep);
+        const leaf = topicFor(c.t, rep, nh);
         if (leaf) mentionOf(ents.get(leaf), c.k, gi, ci);
+        for (const h of c.t) {
+          const key = numberOf(cleanName(joinSpaced(h)), nh);
+          if (key !== void 0) {
+            const g2 = numberIndex.get(key);
+            mentionOf(g2 !== void 0 ? docEnt(g2) : getEnt(DOC_KIND, key), c.k, gi, ci);
+          }
+        }
         for (const f of c.f) {
           if (f.kind === TERM_KIND && f.def) {
             const key = termKey(f.name);
@@ -3878,7 +4096,7 @@ function mergeGraph(corpus, docs, textOf2, s, meta) {
     const keys = [...e.keys];
     const list = keys.length > s.maxMentions ? keys.slice(0, s.maxMentions) : keys;
     if (list.length < keys.length) cappedEntities++;
-    entities[e.id] = { kind: e.kind, name: e.name, ...e.aliases.size ? { aliases: [...e.aliases].sort() } : {}, n: e.n, ...e.doc !== void 0 ? { doc: e.doc } : {} };
+    entities[e.id] = { kind: e.kind, name: e.name, ...e.aliases.size ? { aliases: [...e.aliases].sort() } : {}, n: e.n, ...list.length < keys.length ? { nd: e.t.documents() } : {}, ...e.doc !== void 0 ? { doc: e.doc } : {} };
     if (list.length) {
       mentions[e.id] = list;
       mentionTotal += list.length;
@@ -3900,7 +4118,7 @@ function mergeGraph(corpus, docs, textOf2, s, meta) {
     inputKey: meta.inputKey,
     settingsKey: s.key,
     kinds: [...new Set(keepEnts.map((e) => e.kind))].sort(),
-    counts: { entities: keepEnts.length, relations: relList.length, documents: groups.length, mentions: mentionTotal },
+    counts: { entities: keepEnts.length, relations: relList.length, documents: groups.length, mentions: mentionTotal, citedNumbers: keepEnts.filter((e) => e.kind === DOC_KIND && e.doc === void 0).length },
     truncated,
     ...truncated ? { dropped } : {},
     ...cappedEntities ? { mentionsCut: { entities: cappedEntities, max: s.maxMentions } } : {},
@@ -3949,7 +4167,7 @@ async function graphStep(c, cfg, store, env, o) {
   const file = graphPath(store, c.id);
   const stored = readGraphFile(file);
   if (!o.force && stored && stored.inputKey === inputKey && stored.rulesVersion === GRAPH_RULES_VERSION) {
-    return { state: "unchanged", entities: stored.counts.entities, relations: stored.counts.relations, documents: stored.counts.documents, mentions: stored.counts.mentions, reextracted: 0, reused: stored.counts.documents, truncated: stored.truncated, ...stored.dropped ? { dropped: stored.dropped } : {}, ...stored.mentionsCut ? { mentionsCut: stored.mentionsCut } : {}, ...stored.problems ? { problems: stored.problems } : {}, ms: Date.now() - t0 };
+    return { state: "unchanged", entities: stored.counts.entities, relations: stored.counts.relations, documents: stored.counts.documents, citedNumbers: citedNumbersOf(stored), mentions: stored.counts.mentions, reextracted: 0, reused: stored.counts.documents, truncated: stored.truncated, ...stored.dropped ? { dropped: stored.dropped } : {}, ...stored.mentionsCut ? { mentionsCut: stored.mentionsCut } : {}, ...stored.problems ? { problems: stored.problems } : {}, ms: Date.now() - t0 };
   }
   const cache = o.force ? null : readDocsCache(graphDocsPath(store, c.id));
   const usable = cache && cache.settingsKey === s.key ? cache.docs : {};
@@ -3996,14 +4214,19 @@ async function graphStep(c, cfg, store, env, o) {
   writeJsonAtomic(graphDocsPath(store, c.id), dc);
   writeJsonAtomic(file, graph);
   forgetGraph(store, c.id);
-  return { state: "built", entities: graph.counts.entities, relations: graph.counts.relations, documents: graph.counts.documents, mentions: graph.counts.mentions, reextracted, reused, truncated: graph.truncated, ...graph.dropped ? { dropped: graph.dropped } : {}, ...graph.mentionsCut ? { mentionsCut: graph.mentionsCut } : {}, ...problems.length ? { problems } : {}, ms: Date.now() - t0 };
+  return { state: "built", entities: graph.counts.entities, relations: graph.counts.relations, documents: graph.counts.documents, citedNumbers: citedNumbersOf(graph), mentions: graph.counts.mentions, reextracted, reused, truncated: graph.truncated, ...graph.dropped ? { dropped: graph.dropped } : {}, ...graph.mentionsCut ? { mentionsCut: graph.mentionsCut } : {}, ...problems.length ? { problems } : {}, ms: Date.now() - t0 };
 }
 var n = (x) => x.toLocaleString("en-US");
+var citedNumbersOf = (g) => g.counts.citedNumbers ?? Object.values(g.entities).filter((e) => e.kind === DOC_KIND && e.doc === void 0).length;
+function formatDocumentCounts(documents, cited) {
+  const files = `${n(documents)} ${documents === 1 ? "document" : "documents"} in the library`;
+  return cited ? `${files}; ${n(cited)} other document ${cited === 1 ? "number is" : "numbers are"} cited but ${cited === 1 ? "is" : "are"} not ${cited === 1 ? "a file" : "files"} here` : files;
+}
 var formatMentionsCut = (c) => `${n(c.entities)} ${c.entities === 1 ? "entity lists" : "entities list"} only ${c.entities === 1 ? "its" : "their"} first ${n(c.max)} mentions; the true count is kept (maxMentions sets the length of the list)`;
 function formatGraphSummary(id, g) {
   if (g.state === "invalid" || g.state === "failed") return `${id}: entity graph not made: ${g.reason}`;
   const cut2 = g.truncated ? `; TRUNCATED (${[g.dropped?.entities ? `entities ${n(g.dropped.entities.kept)} of ${n(g.dropped.entities.total)}` : "", g.dropped?.relations ? `relations ${n(g.dropped.relations.kept)} of ${n(g.dropped.relations.total)}` : ""].filter(Boolean).join(", ")}): raise maxEntities or maxRelations in the graph block` : "";
-  const lines = [`${id}: entity graph ${g.state === "unchanged" ? "up to date" : "made"}: ${n(g.entities)} entities, ${n(g.relations)} relations, ${n(g.documents)} documents (rules v${GRAPH_RULES_VERSION}; ${g.reextracted} read now, ${g.reused} unchanged)${cut2}`];
+  const lines = [`${id}: entity graph ${g.state === "unchanged" ? "up to date" : "made"}: ${n(g.entities)} entities, ${n(g.relations)} relations; ${formatDocumentCounts(g.documents, g.citedNumbers)} (rules v${GRAPH_RULES_VERSION}; ${g.reextracted} read now, ${g.reused} unchanged)${cut2}`];
   if (g.mentionsCut) lines.push(`  ${formatMentionsCut(g.mentionsCut)}`);
   for (const p of g.problems ?? []) lines.push(`  graph: ${p}`);
   return lines.join("\n");
@@ -4038,6 +4261,7 @@ function graphReport(cfg, c, store, env = process.env, chunks) {
     entities: g.counts.entities,
     relations: g.counts.relations,
     documents: g.counts.documents,
+    citedNumbers: citedNumbersOf(g),
     mentions: g.counts.mentions,
     builtAt: new Date(g.builtAt).toISOString(),
     rulesVersion: g.rulesVersion,
@@ -4066,7 +4290,7 @@ function formatGraphReport(id, g, indent = "") {
   if (g.state === "absent") lines.push(`${head} absent: ${g.reason ?? `run nexus-librarian index ${id}`}`);
   else {
     const cut2 = g.truncated ? `; TRUNCATED${g.dropped?.entities ? ` (entities ${n2(g.dropped.entities.kept)} of ${n2(g.dropped.entities.total)})` : ""}${g.dropped?.relations ? ` (relations ${n2(g.dropped.relations.kept)} of ${n2(g.dropped.relations.total)})` : ""}` : "; not truncated";
-    lines.push(`${head} ${g.state}: ${n2(g.entities ?? 0)} entities, ${n2(g.relations ?? 0)} relations, ${n2(g.documents ?? 0)} documents (rules v${g.rulesVersion}, made ${g.builtAt}${cut2})${g.state === "stale" ? `; ${g.reason}` : ""}${g.outOfDate ? `; the passages changed since: run nexus-librarian index ${id}` : ""}`);
+    lines.push(`${head} ${g.state}: ${n2(g.entities ?? 0)} entities, ${n2(g.relations ?? 0)} relations; ${formatDocumentCounts(g.documents ?? 0, g.citedNumbers)} (rules v${g.rulesVersion}, made ${g.builtAt}${cut2})${g.state === "stale" ? `; ${g.reason}` : ""}${g.outOfDate ? `; the passages changed since: run nexus-librarian index ${id}` : ""}`);
   }
   if (g.mentionsCut) lines.push(`${indent}  ${formatMentionsCut(g.mentionsCut)}`);
   for (const p of g.problems ?? []) lines.push(`${indent}  graph pattern: ${p}`);
@@ -4099,9 +4323,13 @@ function formatEntityResult(ref, r) {
   const nameOf = new Map(r.nodes.map((x) => [x.id, `${oneLine(x.kind, 30)} ${oneLine(x.name, 80)}`]));
   const lines = [`${oneLine(e.kind, 30)}  ${oneLine(e.name, 100)}  (${oneLine(e.id, 200)})`];
   if (e.aliases?.length) lines.push(`  also written: ${e.aliases.map((a) => oneLine(a, 80)).join(", ")}`);
-  lines.push(`  named in ${e.mentions ?? 0} ${e.mentions === 1 ? "passage" : "passages"}${r.documents.length ? ` of ${r.documents.length}${r.documents.length >= 20 ? "+" : ""} ${r.documents.length === 1 ? "document" : "documents"}` : ""}`);
+  const total = e.documentCount ?? r.documents.length;
+  lines.push(`  named in ${e.mentions ?? 0} ${e.mentions === 1 ? "passage" : "passages"}${total ? ` of ${n2(total)} ${total === 1 ? "document" : "documents"}` : ""}`);
   if (r.edges.length) lines.push(`  connected to: ${neighbours(e.id, r.edges).slice(0, 12).map((x) => `${nameOf.get(x.id) ?? "?"} (${x.kinds.length === 1 ? `${oneLine(x.kinds[0], 30)}${x.total > 1 ? `, ${x.total}` : ""}` : `${x.kinds.map((k) => oneLine(k, 30)).join(", ")}; ${x.total} in all`})`).join("; ")}`);
-  if (r.documents.length) lines.push(`  documents: ${r.documents.slice(0, 10).map((d) => `${docLabel(d)}${d.shared ? ` (${d.shared})` : ""}`).join("; ")}`);
+  if (r.documents.length) {
+    const shown2 = Math.min(10, r.documents.length);
+    lines.push(`  documents${shown2 < total ? ` (first ${shown2} of ${n2(total)})` : ""}: ${r.documents.slice(0, shown2).map((d) => `${docLabel(d)}${d.shared ? ` (${d.shared})` : ""}`).join("; ")}`);
+  }
   for (const p of (r.passages ?? []).slice(0, 8)) lines.push(`  passage: ${oneLine(p.documentId, 160)}${p.heading ? ` \u203A ${oneLine(p.heading, 100)}` : ""}  (lines ${oneLine(p.lines, 20)})`);
   if (r.note) lines.push(oneLine(r.note, 300));
   return lines.join("\n");
@@ -4281,4 +4509,4 @@ export {
   formatEntityResult,
   formatRelatedResult
 };
-//# sourceMappingURL=chunk-A7Z7ZB4W.js.map
+//# sourceMappingURL=chunk-M4UWRFHT.js.map

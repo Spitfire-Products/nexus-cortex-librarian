@@ -7,8 +7,9 @@ export interface GraphSummary {
     /** built = made now; unchanged = nothing it is made from changed; invalid = the block cannot be used (reason) */ state: 'built' | 'unchanged' | 'invalid' | 'failed';
     reason?: string;
     entities: number;
-    relations: number;
-    documents: number;
+    relations: number; /** the files of the library */
+    documents: number; /** document numbers that are cited but are not files of the library (0.10.2) */
+    citedNumbers?: number;
     mentions: number;
     reextracted: number;
     reused: number;
@@ -48,6 +49,10 @@ export declare const docSignature: (list: ReadonlyArray<{
 }>) => string;
 /** Make (or update) the graph of one library. null = no `graph` block applies (or it is switched off with LIBRARIAN_NO_GRAPH=1): nothing is read or written. */
 export declare function graphCorpus(c: CorpusConfig, cfg: LibrarianConfig, store: string, env?: NodeJS.ProcessEnv, o?: GraphStepOptions): Promise<GraphSummary | null>;
+/** How many document numbers a graph names that are not files of the library (an older file has no count: they are the document entities that are not a file). */
+export declare const citedNumbersOf: (g: GraphFile) => number;
+/** The documents of a library and the document numbers it only cites, in plain words: `42 documents in the library; 43 other document numbers are cited but are not files here`. The cited part is left out when there are none. */
+export declare function formatDocumentCounts(documents: number, cited: number | undefined): string;
 /** The line for a mentions list cut to `maxMentions`: a count, not a truncation (nothing is dropped; the true count of each entity is kept). */
 export declare const formatMentionsCut: (c: GraphMentionsCut) => string;
 /** The lines `index` and `refresh` print for the graph step. */

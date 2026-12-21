@@ -304,14 +304,14 @@ describe('9. the kill switch hides the help; the entity text merges a neighbour;
 
 // ---- a 0.10.0 graph is made again, not half-read ----------------------------------------------------------------------------------------------------------------------------------------------
 
-describe('rules version 2', () => {
+describe('rules version 3', () => {
   it('a graph.json and a graph.docs.json of the 0.10.0 rules (version 1) are read as out of date and made again from scratch', async () => {
-    expect(GRAPH_RULES_VERSION).toBe(2); const w = world({ 'a.md': '# SOP-114 A\n\nDocument No: SOP-114\n\n## Purpose\n\nThe plant follows ISO 9001:2015 and ISO 9001 in every line.\n\n**Build**: run the script before every release and check the output.\n' }); await w.build({});
-    const f = graphPath(w.store, 'handbook'); const g = JSON.parse(fs.readFileSync(f, 'utf8')); g.rulesVersion = 1; g.truncated = true; g.dropped = { mentions: { entities: 3 } }; g.entities['handbook:term:build'] = { kind: 'term', name: 'Build', n: 1 }; g.entities['handbook:topic:a-purpose'] = { kind: 'topic', name: 'a › SOP-114 A › Purpose', n: 1 }; fs.writeFileSync(f, JSON.stringify(g));
+    expect(GRAPH_RULES_VERSION).toBe(3); const w = world({ 'a.md': '# SOP-114 A\n\nDocument No: SOP-114\n\n## Purpose\n\nThe plant follows ISO 9001:2015 and ISO 9001 in every line.\n\n**Build**: run the script before every release and check the output.\n' }); await w.build({});
+    const f = graphPath(w.store, 'handbook'); const g = JSON.parse(fs.readFileSync(f, 'utf8')); g.rulesVersion = 1; g.truncated = true; g.dropped = { mentions: { entities: 3 } }; g.entities['handbook:term:build'] = { kind: 'term', name: 'Build', n: 1 }; g.entities['handbook:topic:a-old-leftover'] = { kind: 'topic', name: 'a › SOP-114 A › Purpose', n: 1 }; fs.writeFileSync(f, JSON.stringify(g));
     const dp = graphDocsPath(w.store, 'handbook'); const d = JSON.parse(fs.readFileSync(dp, 'utf8')); d.rulesVersion = 1; fs.writeFileSync(dp, JSON.stringify(d));
     const cfg = w.cfg({}); expect(graphReport(cfg, cfg.corpora[0]!, w.store, w.env)).toMatchObject({ state: 'stale', reason: expect.stringMatching(/other rules/) }); expect(w.lib({}).entity('handbook:term:build').note).toMatch(/other rules or settings/);
     const s = (await w.build({}))!; expect(s).toMatchObject({ state: 'built', reextracted: 1, reused: 0 }); const n = graphOf(w);
-    expect(n.rulesVersion).toBe(2); expect(n.truncated).toBe(false); expect(n).not.toHaveProperty('dropped'); expect(n.entities).not.toHaveProperty('handbook:term:build'); expect(n.entities).not.toHaveProperty('handbook:topic:a-purpose'); expect(Object.keys(n.entities)).toContain('handbook:standard:iso-9001');
-    expect(graphReport(cfg, cfg.corpora[0]!, w.store, w.env)).toMatchObject({ state: 'built', rulesVersion: 2 });
+    expect(n.rulesVersion).toBe(3); expect(n.truncated).toBe(false); expect(n).not.toHaveProperty('dropped'); expect(n.entities).not.toHaveProperty('handbook:term:build'); expect(n.entities).not.toHaveProperty('handbook:topic:a-old-leftover'); expect(Object.keys(n.entities)).toContain('handbook:standard:iso-9001');
+    expect(graphReport(cfg, cfg.corpora[0]!, w.store, w.env)).toMatchObject({ state: 'built', rulesVersion: 3 });
   });
 });

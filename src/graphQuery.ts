@@ -144,15 +144,15 @@ export function entityOf(cfg: LibrarianConfig, store: string, env: NodeJS.Proces
   const note = notes.length ? notes.join(' ') : undefined;
   if (!found.length) return { ...none, ...(note ? { note } : {}) };
   if (found.length > 1) return { ...none, matches: found.slice(0, 10).map((f) => { const e = f.L.g.entities[f.id]!; return { id: f.id, kind: text(e.kind, 40), name: text(e.name, 100) }; }), ...(note ? { note } : {}) };
-  const { L, id } = found[0]!; const e = L.g.entities[id]!;
+  const { L, id } = found[0]!; const e = L.g.entities[id]!; const self0: GraphEntity = e;
   const rels = [...(L.adj.get(id) ?? [])].sort(edgeRank).slice(0, ENTITY_EDGES); const nbr = new Set<string>();
   for (const r of rels) for (const x of [r.src, r.dst]) if (x !== id) nbr.add(x);
   const nodes = [...nbr].map((x) => nodeOf(L, x, false)).filter((n): n is GraphNode => !!n);
   const perDoc = new Map<number, number>(); const passages: NonNullable<EntityResult['passages']> = [];
   for (const k of L.g.mentions[id] ?? []) { const info = L.g.chunks[k]; if (!info) continue; perDoc.set(info[0], (perDoc.get(info[0]) ?? 0) + 1); if (passages.length < ENTITY_PASSAGES) { const d = docOf(L, info[0]); if (d) passages.push({ documentId: d.id, heading: text(info[3], 200), lines: `${info[1]}-${info[2]}` }); } }
+  const documentCount = self0.nd ?? perDoc.size;
   const documents = [...perDoc.entries()].sort((a, b) => b[1] - a[1] || (L.g.documents[a[0]]!.rel < L.g.documents[b[0]]!.rel ? -1 : 1)).slice(0, ENTITY_DOCUMENTS).map(([di, n]) => docOf(L, di, n)).filter((d): d is RelatedDoc => !!d);
-  const self: GraphEntity = e;
-  return { entity: { id, kind: text(self.kind, 40), name: text(self.name, 100), mentions: self.n, ...(self.aliases?.length ? { aliases: self.aliases.map((a) => text(a, 100)) } : {}), library: L.c.id }, nodes, edges: rels.map(edgeOf), documents, ...(passages.length ? { passages } : {}), ...(note ? { note } : {}) };
+  return { entity: { id, kind: text(self0.kind, 40), name: text(self0.name, 100), mentions: self0.n, ...(self0.aliases?.length ? { aliases: self0.aliases.map((a) => text(a, 100)) } : {}), library: L.c.id, documentCount }, nodes, edges: rels.map(edgeOf), documents, ...(documents.length < documentCount ? { documentsCut: { listed: documents.length, of: documentCount } } : {}), ...(passages.length ? { passages } : {}), ...(note ? { note } : {}) };
 }
 
 // ---- related to a document or a passage -------------------------------------------------------------------------------------------------------------------------------------------

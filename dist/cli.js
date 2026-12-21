@@ -20,7 +20,7 @@ import {
   metaFieldsOf,
   metadataHelp,
   visionHelp
-} from "./chunk-UEI2OIET.js";
+} from "./chunk-JA6KK4BB.js";
 import {
   LibraryBusyError,
   SetupError,
@@ -46,7 +46,7 @@ import {
   scopeNote,
   setCorpusScope,
   withLibraryLock
-} from "./chunk-72GMBVUZ.js";
+} from "./chunk-2HHPOCNK.js";
 import {
   buildIndex,
   describePlan,
@@ -69,7 +69,7 @@ import {
   resolveGraph,
   storeRoot,
   validateMetaFilter
-} from "./chunk-A7Z7ZB4W.js";
+} from "./chunk-M4UWRFHT.js";
 import "./chunk-GWO4SI2K.js";
 import "./chunk-7KO66BL4.js";
 import "./chunk-3SYJYB7Y.js";
@@ -93,7 +93,7 @@ if (cmd === "documents" && (args.includes("--help") || args.includes("-h"))) {
   process.exit(0);
 }
 if (cmd === "serve" || cmd === "key") {
-  const { runHttpCommand } = await import("./command-LXEOZILE.js");
+  const { runHttpCommand } = await import("./command-ENNYXOBN.js");
   process.exit(await runHttpCommand(args));
 }
 if (cmd === void 0 || args.includes("--help") || args.includes("-h") || cmd === "help") {

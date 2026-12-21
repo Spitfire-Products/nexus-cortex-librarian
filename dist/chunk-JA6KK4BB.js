@@ -8,7 +8,7 @@ import {
   pageReadReport,
   pdfCopyReport,
   probeVisionReport
-} from "./chunk-72GMBVUZ.js";
+} from "./chunk-2HHPOCNK.js";
 import {
   LibrarianError,
   buildIndex,
@@ -47,7 +47,7 @@ import {
   sgrepSearch,
   sgrepTimeoutMs,
   storeRoot
-} from "./chunk-A7Z7ZB4W.js";
+} from "./chunk-M4UWRFHT.js";
 import {
   DEFAULT_FIELD_NAMES,
   LEGACY_SETUP_EXTENSIONS,
@@ -862,4 +862,4 @@ export {
   documentsCsv,
   formatDocuments
 };
-//# sourceMappingURL=chunk-UEI2OIET.js.map
+//# sourceMappingURL=chunk-JA6KK4BB.js.map

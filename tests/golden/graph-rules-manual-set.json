@@ -46,7 +46,7 @@
       "aliases": [
         "SOP-114-lockout-tagout"
       ],
-      "n": 3
+      "n": 8
     },
     {
       "id": "handbook:document:sop-201",
@@ -55,7 +55,7 @@
       "aliases": [
         "SOP-201-press-maintenance"
       ],
-      "n": 3
+      "n": 6
     },
     {
       "id": "handbook:document:team",
@@ -211,61 +211,49 @@
       "n": 1
     },
     {
-      "id": "handbook:topic:procedures-sop-114-lockout-tagout-sop-114-lockout-tagout",
-      "kind": "topic",
-      "name": "SOP-114 Lockout Tagout",
-      "n": 1
-    },
-    {
-      "id": "handbook:topic:procedures-sop-114-lockout-tagout-sop-114-lockout-tagout-4-procedure",
+      "id": "handbook:topic:procedures-sop-114-lockout-tagout-4-procedure",
       "kind": "topic",
       "name": "4 Procedure",
       "n": 1
     },
     {
-      "id": "handbook:topic:procedures-sop-114-lockout-tagout-sop-114-lockout-tagout-4-procedure-4-2315a635",
-      "kind": "topic",
-      "name": "4.2 Verification",
-      "n": 1
-    },
-    {
-      "id": "handbook:topic:procedures-sop-114-lockout-tagout-sop-114-lockout-tagout-4-procedure-4-5e3a32b7",
+      "id": "handbook:topic:procedures-sop-114-lockout-tagout-4-procedure-4-1-preparation",
       "kind": "topic",
       "name": "4.1 Preparation",
       "n": 1
     },
     {
-      "id": "handbook:topic:procedures-sop-114-lockout-tagout-sop-114-lockout-tagout-definitions",
+      "id": "handbook:topic:procedures-sop-114-lockout-tagout-4-procedure-4-2-verification",
+      "kind": "topic",
+      "name": "4.2 Verification",
+      "n": 1
+    },
+    {
+      "id": "handbook:topic:procedures-sop-114-lockout-tagout-definitions",
       "kind": "topic",
       "name": "Definitions",
       "n": 1
     },
     {
-      "id": "handbook:topic:procedures-sop-114-lockout-tagout-sop-114-lockout-tagout-purpose",
+      "id": "handbook:topic:procedures-sop-114-lockout-tagout-purpose",
       "kind": "topic",
       "name": "Purpose",
       "n": 1
     },
     {
-      "id": "handbook:topic:procedures-sop-201-press-maintenance-sop-201-press-maintenance",
-      "kind": "topic",
-      "name": "SOP-201 Press Maintenance",
-      "n": 1
-    },
-    {
-      "id": "handbook:topic:procedures-sop-201-press-maintenance-sop-201-press-maintenance-purpose",
+      "id": "handbook:topic:procedures-sop-201-press-maintenance-purpose",
       "kind": "topic",
       "name": "Purpose",
       "n": 1
     },
     {
-      "id": "handbook:topic:procedures-sop-201-press-maintenance-sop-201-press-maintenance-steps",
+      "id": "handbook:topic:procedures-sop-201-press-maintenance-steps",
       "kind": "topic",
       "name": "Steps",
       "n": 1
     },
     {
-      "id": "handbook:topic:procedures-sop-201-press-maintenance-sop-201-press-maintenance-terms",
+      "id": "handbook:topic:procedures-sop-201-press-maintenance-terms",
       "kind": "topic",
       "name": "Terms",
       "n": 1
@@ -274,8 +262,8 @@
   "relations": [
     {
       "kind": "part_of",
-      "src": "handbook:topic:procedures-sop-114-lockout-tagout-sop-114-lockout-tagout-definitions",
-      "dst": "handbook:topic:procedures-sop-114-lockout-tagout-sop-114-lockout-tagout",
+      "src": "handbook:topic:procedures-sop-201-press-maintenance-steps",
+      "dst": "handbook:document:sop-201",
       "weight": 1
     },
     {
@@ -286,8 +274,8 @@
     },
     {
       "kind": "part_of",
-      "src": "handbook:topic:procedures-sop-201-press-maintenance-sop-201-press-maintenance-purpose",
-      "dst": "handbook:topic:procedures-sop-201-press-maintenance-sop-201-press-maintenance",
+      "src": "handbook:topic:procedures-sop-201-press-maintenance-terms",
+      "dst": "handbook:document:sop-201",
       "weight": 1
     },
     {
@@ -316,25 +304,19 @@
     },
     {
       "kind": "part_of",
-      "src": "handbook:topic:procedures-sop-201-press-maintenance-sop-201-press-maintenance-terms",
-      "dst": "handbook:topic:procedures-sop-201-press-maintenance-sop-201-press-maintenance",
+      "src": "handbook:topic:procedures-sop-201-press-maintenance-purpose",
+      "dst": "handbook:document:sop-201",
       "weight": 1
     },
     {
       "kind": "part_of",
-      "src": "handbook:topic:procedures-sop-114-lockout-tagout-sop-114-lockout-tagout-purpose",
-      "dst": "handbook:topic:procedures-sop-114-lockout-tagout-sop-114-lockout-tagout",
+      "src": "handbook:topic:procedures-sop-114-lockout-tagout-4-procedure-4-1-preparation",
+      "dst": "handbook:topic:procedures-sop-114-lockout-tagout-4-procedure",
       "weight": 1
     },
     {
       "kind": "part_of",
-      "src": "handbook:topic:procedures-sop-114-lockout-tagout-sop-114-lockout-tagout-4-procedure",
-      "dst": "handbook:topic:procedures-sop-114-lockout-tagout-sop-114-lockout-tagout",
-      "weight": 1
-    },
-    {
-      "kind": "part_of",
-      "src": "handbook:topic:procedures-sop-114-lockout-tagout-sop-114-lockout-tagout",
+      "src": "handbook:topic:procedures-sop-114-lockout-tagout-4-procedure",
       "dst": "handbook:document:sop-114",
       "weight": 1
     },
@@ -346,38 +328,32 @@
     },
     {
       "kind": "part_of",
-      "src": "handbook:topic:procedures-sop-114-lockout-tagout-sop-114-lockout-tagout-4-procedure-4-2315a635",
-      "dst": "handbook:topic:procedures-sop-114-lockout-tagout-sop-114-lockout-tagout-4-procedure",
-      "weight": 1
-    },
-    {
-      "kind": "part_of",
       "src": "handbook:topic:manuals-press-manual-hydraulic-press-manual",
       "dst": "handbook:document:press-manual",
       "weight": 1
     },
     {
       "kind": "part_of",
-      "src": "handbook:topic:procedures-sop-114-lockout-tagout-sop-114-lockout-tagout-4-procedure-4-5e3a32b7",
-      "dst": "handbook:topic:procedures-sop-114-lockout-tagout-sop-114-lockout-tagout-4-procedure",
+      "src": "handbook:topic:procedures-sop-114-lockout-tagout-definitions",
+      "dst": "handbook:document:sop-114",
       "weight": 1
     },
     {
       "kind": "part_of",
-      "src": "handbook:topic:procedures-sop-201-press-maintenance-sop-201-press-maintenance-steps",
-      "dst": "handbook:topic:procedures-sop-201-press-maintenance-sop-201-press-maintenance",
+      "src": "handbook:topic:procedures-sop-114-lockout-tagout-4-procedure-4-2-verification",
+      "dst": "handbook:topic:procedures-sop-114-lockout-tagout-4-procedure",
+      "weight": 1
+    },
+    {
+      "kind": "part_of",
+      "src": "handbook:topic:procedures-sop-114-lockout-tagout-purpose",
+      "dst": "handbook:document:sop-114",
       "weight": 1
     },
     {
       "kind": "part_of",
       "src": "handbook:topic:people-team-team-and-approvals-contacts",
       "dst": "handbook:topic:people-team-team-and-approvals",
-      "weight": 1
-    },
-    {
-      "kind": "part_of",
-      "src": "handbook:topic:procedures-sop-201-press-maintenance-sop-201-press-maintenance",
-      "dst": "handbook:document:sop-201",
       "weight": 1
     },
     {
@@ -406,8 +382,8 @@
     },
     {
       "kind": "references",
-      "src": "handbook:topic:procedures-sop-114-lockout-tagout-sop-114-lockout-tagout-4-procedure-4-2315a635",
-      "dst": "handbook:topic:procedures-sop-114-lockout-tagout-sop-114-lockout-tagout-4-procedure-4-5e3a32b7",
+      "src": "handbook:topic:procedures-sop-114-lockout-tagout-4-procedure-4-2-verification",
+      "dst": "handbook:topic:procedures-sop-114-lockout-tagout-4-procedure-4-1-preparation",
       "weight": 1
     },
     {
@@ -562,10 +538,11 @@
     }
   ],
   "counts": {
-    "entities": 38,
-    "relations": 48,
+    "entities": 36,
+    "relations": 46,
     "documents": 5,
-    "mentions": 47
+    "mentions": 53,
+    "citedNumbers": 1
   },
   "kinds": [
     "document",

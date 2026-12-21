@@ -2,7 +2,7 @@
   "corpus": "cortex-docs",
   "generator": "build-cortex-docs",
   "generatorVersion": 1,
-  "nexusCortexVersion": "4.141.61",
+  "nexusCortexVersion": "4.141.62",
   "counts": {
     "docs": 23,
     "settings": 518,
@@ -61,8 +61,8 @@
     {
       "path": "docs/configuration.md",
       "as": "docs/configuration.md",
-      "sha256": "0d339169196581c29b73cd55365444d9ebec58a7d29ef69b656f728b654d37dc",
-      "bytes": 20576
+      "sha256": "c98bfa24e62f1ffb96409b7aa36a665625729db25d8cb3089c7584e539b81902",
+      "bytes": 20808
     },
     {
       "path": "docs/HARNESS_ONBOARDING.md",
@@ -169,8 +169,8 @@
     {
       "path": "README.md",
       "as": "README.md",
-      "sha256": "163431674789453623b46d928fea305cf7997bcaf8285940ed513fd2837b21b3",
-      "bytes": 13713
+      "sha256": "7a7ea5cf951b36f9333f130e9afdcc6039614dad9934056eb0f4812dca7f45a5",
+      "bytes": 13874
     }
   ],
   "files": [
@@ -206,8 +206,8 @@
     },
     {
       "path": "docs/configuration.md",
-      "sha256": "0d339169196581c29b73cd55365444d9ebec58a7d29ef69b656f728b654d37dc",
-      "bytes": 20576
+      "sha256": "c98bfa24e62f1ffb96409b7aa36a665625729db25d8cb3089c7584e539b81902",
+      "bytes": 20808
     },
     {
       "path": "docs/HARNESS_ONBOARDING.md",
@@ -296,8 +296,8 @@
     },
     {
       "path": "README.md",
-      "sha256": "163431674789453623b46d928fea305cf7997bcaf8285940ed513fd2837b21b3",
-      "bytes": 13713
+      "sha256": "7a7ea5cf951b36f9333f130e9afdcc6039614dad9934056eb0f4812dca7f45a5",
+      "bytes": 13874
     }
   ]
 }

@@ -237,8 +237,9 @@ export interface RefreshGraph {
     /** `built` = made now; `unchanged` = nothing it is made from changed; `invalid` = the block cannot be used (`reason`); `failed` = it could not be made (`reason`) */ state: 'built' | 'unchanged' | 'invalid' | 'failed';
     reason?: string;
     entities: number;
-    relations: number;
-    documents: number;
+    relations: number; /** the files of the library */
+    documents: number; /** document numbers that are cited but are not files of the library */
+    citedNumbers?: number;
     mentions: number;
     /** documents the rules read in this run, and documents whose earlier findings were kept */ reextracted: number;
     reused: number;

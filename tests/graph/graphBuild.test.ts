@@ -69,10 +69,11 @@ describe('ids and passages are stable', () => {
     expect(idsAfter.length).toBe(idsBefore.length + 1);   // (a chunk was added before the others of that file: their positional ids moved)
     const idx = buildIndex(c, wd.store); const shifted = idx.chunks.filter((x) => x.file === file && /Definitions$/.test(x.heading))[0]!; const oldPos = idsBefore.findIndex((id) => id.endsWith('#' + (Number(shifted.id.split('#')[1]) - 1)) && id.startsWith(file));
     expect(oldPos).toBeGreaterThanOrEqual(0);
-    // every entity that existed keeps its id and exactly its mentions (the new passage only adds the topic of the new heading)
-    for (const [id, keys] of Object.entries(before.mentions)) expect(after.mentions[id], id).toEqual(keys);
+    // every entity that existed keeps its id and exactly its mentions (the new passage adds the topic of the new heading, and a mention of the document that the top heading names)
+    const docId = 'handbook:document:sop-114';   // (the passage under `# SOP-114 Lockout Tagout` belongs to the document SOP-114, 0.10.2: its mentions grow by that one passage)
+    for (const [id, keys] of Object.entries(before.mentions)) { if (id === docId) { expect(after.mentions[id], id).toEqual(expect.arrayContaining(keys)); expect(after.mentions[id]).toHaveLength(keys.length + 1); } else expect(after.mentions[id], id).toEqual(keys); }
     expect(Object.keys(before.entities).every((id) => id in after.entities)).toBe(true);
-    expect(Object.keys(after.entities).filter((id) => !(id in before.entities))).toEqual([expect.stringContaining(':topic:procedures-sop-114-lockout-tagout-sop-114-lockout-tagout-scope')]);
+    expect(Object.keys(after.entities).filter((id) => !(id in before.entities))).toEqual([expect.stringContaining(':topic:procedures-sop-114-lockout-tagout-scope')]);
     expect(Object.entries(before.chunks).every(([k, v]) => JSON.stringify(after.chunks[k]?.slice(0, 1)) === JSON.stringify(v.slice(0, 1)))).toBe(true);
   });
 });

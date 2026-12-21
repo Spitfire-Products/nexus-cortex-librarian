@@ -2,9 +2,10 @@
  *  The graph of a library is made by RULES from its passages (no model, no network); nothing here exists unless a `graph` block is configured. */
 /** Written into `graph.json`. A graph whose `version` differs is ignored (and made again by the next `index`). */
 export declare const GRAPH_VERSION = 1;
-/** Bump when a rule changes what it extracts (a new default pattern, a different merge): the next `index` makes the graph again, whatever the documents did. */
-/** 2 = 0.10.1: defined terms need a definition, copies of one document are one document, a standard with and without its year is one entity, numbers written with a space, cleaned topics (the heading is the name), `mentionsCut` instead of a truncation for a short mentions list. */
-export declare const GRAPH_RULES_VERSION = 2;
+/** Bump when a rule changes what it extracts (a new default pattern, a different merge): the next `index` makes the graph again, whatever the documents did.
+ *  2 = 0.10.1: defined terms need a definition, copies of one document are one document, a standard with and without its year is one entity, numbers written with a space, cleaned topics (the heading is the name), `mentionsCut` instead of a truncation for a short mentions list.
+ *  3 = 0.10.2: names of terms (no article, no instruction, no piece of a sentence, no role, kind of document or process family; a bracket is whole or gone), a term needs a real definition signal, letter-spaced headings with odd gaps or punctuation joined, a document that declares its number in its own text is that number, a heading that is only a document number and a title is no topic, the true count of documents of an entity when its mentions list is cut. */
+export declare const GRAPH_RULES_VERSION = 3;
 export declare const GRAPH_FILE = "graph.json";
 /** The cache of what the rules found in each document (so a refresh reads only the documents that changed). Safe to delete: the next `index` makes it again. */
 export declare const GRAPH_DOCS_FILE = "graph.docs.json";
@@ -46,11 +47,16 @@ export interface GraphView {
 export interface EntityResult {
     entity?: GraphNode & {
         aliases?: string[];
-        library: string;
+        library: string; /** how many documents of the library name it (the true number, also when the list of mentions was cut to `maxMentions`) */
+        documentCount?: number;
     };
     /** the entity's neighbours, and the edges between them and the entity */ nodes: GraphNode[];
     edges: GraphEdge[];
-    /** the documents that mention it, most mentions first */ documents: RelatedDoc[];
+    /** the documents that mention it, most mentions first (at most 20; when its list of mentions was cut, only those named in the passages kept: `documentsCut` says so) */ documents: RelatedDoc[];
+    /** only when `documents` lists fewer documents than name the entity (`entity.documentCount`): how many are listed and how many there are */ documentsCut?: {
+        listed: number;
+        of: number;
+    };
     /** the passages that mention it (at most 20), without their text: the document, the heading trail and the lines */ passages?: Array<{
         documentId: string;
         heading: string;
@@ -86,7 +92,8 @@ export interface GraphEntity {
     kind: string;
     name: string;
     aliases?: string[]; /** passages that mention it (the true number, even when `mentions[id]` was cut) */
-    n: number; /** only a `document` node that IS a document of the library: its index in `documents` */
+    n: number; /** only an entity whose `mentions` list was cut to `maxMentions`: how many documents the passages it is named in belong to (the true number, counted before the cut) */
+    nd?: number; /** only a `document` node that IS a document of the library: its index in `documents` */
     doc?: number;
 }
 export interface GraphRelation {
@@ -125,9 +132,10 @@ export interface GraphFile {
     kinds: string[];
     counts: {
         entities: number;
-        relations: number;
+        relations: number; /** the files of the library (a document with copies is one) */
         documents: number;
-        mentions: number;
+        mentions: number; /** document numbers the text names that are not a file of the library (0.10.2; absent in an older file) */
+        citedNumbers?: number;
     };
     /** true when `maxEntities` or `maxRelations` dropped something; `dropped` says what */ truncated: boolean;
     dropped?: GraphTruncation; /** only when some entity has more mentions than `maxMentions`: not a truncation */
@@ -152,7 +160,8 @@ export interface GraphReport {
     reason?: string;
     entities?: number;
     relations?: number;
-    documents?: number;
+    documents?: number; /** document numbers that are cited in the library and are not files of it */
+    citedNumbers?: number;
     mentions?: number;
     builtAt?: string;
     rulesVersion?: number;

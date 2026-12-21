@@ -105,7 +105,8 @@ describe('people are never entities', () => {
 
 describe('names are text', () => {
   it('cleanName: control and bidirectional characters out, markup characters at the ends out, 80 characters at most', () => {
-    expect(cleanName('  **Bad\u202eTerm\u001b[0m**  ')).toBe('Bad Term [0m'); expect(cleanName('x'.repeat(200))).toHaveLength(80); expect(cleanName('\u0007\u0000')).toBe('');
+    expect(cleanName('  **Bad\u202eTerm\u001b[0m**  ')).toBe('Bad Term');   // (the `[` of the escape sequence is never closed: it goes with what follows it, 0.10.2)
+     expect(cleanName('x'.repeat(200))).toHaveLength(80); expect(cleanName('\u0007\u0000')).toBe('');
   });
   it('oneLine: one line, no control characters, cut with an ellipsis', () => { expect(oneLine('a\nb\u001b[31mc\u2028d')).toBe('a b [31mc d'); expect(oneLine('x'.repeat(300), 20)).toHaveLength(20); });
   it('keys: case, plural s and spacing merge; identifiers merge by capitals and hyphens', () => {

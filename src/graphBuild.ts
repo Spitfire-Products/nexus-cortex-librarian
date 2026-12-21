@@ -31,7 +31,7 @@ const escapeRx = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 export interface GraphSummary {
   /** built = made now; unchanged = nothing it is made from changed; invalid = the block cannot be used (reason) */ state: 'built' | 'unchanged' | 'invalid' | 'failed'; reason?: string;
-  entities: number; relations: number; documents: number; mentions: number; reextracted: number; reused: number; truncated: boolean; dropped?: GraphTruncation; /** only when some entities list fewer mentions than they have (not a truncation) */ mentionsCut?: GraphMentionsCut; problems?: string[]; ms: number;
+  entities: number; relations: number; /** the files of the library */ documents: number; /** document numbers that are cited but are not files of the library (0.10.2) */ citedNumbers?: number; mentions: number; reextracted: number; reused: number; truncated: boolean; dropped?: GraphTruncation; /** only when some entities list fewer mentions than they have (not a truncation) */ mentionsCut?: GraphMentionsCut; problems?: string[]; ms: number;
 }
 
 // ---- the merge -----------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -40,6 +40,7 @@ export interface GraphSummary {
 class Tally {
   private m = new Map<number, number[]>();
   add(group: number, copy: number): void { let a = this.m.get(group); if (!a) { a = []; this.m.set(group, a); } a[copy] = (a[copy] ?? 0) + 1; }
+  /** how many documents (groups of copies) have at least one thing counted */ documents(): number { return this.m.size; }
   total(): number { let t = 0; for (const a of this.m.values()) { let mx = 0; for (const v of a) if (v !== undefined && v > mx) mx = v; t += mx; } return t; }
 }
 interface Ent { id: string; kind: string; name: string; aliases: Set<string>; keys: Set<string>; t: Tally; n: number; doc?: number }
@@ -133,24 +134,29 @@ export function mergeGraph(corpus: string, docs: readonly DocEx[], textOf: (key:
   groups.forEach((members, gi) => {
     const primary = docs[members[0]!]!; const topicIdByPath = new Map<string, string>(); const numbering = new Map<string, string>(); const own = docEnt(gi).id;
     /** The topic node of a heading path (its ancestors are made first). Its NAME is the heading itself (the file name is in its id and in its `part_of` edge to the document). A heading that is a running header / footer line or repeated on many pages (`rep`) is left out of the path; a letter-spaced one is joined first. */
-    const topicFor = (path0: string[], rep: ReadonlySet<string>): string | undefined => {
+    const wantsDocs = !s.kinds || s.kinds.includes(DOC_KIND);
+    /** A heading that is only a document number and a title (`SOP-114 Lockout Tagout`) is that document, not a topic next to it: the number's document entity takes its passages (`headNums`: the number heading of each name of this document). */
+    const numberOf = (n: string, nh: ReadonlyMap<string, { key: string; w?: true }>): string | undefined => { const h = nh.get(n); return h && wantsDocs && (!h.w || known.has(h.key)) ? h.key : undefined; };
+    const topicFor = (path0: string[], rep: ReadonlySet<string>, nh: ReadonlyMap<string, { key: string; w?: true }>): string | undefined => {
       if (!s.topics) return undefined;
-      const kept: string[] = []; for (const h of path0) { const n = cleanName(joinSpaced(h)); if (n && !looksLikePerson(n) && !isRunningLine(n) && !rep.has(foldText(n))) kept.push(n); }
+      const kept: string[] = []; for (const h of path0) { const n = cleanName(joinSpaced(h)); if (n && !looksLikePerson(n) && !isRunningLine(n) && !rep.has(foldText(n)) && numberOf(n, nh) === undefined) kept.push(n); }
       if (!kept.length) return undefined; const pkey = kept.join('\u0001'); const got = topicIdByPath.get(pkey); if (got) return got;
       const id = `${corpus}:${TOPIC_KIND}:${slug(primary.rel.replace(/\.[^.]+$/, '') + ' ' + kept.join(' ')) || 'u-' + sha1(primary.rel, pkey).slice(0, 10)}`;
       const e = getEnt(TOPIC_KIND, kept[kept.length - 1]!, id); topicIdByPath.set(pkey, e.id);
-      const parent = kept.length > 1 ? topicFor(kept.slice(0, -1), rep) : own; if (parent) addRel('part_of', e.id, parent, '', '', gi, 0);
+      const parent = kept.length > 1 ? topicFor(kept.slice(0, -1), rep, nh) : own; if (parent) addRel('part_of', e.id, parent, '', '', gi, 0);
       const num = /^(?:section\s+|clause\s+)?(\d{1,3}(?:\.\d{1,3}){0,4})[.)]?\s/i.exec(kept[kept.length - 1]!); if (num && !numbering.has(num[1]!)) numbering.set(num[1]!, e.id);
       return e.id;
     };
     members.forEach((di, ci) => {
-      const d = docs[di]!; const heads = new Map<string, number>(); for (const c of d.chunks) if (c.hl) { const k = foldText(cleanName(joinSpaced(c.hl))); heads.set(k, (heads.get(k) ?? 0) + 1); }
+      const d = docs[di]!; const nh = new Map<string, { key: string; w?: true }>(); for (const c of d.chunks) for (const x of c.hn ?? []) if (!nh.has(x[0])) nh.set(x[0], { key: x[1], ...(x[2] ? { w: true as const } : {}) });
+      const heads = new Map<string, number>(); for (const c of d.chunks) if (c.hl) { const k = foldText(cleanName(joinSpaced(c.hl))); heads.set(k, (heads.get(k) ?? 0) + 1); }
       const rep = new Set([...heads].filter(([, c]) => c >= REPEATED_HEADING).map(([k]) => k));
-      for (const c of d.chunks) topicFor(c.t, rep);   // (make every heading first, so "see Section 4.2" can find a heading that comes later in the file)
+      for (const c of d.chunks) topicFor(c.t, rep, nh);   // (make every heading first, so "see Section 4.2" can find a heading that comes later in the file)
       for (const c of d.chunks) {
         const here = new Map<string, { ent: Ent; pos: number }>();
         const note = (e: Ent, pos: number): void => { mentionOf(e, c.k, gi, ci); if (!here.has(e.id) || here.get(e.id)!.pos > pos) here.set(e.id, { ent: e, pos }); };
-        const leaf = topicFor(c.t, rep); if (leaf) mentionOf(ents.get(leaf)!, c.k, gi, ci);
+        const leaf = topicFor(c.t, rep, nh); if (leaf) mentionOf(ents.get(leaf)!, c.k, gi, ci);
+        for (const h of c.t) { const key = numberOf(cleanName(joinSpaced(h)), nh); if (key !== undefined) { const g2 = numberIndex.get(key); mentionOf(g2 !== undefined ? docEnt(g2) : getEnt(DOC_KIND, key), c.k, gi, ci); } }   // (the passages of a heading that is a document number belong to that document)
         for (const f of c.f) {
           if (f.kind === TERM_KIND && f.def) { const key = termKey(f.name); const redirect = ABBR_NAME.test(f.name) ? abbrOf.get(f.name) : undefined; const k2 = terms.has(redirect ?? key) ? (redirect ?? key) : key; if (terms.has(k2)) note(termEnt(k2), f.pos); continue; }
           if (f.kind === DOC_KIND) {
@@ -195,13 +201,13 @@ export function mergeGraph(corpus: string, docs: readonly DocEx[], textOf: (key:
   const entities: Record<string, GraphEntity> = {}; const mentions: Record<string, string[]> = {}; let cappedEntities = 0; let mentionTotal = 0;
   for (const e of keepEnts) {
     const keys = [...e.keys]; const list = keys.length > s.maxMentions ? keys.slice(0, s.maxMentions) : keys; if (list.length < keys.length) cappedEntities++;
-    entities[e.id] = { kind: e.kind, name: e.name, ...(e.aliases.size ? { aliases: [...e.aliases].sort() } : {}), n: e.n, ...(e.doc !== undefined ? { doc: e.doc } : {}) }; if (list.length) { mentions[e.id] = list; mentionTotal += list.length; for (const k of list) mentionKeys.add(k); }
+    entities[e.id] = { kind: e.kind, name: e.name, ...(e.aliases.size ? { aliases: [...e.aliases].sort() } : {}), n: e.n, ...(list.length < keys.length ? { nd: e.t.documents() } : {}), ...(e.doc !== undefined ? { doc: e.doc } : {}) }; if (list.length) { mentions[e.id] = list; mentionTotal += list.length; for (const k of list) mentionKeys.add(k); }
   }
   const chunks: GraphFile['chunks'] = {}; for (const k of mentionKeys) { const i = chunkInfo.get(k); if (i) chunks[k] = i; }
   const truncated = Object.keys(dropped).length > 0;   // (a mentions list cut to `maxMentions` drops nothing: the count is kept; it is `mentionsCut`, not a truncation)
   return {
     version: GRAPH_VERSION, corpus, builtAt: meta.builtAt, mode: 'rules', rulesVersion: GRAPH_RULES_VERSION, inputKey: meta.inputKey, settingsKey: s.key, kinds: [...new Set(keepEnts.map((e) => e.kind))].sort(),
-    counts: { entities: keepEnts.length, relations: relList.length, documents: groups.length, mentions: mentionTotal }, truncated, ...(truncated ? { dropped } : {}), ...(cappedEntities ? { mentionsCut: { entities: cappedEntities, max: s.maxMentions } } : {}), ...(meta.problems.length ? { problems: meta.problems } : {}),
+    counts: { entities: keepEnts.length, relations: relList.length, documents: groups.length, mentions: mentionTotal, citedNumbers: keepEnts.filter((e) => e.kind === DOC_KIND && e.doc === undefined).length }, truncated, ...(truncated ? { dropped } : {}), ...(cappedEntities ? { mentionsCut: { entities: cappedEntities, max: s.maxMentions } } : {}), ...(meta.problems.length ? { problems: meta.problems } : {}),
     documents: groups.map((m) => { const p = docs[m[0]!]!; return { rel: p.rel, title: p.title, ext: p.ext, ...(m.length > 1 ? { copies: m.slice(1).map((i) => docs[i]!.rel) } : {}) }; }), entities, mentions, chunks,
     relations: relList.map((r): GraphRelation => ({ id: r.id, src: r.src, dst: r.dst, kind: r.kind, weight: r.weight, ...(r.evidence ? { evidence: r.evidence } : {}), ...(r.chunkKey ? { chunkKey: r.chunkKey } : {}) })),
   };
@@ -235,7 +241,7 @@ async function graphStep(c: CorpusConfig, cfg: LibrarianConfig, store: string, e
   const sigs = docsIn.map((d) => ({ rel: d.rel, sig: docSignature(d.chunks) })); const inputKey = inputKeyOf(s.key, sigs);
   const file = graphPath(store, c.id); const stored = readGraphFile(file);
   if (!o.force && stored && stored.inputKey === inputKey && stored.rulesVersion === GRAPH_RULES_VERSION) {
-    return { state: 'unchanged', entities: stored.counts.entities, relations: stored.counts.relations, documents: stored.counts.documents, mentions: stored.counts.mentions, reextracted: 0, reused: stored.counts.documents, truncated: stored.truncated, ...(stored.dropped ? { dropped: stored.dropped } : {}), ...(stored.mentionsCut ? { mentionsCut: stored.mentionsCut } : {}), ...(stored.problems ? { problems: stored.problems } : {}), ms: Date.now() - t0 };
+    return { state: 'unchanged', entities: stored.counts.entities, relations: stored.counts.relations, documents: stored.counts.documents, citedNumbers: citedNumbersOf(stored), mentions: stored.counts.mentions, reextracted: 0, reused: stored.counts.documents, truncated: stored.truncated, ...(stored.dropped ? { dropped: stored.dropped } : {}), ...(stored.mentionsCut ? { mentionsCut: stored.mentionsCut } : {}), ...(stored.problems ? { problems: stored.problems } : {}), ms: Date.now() - t0 };
   }
   const cache = o.force ? null : readDocsCache(graphDocsPath(store, c.id)); const usable = cache && cache.settingsKey === s.key ? cache.docs : {};
   const matchers = makeMatchers(s); const timeouts = new Set<number>(); const docs: DocEx[] = []; let reextracted = 0; let reused = 0; let lap = Date.now();
@@ -255,17 +261,24 @@ async function graphStep(c: CorpusConfig, cfg: LibrarianConfig, store: string, e
   const builtAt = Date.now(); const graph = mergeGraph(c.id, docs, (k) => texts.get(k), s, { inputKey, builtAt, problems });
   const dc: DocsCache = { version: 1, rulesVersion: GRAPH_RULES_VERSION, settingsKey: s.key, docs: Object.fromEntries(docs.map((d) => [d.rel, d])) };
   writeJsonAtomic(graphDocsPath(store, c.id), dc); writeJsonAtomic(file, graph); forgetGraph(store, c.id);
-  return { state: 'built', entities: graph.counts.entities, relations: graph.counts.relations, documents: graph.counts.documents, mentions: graph.counts.mentions, reextracted, reused, truncated: graph.truncated, ...(graph.dropped ? { dropped: graph.dropped } : {}), ...(graph.mentionsCut ? { mentionsCut: graph.mentionsCut } : {}), ...(problems.length ? { problems } : {}), ms: Date.now() - t0 };
+  return { state: 'built', entities: graph.counts.entities, relations: graph.counts.relations, documents: graph.counts.documents, citedNumbers: citedNumbersOf(graph), mentions: graph.counts.mentions, reextracted, reused, truncated: graph.truncated, ...(graph.dropped ? { dropped: graph.dropped } : {}), ...(graph.mentionsCut ? { mentionsCut: graph.mentionsCut } : {}), ...(problems.length ? { problems } : {}), ms: Date.now() - t0 };
 }
 
 const n = (x: number): string => x.toLocaleString('en-US');
+/** How many document numbers a graph names that are not files of the library (an older file has no count: they are the document entities that are not a file). */
+export const citedNumbersOf = (g: GraphFile): number => g.counts.citedNumbers ?? Object.values(g.entities).filter((e) => e.kind === DOC_KIND && e.doc === undefined).length;
+/** The documents of a library and the document numbers it only cites, in plain words: `42 documents in the library; 43 other document numbers are cited but are not files here`. The cited part is left out when there are none. */
+export function formatDocumentCounts(documents: number, cited: number | undefined): string {
+  const files = `${n(documents)} ${documents === 1 ? 'document' : 'documents'} in the library`;
+  return cited ? `${files}; ${n(cited)} other document ${cited === 1 ? 'number is' : 'numbers are'} cited but ${cited === 1 ? 'is' : 'are'} not ${cited === 1 ? 'a file' : 'files'} here` : files;
+}
 /** The line for a mentions list cut to `maxMentions`: a count, not a truncation (nothing is dropped; the true count of each entity is kept). */
 export const formatMentionsCut = (c: GraphMentionsCut): string => `${n(c.entities)} ${c.entities === 1 ? 'entity lists' : 'entities list'} only ${c.entities === 1 ? 'its' : 'their'} first ${n(c.max)} mentions; the true count is kept (maxMentions sets the length of the list)`;
 /** The lines `index` and `refresh` print for the graph step. */
 export function formatGraphSummary(id: string, g: GraphSummary): string {
   if (g.state === 'invalid' || g.state === 'failed') return `${id}: entity graph not made: ${g.reason}`;
   const cut = g.truncated ? `; TRUNCATED (${[g.dropped?.entities ? `entities ${n(g.dropped.entities.kept)} of ${n(g.dropped.entities.total)}` : '', g.dropped?.relations ? `relations ${n(g.dropped.relations.kept)} of ${n(g.dropped.relations.total)}` : ''].filter(Boolean).join(', ')}): raise maxEntities or maxRelations in the graph block` : '';
-  const lines = [`${id}: entity graph ${g.state === 'unchanged' ? 'up to date' : 'made'}: ${n(g.entities)} entities, ${n(g.relations)} relations, ${n(g.documents)} documents (rules v${GRAPH_RULES_VERSION}; ${g.reextracted} read now, ${g.reused} unchanged)${cut}`];
+  const lines = [`${id}: entity graph ${g.state === 'unchanged' ? 'up to date' : 'made'}: ${n(g.entities)} entities, ${n(g.relations)} relations; ${formatDocumentCounts(g.documents, g.citedNumbers)} (rules v${GRAPH_RULES_VERSION}; ${g.reextracted} read now, ${g.reused} unchanged)${cut}`];
   if (g.mentionsCut) lines.push(`  ${formatMentionsCut(g.mentionsCut)}`);
   for (const p of g.problems ?? []) lines.push(`  graph: ${p}`);
   return lines.join('\n');

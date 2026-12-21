@@ -4,7 +4,7 @@
  *  and `doctor` also compares it with the passages the library holds now (it indexes anyway), to say that `index` is due. */
 import type { Chunk } from './chunk.js';
 import type { CorpusConfig, LibrarianConfig } from './config.js';
-import { docSignature, formatMentionsCut, groupByDocument, inputKeyOf } from './graphBuild.js';
+import { citedNumbersOf, docSignature, formatDocumentCounts, formatMentionsCut, groupByDocument, inputKeyOf } from './graphBuild.js';
 import { resolveGraph } from './graphConfig.js';
 import { graphPath, loadGraphFile } from './graphStore.js';
 import fs from 'node:fs';
@@ -27,7 +27,7 @@ export function graphReport(cfg: LibrarianConfig, c: CorpusConfig, store: string
   if (chunks && !stale) { try { const docs = groupByDocument(c, store, chunks).map((d) => ({ rel: d.rel, sig: docSignature(d.chunks) })); outOfDate = inputKeyOf(s.key, docs) !== g.inputKey; } catch { /* unreadable: no statement */ } }
   return {
     state: stale ? 'stale' : 'built', ...base, ...(stale ? { reason: g.rulesVersion !== GRAPH_RULES_VERSION ? 'made by other rules: run index to make it again' : 'made with other settings: run index to make it again' } : {}),
-    entities: g.counts.entities, relations: g.counts.relations, documents: g.counts.documents, mentions: g.counts.mentions, builtAt: new Date(g.builtAt).toISOString(), rulesVersion: g.rulesVersion, truncated: g.truncated, ...(g.dropped ? { dropped: g.dropped } : {}), ...(g.mentionsCut ? { mentionsCut: g.mentionsCut } : {}),
+    entities: g.counts.entities, relations: g.counts.relations, documents: g.counts.documents, citedNumbers: citedNumbersOf(g), mentions: g.counts.mentions, builtAt: new Date(g.builtAt).toISOString(), rulesVersion: g.rulesVersion, truncated: g.truncated, ...(g.dropped ? { dropped: g.dropped } : {}), ...(g.mentionsCut ? { mentionsCut: g.mentionsCut } : {}),
     ...(outOfDate !== undefined ? { outOfDate } : {}), ...(probs.length ? { problems: probs } : {}),
   };
 }
@@ -48,7 +48,7 @@ export function formatGraphReport(id: string, g: GraphReport, indent = ''): stri
   if (g.state === 'absent') lines.push(`${head} absent: ${g.reason ?? `run nexus-librarian index ${id}`}`);
   else {
     const cut = g.truncated ? `; TRUNCATED${g.dropped?.entities ? ` (entities ${n(g.dropped.entities.kept)} of ${n(g.dropped.entities.total)})` : ''}${g.dropped?.relations ? ` (relations ${n(g.dropped.relations.kept)} of ${n(g.dropped.relations.total)})` : ''}` : '; not truncated';
-    lines.push(`${head} ${g.state}: ${n(g.entities ?? 0)} entities, ${n(g.relations ?? 0)} relations, ${n(g.documents ?? 0)} documents (rules v${g.rulesVersion}, made ${g.builtAt}${cut})${g.state === 'stale' ? `; ${g.reason}` : ''}${g.outOfDate ? `; the passages changed since: run nexus-librarian index ${id}` : ''}`);
+    lines.push(`${head} ${g.state}: ${n(g.entities ?? 0)} entities, ${n(g.relations ?? 0)} relations; ${formatDocumentCounts(g.documents ?? 0, g.citedNumbers)} (rules v${g.rulesVersion}, made ${g.builtAt}${cut})${g.state === 'stale' ? `; ${g.reason}` : ''}${g.outOfDate ? `; the passages changed since: run nexus-librarian index ${id}` : ''}`);
   }
   if (g.mentionsCut) lines.push(`${indent}  ${formatMentionsCut(g.mentionsCut)}`);
   for (const p of g.problems ?? []) lines.push(`${indent}  graph pattern: ${p}`);
@@ -81,9 +81,10 @@ export function formatEntityResult(ref: string, r: EntityResult): string {
   const nameOf = new Map(r.nodes.map((x) => [x.id, `${oneLine(x.kind, 30)} ${oneLine(x.name, 80)}`]));
   const lines = [`${oneLine(e.kind, 30)}  ${oneLine(e.name, 100)}  (${oneLine(e.id, 200)})`];
   if (e.aliases?.length) lines.push(`  also written: ${e.aliases.map((a) => oneLine(a, 80)).join(', ')}`);
-  lines.push(`  named in ${e.mentions ?? 0} ${e.mentions === 1 ? 'passage' : 'passages'}${r.documents.length ? ` of ${r.documents.length}${r.documents.length >= 20 ? '+' : ''} ${r.documents.length === 1 ? 'document' : 'documents'}` : ''}`);
+  const total = e.documentCount ?? r.documents.length;
+  lines.push(`  named in ${e.mentions ?? 0} ${e.mentions === 1 ? 'passage' : 'passages'}${total ? ` of ${n(total)} ${total === 1 ? 'document' : 'documents'}` : ''}`);
   if (r.edges.length) lines.push(`  connected to: ${neighbours(e.id, r.edges).slice(0, 12).map((x) => `${nameOf.get(x.id) ?? '?'} (${x.kinds.length === 1 ? `${oneLine(x.kinds[0]!, 30)}${x.total > 1 ? `, ${x.total}` : ''}` : `${x.kinds.map((k) => oneLine(k, 30)).join(', ')}; ${x.total} in all`})`).join('; ')}`);
-  if (r.documents.length) lines.push(`  documents: ${r.documents.slice(0, 10).map((d) => `${docLabel(d)}${d.shared ? ` (${d.shared})` : ''}`).join('; ')}`);
+  if (r.documents.length) { const shown = Math.min(10, r.documents.length); lines.push(`  documents${shown < total ? ` (first ${shown} of ${n(total)})` : ''}: ${r.documents.slice(0, shown).map((d) => `${docLabel(d)}${d.shared ? ` (${d.shared})` : ''}`).join('; ')}`); }
   for (const p of (r.passages ?? []).slice(0, 8)) lines.push(`  passage: ${oneLine(p.documentId, 160)}${p.heading ? ` › ${oneLine(p.heading, 100)}` : ''}  (lines ${oneLine(p.lines, 20)})`);
   if (r.note) lines.push(oneLine(r.note, 300));
   return lines.join('\n');
