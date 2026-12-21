@@ -4,7 +4,8 @@
  *  A vector is keyed by a CONTENT key, sha1(file, heading, text), never by `Chunk.id` (`file#n` shifts when a heading is inserted above it), so an unchanged passage keeps its vector across edits elsewhere.
  *  vectors.bin: 16-byte header (magic `LBV1`, 1 byte int8 = 1 / float32 = 0, 3 zero bytes, the 8-byte build id that vectors.meta.json repeats) then `count * dim` values in key order: int8 (the L2-normalised
  *  component times 127, rounded) or little-endian float32. vectors.meta.json: { version, model, endpointHost, dim, quantize, count, keys[], prefixes, builtAt, buildId }.
- *  Both files are written atomically (temp file + rename), mode 0600, in a 0700 folder. A file pair that does not belong together (an interrupted write, a hand edit) reads as unusable, never as wrong results. */
+ *  Both files are written atomically (temp file + rename), mode 0600, in a 0700 folder. The built-in embedder adds optional meta fields (provider, runtime, weights and tokenizer hashes, pooling, longest text, precision, and `adoptedFrom` after
+ *  `index --verify-adopt`): see VectorMeta. A file pair that does not belong together (an interrupted write, a hand edit) reads as unusable, never as wrong results. */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -18,7 +19,15 @@ export const VECTORS_META = 'vectors.meta.json';
 const MAGIC = 'LBV1'; const HEADER = 16;
 const LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
 
-export interface VectorMeta { version: 1; model: string; endpointHost: string; dim: number; quantize: 'int8' | 'float32'; count: number; keys: string[]; prefixes: { query: string; document: string }; builtAt: string; buildId: string; }
+/** What makes the vectors of the built-in embedder what they are: the runtime, the weights file and the tokenizer (by hash: another conversion of the same model gives different numbers), how the hidden states are pooled, the longest text, and the label of the precision. */
+export interface EmbedderIdentity { runtime: string; modelFile: string; modelSha256: string; tokenizerSha256: string; pooling: 'cls' | 'mean'; maxTokens: number; precision?: string }
+/** How an index built through an embedding service was taken over by the built-in embedder (`index --verify-adopt`): where the rows came from and what the check found. */
+export interface AdoptedFrom { endpointHost: string; at: string; /** passages re-embedded for the check */ checked: number; /** of them, rows that were byte for byte the stored ones */ identical: number; /** the lowest cosine between a re-embedded row and its stored row */ minCosine: number }
+/** vectors.meta.json. The fields after `buildId` are optional and only written by the built-in embedder (`provider: "local"`); a file without `provider` was built through an endpoint. Old readers ignore them. */
+export interface VectorMeta {
+  version: 1; model: string; endpointHost: string; dim: number; quantize: 'int8' | 'float32'; count: number; keys: string[]; prefixes: { query: string; document: string }; builtAt: string; buildId: string;
+  provider?: 'openai-compatible' | 'local'; runtime?: string; modelFile?: string; modelSha256?: string; tokenizerSha256?: string; pooling?: 'cls' | 'mean'; maxTokens?: number; precision?: string; adoptedFrom?: AdoptedFrom;
+}
 
 export const vectorDir = (storeDir: string, corpusId: string): string => path.dirname(indexPath(storeDir, corpusId));
 
@@ -92,7 +101,7 @@ export function float32Bytes(v: Float32Array): Uint8Array { const out = new Uint
 export const encodeRow = (v: Float32Array, quantize: 'int8' | 'float32'): Uint8Array => (quantize === 'int8' ? quantizeInt8(v) : float32Bytes(v));
 
 export interface VectorRow { key: string; raw: Uint8Array }
-export interface VectorInfo { model: string; endpointHost: string; dim: number; quantize: 'int8' | 'float32'; prefixes: { query: string; document: string } }
+export interface VectorInfo { model: string; endpointHost: string; dim: number; quantize: 'int8' | 'float32'; prefixes: { query: string; document: string }; /** the built-in embedder's identity (absent for an endpoint) */ embedder?: EmbedderIdentity; adoptedFrom?: AdoptedFrom }
 
 /** Write the whole store: vectors.bin first, vectors.meta.json (the commit marker) second, each through a temp file and a rename. */
 export function writeVectors(storeDir: string, corpusId: string, rows: VectorRow[], info: VectorInfo): VectorMeta {
@@ -100,25 +109,62 @@ export function writeVectors(storeDir: string, corpusId: string, rows: VectorRow
   const bytes = info.quantize === 'int8' ? 1 : 4; const rowBytes = info.dim * bytes; const buildId = crypto.randomBytes(8).toString('hex');
   const buf = Buffer.alloc(HEADER + rows.length * rowBytes); buf.write(MAGIC, 0, 'latin1'); buf[4] = info.quantize === 'int8' ? 1 : 0; Buffer.from(buildId, 'hex').copy(buf, 8);
   rows.forEach((r, i) => { if (r.raw.length !== rowBytes) throw new Error('vector row has the wrong length'); buf.set(r.raw, HEADER + i * rowBytes); });
-  const meta: VectorMeta = { version: 1, model: info.model, endpointHost: info.endpointHost, dim: info.dim, quantize: info.quantize, count: rows.length, keys: rows.map((r) => r.key), prefixes: info.prefixes, builtAt: new Date().toISOString(), buildId };
-  const put = (name: string, data: Buffer | string): void => {
-    const file = path.join(dir, name); const tmp = `${file}.${process.pid}.tmp`;
-    try { fs.writeFileSync(tmp, data, { mode: 0o600 }); fs.chmodSync(tmp, 0o600); fs.renameSync(tmp, file); } catch (e) { try { fs.unlinkSync(tmp); } catch { /* nothing to clean */ } throw e; }
-  };
-  put(VECTORS_BIN, buf); put(VECTORS_META, JSON.stringify(meta)); forgetVectors(storeDir, corpusId);
+  const e = info.embedder;
+  const meta: VectorMeta = { version: 1, model: info.model, endpointHost: info.endpointHost, dim: info.dim, quantize: info.quantize, count: rows.length, keys: rows.map((r) => r.key), prefixes: info.prefixes, builtAt: new Date().toISOString(), buildId,
+    ...(e ? { provider: 'local' as const, runtime: e.runtime, modelFile: e.modelFile, modelSha256: e.modelSha256, tokenizerSha256: e.tokenizerSha256, pooling: e.pooling, maxTokens: e.maxTokens, ...(e.precision ? { precision: e.precision } : {}) } : {}), ...(info.adoptedFrom ? { adoptedFrom: info.adoptedFrom } : {}) };
+  putFile(dir, VECTORS_BIN, buf); putFile(dir, VECTORS_META, JSON.stringify(meta)); forgetVectors(storeDir, corpusId);
   return meta;
 }
+function putFile(dir: string, name: string, data: Buffer | string): void {
+  const file = path.join(dir, name); const tmp = `${file}.${process.pid}.tmp`;
+  try { fs.writeFileSync(tmp, data, { mode: 0o600 }); fs.chmodSync(tmp, 0o600); fs.renameSync(tmp, file); } catch (e) { try { fs.unlinkSync(tmp); } catch { /* nothing to clean */ } throw e; }
+}
 
-/** Why stored vectors cannot answer for these settings (null = they can). Model, dimension and document prefix change what a vector means; the host is part of it so that a configuration file cannot redirect questions to another server until `index` has been run for it. */
-export function vectorCompat(meta: VectorMeta, s: EmbeddingSettings): string | null {
+/** Rewrite ONLY vectors.meta.json: the rows (vectors.bin, and the build id both files carry) are untouched. Used to hand an index to another embedder that was shown to reproduce its rows (`index --verify-adopt`). Returns the new meta, or null when there is no readable pair. */
+export function rewriteMeta(storeDir: string, corpusId: string, change: (m: VectorMeta) => VectorMeta): VectorMeta | null {
+  const rd = readVectors(storeDir, corpusId); if (rd.state !== 'ok') return null;
+  const next = change({ ...rd.set.meta }); if (next.buildId !== rd.set.meta.buildId || next.count !== rd.set.meta.count || next.dim !== rd.set.meta.dim || next.quantize !== rd.set.meta.quantize || next.keys.length !== rd.set.meta.keys.length) throw new Error('the meta rewrite may not change the rows');
+  putFile(vectorDir(storeDir, corpusId), VECTORS_META, JSON.stringify(next)); forgetVectors(storeDir, corpusId);
+  return next;
+}
+
+/** What the built-in embedder found on this machine, to compare with what the vectors recorded (the hashes are only known after the files were read). */
+export interface FoundIdentity { runtime?: string; modelSha256?: string; tokenizerSha256?: string }
+const name = (runtime: string): string => runtime.split('@')[0] ?? runtime;
+const short = (h: string): string => h.slice(0, 12);
+/** What differs between the embedder that made these vectors and the one the settings name (null = nothing recorded differs). Only what BOTH sides know is compared. */
+export function localIdentityMismatch(meta: Pick<VectorMeta, 'pooling' | 'maxTokens' | 'precision' | 'modelSha256' | 'tokenizerSha256' | 'runtime'>, s: EmbeddingSettings, found?: FoundIdentity): string | null {
+  const l = s.local; if (!l) return null;
+  if (meta.pooling !== undefined && meta.pooling !== l.pooling) return `pooling changed (${meta.pooling} -> ${l.pooling})`;
+  if (meta.maxTokens !== undefined && meta.maxTokens !== l.maxTokens) return `the longest text changed (${meta.maxTokens} -> ${l.maxTokens} tokens)`;
+  if (meta.precision !== undefined && l.precision !== undefined && meta.precision !== l.precision) return `the precision label changed (${meta.precision} -> ${l.precision})`;
+  if (found?.modelSha256 && meta.modelSha256 && found.modelSha256 !== meta.modelSha256) return `the model file changed (sha256 ${short(meta.modelSha256)} -> ${short(found.modelSha256)})`;
+  if (found?.tokenizerSha256 && meta.tokenizerSha256 && found.tokenizerSha256 !== meta.tokenizerSha256) return `the tokenizer file changed (sha256 ${short(meta.tokenizerSha256)} -> ${short(found.tokenizerSha256)})`;
+  if (found?.runtime && meta.runtime && name(found.runtime) !== name(meta.runtime)) return `the runtime changed (${name(meta.runtime)} -> ${name(found.runtime)})`;
+  return null;
+}
+const providerOf = (m: VectorMeta): 'openai-compatible' | 'local' => m.provider ?? 'openai-compatible';
+const settingsProvider = (s: EmbeddingSettings): 'openai-compatible' | 'local' => s.provider ?? 'openai-compatible';
+
+/** Why stored vectors cannot answer for these settings (null = they can). Model, dimension and document prefix change what a vector means; the host is part of it so that a configuration file cannot redirect questions to another server until `index` has been run for it.
+ *  With the built-in embedder the vectors must also have been made by it (never rows of another embedder, even of the same model name) and, where both sides recorded them, with the same pooling, text length and
+ *  precision label; `found` (the hashes of the files the embedder loaded) adds the weights, the tokenizer and the runtime. */
+export function vectorCompat(meta: VectorMeta, s: EmbeddingSettings, found?: FoundIdentity): string | null {
   if (meta.model !== s.model) return `the model changed (${meta.model} -> ${s.model})`;
   if (s.dimensions && meta.dim !== s.dimensions) return `the dimension changed (${meta.dim} -> ${s.dimensions})`;
   if ((meta.prefixes?.document ?? '') !== s.documentPrefix) return 'the document prefix changed';
+  const was = providerOf(meta); const now = settingsProvider(s);
+  if (now === 'local' && was !== 'local') return `these vectors were built through an embedding service (${meta.endpointHost}), not by the built-in embedder`;
+  if (now !== 'local' && was === 'local') return 'these vectors were built by the built-in embedder, and the settings now name an endpoint';
+  if (now === 'local') { const m = localIdentityMismatch(meta, s, found); if (m) return m; }
   if (meta.endpointHost !== s.host) return `the endpoint changed (${meta.endpointHost} -> ${s.host})`;
   return null;
 }
-/** Can `index` carry these vectors over? Same as vectorCompat without the host (running `index` is what confirms a new host) and with the same storage format. */
-export function vectorReusable(meta: VectorMeta, s: EmbeddingSettings): boolean { return meta.model === s.model && (!s.dimensions || meta.dim === s.dimensions) && (meta.prefixes?.document ?? '') === s.documentPrefix && meta.quantize === s.quantize; }
+/** Can `index` carry these vectors over? Same as vectorCompat without the host (running `index` is what confirms a new host) and with the same storage format; never across embedders (a service and the built-in one, or two different weights files). */
+export function vectorReusable(meta: VectorMeta, s: EmbeddingSettings, found?: FoundIdentity): boolean {
+  return meta.model === s.model && (!s.dimensions || meta.dim === s.dimensions) && (meta.prefixes?.document ?? '') === s.documentPrefix && meta.quantize === s.quantize
+    && providerOf(meta) === settingsProvider(s) && (settingsProvider(s) !== 'local' || localIdentityMismatch(meta, s, found) === null);
+}
 
 export interface Alignment { /** vector row of each passage, -1 = none yet */ rows: Int32Array; embedded: number; total: number }
 const alignMemo = new WeakMap<Chunk[], WeakMap<VectorSet, Alignment>>();

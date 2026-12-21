@@ -6,6 +6,7 @@ import path from 'node:path';
 import { answer as makeAnswer, isPrivateEndpoint, type Answer } from './answer.js';
 import { loadConfig, storeRoot, type CorpusConfig, type LibrarianConfig } from './config.js';
 import type { NeuralCtx } from './neural.js';
+import type { LocalOpts } from './embed/localEmbedder.js';
 import { search as searchCorpus, searchAsync as searchCorpusAsync, type Hit, type SearchMeta } from './retrieve.js';
 import { rerankHits, resolveRerank, type RerankInfo } from './rerank.js';
 import { buildIndex } from './store.js';
@@ -109,7 +110,7 @@ function betterElsewhere(cfg: LibrarianConfig, store: string, env: NodeJS.Proces
 }
 
 /** `rerankFetch`: the `fetch` the reranker call uses (tests inject a fake; default: the global one). */
-export interface OpenLibraryOptions { rerankFetch?: typeof fetch }
+export interface OpenLibraryOptions { rerankFetch?: typeof fetch; /** how the built-in embedder is run (hosts: where its worker file is; tests: a stand-in runtime) */ local?: LocalOpts }
 
 export function openLibrary(cfg: LibrarianConfig = loadConfig(), env: NodeJS.ProcessEnv = process.env, lo: OpenLibraryOptions = {}): Library {
   const store = storeRoot(cfg, env);
@@ -132,7 +133,7 @@ export function openLibrary(cfg: LibrarianConfig = loadConfig(), env: NodeJS.Pro
   };
   // The same search with the neural leg. It mirrors `search` above (the per-library result comes from retrieve.ts searchAsync, which IS the synchronous search when no embedding block applies); one question is embedded once, however many libraries are read.
   const searchAsync = async (query: string, opts: SearchOptions = {}): Promise<{ hits: Hit[]; note?: string; rerank?: RerankInfo }> => {
-    const k = Math.max(1, Math.min(opts.k ?? 6, 20)); const merged: Hit[] = []; const notes: string[] = []; const ctx: NeuralCtx = { queries: new Map() };
+    const k = Math.max(1, Math.min(opts.k ?? 6, 20)); const merged: Hit[] = []; const notes: string[] = []; const ctx: NeuralCtx = { queries: new Map(), ...(lo.local ? { local: lo.local } : {}) };
     const picked = pick(opts);
     // a top-level `rerank` block (and only then): the fused top passages are reranked, so the candidate list must be at least that long. Without a block `rr` is `none` and nothing below differs from before.
     const rr = cfg.rerank ? resolveRerank(cfg, picked, env) : ({ kind: 'none' } as const);

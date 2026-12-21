@@ -1,6 +1,6 @@
 {
   "name": "@nexus-cortex/librarian",
-  "version": "0.10.2",
+  "version": "0.11.0",
   "description": "Cited answers over a corpus for AI agents and people: point it at the nexus-cortex docs, a company SOP folder or any document set. MCP server (corpus_list / corpus_search / corpus_answer), CLI (`nexus-librarian ask`), and the `/ask` verb. Local by default; extractive answers need no model.",
   "type": "module",
   "main": "./dist/index.js",
@@ -42,7 +42,13 @@
   },
   "peerDependencies": {
     "zod": "^3.25.0 || ^4.0.0",
-    "@modelcontextprotocol/sdk": "^1.0.0"
+    "@modelcontextprotocol/sdk": "^1.0.0",
+    "onnxruntime-node": "~1.31.0"
+  },
+  "peerDependenciesMeta": {
+    "onnxruntime-node": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "esbuild": "0.25.12",

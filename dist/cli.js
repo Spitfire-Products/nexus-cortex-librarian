@@ -19,8 +19,9 @@ import {
   listDocuments,
   metaFieldsOf,
   metadataHelp,
+  verifyAdopt,
   visionHelp
-} from "./chunk-JA6KK4BB.js";
+} from "./chunk-EF3JC5EM.js";
 import {
   LibraryBusyError,
   SetupError,
@@ -46,7 +47,8 @@ import {
   scopeNote,
   setCorpusScope,
   withLibraryLock
-} from "./chunk-2HHPOCNK.js";
+} from "./chunk-NSOXSIKI.js";
+import "./chunk-OLXVLXZK.js";
 import {
   buildIndex,
   describePlan,
@@ -69,17 +71,17 @@ import {
   resolveGraph,
   storeRoot,
   validateMetaFilter
-} from "./chunk-M4UWRFHT.js";
-import "./chunk-GWO4SI2K.js";
-import "./chunk-7KO66BL4.js";
-import "./chunk-3SYJYB7Y.js";
-import "./chunk-OLXVLXZK.js";
+} from "./chunk-U2ETARWZ.js";
 import "./chunk-RRHMZRWC.js";
+import "./chunk-GWO4SI2K.js";
+import "./chunk-P2MSPM2W.js";
 import "./chunk-5N6NSZWG.js";
+import "./chunk-7KO66BL4.js";
 import "./chunk-B3UDNYKL.js";
 import "./chunk-5BM2ABLE.js";
 import "./chunk-KZNICVLK.js";
 import "./chunk-KMMJQDIJ.js";
+import "./chunk-3SYJYB7Y.js";
 
 // src/cli.ts
 var args = process.argv.slice(2);
@@ -93,7 +95,7 @@ if (cmd === "documents" && (args.includes("--help") || args.includes("-h"))) {
   process.exit(0);
 }
 if (cmd === "serve" || cmd === "key") {
-  const { runHttpCommand } = await import("./command-ENNYXOBN.js");
+  const { runHttpCommand } = await import("./command-VK7ROJ4D.js");
   process.exit(await runHttpCommand(args));
 }
 if (cmd === void 0 || args.includes("--help") || args.includes("-h") || cmd === "help") {
@@ -240,6 +242,26 @@ switch (cmd) {
     break;
   case "index":
     for (const c of lib.cfg.corpora.filter((x) => !positional[0] || x.id === positional[0])) {
+      if (has("--verify-adopt")) {
+        if (!positional[0]) {
+          console.error("nexus-librarian: --verify-adopt needs a library: nexus-librarian index <library> --verify-adopt");
+          process.exitCode = 3;
+          break;
+        }
+        try {
+          await withLibraryLock(storeRoot(lib.cfg), c.id, async () => {
+            const a = await verifyAdopt(c, lib.cfg, storeRoot(lib.cfg), process.env);
+            for (const l of a.lines) console.log(l);
+            if (a.exitCode) process.exitCode = Math.max(Number(process.exitCode ?? 0), a.exitCode);
+          }, { onWait: (h, sec) => console.error(`nexus-librarian: library "${c.id}" is being indexed by pid ${h?.pid ?? "unknown"} (started ${h?.started ?? "unknown"}); waiting up to ${sec} s for it (LIBRARIAN_LOCK_WAIT_SEC)`) });
+        } catch (err) {
+          if (err instanceof LibraryBusyError) {
+            console.error(`nexus-librarian: ${err.message}`);
+            process.exitCode = 3;
+          } else throw err;
+        }
+        continue;
+      }
       if (has("--count-pages")) {
         const p = await pageReadPlan(c, lib.cfg, storeRoot(lib.cfg));
         console.log(formatPageReadPlan(p));

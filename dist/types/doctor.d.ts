@@ -1,6 +1,7 @@
 import { type CorpusConfig, type LibrarianConfig } from './config.js';
 import { type AnswerLeg, type LevelSummary } from './levelReport.js';
 import { type NeuralReport } from './neural.js';
+import type { LocalOpts } from './embed/localEmbedder.js';
 import { type RerankReport } from './rerank.js';
 import type { GraphReport } from './graphTypes.js';
 import { type SemanticState, type SgrepResolution } from './sgrep.js';
@@ -96,6 +97,7 @@ export interface DoctorReport {
     rerank?: RerankReport;
 }
 export interface DoctorOptions {
+    local?: LocalOpts; /** only this corpus (any corpus id, in scope or not) */
     corpus?: string; /** every corpus, the built-in docs included */
     all?: boolean;
     cwd?: string;

@@ -48,6 +48,19 @@ Parts List.xlsx › Parts!A12:F18             (sheet and cell range; CSV: the fi
 ```
 `"sensitive": true` keeps passages off any answer model that is not on this machine or a private network (the answer stays extractive and says so). Upgrading from 0.1.x: the stored index is rebuilt once on the next search or `index` (text files are re-read, nothing is lost).
 
+## 0.11.0 (a built-in embedder: the neural leg without a service)
+
+The neural leg no longer needs a second program. `"provider": "local"` runs the embedding model inside the librarian's own process, in a worker thread, from files you put on the machine; nothing is downloaded and nothing is sent anywhere. Everything below changes behaviour ONLY for a library whose `embedding` block says `"provider": "local"`: with an endpoint or with no block, every output is what it was (the dark-identity golden passes unchanged). In one library's test of 8 re-worded questions (bge-base-en-v1.5), the neural leg found 7 and words alone found 2.
+
+- **`"provider": "local"`** with `modelDir` (the folder holding the weights file and `tokenizer.json`), and optionally `modelFile` (default `model_optimized.onnx`), `runtimeDir` (a folder whose `node_modules` holds `onnxruntime-node`), `threads` (2), `maxTokens` (512), `pooling` (`cls`) and `precision` (a label). `batch` defaults to 8 and a question may wait 8 s (it can queue behind a running batch). New section "A built-in embedder (no service)" below.
+- **The runtime is an optional peer dependency** (`onnxruntime-node@~1.31.0`, MIT), found at run time and never imported when the package loads: without it the package imports and works, and a search falls back to words (and sgrep) exactly as when an endpoint is down, with the one line that fixes it in the note, in `doctor` and in `status`.
+- **Off the host's thread.** A model run blocks its thread for its whole length, so it runs in one worker thread (`dist/embedWorker.js`, a new build entry) shared by every library and every `createLibrarian` instance in the process: one copy of the weights, a question goes ahead of queued indexing batches, and a question that finds the model still loading waits at most 3 seconds and then gives up with a note while the load goes on.
+- **A vector file knows who made it.** `vectors.meta.json` gains optional `provider`, `runtime`, `modelFile`, `modelSha256`, `tokenizerSha256`, `pooling`, `maxTokens`, `precision` and `adoptedFrom`. Rows made by another embedder (an embedding service, another weights file or tokenizer, another pooling or text length) are never searched or reused: the state is `reindex` and the reason says which. Another conversion of the same model gives different numbers (cosine 0.986 to 0.994 to the one measured here), which is why the weights hash is recorded.
+- **`nexus-librarian index <library> --verify-adopt`** keeps an index that was built through an embedding service when the built-in embedder reproduces it: up to 20 stored passages are embedded again and compared with their stored rows byte for byte; only if every one is identical is `vectors.meta.json` rewritten (the rows stay), otherwise nothing changes and the answer says `index --force`. Never automatic.
+- **API (all additions, `CONTRACT_VERSION` stays 1):** `embed(id, { force, onProgress })` builds the vectors (what `index` does after reading the documents), `verifyAdopt(id)`, `embeddingStatus(id?, { hash })` (per library: provider, model, files and runtime found and where it looked, hashes recorded and found, vectors, whether they need to be rebuilt and why, load time and resident memory), `prepare(id)` (load the model now), and the option `localEmbedder` of `createLibrarian` (`workerFile`, `runtimeFrom`).
+- **`status` and `doctor`** print, for the built-in embedder, the model folder and the two files, the runtime and where it was found, the hashes the vectors recorded against the ones found, the load time and the resident memory, and for each problem ONE `fix:` line (the exact `npm install` line, or which file to copy into which folder). A `sensitive` library may use it (it is private by construction); an endpoint outside private networks is still refused.
+- **New optional keys only:** `provider`, `fix` and `local` on the `neural` of `status` / `doctor` (only for the built-in embedder); `fix` and `provider` on the outcome of a neural call. The sentence for an unknown `provider` now names both: `provider must be "openai-compatible" or "local"`.
+
 ## 0.10.2 (the entity graph after its second field round)
 
 Three more libraries read the graph of 0.10.1 and found names that were not names, a heading that stayed a topic next to its own document, and one figure that was wrong. As before, everything below changes what a graph looks like ONLY when a `graph` block is configured: with none, every output is byte-identical to 0.9.0 (the dark-identity golden passes unchanged) and the three pinned MCP tool schemas hash the same. The graph rules are now version 3 (`rulesVersion`): a `graph.json` and a `graph.docs.json` made by 0.10.1 (or 0.10.0) are read as out of date and made again at the next `index` or `refresh`, from every document; nothing of the old files is reused. No JSON field is renamed or removed; the new ones are named at the end.
@@ -420,7 +433,7 @@ This install: retrieval level 1 for the library (word matching only: sgrep absen
 **Neural embeddings (optional, off unless configured).** With an `embedding` block the search also asks any OpenAI-compatible `/v1/embeddings` endpoint (a local server such as Ollama or llama.cpp, or a hosted one) for the meaning of the passages and of the question, so a question that shares no word with the passage that answers it can still find it. Without the block nothing changes: every output (CLI, `search --json`, MCP tools and their schemas, `doctor`, `status`) is exactly what it was before, apart from the `level:` line and, from 0.8.0, the level report lines described above.
 
 ```
-{ "embedding": { "provider": "openai-compatible",          // the only provider
+{ "embedding": { "provider": "openai-compatible",          // default; or "local" = the embedder that runs inside this process (see "A built-in embedder (no service)" below)
                  "baseUrl": "http://127.0.0.1:11434/v1",   // required; POST {baseUrl}/embeddings
                  "model": "nomic-embed-text",              // required
                  "apiKeyEnv": "MY_EMBEDDING_KEY",          // the NAME of an environment variable (never the key); sent as a bearer token, never logged or stored
@@ -438,10 +451,74 @@ The block can also sit inside one library (`"embedding": { "model": "…" }` ove
 - **Build the vectors:** `nexus-librarian index [id]` embeds the passages that have no vector yet and reuses every unchanged one (a second run sends nothing; an edited file re-embeds only its changed passages; moving the folder re-embeds nothing). Progress goes to stderr. An interrupted run keeps what it embedded and the next run continues. `--force` embeds everything again. `add` and `refresh` do not embed: run `index` afterwards (`doctor` and `status` say how many passages wait: `stale 3 of 40`).
 - **What leaves the machine.** An endpoint on this machine or a private network (loopback, 10/8, 172.16/12, 192.168/16, link-local, `*.local`, `*.localhost`; judged by the host name only, no DNS lookup) is used as is. Any other endpoint makes `index` print an estimate (passages, characters, roughly tokens; never a price) and stop with exit code 3 until you pass `--yes`; `index --dry-run` prints the estimate for any endpoint and sends nothing. A library marked `"sensitive": true` accepts only a private-network endpoint, for indexing AND for questions, and `--yes` does not change that. Changing the endpoint host of stored vectors to one off the private networks also needs `--yes`, and a question is never sent to a host other than the one the vectors were built against until `index` has been run for the new host.
 - **The search** (`search`, `ask`, `eval`, the MCP tools, from the CLI, a host process or the worker thread): the question is embedded once, the stored vectors are scanned flat (no vector database), and the best passages are fused with the word-matching ones by the same rank fusion. With `engine: "auto"` the neural leg REPLACES sgrep while it answers; when it does not (the endpoint is down, slow, answers with vectors of another length, the model changed, no vectors built yet) sgrep takes over if it is installed, otherwise word matching alone, and the fallback is recorded and reported: `doctor` shows it, and `search --json` carries a `note` (the MCP `corpus_search` result has it in its `note`, `corpus_answer` ends with it). The `note` appears only when an `embedding` block applies and its leg did not fully answer. `engine: "embedding"` never starts sgrep; `engine: "both"` fuses the two semantic legs; `engine: "sgrep"` ignores the block. Passages that have no vector yet are still found by words.
-- **Stored vectors** (`<store>/<library>/`, mode 0600): `vectors.bin` (16-byte header, then one row per passage, int8 or float32, keyed by `sha1(file, heading, text)`, not by the passage number that shifts when a heading is inserted) and `vectors.meta.json` (`model`, `endpointHost`, `dim`, `quantize`, `count`, `keys`, `prefixes`, `builtAt`, `buildId`). A different model, dimension, document prefix or endpoint host makes the vectors unusable: nothing is sent to the endpoint, searches fall back as above and `doctor` says `reindex` (run `nexus-librarian index <id>`, which reuses the vectors when only the host changed). A damaged or half-written pair is unusable too, never wrong results.
+- **Stored vectors** (`<store>/<library>/`, mode 0600): `vectors.bin` (16-byte header, then one row per passage, int8 or float32, keyed by `sha1(file, heading, text)`, not by the passage number that shifts when a heading is inserted) and `vectors.meta.json` (`model`, `endpointHost`, `dim`, `quantize`, `count`, `keys`, `prefixes`, `builtAt`, `buildId`; vectors made by the built-in embedder also record `provider`, `runtime`, `modelFile`, `modelSha256`, `tokenizerSha256`, `pooling`, `maxTokens` and, when set, `precision`, and an adopted index has `adoptedFrom`). A different model, dimension, document prefix or endpoint host makes the vectors unusable: nothing is sent to the endpoint, searches fall back as above and `doctor` says `reindex` (run `nexus-librarian index <id>`, which reuses the vectors when only the host changed). A damaged or half-written pair is unusable too, never wrong results.
 - **`doctor`** runs one real embedding call (the fixed probe question) per library whose vectors match and shows `ok`, `timeout` or `error` with the time and the model; `reindex`, `absent`, `stale n of m` and `off` need no call. A configured embedding leg that does not answer degrades the library (exit code 1) even when sgrep answers in its place.
 - **Switch:** `LIBRARIAN_EMBEDDING=off` (also `0`, `false`, `no`) makes the package ignore every `embedding` block: no embedding call, no stored vector read, today's Level 1 behaviour (a note says so). Its other variables are the ones above (`LIBRARIAN_SGREP_TIMEOUT_MS`, `LIBRARIAN_NO_WORKER`, `LIBRARIAN_WORKER_TIMEOUT_MS`, `LIBRARIAN_READONLY`, `LIBRARIAN_CONFIG`, and `LIBRARIAN_NO_RERANK` for the optional reranker below); the key variable is the one YOU name in `apiKeyEnv`.
 - **Not checked against a real service in this release's tests:** the endpoint is a fake server on 127.0.0.1 with deterministic vectors. Calibrate `semanticMin` on questions of your own (`nexus-librarian eval cases.tsv`) before relying on a model; sgrep's floors (0.30 / 0.50) do not transfer to another model.
+
+## A built-in embedder (no service)
+
+The neural leg of "Levels, and optional neural embeddings" normally asks an HTTP endpoint for vectors, which means a second program that must be installed, started and kept running. `"provider": "local"` puts the embedding model INSIDE the librarian's process instead: nothing to start, nothing sent anywhere (a `sensitive` library may use it), and nothing is ever downloaded by the package. It runs on the CPU, in a worker thread (a model run blocks its thread; the thread that serves your searches is never held), one copy of the weights for the whole process however many libraries and `createLibrarian` instances use it.
+
+It supports BERT-style WordPiece embedding models (the bge, e5 and MiniLM families); the one it was measured and tested with is **bge-base-en-v1.5**. A `tokenizer.json` of another kind is refused with a sentence.
+
+```
+{ "embedding": { "provider": "local",
+                 "model": "BAAI/bge-base-en-v1.5",                 // the name recorded in the vector file (required)
+                 "modelDir": "/srv/models/bge-base-en-v1.5",        // required, absolute: the weights file and tokenizer.json
+                 "modelFile": "model_optimized.onnx",               // default
+                 "runtimeDir": "/srv/librarian-runtime",            // optional: a folder whose node_modules holds onnxruntime-node
+                 "threads": 2, "maxTokens": 512, "pooling": "cls",  // the defaults (batch defaults to 8)
+                 "queryPrefix": "Represent this sentence for searching relevant passages: ",
+                 "semanticMin": 0.5 } }                             // quantize, documentPrefix, timeoutMs ... as for an endpoint
+```
+
+**Put three things on the machine** (nothing else is needed, and the machine may be offline):
+
+1. **The runtime.** `onnxruntime-node` is an optional peer dependency (MIT), not installed with the librarian. Install it WITH the variable below, in the folder of your application, or into a folder of its own that you name in `runtimeDir`:
+   ```
+   ONNXRUNTIME_NODE_INSTALL=skip npm install onnxruntime-node@~1.31.0
+   ONNXRUNTIME_NODE_INSTALL=skip npm install --prefix /srv/librarian-runtime onnxruntime-node@~1.31.0     # into runtimeDir
+   ```
+   Without the variable, `npm install` on Linux x64 downloads a 284 MB GPU library this embedder never uses (569 MB installed instead of 297 MB). It is looked for in `runtimeDir`, then where the librarian is installed, then in the current project. The package ships native binaries for Linux x64 and arm64, macOS arm64 and Windows x64 and arm64 (none for macOS x64 or musl Linux).
+2. **The model folder** (any folder; `modelDir` names it). For bge-base-en-v1.5, exactly these two files, copied from a machine with a connection (public files, MIT licence):
+
+   | file | bytes | sha256 | from |
+   |---|---|---|---|
+   | `model_optimized.onnx` | 217,824,172 | `4e556722bc4f65716c544c8a931f1e90fb3f866e5741fd93a96f051d673339c7` | the Hugging Face repository `qdrant/bge-base-en-v1.5-onnx-q`, revision `199291fdd1aa89faf9c20b722dc72ad5e17aa0d0` |
+   | `tokenizer.json` | 711,396 | `d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66` | the repository `BAAI/bge-base-en-v1.5` (the same file is in the qdrant one) |
+
+   **Use that weights file and no other conversion of the model.** It is the one the common Python embedding service for this model loads: with it this embedder reproduced the service's stored int8 rows byte for byte (20 of 20 questions and 20 of 20 passages, at 1, 2 and 4 threads and batches of 1, 8 and 20). The 110 MB int8-weights conversion (`model_quantized.onnx`) differs by cosine 0.986 to 0.994, changes the best hit of some questions, and gives a different vector for the same text depending on what else is in its batch. The vector file records the weights' hash, so a different file makes `doctor` say `reindex` rather than search wrong rows.
+3. **The setting** above. Then `nexus-librarian doctor` loads the model, probes it and prints what it found; `nexus-librarian index <id>` builds the vectors; a missing file, folder or runtime is a one-line `fix:` in `doctor` and `status`.
+
+**An index that a service built (adopting it).** Rows made by an embedding service are never read by this embedder on trust: the state is `reindex` ("built through an embedding service"). If the service ran the same model with the same weights file (the table above), run
+
+```
+nexus-librarian index handbook --verify-adopt
+handbook: adopted 1,200 stored rows: all 20 sampled rows are identical to the ones the service made (lowest cosine 1). Only vectors.meta.json was rewritten; the vectors are as they were. Questions are now embedded inside this process.
+```
+
+It embeds a sample of up to 20 stored passages (the same ones every time) and compares each new row with the stored row byte for byte. All identical: ONLY `vectors.meta.json` is rewritten (the rows and their build id stay), now naming the built-in embedder, its hashes and, in `adoptedFrom`, where the rows came from and what the check found. Any difference: nothing is changed (both files, byte for byte), the answer says how many rows differed and the lowest cosine, and the way forward is `nexus-librarian index handbook --force`. It runs only when asked. Through the API: `await librarian.verifyAdopt("handbook")`. Run it on the machine the library is served from: a CPU of another kind could in principle give the odd last-bit difference (not seen: the check passed at 1, 2 and 4 threads on the one machine tested).
+
+**Cost, as measured on one 4-core machine** (a Xeon with AVX-512, 8 GB, shared with a build, so read the times as pessimistic and the thread scaling above 2 as untrustworthy), 2 threads, bge-base-en-v1.5:
+
+| | measured |
+|---|---|
+| a question (about 25 tokens) | 35 to 38 ms median, 49 ms at most in the 20 timed |
+| creating the session | 0.9 s with the file in the page cache, 6.4 s on a cold read |
+| resident memory | about 495 MB after loading (665 MB at the peak of loading), up to about 900 MB after a batch of 16 long passages; a language model on the same machine needs its own share |
+| indexing | 8.7 passages per second at the default batch of 8 (a 1,300-passage library takes about 2.5 minutes; 27,500 passages would take about 53 minutes, extrapolated, not run) |
+| batch size | 8 is as fast as any; batch 32 of 512-token passages peaked at 1.4 GB, so leave `batch` alone unless memory is plentiful |
+
+A search never waits for an indexing run: a question goes ahead of queued indexing batches in the worker (it waits at most for the batch that is running). A question that arrives before the model has loaded waits at most 3 seconds and then falls back to words (and sgrep) with a note, while the model keeps loading; call `await librarian.prepare("handbook")` at start-up to pay the load up front. A load that failed because something is missing is remembered for a minute so that every question does not repeat it; `doctor` and `index` retry at once. `LIBRARIAN_EMBEDDING=off` still switches the whole leg off.
+
+**What is not there.**
+- No download command: the files are copied by hand (a command that fetches and verifies them is planned).
+- No GPU, and no unloading of an idle model.
+- Tested on Linux x64 only. macOS and Windows have runtime binaries in the `onnxruntime-node` package but were not tried; there is no build for macOS x64.
+- The tokenizer matches the reference implementation on every sentence tried and on all but a handful of code points that Unicode added after the reference's tables (text using only those characters would tokenize differently); it keeps the closing `[SEP]` when a text is cut at 512 tokens.
+- The built-in embedder checks nothing about free memory before it loads: on a machine that is short of memory the load fails (or the process is stopped by the system) rather than being refused beforehand.
+- The MCP server's own search worker thread loads its own copy of the model if it runs the neural leg; a host that also embeds the librarian in its main thread therefore holds two. Give the MCP server `LIBRARIAN_NO_WORKER=1` (or keep one of the two off the neural leg) when memory is tight.
 
 ## Optional reranking
 

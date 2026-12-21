@@ -27,6 +27,13 @@ import type { EntityResult, GraphEdge, GraphNode, RelatedDoc, RelatedResult } fr
 import { graphActive } from './graphQuery.js';
 import { refreshCorpus, SetupError } from './setup.js';
 import { libraryStatus } from './status.js';
+import { embedIndex, type EmbedIndexResult } from './neural.js';
+import { verifyAdopt, type AdoptResult } from './embed/adopt.js';
+import { embeddingStatusOf, type EmbeddingStatus } from './embed/embeddingStatus.js';
+import { getLocalEmbedder, DEFAULT_LOAD_TIMEOUT_MS, type LocalOpts } from './embed/localEmbedder.js';
+import { toEmbedError, resolveEmbedding } from './embed.js';
+import { LibraryBusyError, withLibraryLock } from './lock.js';
+import { isReadOnly } from './setup.js';
 import type { AnswerLeg } from './levelReport.js';
 import { copyMeta, listDocuments, metaFieldsOf } from './documents.js';
 import { resolveMetadata } from './metaConfig.js';
@@ -322,8 +329,22 @@ export interface DocumentsOptions {
   /** without an allow-list and without a library id: every registered library whatever the directory (as `all` of `search`) */ all?: boolean;
 }
 
+/** What `embed()` did for one library (the numbers `nexus-librarian index` prints). */
+export interface EmbedResult {
+  id: string; /** none = no embedding block applies; off / invalid = a block that is not used; up-to-date = nothing to embed; embedded = vectors were built; failed = it stopped (what was embedded is kept); refused = it needs a decision (an endpoint outside private networks) */ state: EmbedIndexResult['state'];
+  /** unique passages (by content) */ total: number; /** vectors carried over unchanged */ reused: number; /** vectors made now */ embedded: number; ms: number; /** the lines the command line prints, the fix included */ lines: string[];
+}
+/** What `verifyAdopt()` found: see `nexus-librarian index <library> --verify-adopt`. `adopted` = every sampled row was byte for byte the stored row and the vector file now names the built-in embedder; `differs` = nothing was changed, rebuild with `embed(id, { force: true })`. */
+export type VerifyAdoptResult = Omit<AdoptResult, 'corpus' | 'exitCode'> & { id: string };
+/** `embeddingStatus()`: per library, the state of the neural leg and, for the built-in embedder, the files and runtime found, the hashes, the vectors and what is loaded. */
+export type EmbeddingStatusResult = EmbeddingStatus;
+/** What `prepare()` loaded. */
+export interface PrepareResult { id: string; /** runtime and version, `onnxruntime-node@1.31.1` */ runtime: string; modelFile: string; modelBytes: number; modelSha256: string; tokenizerSha256: string; /** ms to create the model session */ loadMs: number; /** ms to hash the two files */ hashMs: number; /** resident memory of the whole process, in MB */ rssMb: number }
+
 /** The options of `createLibrarian()`. */
 export interface LibrarianOptions {
+  /** Advanced, for `"provider": "local"` (the built-in embedder): `workerFile` = where `embedWorker.js` is when the package's dist folder is not beside the running code (a bundled host); `runtimeFrom` = the file the "where the librarian is installed" lookup of onnxruntime-node starts from. The defaults are right for an installed package. */
+  localEmbedder?: LocalOpts;
   /** The library ids this Librarian may see (exact equality: no patterns, no prefixes, no case folding). Every other library does not exist for it: it cannot be named, listed, searched, answered from,
    *  refreshed or detected. An empty array allows NOTHING. An id that names no registered library is accepted and matches nothing (the process may start before its library exists). Absent = no restriction. */
   allowedCorpora?: readonly string[];
@@ -355,6 +376,14 @@ export interface Librarian {
   refresh(id: string): Promise<RefreshResult>;
   /** Is semantic search answering? `doctor()` = every visible library in scope; `doctor(id)` = one. */
   doctor(id?: string): Promise<DoctorResult>;
+  /** Build or refresh the neural vectors of one library (what `nexus-librarian index <id>` does after reading the documents): embeds the passages that have no vector yet and reuses the others; `force` embeds everything again. Call `refresh(id)` first when documents changed. Needs an `embedding` block; with none the state is `none`. An interrupted or failed run keeps what it embedded. One indexer per library at a time (the index lock); a busy library is a `failed` error. A `sensitive` library is never sent to an endpoint outside private networks; an endpoint outside them is `refused` here (use `nexus-librarian index --yes`). */
+  embed(id: string, opts?: { force?: boolean; onProgress?: (p: { done: number; total: number; ms: number }) => void }): Promise<EmbedResult>;
+  /** For `"provider": "local"`: keep an index that was built through an embedding service when the built-in embedder reproduces it. A sample of up to 20 stored passages is embedded again and compared with the stored rows byte for byte; when all are identical ONLY the meta file is rewritten (`adopted`), otherwise nothing changes (`differs`, `unusable`). Never automatic. */
+  verifyAdopt(id: string): Promise<VerifyAdoptResult>;
+  /** The neural leg of each visible library (or of one): provider, model, the files and runtime found and where it looked, the hashes recorded against the ones found, the number of vectors, whether they need to be rebuilt and why, and the load time and resident memory when the model is loaded. Loads nothing; with `hash: true` it reads the two model files once to compare their hashes. */
+  embeddingStatus(id?: string, opts?: { hash?: boolean }): Promise<EmbeddingStatusResult[]>;
+  /** For `"provider": "local"`: load the model now (a server calls this at start-up) instead of on the first question. Resolves when it is ready; a missing runtime or file is a `failed` error whose message says what to do. */
+  prepare(id: string): Promise<PrepareResult>;
   /** The register of a library: one row per ORIGINAL document (a Word, PDF, Excel, CSV or text file) with its path, size, change time and, when a `metadata` block applies, its metadata. `documents(id)` = one library; without an id the libraries a search would read (every library on the allow-list; without one, the CLI's directory rule). Reads the stored index and the stored metadata, opens no document. */
   documents(corpusId?: string, opts?: DocumentsOptions): Promise<DocumentInfo[]>;
   /** One thing the entity graph knows, by id (`<library>:<kind>:<name>`, as in a search result's `graph.nodes`) or by name (a name, an alias, an abbreviation): what it is connected to, the documents and passages that name it. Only when a `graph` block is configured and the graph is made (`refresh`); otherwise the empty result with a `note`. `corpus` limits the lookup to one visible library (an id that is not visible is `unknown_corpus`). A library outside the allow-list has no entity here. */
@@ -442,6 +471,8 @@ export function createLibrarian(opts: LibrarianOptions = {}): Librarian {
   const hasSource = explicit !== undefined || opts.configFile !== undefined;
   if (opts.isolated === true && !hasSource) throw invalid('isolated needs a config or a configFile to be isolated to.');
   const isolated = opts.isolated ?? hasSource;
+  /** the options of openLibrary: how the built-in embedder is run */
+  const lo = (): { local?: LocalOpts } => (opts.localEmbedder ? { local: opts.localEmbedder } : {});
   const sgrepPath = opts.sgrepPath === undefined ? undefined : given(opts.sgrepPath, 'sgrepPath');
   const fileOf = (): string | undefined => (opts.configFile === undefined ? undefined : given(opts.configFile, 'configFile'));
   /** The configuration before the allow-list: a given object or file, alone (isolated) or laid on the usual files; or the usual files, as the CLI reads them. Read again on every call except for an object. */
@@ -488,7 +519,7 @@ export function createLibrarian(opts: LibrarianOptions = {}): Librarian {
 
     search: (query, o) => guard(async () => {
       const q = checkQuery(query); const p = parseOptions(o); const cfg = current(); const scoped = target(cfg, p);
-      const lib = openLibrary(scoped, env); const scope = scopeOf(p); const plan = lib.plan(scope); const meta = metaOf(scoped, plan.searched.map((e) => e.id), p);
+      const lib = openLibrary(scoped, env, lo()); const scope = scopeOf(p); const plan = lib.plan(scope); const meta = metaOf(scoped, plan.searched.map((e) => e.id), p);
       const found = await lib.searchAsync(q, engine(p, scope, meta));
       const better = p.lexical ? null : lib.better(q, found.hits, plan); const searched = plan.searched.map((e) => e.id);
       const gv = lib.graph(found.hits, plan);   // (null without a usable `graph` block: no graph field at all)
@@ -497,7 +528,7 @@ export function createLibrarian(opts: LibrarianOptions = {}): Librarian {
 
     answer: (query, o) => guard(async () => {
       const q = checkQuery(query); const p = parseOptions(o); const cfg = current(); const scoped = target(cfg, p);
-      const lib = openLibrary(scoped, env); const scope = scopeOf(p); const meta = metaOf(scoped, lib.plan(scope).searched.map((e) => e.id), p);
+      const lib = openLibrary(scoped, env, lo()); const scope = scopeOf(p); const meta = metaOf(scoped, lib.plan(scope).searched.map((e) => e.id), p);
       const r = await lib.ask(q, engine(p, scope, meta)); const gv = lib.graph(r.hits, r.plan);
       const searched = r.plan.searched.map((e) => e.id); const sources = r.answer.sources.map(toSource);
       return { query, answer: { text: r.answer.text, mode: r.answer.mode, sources: r.answer.sources.map(toSource), ...(r.answer.note ? { note: r.answer.note } : {}) }, sources, hits: r.hits.map(toHit), searched, notSearched: r.plan.notSearched.map((e) => e.id), ...toNotExtracted(lib.pending(r.plan)), ...(r.better ? { better: { corpus: r.better.corpus, file: r.better.rel } } : {}), ...(r.note ? { note: r.note } : {}), ...(r.rerank ? { rerank: { ...r.rerank } } : {}), ...(gv ? { graph: gv.graph, related: gv.related, ...(gv.note ? { graphNote: gv.note } : {}) } : {}) };
@@ -551,7 +582,49 @@ export function createLibrarian(opts: LibrarianOptions = {}): Librarian {
       if (id !== undefined && (typeof id !== 'string' || id === '')) throw invalid('doctor() takes a library id (a non-empty string) or nothing.');
       const cfg = current(); if (id !== undefined && !cfg.corpora.some((c) => c.id === id)) throw unknownCorpusError(id, cfg);
       const read = filesRead();
-      return doctorReportAsync(cfg, { env, ...(cwd ? { cwd } : {}), ...(id !== undefined ? { corpus: id } : {}), ...(read ? { configRead: read } : {}) });
+      return doctorReportAsync(cfg, { env, ...(cwd ? { cwd } : {}), ...(id !== undefined ? { corpus: id } : {}), ...(read ? { configRead: read } : {}), ...(opts.localEmbedder ? { local: opts.localEmbedder } : {}) });
+    }),
+
+    embed: (id, o) => guard(async () => {
+      if (typeof id !== 'string' || id === '') throw invalid('embed() needs a library id (a non-empty string).');
+      if (o !== undefined && (typeof o !== 'object' || o === null || Array.isArray(o))) throw invalid('options must be an object.');
+      if (o?.force !== undefined && typeof o.force !== 'boolean') throw invalid('force must be true or false.');
+      if (isReadOnly(env)) throw new LibrarianError('read_only', 'The librarian is read-only here (LIBRARIAN_READONLY is set), so it will not build vectors.');
+      const cfg = current(); const c = cfg.corpora.find((x) => x.id === id); if (!c) throw unknownCorpusError(id, cfg);
+      const store = storeRoot(cfg, env);
+      try {
+        const r = await withLibraryLock(store, id, () => embedIndex(c, cfg, store, env, { ...(o?.force ? { force: true } : {}), ...(o?.onProgress ? { onProgress: o.onProgress } : {}), ...(opts.localEmbedder ? { local: opts.localEmbedder } : {}) }), { env });
+        return { id: r.corpus, state: r.state, total: r.total, reused: r.reused, embedded: r.embedded, ms: r.ms, lines: [...r.lines] };
+      } catch (e) { if (e instanceof LibraryBusyError) throw new LibrarianError('failed', e.message); throw e; }
+    }),
+
+    verifyAdopt: (id) => guard(async () => {
+      if (typeof id !== 'string' || id === '') throw invalid('verifyAdopt() needs a library id (a non-empty string).');
+      if (isReadOnly(env)) throw new LibrarianError('read_only', 'The librarian is read-only here (LIBRARIAN_READONLY is set), so it will not change the vector file.');
+      const cfg = current(); const c = cfg.corpora.find((x) => x.id === id); if (!c) throw unknownCorpusError(id, cfg);
+      const store = storeRoot(cfg, env);
+      try {
+        const { corpus, exitCode: _x, ...r } = await withLibraryLock(store, id, () => verifyAdopt(c, cfg, store, env, { ...(opts.localEmbedder ? { local: opts.localEmbedder } : {}) }), { env }); void _x;
+        return { id: corpus, ...r, lines: [...r.lines] };
+      } catch (e) { if (e instanceof LibraryBusyError) throw new LibrarianError('failed', e.message); throw e; }
+    }),
+
+    embeddingStatus: (id, o) => guard(async () => {
+      if (id !== undefined && (typeof id !== 'string' || id === '')) throw invalid('embeddingStatus() takes a library id (a non-empty string) or nothing.');
+      if (o !== undefined && (typeof o !== 'object' || o === null || Array.isArray(o))) throw invalid('options must be an object.');
+      const cfg = current(); if (id !== undefined && !cfg.corpora.some((x) => x.id === id)) throw unknownCorpusError(id, cfg);
+      const store = storeRoot(cfg, env); const out: EmbeddingStatusResult[] = [];
+      for (const c of cfg.corpora.filter((x) => id === undefined || x.id === id)) out.push(await embeddingStatusOf(cfg, c, store, env, { ...(o?.hash ? { hash: true } : {}), ...(opts.localEmbedder ? { local: opts.localEmbedder } : {}) }));
+      return out;
+    }),
+
+    prepare: (id) => guard(async () => {
+      if (typeof id !== 'string' || id === '') throw invalid('prepare() needs a library id (a non-empty string).');
+      const cfg = current(); const c = cfg.corpora.find((x) => x.id === id); if (!c) throw unknownCorpusError(id, cfg);
+      const r = resolveEmbedding(cfg, c, env);
+      if (r.kind !== 'on' || r.s.provider !== 'local') throw invalid(`library "${id}" does not use the built-in embedder ("provider": "local"), so there is no model to load.`);
+      try { const info = await getLocalEmbedder(r.s.local!, opts.localEmbedder).prepare({ retry: true, timeoutMs: DEFAULT_LOAD_TIMEOUT_MS }); return { id, runtime: info.runtime, modelFile: info.modelFile, modelBytes: info.modelBytes, modelSha256: info.modelSha256, tokenizerSha256: info.tokenizerSha256, loadMs: info.loadMs, hashMs: info.hashMs, rssMb: Math.round(process.memoryUsage().rss / 1048576) }; }
+      catch (e) { const ee = toEmbedError(e); throw new LibrarianError('failed', `${ee.message}${ee.fix ? `. Fix: ${ee.fix}` : ''}`); }
     }),
 
     entity: (ref, o) => guard(() => {

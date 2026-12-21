@@ -39,7 +39,7 @@ export interface LevelDetails {
 }
 export interface LevelDetailInput {
   id: string; level: Level; semanticOff: boolean; engine: SemanticEngine; sgrep: SgrepLeg;
-  /** the neural leg: absent = no `embedding` block applies; `off` = a block exists and is switched off (reason in `reason`) */ neural?: { state: NeuralLeg | 'off'; reason?: string };
+  /** the neural leg: absent = no `embedding` block applies; `off` = a block exists and is switched off (reason in `reason`) */ neural?: { state: NeuralLeg | 'off'; reason?: string; /** the built-in embedder only: the one thing to do about it */ fix?: string };
   /** a top-level or library `embedding` block exists at all (a switched-off block still counts) */ hasEmbeddingBlock: boolean;
   /** absent = no top-level `rerank` block (the sentence is the one it always was); `on` = a `rerank` block with valid settings (and, in `doctor`, an endpoint that answered); `not-working` = a block that is switched off, invalid or does not answer */ rerank?: 'on' | 'not-working';
   /** absent = no `graph` block applies (the sentence is the one it always was); `on` = a `graph` block that is valid and not switched off; `not-working` = a block that is switched off or invalid */ graph?: 'on' | 'not-working';
@@ -69,6 +69,7 @@ function nextLevelOf(i: LevelDetailInput, a: AnswerLeg, neural: NeuralLeg | unde
   if (i.level.level === 1) {
     if (!i.hasEmbeddingBlock) return `for level 2 add an "embedding" block pointing at any OpenAI-compatible /v1/embeddings endpoint (local or hosted), then run nexus-librarian index ${i.id}${i.sgrep === 'absent' ? '; for local semantic ranking without a model server, install sgrep with \`cortex tools install\`' : ''} (README: "Levels, and optional neural embeddings").`;
     if (!neural) return 'for level 2 remove the switch that turns the "embedding" block off (see the neural line).';
+    if (i.neural?.fix && (neural === 'error' || neural === 'timeout' || neural === 'reindex')) return `for level 2 ${i.neural.fix}.`;
     if (neural === 'invalid') return 'for level 2 fix the mistake in the "embedding" block that the neural line names.';
     if (neural === 'absent' || neural === 'reindex' || neural === 'stale') return `for level 2 run nexus-librarian index ${i.id} to build the vectors.`;
     return 'for level 2 the embedding endpoint must answer: check baseUrl, model and apiKeyEnv, then run nexus-librarian doctor.';

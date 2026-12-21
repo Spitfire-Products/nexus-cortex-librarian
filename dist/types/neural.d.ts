@@ -4,11 +4,15 @@
 import type { Chunk } from './chunk.js';
 import type { CorpusConfig, LibrarianConfig, SemanticEngine } from './config.js';
 import { type EmbeddingSettings } from './embed.js';
+import { type LocalOpts } from './embed/localEmbedder.js';
+import { type LocalFacts } from './embed/localStatus.js';
 import { type SgrepHint } from './sgrep.js';
+import { type FoundIdentity } from './vectors.js';
 export interface NeuralCtx {
     queries: Map<string, Promise<Float32Array>>;
     fetchFn?: typeof fetch;
-    sleep?: (ms: number) => Promise<void>;
+    sleep?: (ms: number) => Promise<void>; /** how the built-in embedder is run (tests, hosts) */
+    local?: LocalOpts;
 }
 /** How the last neural call for a library went. `absent` = no vector for any current passage (run `index`); `reindex` = vectors exist but cannot answer (model, dimension, prefix or endpoint changed, or the file is damaged). */
 export type NeuralOutcomeState = 'ok' | 'absent' | 'reindex' | 'timeout' | 'error';
@@ -17,7 +21,9 @@ export interface NeuralOutcome {
     ms: number;
     hits: number;
     at: string; /** why, for a state that is not ok */
-    message?: string; /** ok only: passages without a vector yet, and the number of passages */
+    message?: string; /** the built-in embedder only: the one thing to do about it */
+    fix?: string; /** set when the built-in embedder (not an endpoint) answered or failed */
+    provider?: 'local'; /** ok only: passages without a vector yet, and the number of passages */
     missing?: number;
     total?: number;
 }
@@ -32,6 +38,8 @@ export declare function neuralHits(corpus: CorpusConfig, s: EmbeddingSettings, q
     }>;
     outcome: NeuralOutcome;
 }>;
+/** What the built-in embedder has loaded in this process: the hashes and the runtime (undefined until the model has loaded: nothing is hashed just to answer a question). */
+export declare function foundOf(s: EmbeddingSettings, local?: LocalOpts): FoundIdentity | undefined;
 /** What a search says when the neural leg did not (fully) answer; null when it did. `fallback` names what answered instead. */
 export declare function neuralNote(id: string, o: NeuralOutcome, fallback: string): string | null;
 /** The sentence part for what answers instead of the neural leg. */
@@ -55,13 +63,17 @@ export interface NeuralReport {
         ms: number;
         message?: string;
     };
+    /** only with the built-in embedder (`provider: "local"`): */ provider?: 'local'; /** the one thing to do about a state that is not ready or ok */
+    fix?: string; /** the files and runtime found, what the vectors recorded, what is loaded */
+    local?: LocalFacts;
 }
 /** The state of the neural leg from the configuration and the stored vectors alone: no network, no embedding call. */
-export declare function neuralReport(cfg: LibrarianConfig, corpus: CorpusConfig, store: string, env: NodeJS.ProcessEnv, chunks: Chunk[]): NeuralReport;
+export declare function neuralReport(cfg: LibrarianConfig, corpus: CorpusConfig, store: string, env: NodeJS.ProcessEnv, chunks: Chunk[], local?: LocalOpts): NeuralReport;
 /** Run one real embedding call (the fixed probe question) against a report that is `ready` or `stale`; any other report is returned as it is. */
 export declare function probeNeural(cfg: LibrarianConfig, corpus: CorpusConfig, env: NodeJS.ProcessEnv, report: NeuralReport, probeQuery: string, o?: {
     fetchFn?: typeof fetch;
     sleep?: (ms: number) => Promise<void>;
+    local?: LocalOpts;
 }): Promise<NeuralReport>;
 export interface EmbedIndexOptions {
     /** the person agreed that passages leave this machine for an endpoint that is not on a private network */ yes?: boolean; /** print the estimate, send nothing, write nothing */
@@ -73,7 +85,8 @@ export interface EmbedIndexOptions {
         ms: number;
     }) => void;
     fetchFn?: typeof fetch;
-    sleep?: (ms: number) => Promise<void>; /** write what is embedded so far every N batches (default 10) so an interrupted run keeps its progress */
+    sleep?: (ms: number) => Promise<void>; /** how the built-in embedder is run (tests, hosts) */
+    local?: LocalOpts; /** write what is embedded so far every N batches (default 10) so an interrupted run keeps its progress */
     flushEvery?: number;
 }
 export interface EmbedEstimate {

@@ -25,7 +25,8 @@ export interface LevelDetailInput {
     sgrep: SgrepLeg;
     /** the neural leg: absent = no `embedding` block applies; `off` = a block exists and is switched off (reason in `reason`) */ neural?: {
         state: NeuralLeg | 'off';
-        reason?: string;
+        reason?: string; /** the built-in embedder only: the one thing to do about it */
+        fix?: string;
     };
     /** a top-level or library `embedding` block exists at all (a switched-off block still counts) */ hasEmbeddingBlock: boolean;
     /** absent = no top-level `rerank` block (the sentence is the one it always was); `on` = a `rerank` block with valid settings (and, in `doctor`, an endpoint that answered); `not-working` = a block that is switched off, invalid or does not answer */ rerank?: 'on' | 'not-working';

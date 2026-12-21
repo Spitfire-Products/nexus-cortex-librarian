@@ -18,6 +18,7 @@ import { LibraryBusyError, withLibraryLock } from './lock.js';
 import { extractCorpus, formatExtractSummary } from './extractPhase.js';
 import { doctorExitCode, doctorReportAsync, formatDoctor } from './doctor.js';
 import { embedIndex } from './neural.js';
+import { verifyAdopt } from './embed/adopt.js';
 import { formatGraphSummary, graphCorpus } from './graphBuild.js';
 import { hasGraphBlock, resolveGraph } from './graphConfig.js';
 import { graphActive } from './graphQuery.js';
@@ -98,6 +99,13 @@ const unknownCorpus = (): void => { if (corpus && !lib.cfg.corpora.some((c) => c
 switch (cmd) {
   case 'list': console.log(JSON.stringify(lib.list(), null, 2)); break;
   case 'index': for (const c of lib.cfg.corpora.filter((x) => !positional[0] || x.id === positional[0])) {
+    // `index <library> --verify-adopt`: keep an index built through an embedding service when the built-in embedder reproduces its rows (a sample is re-embedded and compared byte for byte; only vectors.meta.json is rewritten, or nothing is). Only when asked for.
+    if (has('--verify-adopt')) {
+      if (!positional[0]) { console.error('nexus-librarian: --verify-adopt needs a library: nexus-librarian index <library> --verify-adopt'); process.exitCode = 3; break; }
+      try { await withLibraryLock(storeRoot(lib.cfg), c.id, async () => { const a = await verifyAdopt(c, lib.cfg, storeRoot(lib.cfg), process.env); for (const l of a.lines) console.log(l); if (a.exitCode) process.exitCode = Math.max(Number(process.exitCode ?? 0), a.exitCode); }, { onWait: (h, sec) => console.error(`nexus-librarian: library "${c.id}" is being indexed by pid ${h?.pid ?? 'unknown'} (started ${h?.started ?? 'unknown'}); waiting up to ${sec} s for it (LIBRARIAN_LOCK_WAIT_SEC)`) }); }
+      catch (err) { if (err instanceof LibraryBusyError) { console.error(`nexus-librarian: ${err.message}`); process.exitCode = 3; } else throw err; }
+      continue;
+    }
     // `index <library> --count-pages`: how many scanned pages a run would send; nothing is sent and nothing is written
     if (has('--count-pages')) { const p = await pageReadPlan(c, lib.cfg, storeRoot(lib.cfg)); console.log(formatPageReadPlan(p)); if (p.state === 'none' || p.state === 'invalid' || p.state === 'refused') process.exitCode = 3; continue; }
     // one process indexes a library at a time (the index lock, lock.ts): a second `index` of the same library waits (LIBRARIAN_LOCK_WAIT_SEC, default 120 s) and then finds everything done; still busy when the wait ends = exit code 3, nothing changed

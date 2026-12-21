@@ -14,8 +14,17 @@ export { addCorpus, removeCorpus, refreshCorpus, describeScope, setCorpusScope, 
 export { scanDirectory, compileGitignore, isSecretLike, type ScanResult } from './scan.js';
 export { sgrepSearch, sgrepBinary, sgrepResolve, formatSgrep, semanticHealth, resetSemanticHealth, sgrepTimeoutMs, DEFAULT_SGREP_TIMEOUT_MS, type SemanticState, type SemanticOutcome, type SgrepHint, type SgrepSource, type SgrepResolution } from './sgrep.js';
 export { doctorReport, doctorReportAsync, doctorScope, doctorExitCode, formatDoctor, degradedSentence, PROBE_QUERY, type DoctorReport, type DoctorCorpus, type DoctorFolder, type DoctorOptions, type DoctorLibrary, type DoctorState } from './doctor.js';
-export { resolveEmbedding, embeddingKilled, engineOf, embedTexts, embedQuery, l2normalize, EmbedError, DEFAULT_QUERY_TIMEOUT_MS, DEFAULT_INDEX_TIMEOUT_MS, DEFAULT_BATCH, DEFAULT_SEMANTIC_MIN, type EmbeddingSettings, type ResolvedEmbedding } from './embed.js';
-export { readVectors, writeVectors, chunkKey, quantizeInt8, vectorCompat, VECTORS_BIN, VECTORS_META, type VectorMeta, type VectorSet } from './vectors.js';
+export { resolveEmbedding, embeddingKilled, engineOf, embedTexts, embedQuery, l2normalize, EmbedError, DEFAULT_QUERY_TIMEOUT_MS, DEFAULT_INDEX_TIMEOUT_MS, DEFAULT_BATCH, DEFAULT_SEMANTIC_MIN, DEFAULT_LOCAL_THREADS, DEFAULT_LOCAL_BATCH, DEFAULT_LOCAL_MAX_TOKENS, LOCAL_HOST, type LocalSettings, type EmbeddingSettings, type ResolvedEmbedding } from './embed.js';
+export { readVectors, writeVectors, chunkKey, quantizeInt8, vectorCompat, rewriteMeta, VECTORS_BIN, VECTORS_META, type EmbedderIdentity, type AdoptedFrom, type VectorMeta, type VectorSet } from './vectors.js';
+// The built-in embedder (README: "A built-in embedder (no service)"): the tokenizer, the files and runtime lookup, the embedder with its queue, and `index --verify-adopt`.
+export { WordPiece, TokenizerError, type TokenBatch } from './embed/wordpiece.js';
+export { locateRuntime, modelFacts, sha256File, runtimeInstallLine, DEFAULT_MODEL_FILE, RUNTIME_PACKAGE, RUNTIME_RANGE, type RuntimeLocation, type ModelFacts } from './embed/localFiles.js';
+export { getLocalEmbedder, closeLocalEmbedders, LocalEmbedder, defaultEmbedWorkerFile, COLD_QUERY_WAIT_MS, type LocalOpts, type EmbedderState } from './embed/localEmbedder.js';
+export { LocalEmbedError, type LocalBackend, type BackendFactory, type BackendInit, type BackendInput, type BackendOutput } from './embed/localBackend.js';
+export type { LoadedInfo } from './embed/localEngine.js';
+export { verifyAdopt, sampleKeys, ADOPT_SAMPLE, type AdoptResult } from './embed/adopt.js';
+export { embeddingStatusOf, type EmbeddingStatus } from './embed/embeddingStatus.js';
+export type { LocalFacts } from './embed/localStatus.js';
 export { embedIndex, neuralHealth, resetNeuralHealth, neuralReport, probeNeural, type NeuralReport, type NeuralState, type NeuralOutcome, type EmbedIndexResult, type EmbedIndexOptions } from './neural.js';
 // Optional reranking (README: "Optional reranking"): the settings, the endpoint client, the blend and the window rule.
 export { resolveRerank, rerankKilled, rerankHits, rerankScores, parseScores, blendOrder, arrangeWindow, rerankReport, probeRerank, formatRerank, RerankError, DEFAULT_RERANK_TOP_N, DEFAULT_RERANK_BLEND, DEFAULT_RERANK_MAX_CHARS, DEFAULT_RERANK_TIMEOUT_MS, RERANK_FUSED_KEEP, type RerankSettings, type ResolvedRerank, type RerankInfo, type Reranked, type RerankReport, type RerankState } from './rerank.js';
@@ -31,7 +40,7 @@ export { GRAPH_VERSION, GRAPH_RULES_VERSION, GRAPH_FILE, GRAPH_DOCS_FILE, type G
 export { levelOf, formatLevel, type Level, type LevelInput } from './level.js';
 export { answerLegOf, levelDetails, summarizeLevels, formatLevelDetails, formatLevelSummary, type AnswerLeg, type LevelDetails, type LevelDetailInput, type LevelSummary, type LevelRow } from './levelReport.js';
 // The programmatic API (contract v1) and the allow-list that limits a caller to some libraries (README: "Programmatic API (contract v1)").
-export { createLibrarian, CONTRACT_VERSION, type Librarian, type LibrarianOptions, type LibrarianSearchOptions, type DocumentsOptions, type RefreshMetadata, type LibrarianHit, type HitLocation, type HitOpen, type SearchResult, type AnswerResult, type AnswerBody, type AnswerSource, type NotExtracted, type LibraryInfo, type OpenTarget, type RefreshResult, type DoctorResult, type RefreshPageRead, type RefreshPdfCopy, type RefreshGraph } from './api.js';
+export { createLibrarian, CONTRACT_VERSION, type Librarian, type LibrarianOptions, type LibrarianSearchOptions, type DocumentsOptions, type RefreshMetadata, type LibrarianHit, type HitLocation, type HitOpen, type SearchResult, type AnswerResult, type AnswerBody, type AnswerSource, type NotExtracted, type LibraryInfo, type OpenTarget, type RefreshResult, type DoctorResult, type RefreshPageRead, type RefreshPdfCopy, type RefreshGraph, type EmbedResult, type VerifyAdoptResult, type EmbeddingStatusResult, type PrepareResult } from './api.js';
 export { LibrarianError, type LibrarianErrorCode } from './errors.js';
 export { restrictConfig, normalizeAllowList } from './allow.js';
 // Document metadata (README: "Document metadata"): the reader, the settings, the filter and the register of a library.

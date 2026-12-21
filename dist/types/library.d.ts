@@ -1,5 +1,6 @@
 import { type Answer } from './answer.js';
 import { type CorpusConfig, type LibrarianConfig } from './config.js';
+import type { LocalOpts } from './embed/localEmbedder.js';
 import { type Hit } from './retrieve.js';
 import { type RerankInfo } from './rerank.js';
 import type { EntityResult, GraphView, RelatedResult } from './graphTypes.js';
@@ -112,7 +113,8 @@ export declare function planJson(plan: SearchPlan): {
 };
 /** `rerankFetch`: the `fetch` the reranker call uses (tests inject a fake; default: the global one). */
 export interface OpenLibraryOptions {
-    rerankFetch?: typeof fetch;
+    rerankFetch?: typeof fetch; /** how the built-in embedder is run (hosts: where its worker file is; tests: a stand-in runtime) */
+    local?: LocalOpts;
 }
 export declare function openLibrary(cfg?: LibrarianConfig, env?: NodeJS.ProcessEnv, lo?: OpenLibraryOptions): Library;
 export declare function formatAnswer(a: Answer): string;

@@ -1,7 +1,8 @@
 import {
   CONTRACT_VERSION,
-  createLibrarian
-} from "./chunk-C27K3H64.js";
+  createLibrarian,
+  embeddingStatusOf
+} from "./chunk-BUAFHACR.js";
 import {
   evaluate,
   evaluateAsync,
@@ -9,6 +10,7 @@ import {
   parseCases
 } from "./chunk-TUKEOVB4.js";
 import {
+  ADOPT_SAMPLE,
   PROBE_QUERY,
   answerLegOf,
   compareRevision,
@@ -28,12 +30,14 @@ import {
   levelOf,
   libraryStatus,
   listDocuments,
+  sampleKeys,
   sortDocuments,
-  summarizeLevels
-} from "./chunk-JA6KK4BB.js";
+  summarizeLevels,
+  verifyAdopt
+} from "./chunk-EF3JC5EM.js";
 import {
   createLibrarianMCP
-} from "./chunk-CSI4KEDS.js";
+} from "./chunk-GZNMBWZR.js";
 import {
   BATCH_MAX,
   DEFAULT_LOCK_WAIT_SEC,
@@ -116,13 +120,18 @@ import {
   tokenize as tokenize2,
   validateRoot,
   withLibraryLock
-} from "./chunk-2HHPOCNK.js";
-import "./chunk-KLA5AIQY.js";
+} from "./chunk-NSOXSIKI.js";
+import "./chunk-OLXVLXZK.js";
+import "./chunk-CXD3SRAZ.js";
 import {
   BUILTIN_CORPUS_ID,
   Bm25,
+  COLD_QUERY_WAIT_MS,
   DEFAULT_BATCH,
   DEFAULT_INDEX_TIMEOUT_MS,
+  DEFAULT_LOCAL_BATCH,
+  DEFAULT_LOCAL_MAX_TOKENS,
+  DEFAULT_LOCAL_THREADS,
   DEFAULT_MAX_ENTITIES,
   DEFAULT_MAX_MENTIONS,
   DEFAULT_MAX_RELATIONS,
@@ -140,7 +149,9 @@ import {
   GRAPH_FILE,
   GRAPH_RULES_VERSION,
   GRAPH_VERSION,
+  LOCAL_HOST,
   LibrarianError,
+  LocalEmbedder,
   MAX_PATTERN_CHARS,
   PAGE_READ_FORMAT_VERSION,
   PATTERN_BUDGET_MS,
@@ -164,8 +175,10 @@ import {
   cleanGraphBlock,
   cleanPdfCopyBlock,
   cleanVisionBlock,
+  closeLocalEmbedders,
   compileMetaFilter,
   configFiles,
+  defaultEmbedWorkerFile,
   describePlan,
   embedIndex,
   embedQuery,
@@ -182,6 +195,7 @@ import {
   formatRelatedResult,
   formatRerank,
   formatSgrep,
+  getLocalEmbedder,
   graphActive,
   graphBlockOf,
   graphCorpus,
@@ -193,7 +207,6 @@ import {
   hasGraphBlock,
   isInside,
   isPrivateHost,
-  l2normalize,
   listFiles,
   loadConfig,
   loadConfigFile,
@@ -236,6 +249,7 @@ import {
   resolveScope,
   resolveVision,
   restrictConfig,
+  rewriteMeta,
   search,
   searchAsync,
   semanticHealth,
@@ -250,7 +264,8 @@ import {
   validateMetaFilter,
   vectorCompat,
   writeVectors
-} from "./chunk-M4UWRFHT.js";
+} from "./chunk-U2ETARWZ.js";
+import "./chunk-RRHMZRWC.js";
 import {
   DEFAULT_CLASS_MAP,
   DEFAULT_EXCLUDES,
@@ -286,19 +301,32 @@ import {
   scanDirectory,
   textToBlocks
 } from "./chunk-GWO4SI2K.js";
-import "./chunk-7KO66BL4.js";
-import "./chunk-3SYJYB7Y.js";
-import "./chunk-OLXVLXZK.js";
-import "./chunk-RRHMZRWC.js";
+import {
+  DEFAULT_MODEL_FILE,
+  LocalEmbedError,
+  RUNTIME_PACKAGE,
+  RUNTIME_RANGE,
+  TokenizerError,
+  WordPiece,
+  l2normalize,
+  locateRuntime,
+  modelFacts,
+  runtimeInstallLine,
+  sha256File
+} from "./chunk-P2MSPM2W.js";
 import "./chunk-5N6NSZWG.js";
+import "./chunk-7KO66BL4.js";
 import "./chunk-B3UDNYKL.js";
 import "./chunk-5BM2ABLE.js";
 import "./chunk-KZNICVLK.js";
 import "./chunk-KMMJQDIJ.js";
+import "./chunk-3SYJYB7Y.js";
 export {
+  ADOPT_SAMPLE,
   BATCH_MAX,
   BUILTIN_CORPUS_ID,
   Bm25,
+  COLD_QUERY_WAIT_MS,
   CONTRACT_VERSION,
   DEFAULT_BATCH,
   DEFAULT_CLASS_MAP,
@@ -307,10 +335,14 @@ export {
   DEFAULT_FIELD_NAMES,
   DEFAULT_PATTERNS as DEFAULT_GRAPH_PATTERNS,
   DEFAULT_INDEX_TIMEOUT_MS,
+  DEFAULT_LOCAL_BATCH,
+  DEFAULT_LOCAL_MAX_TOKENS,
+  DEFAULT_LOCAL_THREADS,
   DEFAULT_LOCK_WAIT_SEC,
   DEFAULT_MAX_ENTITIES,
   DEFAULT_MAX_MENTIONS,
   DEFAULT_MAX_RELATIONS,
+  DEFAULT_MODEL_FILE,
   DEFAULT_QUERY_TIMEOUT_MS,
   DEFAULT_RERANK_BLEND,
   DEFAULT_RERANK_MAX_CHARS,
@@ -329,9 +361,12 @@ export {
   GRAPH_RULES_VERSION,
   GRAPH_VERSION,
   HEARTBEAT_MS,
+  LOCAL_HOST,
   LOCK_FILE,
   LibrarianError,
   LibraryBusyError,
+  LocalEmbedError,
+  LocalEmbedder,
   MAX_CANDIDATE_BYTES,
   MAX_CANDIDATE_FILES,
   MAX_FILE_BYTES,
@@ -349,14 +384,18 @@ export {
   READER_VERSION,
   REFUSED_PATHS,
   RERANK_FUSED_KEEP,
+  RUNTIME_PACKAGE,
+  RUNTIME_RANGE,
   RenderError,
   RerankError,
   SETUP_DEFAULT_EXTENSIONS,
   STALE_MS,
   SetupError,
+  TokenizerError,
   VECTORS_BIN,
   VECTORS_META,
   VISION_DEFAULTS,
+  WordPiece,
   acceptValue,
   acquireLibraryLock,
   addCorpus,
@@ -378,6 +417,7 @@ export {
   cleanPageText,
   cleanPdfCopyBlock,
   cleanVisionBlock,
+  closeLocalEmbedders,
   comparable,
   compareRevision,
   compileGitignore,
@@ -388,6 +428,7 @@ export {
   converterEnv,
   createLibrarian,
   createLibrarianMCP,
+  defaultEmbedWorkerFile,
   defaultMetadata,
   degradedSentence,
   deriveId,
@@ -403,6 +444,7 @@ export {
   embedTexts,
   embeddedStandsFor,
   embeddingKilled,
+  embeddingStatusOf,
   engineOf,
   entityOf,
   evaluate,
@@ -440,6 +482,7 @@ export {
   formatSgrep,
   formatStatus,
   formatVisionReport,
+  getLocalEmbedder,
   graphActive,
   graphBlockOf,
   graphCorpus,
@@ -468,6 +511,7 @@ export {
   loadCases,
   loadConfig,
   loadConfigFile,
+  locateRuntime,
   lockPath,
   lockWaitSec,
   mapPassagesToPages,
@@ -482,6 +526,7 @@ export {
   metaFieldNames,
   metaFound,
   metaReport,
+  modelFacts,
   neuralHealth,
   neuralReport,
   normLabel,
@@ -546,6 +591,9 @@ export {
   resolveScope,
   resolveVision,
   restrictConfig,
+  rewriteMeta,
+  runtimeInstallLine,
+  sampleKeys,
   scanDirectory,
   scopeNote,
   search,
@@ -557,6 +605,7 @@ export {
   sgrepResolve,
   sgrepSearch,
   sgrepTimeoutMs,
+  sha256File,
   sofficeVersion,
   sortDocuments,
   storeRoot,
@@ -567,6 +616,7 @@ export {
   validateMetaFilter,
   validateRoot,
   vectorCompat,
+  verifyAdopt,
   withLibraryLock,
   writeVectors
 };

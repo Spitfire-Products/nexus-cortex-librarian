@@ -3,6 +3,25 @@ import type { CorpusConfig } from './config.js';
 import type { EmbeddingSettings } from './embed.js';
 export declare const VECTORS_BIN = "vectors.bin";
 export declare const VECTORS_META = "vectors.meta.json";
+/** What makes the vectors of the built-in embedder what they are: the runtime, the weights file and the tokenizer (by hash: another conversion of the same model gives different numbers), how the hidden states are pooled, the longest text, and the label of the precision. */
+export interface EmbedderIdentity {
+    runtime: string;
+    modelFile: string;
+    modelSha256: string;
+    tokenizerSha256: string;
+    pooling: 'cls' | 'mean';
+    maxTokens: number;
+    precision?: string;
+}
+/** How an index built through an embedding service was taken over by the built-in embedder (`index --verify-adopt`): where the rows came from and what the check found. */
+export interface AdoptedFrom {
+    endpointHost: string;
+    at: string; /** passages re-embedded for the check */
+    checked: number; /** of them, rows that were byte for byte the stored ones */
+    identical: number; /** the lowest cosine between a re-embedded row and its stored row */
+    minCosine: number;
+}
+/** vectors.meta.json. The fields after `buildId` are optional and only written by the built-in embedder (`provider: "local"`); a file without `provider` was built through an endpoint. Old readers ignore them. */
 export interface VectorMeta {
     version: 1;
     model: string;
@@ -17,6 +36,15 @@ export interface VectorMeta {
     };
     builtAt: string;
     buildId: string;
+    provider?: 'openai-compatible' | 'local';
+    runtime?: string;
+    modelFile?: string;
+    modelSha256?: string;
+    tokenizerSha256?: string;
+    pooling?: 'cls' | 'mean';
+    maxTokens?: number;
+    precision?: string;
+    adoptedFrom?: AdoptedFrom;
 }
 export declare const vectorDir: (storeDir: string, corpusId: string) => string;
 /** sha1 over file, heading and text (separated by a NUL so that moving a character between the fields changes the key). */
@@ -64,14 +92,28 @@ export interface VectorInfo {
     prefixes: {
         query: string;
         document: string;
-    };
+    }; /** the built-in embedder's identity (absent for an endpoint) */
+    embedder?: EmbedderIdentity;
+    adoptedFrom?: AdoptedFrom;
 }
 /** Write the whole store: vectors.bin first, vectors.meta.json (the commit marker) second, each through a temp file and a rename. */
 export declare function writeVectors(storeDir: string, corpusId: string, rows: VectorRow[], info: VectorInfo): VectorMeta;
-/** Why stored vectors cannot answer for these settings (null = they can). Model, dimension and document prefix change what a vector means; the host is part of it so that a configuration file cannot redirect questions to another server until `index` has been run for it. */
-export declare function vectorCompat(meta: VectorMeta, s: EmbeddingSettings): string | null;
-/** Can `index` carry these vectors over? Same as vectorCompat without the host (running `index` is what confirms a new host) and with the same storage format. */
-export declare function vectorReusable(meta: VectorMeta, s: EmbeddingSettings): boolean;
+/** Rewrite ONLY vectors.meta.json: the rows (vectors.bin, and the build id both files carry) are untouched. Used to hand an index to another embedder that was shown to reproduce its rows (`index --verify-adopt`). Returns the new meta, or null when there is no readable pair. */
+export declare function rewriteMeta(storeDir: string, corpusId: string, change: (m: VectorMeta) => VectorMeta): VectorMeta | null;
+/** What the built-in embedder found on this machine, to compare with what the vectors recorded (the hashes are only known after the files were read). */
+export interface FoundIdentity {
+    runtime?: string;
+    modelSha256?: string;
+    tokenizerSha256?: string;
+}
+/** What differs between the embedder that made these vectors and the one the settings name (null = nothing recorded differs). Only what BOTH sides know is compared. */
+export declare function localIdentityMismatch(meta: Pick<VectorMeta, 'pooling' | 'maxTokens' | 'precision' | 'modelSha256' | 'tokenizerSha256' | 'runtime'>, s: EmbeddingSettings, found?: FoundIdentity): string | null;
+/** Why stored vectors cannot answer for these settings (null = they can). Model, dimension and document prefix change what a vector means; the host is part of it so that a configuration file cannot redirect questions to another server until `index` has been run for it.
+ *  With the built-in embedder the vectors must also have been made by it (never rows of another embedder, even of the same model name) and, where both sides recorded them, with the same pooling, text length and
+ *  precision label; `found` (the hashes of the files the embedder loaded) adds the weights, the tokenizer and the runtime. */
+export declare function vectorCompat(meta: VectorMeta, s: EmbeddingSettings, found?: FoundIdentity): string | null;
+/** Can `index` carry these vectors over? Same as vectorCompat without the host (running `index` is what confirms a new host) and with the same storage format; never across embedders (a service and the built-in one, or two different weights files). */
+export declare function vectorReusable(meta: VectorMeta, s: EmbeddingSettings, found?: FoundIdentity): boolean;
 export interface Alignment {
     rows: Int32Array;
     embedded: number;

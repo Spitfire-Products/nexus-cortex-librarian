@@ -65,7 +65,9 @@ export function embeddingHelp(cfg: LibrarianConfig): string {
 Neural embeddings (an "embedding" block is configured):
   index [id] [--yes] [--dry-run] [--force]   also embeds the passages that have no vector yet (unchanged passages are reused); --dry-run prints the estimate and sends nothing;
                                               an endpoint outside this machine and private networks needs --yes; a "sensitive" library never uses one; --force embeds everything again
-  doctor / status                             say whether the neural leg answers (level 2) or what answers instead; LIBRARIAN_EMBEDDING=off switches the leg off`;
+  index <id> --verify-adopt                   with "provider": "local": keep an index that was built through an embedding service, if the built-in embedder reproduces a sample of its rows byte for byte
+                                              (only vectors.meta.json is rewritten; otherwise nothing changes and you rebuild with --force)
+  doctor / status                             say whether the neural leg answers (level 2) or what answers instead (and, for the built-in embedder, what is missing and the one line that fixes it); LIBRARIAN_EMBEDDING=off switches the leg off`;
 }
 
 /** Printed after the help only when the configuration has a `metadata` block (the help of a library without one is unchanged). */

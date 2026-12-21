@@ -66,7 +66,7 @@ export function libraryStatus(cwd: string = process.cwd(), o: StatusOptions = {}
     const hint = sgrepHintOf(x); const sg = sgrepResolve(env, hint);
     const lv = levelOf({ semanticOff: x.semantic === false, engine: engineOf(c, x), sgrep: sg.binary ? 'installed' : 'absent', ...(on ? { neural: { state: neural!.state as NeuralLeg, embedded: neural!.embedded, total: neural!.total } } : {}) });
     const graph = graphReport(c, x, store, env); const graphLeftover = graph ? undefined : leftoverGraph(c, x, store, env); const graphLeg: 'on' | 'not-working' | undefined = graph ? (graph.state === 'off' || graph.state === 'invalid' ? 'not-working' : 'on') : undefined;
-    const detail = levelDetails(c, x, { id: x.id, level: lv, semanticOff: x.semantic === false, engine: engineOf(c, x), sgrep: sg.binary ? 'installed' : 'absent', hasEmbeddingBlock: hasBlock, ...(rerankLeg ? { rerank: rerankLeg } : {}), ...(graphLeg ? { graph: graphLeg } : {}), ...(neural ? { neural: { state: neural.state as NeuralLeg | 'off', ...(neural.reason ? { reason: neural.reason } : {}) } } : {}) }, env);
+    const detail = levelDetails(c, x, { id: x.id, level: lv, semanticOff: x.semantic === false, engine: engineOf(c, x), sgrep: sg.binary ? 'installed' : 'absent', hasEmbeddingBlock: hasBlock, ...(rerankLeg ? { rerank: rerankLeg } : {}), ...(graphLeg ? { graph: graphLeg } : {}), ...(neural ? { neural: { state: neural.state as NeuralLeg | 'off', ...(neural.reason ? { reason: neural.reason } : {}), ...(neural.fix ? { fix: neural.fix } : {}) } } : {}) }, env);
     const pdfCopy = o.light ? undefined : pdfCopyReport(c, x, store, env, false);
     const vision = pageReadReport(c, x, store, env, false, !o.light);   // (light: the state of the block only; the page counts need the stored index)
     return { id: x.id, title: x.title ?? x.id, ...(x.root ? { root: x.root } : {}), ...(x.builtin ? { builtin: true as const } : {}), inScope: here.has(x.id), everywhere: !x.builtin && (x.everywhere === true || !x.root), files: idx?.files ?? null, passages: idx?.passages ?? null, lastIndexed: idx?.lastIndexed ?? null, ...(otherTypes ? { otherTypes } : {}), ...(extraction ? { extraction } : {}), ...(pdfCopy ? { pdfCopy } : {}), ...(vision ? { vision } : {}), level: lv.level, levelNote: lv.note, answerLeg: detail.answerLeg, notConfigured: detail.notConfigured, nextLevel: detail.nextLevel, ...(neural ? { neural } : {}), ...(graph ? { graph } : {}), ...(graphLeftover ? { graphLeftover } : {}), ...(hint ? { sgrep: sg } : {}) };
@@ -88,7 +88,11 @@ export function formatStatus(r: StatusReport): string {
     if (l.pdfCopy) for (const t of formatPdfCopyReport(l.id, l.pdfCopy, { converter: false })) lines.push(`    ${t}`);
     if (l.vision) for (const t of formatVisionReport(l.id, l.vision)) lines.push(`    ${t}`);
     if (ot) lines.push(`    ${ot}`);
-    if (l.neural) lines.push(`    neural embeddings ${l.neural.state}${l.neural.state === 'off' || l.neural.state === 'invalid' || l.neural.state === 'absent' || l.neural.state === 'reindex' ? `: ${l.neural.reason ?? ''}` : `: ${l.neural.embedded} of ${l.neural.total} passages (${l.neural.model}${l.neural.dim ? `, ${l.neural.dim}-d ${l.neural.quantize}` : ''}, ${l.neural.host}); the endpoint is not probed here (nexus-librarian doctor)`}`);
+    if (l.neural) {
+      const n = l.neural; const withReason = n.state === 'off' || n.state === 'invalid' || n.state === 'absent' || n.state === 'reindex' || (n.provider === 'local' && n.state === 'error');
+      lines.push(`    neural embeddings ${n.state}${withReason ? `: ${n.reason ?? ''}` : `: ${n.embedded} of ${n.total} passages (${n.model}${n.dim ? `, ${n.dim}-d ${n.quantize}` : ''}, ${n.host}); ${n.provider === 'local' ? 'the model is not loaded here' : 'the endpoint is not probed here'} (nexus-librarian doctor)`}`);
+      if (n.provider === 'local' && n.fix && n.state !== 'ready') lines.push(`      fix: ${n.fix}`);
+    }
     if (l.graph) lines.push(...formatGraphReport(l.id, l.graph, '    '));
     if (l.graphLeftover) lines.push(`    ${formatLeftoverGraph(l.graphLeftover)}`);
     lines.push(`    ${formatLevel({ level: l.level, note: l.levelNote })}`);

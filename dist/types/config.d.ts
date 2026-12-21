@@ -55,7 +55,7 @@ export interface SemanticConfig {
 }
 /** Optional neural embeddings from any OpenAI-compatible `/v1/embeddings` endpoint (a local server or a hosted one). `apiKeyEnv` is the NAME of an environment variable: the key itself is never in a configuration file. Defaults: batch 32, timeoutMs 4000 for a query / 30000 for an indexing batch, quantize 'int8', semanticMin 0.30 (calibrate per model with `nexus-librarian eval`). */
 export interface EmbeddingConfig {
-    provider?: 'openai-compatible';
+    /** `openai-compatible` (default) = an HTTP endpoint; `local` = the embedder that runs inside this process (README: "A built-in embedder (no service)") */ provider?: 'openai-compatible' | 'local';
     baseUrl?: string;
     model?: string;
     apiKeyEnv?: string;
@@ -66,6 +66,13 @@ export interface EmbeddingConfig {
     timeoutMs?: number;
     quantize?: 'int8' | 'float32';
     semanticMin?: number;
+    /** provider `local` only: the absolute folder holding the model file and tokenizer.json (required) */ modelDir?: string; /** the weights file inside modelDir (default model_optimized.onnx) */
+    modelFile?: string; /** an absolute folder whose node_modules holds onnxruntime-node */
+    runtimeDir?: string;
+    /** CPU threads of the model run (default 2) */ threads?: number; /** the longest text, in tokens, 8 to 512 (default 512) */
+    maxTokens?: number; /** `cls` (default) or `mean` */
+    pooling?: 'cls' | 'mean'; /** a label for the weights, recorded in the vector file */
+    precision?: string;
 }
 /** Optional reranking of the fused top passages by a reranker model at a `cohere-compatible` (`POST {baseUrl}/rerank` with `{ model, query, documents, top_n }`) or `tei` (`{ query, texts }`) endpoint. `apiKeyEnv` is the NAME of an environment variable: the key itself is never in a configuration file. `private` (default true): the endpoint host must be this machine or a private network; `false` lets a library that is not `sensitive` use an https endpoint elsewhere. Defaults: topN 24, blend 0.5, maxChars 2000, timeoutMs 6000. Top level only. */
 export interface RerankConfig {

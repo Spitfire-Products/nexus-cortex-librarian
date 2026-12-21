@@ -5,16 +5,19 @@
  *  Everything here is reached only when an `embedding` block applies to the library; without one no function of this file runs. */
 import type { Chunk } from './chunk.js';
 import type { CorpusConfig, LibrarianConfig, SemanticEngine } from './config.js';
-import { embedQuery, embedTexts, EmbedError, engineOf, resolveEmbedding, type EmbeddingSettings } from './embed.js';
+import { embedQuery, embedTexts, EmbedError, engineOf, resolveEmbedding, toEmbedError, type EmbeddingSettings } from './embed.js';
+import { getLocalEmbedder, DEFAULT_LOAD_TIMEOUT_MS, type LocalOpts } from './embed/localEmbedder.js';
+import { localFacts, localProblem, type LocalFacts } from './embed/localStatus.js';
+import { embedderIdentityOf } from './embed/identity.js';
 import { sgrepBinary, type SgrepHint } from './sgrep.js';
 import { buildIndex } from './store.js';
-import { alignChunks, chunkKeys, embedInput, encodeRow, readVectors, topK, vectorCompat, vectorReusable, writeVectors, type VectorMeta, type VectorRow } from './vectors.js';
+import { alignChunks, chunkKeys, embedInput, encodeRow, localIdentityMismatch, readVectors, topK, vectorCompat, vectorReusable, writeVectors, type EmbedderIdentity, type FoundIdentity, type VectorMeta, type VectorRow } from './vectors.js';
 
-export interface NeuralCtx { /** one question is embedded once per search, whatever the number of libraries that share the endpoint */ queries: Map<string, Promise<Float32Array>>; fetchFn?: typeof fetch; sleep?: (ms: number) => Promise<void>; }
+export interface NeuralCtx { /** one question is embedded once per search, whatever the number of libraries that share the endpoint */ queries: Map<string, Promise<Float32Array>>; fetchFn?: typeof fetch; sleep?: (ms: number) => Promise<void>; /** how the built-in embedder is run (tests, hosts) */ local?: LocalOpts; }
 
 /** How the last neural call for a library went. `absent` = no vector for any current passage (run `index`); `reindex` = vectors exist but cannot answer (model, dimension, prefix or endpoint changed, or the file is damaged). */
 export type NeuralOutcomeState = 'ok' | 'absent' | 'reindex' | 'timeout' | 'error';
-export interface NeuralOutcome { state: NeuralOutcomeState; ms: number; hits: number; at: string; /** why, for a state that is not ok */ message?: string; /** ok only: passages without a vector yet, and the number of passages */ missing?: number; total?: number }
+export interface NeuralOutcome { state: NeuralOutcomeState; ms: number; hits: number; at: string; /** why, for a state that is not ok */ message?: string; /** the built-in embedder only: the one thing to do about it */ fix?: string; /** set when the built-in embedder (not an endpoint) answered or failed */ provider?: 'local'; /** ok only: passages without a vector yet, and the number of passages */ missing?: number; total?: number }
 const health = new Map<string, NeuralOutcome>();
 const MAX_LIBS = 50;
 function record(id: string, o: Omit<NeuralOutcome, 'at'>): NeuralOutcome {
@@ -32,22 +35,36 @@ export async function neuralHits(corpus: CorpusConfig, s: EmbeddingSettings, que
   const rd = readVectors(store, corpus.id);
   if (rd.state === 'absent') return { hits: [], outcome: done('absent', 0, { message: 'no vectors are built for this library yet' }) };
   if (rd.state === 'corrupt') return { hits: [], outcome: done('reindex', 0, { message: rd.reason }) };
-  const set = rd.set; const why = vectorCompat(set.meta, s); if (why) return { hits: [], outcome: done('reindex', 0, { message: why }) };
+  const set = rd.set; const why = vectorCompat(set.meta, s); if (why) return { hits: [], outcome: done('reindex', 0, { message: why, ...(s.provider === 'local' ? { provider: 'local' as const, fix: reindexFix(corpus.id, why) } : {}) }) };
   const al = alignChunks(set, corpus, store, chunks); if (al.embedded === 0) return { hits: [], outcome: done('absent', 0, { message: 'no stored vector matches a current passage' }) };
-  const id = `${s.baseUrl}|${s.model}|${s.dimensions ?? ''}|${s.queryPrefix}|${query}`;
-  const p = ctx.queries.get(id) ?? (() => { const q = embedQuery(s, query, { env, ...(ctx.fetchFn ? { fetchFn: ctx.fetchFn } : {}), ...(ctx.sleep ? { sleep: ctx.sleep } : {}) }); q.catch(() => undefined); ctx.queries.set(id, q); return q; })();
+  const local = s.provider === 'local'; const mark: Partial<NeuralOutcome> = local ? { provider: 'local' } : {};
+  const id = `${s.baseUrl}|${s.model}|${s.dimensions ?? ''}|${s.queryPrefix}|${local ? `${s.local!.modelDir}|${s.local!.modelFile}|${s.local!.pooling}|${s.local!.maxTokens}|` : ''}${query}`;
+  const p = ctx.queries.get(id) ?? (() => { const q = embedQuery(s, query, { env, ...(ctx.fetchFn ? { fetchFn: ctx.fetchFn } : {}), ...(ctx.sleep ? { sleep: ctx.sleep } : {}), ...(ctx.local ? { local: ctx.local } : {}) }); q.catch(() => undefined); ctx.queries.set(id, q); return q; })();
   let qv: Float32Array;
-  try { qv = await p; } catch (e) { const ee = e as EmbedError; return { hits: [], outcome: done(ee.state === 'timeout' ? 'timeout' : 'error', 0, { message: ee instanceof EmbedError ? ee.message : 'the endpoint failed' }) }; }
-  if (qv.length !== set.dim) return { hits: [], outcome: done('reindex', 0, { message: `wrong dimension: the endpoint returned ${qv.length} numbers and the stored vectors have ${set.dim}` }) };
+  try { qv = await p; } catch (e) { const ee = e as EmbedError; return { hits: [], outcome: done(ee.state === 'timeout' ? 'timeout' : 'error', 0, { ...mark, message: ee instanceof EmbedError ? ee.message : local ? 'the local embedder failed' : 'the endpoint failed', ...(ee instanceof EmbedError && ee.fix ? { fix: ee.fix } : {}) }) }; }
+  // the weights, the tokenizer and the runtime are known once the model has loaded: rows made by another embedder are never searched, even when the model name is the same
+  if (local) { const why2 = vectorCompat(set.meta, s, foundOf(s, ctx.local)); if (why2) return { hits: [], outcome: done('reindex', 0, { ...mark, message: why2, fix: reindexFix(corpus.id, why2) }) }; }
+  if (qv.length !== set.dim) return { hits: [], outcome: done('reindex', 0, { ...mark, message: `wrong dimension: the ${local ? 'model' : 'endpoint'} returned ${qv.length} numbers and the stored vectors have ${set.dim}` }) };
   const top = topK(set, qv, al, depth, s.semanticMin, allow ? (i) => allow(chunks[i]!) : undefined);
   return { hits: top.map((t) => ({ chunk: chunks[t.index]!, score: Math.round(t.score * 1e4) / 1e4 })), outcome: done('ok', top.length, { missing: al.total - al.embedded, total: al.total }) };
+}
+
+/** What the built-in embedder has loaded in this process: the hashes and the runtime (undefined until the model has loaded: nothing is hashed just to answer a question). */
+export function foundOf(s: EmbeddingSettings, local?: LocalOpts): FoundIdentity | undefined {
+  if (s.provider !== 'local' || !s.local) return undefined;
+  const info = getLocalEmbedder(s.local, local).loadedInfo; return info ? { runtime: info.runtime, modelSha256: info.modelSha256, tokenizerSha256: info.tokenizerSha256 } : undefined;
+}
+/** The one line that says what to do about stored vectors the built-in embedder cannot use. */
+function reindexFix(id: string, why: string): string {
+  return /built through an embedding service/.test(why) ? `run nexus-librarian index ${id} --verify-adopt to keep them if the built-in embedder reproduces them, otherwise nexus-librarian index ${id} --force` : `run nexus-librarian index ${id}${/changed/.test(why) ? ' --force' : ''}`;
 }
 
 /** What a search says when the neural leg did not (fully) answer; null when it did. `fallback` names what answered instead. */
 export function neuralNote(id: string, o: NeuralOutcome, fallback: string): string | null {
   if (o.state === 'ok') return o.missing ? `${o.missing} of ${o.total} passages of ${id} have no embedding yet and are found by words only (run nexus-librarian index ${id}).` : null;
-  const why = o.state === 'timeout' ? o.message : o.state === 'absent' ? `${o.message ?? 'no vectors'} (run nexus-librarian index ${id})` : o.state === 'reindex' ? `the stored vectors cannot be used (${o.message}); run nexus-librarian index ${id}` : `the endpoint failed: ${o.message}`;
-  return `Neural embeddings were not used for ${id}: ${why}; ${fallback}.`;
+  const fix = o.fix ? ` Fix: ${o.fix}.` : '';
+  const why = o.state === 'timeout' ? o.message : o.state === 'absent' ? `${o.message ?? 'no vectors'} (run nexus-librarian index ${id})` : o.state === 'reindex' ? `the stored vectors cannot be used (${o.message}); ${o.fix ?? `run nexus-librarian index ${id}`}` : `${o.provider === 'local' ? 'the built-in embedder could not run' : 'the endpoint failed'}: ${o.message}`;
+  return `Neural embeddings were not used for ${id}: ${why}; ${fallback}.${o.state === 'error' ? fix : ''}`;
 }
 /** The sentence part for what answers instead of the neural leg. */
 export const fallbackLabel = (engine: SemanticEngine, env: NodeJS.ProcessEnv, hint?: SgrepHint): string => (engine !== 'embedding' && sgrepBinary(env, hint) ? 'semantic matching used sgrep' : 'results use word matching only');
@@ -60,16 +77,18 @@ export type NeuralState = 'none' | 'off' | 'invalid' | 'absent' | 'reindex' | 'r
 export interface NeuralReport {
   state: NeuralState; engine: SemanticEngine; reason?: string; model?: string; host?: string; dim?: number; quantize?: 'int8' | 'float32'; /** passages with a vector / passages */ embedded: number; total: number;
   /** a key variable is named and is (not) set in the environment: its value is never shown */ keySet?: boolean; probe?: { state: 'ok' | 'timeout' | 'error'; ms: number; message?: string };
+  /** only with the built-in embedder (`provider: "local"`): */ provider?: 'local'; /** the one thing to do about a state that is not ready or ok */ fix?: string; /** the files and runtime found, what the vectors recorded, what is loaded */ local?: LocalFacts;
 }
 
 /** The state of the neural leg from the configuration and the stored vectors alone: no network, no embedding call. */
-export function neuralReport(cfg: LibrarianConfig, corpus: CorpusConfig, store: string, env: NodeJS.ProcessEnv, chunks: Chunk[]): NeuralReport {
+export function neuralReport(cfg: LibrarianConfig, corpus: CorpusConfig, store: string, env: NodeJS.ProcessEnv, chunks: Chunk[], local?: LocalOpts): NeuralReport {
   const engine = engineOf(cfg, corpus); const r = resolveEmbedding(cfg, corpus, env); const base = { engine, embedded: 0, total: chunks.length };
   if (r.kind === 'none') return { ...base, state: 'none' };
   if (r.kind === 'off') return { ...base, state: 'off', reason: r.reason };
   if (r.kind === 'invalid') return { ...base, state: 'invalid', reason: r.reason };
   const s = r.s; const id = { model: s.model, host: s.host, ...(s.apiKeyEnv ? { keySet: !!env[s.apiKeyEnv] } : {}) };
   const rd = readVectors(store, corpus.id);
+  if (s.provider === 'local') return localReport(corpus, s, { ...base, ...id }, rd, store, chunks, local);
   if (rd.state === 'absent') return { ...base, ...id, state: 'absent', reason: 'no vectors are built yet' };
   if (rd.state === 'corrupt') return { ...base, ...id, state: 'reindex', reason: rd.reason };
   const meta = rd.set.meta; const why = vectorCompat(meta, s);
@@ -80,11 +99,26 @@ export function neuralReport(cfg: LibrarianConfig, corpus: CorpusConfig, store: 
   return { ...shown, embedded: al.embedded, state: al.embedded < al.total ? 'stale' : 'ready' };
 }
 
+/** The report of a library that uses the built-in embedder: what is missing on this machine comes first (nothing can be embedded without it), then the state of the stored vectors, each with its one-line fix. Loads nothing. */
+function localReport(corpus: CorpusConfig, s: EmbeddingSettings, base: Pick<NeuralReport, 'engine' | 'embedded' | 'total' | 'model' | 'host'>, rd: ReturnType<typeof readVectors>, store: string, chunks: Chunk[], local?: LocalOpts): NeuralReport {
+  const meta = rd.state === 'ok' ? rd.set.meta : undefined; const facts = localFacts(s, meta, { ...(local ? { local } : {}) }); const mk = { provider: 'local' as const, local: facts };
+  const shown = { ...base, ...mk, ...(meta ? { dim: meta.dim, quantize: meta.quantize } : {}) };
+  const bad = localProblem(facts); if (bad) return { ...shown, state: 'error', reason: bad.reason, fix: bad.fix };
+  if (rd.state === 'absent') return { ...shown, state: 'absent', reason: 'no vectors are built yet', fix: `run nexus-librarian index ${corpus.id}` };
+  if (rd.state === 'corrupt') return { ...shown, state: 'reindex', reason: rd.reason, fix: `run nexus-librarian index ${corpus.id} --force` };
+  const why = vectorCompat(rd.set.meta, s, facts.found);
+  if (why) return { ...shown, state: 'reindex', reason: why, fix: reindexFix(corpus.id, why) };
+  const al = alignChunks(rd.set, corpus, store, chunks);
+  if (chunks.length && al.embedded === 0) return { ...shown, state: 'absent', reason: 'no stored vector matches a current passage', fix: `run nexus-librarian index ${corpus.id}` };
+  return { ...shown, embedded: al.embedded, state: al.embedded < al.total ? 'stale' : 'ready', ...(al.embedded < al.total ? { fix: `run nexus-librarian index ${corpus.id}` } : {}) };
+}
+
 /** Run one real embedding call (the fixed probe question) against a report that is `ready` or `stale`; any other report is returned as it is. */
-export async function probeNeural(cfg: LibrarianConfig, corpus: CorpusConfig, env: NodeJS.ProcessEnv, report: NeuralReport, probeQuery: string, o: { fetchFn?: typeof fetch; sleep?: (ms: number) => Promise<void> } = {}): Promise<NeuralReport> {
+export async function probeNeural(cfg: LibrarianConfig, corpus: CorpusConfig, env: NodeJS.ProcessEnv, report: NeuralReport, probeQuery: string, o: { fetchFn?: typeof fetch; sleep?: (ms: number) => Promise<void>; local?: LocalOpts } = {}): Promise<NeuralReport> {
   if (report.state !== 'ready' && report.state !== 'stale') return report;
   const r = resolveEmbedding(cfg, corpus, env); if (r.kind !== 'on') return report;
   const t0 = Date.now();
+  if (r.s.provider === 'local') return probeLocal(corpus.id, r.s, report, probeQuery, o.local, t0);
   try {
     const v = await embedQuery(r.s, probeQuery, { env, ...(o.fetchFn ? { fetchFn: o.fetchFn } : {}), ...(o.sleep ? { sleep: o.sleep } : {}) }); const ms = Date.now() - t0;
     if (report.dim !== undefined && v.length !== report.dim) return { ...report, state: 'reindex', reason: `wrong dimension: the endpoint returned ${v.length} numbers and the stored vectors have ${report.dim}`, probe: { state: 'error', ms, message: 'wrong dimension' } };
@@ -95,11 +129,29 @@ export async function probeNeural(cfg: LibrarianConfig, corpus: CorpusConfig, en
   }
 }
 
+/** The probe of the built-in embedder: load the model (the one slow step, paid here so `doctor` shows what a first question would wait for), compare the weights and tokenizer with what the vectors recorded, then embed the fixed question. */
+async function probeLocal(id: string, s: EmbeddingSettings, report: NeuralReport, probeQuery: string, local: LocalOpts | undefined, t0: number): Promise<NeuralReport> {
+  const em = getLocalEmbedder(s.local!, local);
+  try {
+    await em.prepare({ retry: true, timeoutMs: DEFAULT_LOAD_TIMEOUT_MS });
+    const facts = localFacts(s, undefined, { ...(local ? { local } : {}) }); const rec = report.local?.recorded; const found = foundOf(s, local);
+    const why = rec ? localIdentityMismatch({ ...(rec.pooling ? { pooling: rec.pooling as 'cls' | 'mean' } : {}), ...(rec.maxTokens !== undefined ? { maxTokens: rec.maxTokens } : {}), ...(rec.precision ? { precision: rec.precision } : {}), ...(rec.modelSha256 ? { modelSha256: rec.modelSha256 } : {}), ...(rec.tokenizerSha256 ? { tokenizerSha256: rec.tokenizerSha256 } : {}), ...(rec.runtime ? { runtime: rec.runtime } : {}) }, s, found) : null;
+    const withFacts = { ...report, local: { ...facts, ...(report.local?.recorded ? { recorded: report.local.recorded } : {}) } };
+    if (why) return { ...withFacts, state: 'reindex', reason: why, fix: reindexFix(id, why), probe: { state: 'error', ms: Date.now() - t0, message: why } };
+    const t1 = Date.now(); const v = await embedQuery(s, probeQuery, { env: {}, ...(local ? { local } : {}) }); const ms = Date.now() - t1;
+    if (report.dim !== undefined && v.length !== report.dim) return { ...withFacts, state: 'reindex', reason: `wrong dimension: the model returned ${v.length} numbers and the stored vectors have ${report.dim}`, probe: { state: 'error', ms, message: 'wrong dimension' } };
+    return { ...withFacts, state: report.state === 'stale' ? 'stale' : 'ok', probe: { state: 'ok', ms } };
+  } catch (e) {
+    const ee = toEmbedError(e); const timeout = ee.state === 'timeout';
+    return { ...report, state: timeout ? 'timeout' : 'error', reason: ee.message, ...(ee.fix ? { fix: ee.fix } : {}), probe: { state: timeout ? 'timeout' : 'error', ms: Date.now() - t0, message: ee.message } };
+  }
+}
+
 // ---- the index side ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 export interface EmbedIndexOptions {
   /** the person agreed that passages leave this machine for an endpoint that is not on a private network */ yes?: boolean; /** print the estimate, send nothing, write nothing */ dryRun?: boolean; /** ignore the stored vectors and embed everything again */ force?: boolean;
-  onProgress?: (p: { done: number; total: number; ms: number }) => void; fetchFn?: typeof fetch; sleep?: (ms: number) => Promise<void>; /** write what is embedded so far every N batches (default 10) so an interrupted run keeps its progress */ flushEvery?: number;
+  onProgress?: (p: { done: number; total: number; ms: number }) => void; fetchFn?: typeof fetch; sleep?: (ms: number) => Promise<void>; /** how the built-in embedder is run (tests, hosts) */ local?: LocalOpts; /** write what is embedded so far every N batches (default 10) so an interrupted run keeps its progress */ flushEvery?: number;
 }
 export interface EmbedEstimate { passages: number; chars: number; tokens: number }
 export interface EmbedIndexResult {
@@ -116,14 +168,20 @@ export async function embedIndex(corpus: CorpusConfig, cfg: LibrarianConfig, sto
   if (r.kind === 'none') return out({ state: 'none' });
   if (r.kind === 'off') return out({ state: 'off', lines: [`${id}: neural embeddings not built (${r.reason})`] });
   if (r.kind === 'invalid') return out({ state: 'invalid', exitCode: 3, lines: [`${id}: neural embeddings not built: ${r.reason}.${r.refusal ? ' --yes does not change this.' : ''}`] });
-  const s = r.s; const idx = buildIndex(corpus, store); const keys = chunkKeys(corpus, store, idx.chunks);
+  const s = r.s; const isLocal = s.provider === 'local'; let found: FoundIdentity | undefined; let ident: EmbedderIdentity | undefined;
+  if (isLocal && !o.dryRun) {
+    // the built-in embedder: load it first (an explicit `index` pays for it), so a missing runtime or file is reported before any work, and so the vectors can record which weights made them
+    try { const info = await getLocalEmbedder(s.local!, o.local).prepare({ retry: true, timeoutMs: DEFAULT_LOAD_TIMEOUT_MS }); found = { runtime: info.runtime, modelSha256: info.modelSha256, tokenizerSha256: info.tokenizerSha256 }; ident = embedderIdentityOf(s, info); }
+    catch (e) { const ee = toEmbedError(e); return out({ state: 'failed', exitCode: 1, lines: [`${id}: neural embeddings not built: ${ee.message}.`, ...(ee.fix ? [`  Fix: ${ee.fix}.`] : [])] }); }
+  } else if (isLocal) found = foundOf(s, o.local);
+  const idx = buildIndex(corpus, store); const keys = chunkKeys(corpus, store, idx.chunks);
   const entries = new Map<string, string>(); idx.chunks.forEach((c, i) => { if (!entries.has(keys[i]!)) entries.set(keys[i]!, embedInput(c, s.documentPrefix)); });
   const prior = readVectors(store, id); const keep = new Map<string, Uint8Array>(); let priorMeta: VectorMeta | null = null;
-  if (prior.state === 'ok' && !o.force && vectorReusable(prior.set.meta, s)) { priorMeta = prior.set.meta; for (const k of entries.keys()) { const row = prior.set.rowOf.get(k); if (row !== undefined) keep.set(k, prior.set.raw(row).slice()); } }
+  if (prior.state === 'ok' && !o.force && vectorReusable(prior.set.meta, s, found)) { priorMeta = prior.set.meta; for (const k of entries.keys()) { const row = prior.set.rowOf.get(k); if (row !== undefined) keep.set(k, prior.set.raw(row).slice()); } }
   const todo = [...entries].filter(([k]) => !keep.has(k)); const chars = todo.reduce((n, [, t]) => n + t.length, 0); const estimate: EmbedEstimate = { passages: todo.length, chars, tokens: Math.ceil(chars / 4) };
   const rows = (): VectorRow[] => [...entries.keys()].filter((k) => keep.has(k)).map((k) => ({ key: k, raw: keep.get(k)! }));
-  const info = (dim: number) => ({ model: s.model, endpointHost: s.host, dim, quantize: s.quantize, prefixes: { query: s.queryPrefix, document: s.documentPrefix } });
-  const where = s.private ? s.host : `${s.host}, which is outside this machine and private networks`;
+  const info = (dim: number) => ({ model: s.model, endpointHost: s.host, dim, quantize: s.quantize, prefixes: { query: s.queryPrefix, document: s.documentPrefix }, ...(ident ? { embedder: ident } : {}) });
+  const where = isLocal ? 'the built-in embedder (nothing leaves this machine)' : s.private ? s.host : `${s.host}, which is outside this machine and private networks`;
   if (priorMeta && priorMeta.endpointHost !== s.host && !s.private && !o.yes && !o.dryRun) {
     // a new endpoint outside this machine receives every later question: `index` is where that is confirmed (nothing is sent now, but the stored vectors would be bound to it)
     return out({ state: 'refused', exitCode: 3, total: entries.size, reused: keep.size, estimate, lines: [`${id}: the embedding endpoint changed from ${priorMeta.endpointHost} to ${s.host}, which is outside this machine and private networks: questions would be sent there. Nothing was changed. If you agree, run again with --yes.`] });
@@ -142,9 +200,9 @@ export async function embedIndex(corpus: CorpusConfig, cfg: LibrarianConfig, sto
   try {
     for (let i = 0; i < todo.length; i += s.batch) {
       const batch = todo.slice(i, i + s.batch); const tb = Date.now();
-      const vecs = await embedTexts(s, batch.map(([, t]) => t), { env, timeoutMs: s.indexTimeoutMs, retries: 3, backoffMs: 400, ...(o.fetchFn ? { fetchFn: o.fetchFn } : {}), ...(o.sleep ? { sleep: o.sleep } : {}) });
+      const vecs = await embedTexts(s, batch.map(([, t]) => t), { env, timeoutMs: s.indexTimeoutMs, retries: 3, backoffMs: 400, priority: 'index', ...(o.fetchFn ? { fetchFn: o.fetchFn } : {}), ...(o.sleep ? { sleep: o.sleep } : {}), ...(o.local ? { local: o.local } : {}) });
       const d = vecs[0]!.length;
-      if (!dim) dim = d; else if (d !== dim) throw new EmbedError('error', `the endpoint returned ${d}-dimension vectors and the stored ones have ${dim}: run nexus-librarian index ${id} --force to embed everything again`);
+      if (!dim) dim = d; else if (d !== dim) throw new EmbedError('error', `the ${isLocal ? 'model' : 'endpoint'} returned ${d}-dimension vectors and the stored ones have ${dim}: run nexus-librarian index ${id} --force to embed everything again`);
       batch.forEach(([k], j) => keep.set(k, encodeRow(vecs[j]!, s.quantize))); done += batch.length;
       o.onProgress?.({ done, total: todo.length, ms: Date.now() - tb });
       if (++batches % flushEvery === 0) flush();
@@ -152,7 +210,7 @@ export async function embedIndex(corpus: CorpusConfig, cfg: LibrarianConfig, sto
   } catch (e) {
     try { flush(); } catch { /* the disk refused the write: the reason for the stop is the one to report */ }
     const msg = e instanceof EmbedError ? e.message : String((e as Error)?.message ?? e).slice(0, 120);
-    return out({ state: 'failed', exitCode: 1, total: entries.size, reused: keep.size - done, embedded: done, estimate, lines: [`${id}: embedding stopped after ${num(done)} of ${num(todo.length)} passages: ${msg}. What was embedded is kept; run nexus-librarian index ${id} again to continue.`] });
+    return out({ state: 'failed', exitCode: 1, total: entries.size, reused: keep.size - done, embedded: done, estimate, lines: [`${id}: embedding stopped after ${num(done)} of ${num(todo.length)} passages: ${msg}. What was embedded is kept; run nexus-librarian index ${id} again to continue.`, ...(e instanceof EmbedError && e.fix ? [`  Fix: ${e.fix}.`] : [])] });
   }
   flush();
   return out({ state: 'embedded', total: entries.size, reused: keep.size - done, embedded: done, estimate, lines: [`${id}: embedded ${num(done)} passages (${num(keep.size - done)} reused) with ${s.model}, ${dim}-d ${s.quantize}, ${Date.now() - t0} ms`] });

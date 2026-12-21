@@ -8,6 +8,7 @@ Librarian: cited answers over document corpora. This package bundles no third-pa
 
 Installed separately as peer dependencies (not distributed in this package), each under its own license:
 zod (MIT) and @modelcontextprotocol/sdk (MIT).
+Optional, installed by you only for the built-in embedder ("provider": "local"), never distributed in this package: onnxruntime-node (MIT, as its package.json states).
 
 Used when present on the user's machine, never distributed in this package: the `sgrep` semantic search binary (MIT), which the nexus-cortex
 harness installs under ~/.cortex/bin.

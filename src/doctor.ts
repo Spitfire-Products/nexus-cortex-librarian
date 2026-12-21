@@ -12,6 +12,7 @@ import { isInside, resolveScope } from './library.js';
 import { formatLevel, levelOf, type NeuralLeg, type SgrepLeg } from './level.js';
 import { formatLevelDetails, formatLevelSummary, levelDetails, summarizeLevels, type AnswerLeg, type LevelSummary } from './levelReport.js';
 import { neuralReport, probeNeural, type NeuralReport } from './neural.js';
+import type { LocalOpts } from './embed/localEmbedder.js';
 import { formatRerank, probeRerank, rerankReport, type RerankReport } from './rerank.js';
 import { formatGraphReport, graphReport } from './graphReport.js';
 import type { GraphReport } from './graphTypes.js';
@@ -76,7 +77,7 @@ export type DoctorState = SemanticState | 'off' | 'not-checked';
 export interface DoctorLibrary { id: string; title: string; inScope: boolean; checked: boolean; state: DoctorState; /** only when not checked */ reason?: string }
 export interface DoctorReport { /** `binary`: the sgrep in use (null = none). `source` and `configured` appear only when an sgrep path was named (the `sgrepPath` option or `semantic.sgrepPath`): where the binary was found, and the path named with whether it was usable */ sgrep: { binary: string | null; timeoutMs: number; source?: SgrepResolution['source']; configured?: SgrepResolution['configured'] }; probe: string; /** the libraries that were checked (detail) */ corpora: DoctorCorpus[]; /** every registered library, checked or not */ libraries: DoctorLibrary[]; /** true when no checked corpus is degraded */ ok: boolean; /** how this call chose what to check */ selected: 'corpus' | 'all' | 'scope'; /** the configuration files that exist and were read (corpora.json) */ configRead: string[]; /** the install as a whole, over the libraries that were checked (the lowest level, how answers are made, what is not configured, the next step); absent when none was checked */ levelSummary?: LevelSummary; /** only when a top-level `rerank` block is configured: the state of reranking for this install (settings, host, and for `doctor` the probe of the endpoint); a reranker that does not answer never changes `ok` or the exit code: results keep the fused order */ rerank?: RerankReport; }
 
-export interface DoctorOptions { /** only this corpus (any corpus id, in scope or not) */ corpus?: string; /** every corpus, the built-in docs included */ all?: boolean; cwd?: string; env?: NodeJS.ProcessEnv; /** look at, and report, only the libraries with exactly these ids (allow.ts, the choke point); the configuration files that were read are then not listed (a project file can sit inside a library that is not visible) */ allowedCorpora?: readonly string[]; /** the configuration files this call actually read, when the caller knows better than the default (the usual three): the programmatic API passes `[]` for a configuration object and the one file for `configFile` */ configRead?: string[]; }
+export interface DoctorOptions { /** how the built-in embedder is run (tests, hosts) */ local?: LocalOpts; /** only this corpus (any corpus id, in scope or not) */ corpus?: string; /** every corpus, the built-in docs included */ all?: boolean; cwd?: string; env?: NodeJS.ProcessEnv; /** look at, and report, only the libraries with exactly these ids (allow.ts, the choke point); the configuration files that were read are then not listed (a project file can sit inside a library that is not visible) */ allowedCorpora?: readonly string[]; /** the configuration files this call actually read, when the caller knows better than the default (the usual three): the programmatic API passes `[]` for a configuration object and the one file for `configFile` */ configRead?: string[]; }
 
 /** The corpora doctor looks at: --corpus ID, else --all (every corpus), else the same scope a search from `cwd` would use. */
 export function doctorScope(cfg: LibrarianConfig, o: DoctorOptions = {}): CorpusConfig[] {
@@ -108,7 +109,7 @@ function derive(cfg: LibrarianConfig, c: CorpusConfig, engine: SemanticEngine, f
   const sgrepLeg: SgrepLeg = sgrepBad ?? (extractedText && !folders.length ? extractedText : 'ok');
   const lv = levelOf({ semanticOff: c.semantic === false, engine, sgrep: sgrepLeg, ...(on ? { neural: { state: neural!.state as NeuralLeg, embedded: neural!.embedded, total: neural!.total } } : {}) });
   const hasBlock = !!cfg.embedding || (typeof c.embedding === 'object' && c.embedding !== null);
-  const det = levelDetails(cfg, c, { id: c.id, level: lv, semanticOff: c.semantic === false, engine, sgrep: sgrepLeg, hasEmbeddingBlock: hasBlock, ...(rerank ? { rerank } : {}), ...(graph ? { graph } : {}), ...(neural && neural.state !== 'none' ? { neural: { state: neural.state as NeuralLeg | 'off', ...(neural.reason ? { reason: neural.reason } : {}) } } : {}) }, env);
+  const det = levelDetails(cfg, c, { id: c.id, level: lv, semanticOff: c.semantic === false, engine, sgrep: sgrepLeg, hasEmbeddingBlock: hasBlock, ...(rerank ? { rerank } : {}), ...(graph ? { graph } : {}), ...(neural && neural.state !== 'none' ? { neural: { state: neural.state as NeuralLeg | 'off', ...(neural.reason ? { reason: neural.reason } : {}), ...(neural.fix ? { fix: neural.fix } : {}) } } : {}) }, env);
   const more = { answerLeg: det.answerLeg, notConfigured: det.notConfigured, nextLevel: det.nextLevel };
   if (c.semantic === false) return { status: 'off', level: lv.level, levelNote: lv.note, ...more };
   let degraded: Exclude<SemanticState, 'ok'> | undefined = sgrepBad;
@@ -119,9 +120,9 @@ function derive(cfg: LibrarianConfig, c: CorpusConfig, engine: SemanticEngine, f
   return { status: degraded ? 'degraded' : 'ok', ...(degraded ? { degraded } : {}), level: lv.level, levelNote: lv.note, ...more };
 }
 
-function checkCorpus(cfg: LibrarianConfig, c: CorpusConfig, store: string, env: NodeJS.ProcessEnv, inScope: Set<string>): DoctorCorpus {
+function checkCorpus(cfg: LibrarianConfig, c: CorpusConfig, store: string, env: NodeJS.ProcessEnv, inScope: Set<string>, local?: LocalOpts): DoctorCorpus {
   const idx = buildIndex(c, store);
-  const engine = engineOf(cfg, c); const neural = neuralReport(cfg, c, store, env, idx.chunks); const on = isNeuralOn(neural);
+  const engine = engineOf(cfg, c); const neural = neuralReport(cfg, c, store, env, idx.chunks, local); const on = isNeuralOn(neural);
   const folders: DoctorFolder[] = []; let notProbed: DoctorCorpus['notProbed']; let extractedText: DoctorCorpus['extractedText'];
   if (c.semantic !== false && !(on && engine === 'embedding')) {
     // the roots a search asks sgrep about (retrieve.ts): the library's folders, plus the extracted-text copy once it exists. A folder with only document files in it (nothing sgrep can read) is left out of the probe.
@@ -180,7 +181,7 @@ function assemble(cfg: LibrarianConfig, corpora: DoctorCorpus[], o: DoctorOption
 export function doctorReport(cfg0: LibrarianConfig, o: DoctorOptions = {}): DoctorReport {
   const cfg = restrictConfig(cfg0, o.allowedCorpora); const env = o.env ?? process.env; const store = storeRoot(cfg, env);
   const inScope = new Set(resolveScope(cfg, o.cwd ?? process.cwd()).corpora.map((c) => c.id));
-  return assemble(cfg, doctorScope(cfg, o).map((c) => checkCorpus(cfg, c, store, env, inScope)), o);
+  return assemble(cfg, doctorScope(cfg, o).map((c) => checkCorpus(cfg, c, store, env, inScope, o.local)), o);
 }
 
 /** `doctorReport` plus one real embedding call (the fixed probe question) per library whose neural leg is ready: the state becomes ok, timeout or error, and the level, status and exit code follow. Without an `embedding` block this is `doctorReport`. */
@@ -199,7 +200,7 @@ export async function doctorReportAsync(cfg0: LibrarianConfig, o: DoctorOptions 
     if (c && dc.vision?.state === 'configured') dc = { ...dc, vision: await probeVisionReport(cfg, c, dc.vision, { env, ...(o.fetchFn ? { fetchFn: o.fetchFn } : {}) }) };
     if (c && rerankLeg) dc = { ...dc, nextLevel: derive(cfg, c, engineOf(cfg, c), dc.folders, dc.neural, env, dc.extractedText, rerankLeg, graphLegOf(dc.graph)).nextLevel };   // (the next-level sentence says whether reranking works)
     if (!c || !dc.neural || (dc.neural.state !== 'ready' && dc.neural.state !== 'stale')) { corpora.push(dc); continue; }
-    const neural = await probeNeural(cfg, c, env, dc.neural, PROBE_QUERY, { ...(o.fetchFn ? { fetchFn: o.fetchFn } : {}), ...(o.sleep ? { sleep: o.sleep } : {}) });
+    const neural = await probeNeural(cfg, c, env, dc.neural, PROBE_QUERY, { ...(o.fetchFn ? { fetchFn: o.fetchFn } : {}), ...(o.sleep ? { sleep: o.sleep } : {}), ...(o.local ? { local: o.local } : {}) });
     const d = derive(cfg, c, engineOf(cfg, c), dc.folders, neural, env, dc.extractedText, rerankLeg, graphLegOf(dc.graph));
     const { degraded: _drop, ...rest } = dc; void _drop;
     corpora.push({ ...rest, status: d.status, ...(d.degraded ? { degraded: d.degraded } : {}), level: d.level, levelNote: d.levelNote, answerLeg: d.answerLeg, notConfigured: d.notConfigured, nextLevel: d.nextLevel, neural });
@@ -225,15 +226,30 @@ function formatNeural(id: string, n: NeuralReport, sgrep: string | null): string
   const detail = `${n.model ?? ''}${n.dim ? `, ${n.dim}-d ${n.quantize}` : ''}${n.host ? `, ${n.host}` : ''}`;
   const ms = n.probe ? `${String(n.probe.ms).padStart(6)} ms  ` : '';
   const head = (word: string): string => `  neural ${word.padEnd(7)} ${ms}`;
+  const local = n.provider === 'local' ? formatLocal(n) : [];
   switch (n.state) {
     case 'off': return [`  neural embeddings off: ${n.reason ?? 'not used'}`];
     case 'invalid': return [`  neural invalid  the embedding settings cannot be used: ${n.reason}. ${instead.replace(/^./, (x) => x.toUpperCase())} meanwhile.`];
-    case 'absent': return [`  neural absent   ${n.reason ?? 'no vectors'}: run nexus-librarian index ${id}. Until then ${instead}.`];
-    case 'reindex': return [`  neural reindex  the stored vectors cannot be used (${n.reason}): run nexus-librarian index ${id} to rebuild them. Until then ${instead}.`];
-    case 'timeout': case 'error': return [`${head(n.state)}${n.probe?.message ?? 'the endpoint did not work'} (${detail}): ${instead}.`.trimEnd()];
-    case 'stale': return [`${head('stale')}${n.total - n.embedded} of ${n.total} passages have no vector yet and are found by words only (${detail}): run nexus-librarian index ${id}.`];
-    default: return [`${head(n.state)}${n.embedded} of ${n.total} passages embedded (${detail})${n.probe ? '' : '; the endpoint was not probed'}${n.keySet === false ? '; the variable named in apiKeyEnv is not set' : ''}`];
+    case 'absent': return [`  neural absent   ${n.reason ?? 'no vectors'}: run nexus-librarian index ${id}. Until then ${instead}.`, ...local];
+    case 'reindex': return [`  neural reindex  the stored vectors cannot be used (${n.reason}): ${n.fix ?? `run nexus-librarian index ${id} to rebuild them`}. Until then ${instead}.`, ...local];
+    case 'timeout': case 'error': return [`${head(n.state)}${n.probe?.message ?? n.reason ?? 'the endpoint did not work'} (${detail}): ${instead}.`.trimEnd(), ...(n.fix ? [`  fix: ${n.fix}`] : []), ...local];
+    case 'stale': return [`${head('stale')}${n.total - n.embedded} of ${n.total} passages have no vector yet and are found by words only (${detail}): run nexus-librarian index ${id}.`, ...local];
+    default: return [`${head(n.state)}${n.embedded} of ${n.total} passages embedded (${detail})${n.probe ? '' : n.provider === 'local' ? '; the model was not loaded' : '; the endpoint was not probed'}${n.keySet === false ? '; the variable named in apiKeyEnv is not set' : ''}`, ...local];
   }
+}
+
+const mb = (b: number): string => `${Math.round(b / 104857.6) / 10} MB`;
+const hash = (h: string | undefined): string => (h ? h.slice(0, 12) : 'not recorded');
+/** The detail lines of the built-in embedder: the model folder and runtime found (and where it looked), what the vectors recorded against what is loaded, and what is resident. Passages never leave the process. */
+function formatLocal(n: NeuralReport): string[] {
+  const l = n.local; if (!l) return [];
+  const out = [`  built-in embedder (in this process: passages stay inside it): ${l.threads} threads, batch ${l.batch}, up to ${l.maxTokens} tokens, ${l.pooling} pooling`];
+  out.push(`    model folder ${l.modelDir}: ${l.modelFile} ${l.modelFileFound ? mb(l.modelBytes ?? 0) : 'NOT FOUND'}, tokenizer.json ${l.tokenizerFound ? 'found' : 'NOT FOUND'}`);
+  out.push(l.runtime.found ? `    runtime onnxruntime-node ${l.runtime.version} at ${l.runtime.path} (${l.runtime.via})` : `    runtime NOT FOUND; looked in: ${l.runtime.looked.join('; ')}`);
+  if (l.recorded) out.push(`    vectors recorded: ${l.recorded.provider === 'local' ? `weights ${hash(l.recorded.modelSha256)}, tokenizer ${hash(l.recorded.tokenizerSha256)}, ${l.recorded.runtime ?? 'runtime not recorded'}` : `built through an embedding service (${l.recorded.endpointHost})`}${l.found ? `; loaded now: weights ${hash(l.found.modelSha256)}, tokenizer ${hash(l.found.tokenizerSha256)}` : '; the files were not hashed (doctor loads the model)'}`);
+  if (l.loaded) out.push(`    loaded in ${l.loaded.loadMs} ms (hashing ${l.loaded.hashMs} ms), running in a ${l.loaded.thread === 'worker' ? 'worker thread' : 'the calling thread'}; resident memory of the process ${l.loaded.rssMb} MB`);
+  else if (l.loading) out.push(`    the model is loading (${Math.round(l.loading.ms / 100) / 10} s so far)`);
+  return out;
 }
 
 export function formatDoctor(r: DoctorReport): string {

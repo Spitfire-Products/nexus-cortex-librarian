@@ -2,6 +2,10 @@ import { type LibrarianConfig } from './config.js';
 import { type DoctorReport } from './doctor.js';
 import type { RerankInfo } from './rerank.js';
 import type { EntityResult, GraphEdge, GraphNode, RelatedDoc, RelatedResult } from './graphTypes.js';
+import { type EmbedIndexResult } from './neural.js';
+import { type AdoptResult } from './embed/adopt.js';
+import { type EmbeddingStatus } from './embed/embeddingStatus.js';
+import { type LocalOpts } from './embed/localEmbedder.js';
 import type { AnswerLeg } from './levelReport.js';
 import type { DocumentInfo, DocumentMeta, MetaFilter } from './metaTypes.js';
 /** The version of the shapes in this file. It changes only when a shape changes in a way that can break a caller (see the promise above). */
@@ -369,8 +373,38 @@ export interface DocumentsOptions {
     };
     /** without an allow-list and without a library id: every registered library whatever the directory (as `all` of `search`) */ all?: boolean;
 }
+/** What `embed()` did for one library (the numbers `nexus-librarian index` prints). */
+export interface EmbedResult {
+    id: string; /** none = no embedding block applies; off / invalid = a block that is not used; up-to-date = nothing to embed; embedded = vectors were built; failed = it stopped (what was embedded is kept); refused = it needs a decision (an endpoint outside private networks) */
+    state: EmbedIndexResult['state'];
+    /** unique passages (by content) */ total: number; /** vectors carried over unchanged */
+    reused: number; /** vectors made now */
+    embedded: number;
+    ms: number; /** the lines the command line prints, the fix included */
+    lines: string[];
+}
+/** What `verifyAdopt()` found: see `nexus-librarian index <library> --verify-adopt`. `adopted` = every sampled row was byte for byte the stored row and the vector file now names the built-in embedder; `differs` = nothing was changed, rebuild with `embed(id, { force: true })`. */
+export type VerifyAdoptResult = Omit<AdoptResult, 'corpus' | 'exitCode'> & {
+    id: string;
+};
+/** `embeddingStatus()`: per library, the state of the neural leg and, for the built-in embedder, the files and runtime found, the hashes, the vectors and what is loaded. */
+export type EmbeddingStatusResult = EmbeddingStatus;
+/** What `prepare()` loaded. */
+export interface PrepareResult {
+    id: string; /** runtime and version, `onnxruntime-node@1.31.1` */
+    runtime: string;
+    modelFile: string;
+    modelBytes: number;
+    modelSha256: string;
+    tokenizerSha256: string; /** ms to create the model session */
+    loadMs: number; /** ms to hash the two files */
+    hashMs: number; /** resident memory of the whole process, in MB */
+    rssMb: number;
+}
 /** The options of `createLibrarian()`. */
 export interface LibrarianOptions {
+    /** Advanced, for `"provider": "local"` (the built-in embedder): `workerFile` = where `embedWorker.js` is when the package's dist folder is not beside the running code (a bundled host); `runtimeFrom` = the file the "where the librarian is installed" lookup of onnxruntime-node starts from. The defaults are right for an installed package. */
+    localEmbedder?: LocalOpts;
     /** The library ids this Librarian may see (exact equality: no patterns, no prefixes, no case folding). Every other library does not exist for it: it cannot be named, listed, searched, answered from,
      *  refreshed or detected. An empty array allows NOTHING. An id that names no registered library is accepted and matches nothing (the process may start before its library exists). Absent = no restriction. */
     allowedCorpora?: readonly string[];
@@ -401,6 +435,23 @@ export interface Librarian {
     refresh(id: string): Promise<RefreshResult>;
     /** Is semantic search answering? `doctor()` = every visible library in scope; `doctor(id)` = one. */
     doctor(id?: string): Promise<DoctorResult>;
+    /** Build or refresh the neural vectors of one library (what `nexus-librarian index <id>` does after reading the documents): embeds the passages that have no vector yet and reuses the others; `force` embeds everything again. Call `refresh(id)` first when documents changed. Needs an `embedding` block; with none the state is `none`. An interrupted or failed run keeps what it embedded. One indexer per library at a time (the index lock); a busy library is a `failed` error. A `sensitive` library is never sent to an endpoint outside private networks; an endpoint outside them is `refused` here (use `nexus-librarian index --yes`). */
+    embed(id: string, opts?: {
+        force?: boolean;
+        onProgress?: (p: {
+            done: number;
+            total: number;
+            ms: number;
+        }) => void;
+    }): Promise<EmbedResult>;
+    /** For `"provider": "local"`: keep an index that was built through an embedding service when the built-in embedder reproduces it. A sample of up to 20 stored passages is embedded again and compared with the stored rows byte for byte; when all are identical ONLY the meta file is rewritten (`adopted`), otherwise nothing changes (`differs`, `unusable`). Never automatic. */
+    verifyAdopt(id: string): Promise<VerifyAdoptResult>;
+    /** The neural leg of each visible library (or of one): provider, model, the files and runtime found and where it looked, the hashes recorded against the ones found, the number of vectors, whether they need to be rebuilt and why, and the load time and resident memory when the model is loaded. Loads nothing; with `hash: true` it reads the two model files once to compare their hashes. */
+    embeddingStatus(id?: string, opts?: {
+        hash?: boolean;
+    }): Promise<EmbeddingStatusResult[]>;
+    /** For `"provider": "local"`: load the model now (a server calls this at start-up) instead of on the first question. Resolves when it is ready; a missing runtime or file is a `failed` error whose message says what to do. */
+    prepare(id: string): Promise<PrepareResult>;
     /** The register of a library: one row per ORIGINAL document (a Word, PDF, Excel, CSV or text file) with its path, size, change time and, when a `metadata` block applies, its metadata. `documents(id)` = one library; without an id the libraries a search would read (every library on the allow-list; without one, the CLI's directory rule). Reads the stored index and the stored metadata, opens no document. */
     documents(corpusId?: string, opts?: DocumentsOptions): Promise<DocumentInfo[]>;
     /** One thing the entity graph knows, by id (`<library>:<kind>:<name>`, as in a search result's `graph.nodes`) or by name (a name, an alias, an abbreviation): what it is connected to, the documents and passages that name it. Only when a `graph` block is configured and the graph is made (`refresh`); otherwise the empty result with a `note`. `corpus` limits the lookup to one visible library (an id that is not visible is `unknown_corpus`). A library outside the allow-list has no entity here. */
