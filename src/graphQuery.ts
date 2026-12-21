@@ -4,6 +4,7 @@
  *  libraries of the configuration it is given: for a caller limited to an allow-list that configuration already holds nothing else (allow.ts), so no entity, mention, edge or document of another library can be reached from here, by id,
  *  by name or by a path, and a library that is not visible behaves exactly like one that does not exist. Reads one file per library (`graph.json`); no index is built, no network is used. Every name that leaves is cut to one line of
  *  plain text (control characters out), so what a document contains can never break the JSON or a terminal. */
+import path from 'node:path';
 import type { CorpusConfig, LibrarianConfig } from './config.js';
 import { resolveGraph } from './graphConfig.js';
 import { identKey, oneLine, termKey } from './graphRules.js';
@@ -27,7 +28,7 @@ export const graphActive = (cfg: LibrarianConfig, env: NodeJS.ProcessEnv = proce
 
 // ---- the graph of one library, with the lookups a query needs ------------------------------------------------------------------------------------------------------------------------------
 
-interface Loaded { c: CorpusConfig; g: GraphFile; chunkEnts: Map<string, string[]>; adj: Map<string, GraphRelation[]>; byName: Map<string, string[]> }
+interface Loaded { c: CorpusConfig; g: GraphFile; chunkEnts: Map<string, string[]>; adj: Map<string, GraphRelation[]>; byName: Map<string, string[]>; /** lower-case path inside the library (of a document or of one of its copies) -> document indexes */ byPath: Map<string, number[]>; /** lower-case file name -> document indexes */ byFile: Map<string, number[]>; /** document index -> the entity that is that document */ docEnt: Map<number, string> }
 const loadedMemo = new WeakMap<GraphFile, Omit<Loaded, 'c' | 'g'>>();
 function prepare(c: CorpusConfig, g: GraphFile): Loaded {
   let m = loadedMemo.get(g);
@@ -37,7 +38,11 @@ function prepare(c: CorpusConfig, g: GraphFile): Loaded {
     for (const r of g.relations) { for (const end of [r.src, r.dst]) { const l = adj.get(end); if (l) l.push(r); else adj.set(end, [r]); } }
     const add = (n: string, id: string): void => { for (const k of new Set([termKey(n), identKey(n).toLowerCase()])) { if (!k) continue; const l = byName.get(k); if (l) { if (!l.includes(id)) l.push(id); } else byName.set(k, [id]); } };
     for (const [id, e] of Object.entries(g.entities)) { add(e.name, id); for (const a of e.aliases ?? []) add(a, id); }
-    m = { chunkEnts, adj, byName }; loadedMemo.set(g, m);
+    const byPath = new Map<string, number[]>(); const byFile = new Map<string, number[]>(); const docEnt = new Map<number, string>();
+    const put = (mp: Map<string, number[]>, k: string, i: number): void => { const l = mp.get(k); if (l) { if (!l.includes(i)) l.push(i); } else mp.set(k, [i]); };
+    g.documents.forEach((d, i) => { for (const rel of [d.rel, ...(d.copies ?? [])]) { const lc = String(rel).toLowerCase(); put(byPath, lc, i); put(byFile, lc.split('/').pop()!, i); } });
+    for (const [id, e] of Object.entries(g.entities)) if (typeof e.doc === 'number') docEnt.set(e.doc, id);
+    m = { chunkEnts, adj, byName, byPath, byFile, docEnt }; loadedMemo.set(g, m);
   }
   return { c, g, ...m };
 }
@@ -45,8 +50,18 @@ const text = (s: unknown, max = 160): string => (typeof s === 'string' ? oneLine
 const nodeOf = (L: Loaded, id: string, hit: boolean): GraphNode | null => { const e = L.g.entities[id]; return e ? { id, kind: text(e.kind, 40), name: text(e.name, 100), mentions: e.n, ...(hit ? { hit: true } : {}) } : null; };
 const docOf = (L: Loaded, di: number, shared?: number): RelatedDoc | null => {
   const d = L.g.documents[di]; if (!d) return null;
-  return { id: `${L.c.id}:${text(d.rel, 300)}`, title: text(d.title, 120), kind: text(d.ext, 20), drivePath: text(d.rel, 300), ...(shared !== undefined ? { shared } : {}) };
+  return { id: `${L.c.id}:${text(d.rel, 300)}`, title: text(d.title, 120), kind: text(d.ext, 20), drivePath: text(d.rel, 300), ...(shared !== undefined ? { shared } : {}), ...(Array.isArray(d.copies) && d.copies.length ? { copies: d.copies.slice(0, 8).map((x) => text(x, 300)) } : {}) };
 };
+
+/** The document(s) of a library that a path names, as the library shows it: the path inside the library (any case; a copy's path too), the absolute path of the file (inside one of the library's folders), or a bare file name (one document: found; several: all of them, to be listed). Pure lookups in the stored graph; no file is read. */
+function documentsNamed(L: Loaded, q: string): number[] {
+  const clean = q.trim().replace(/\\/g, '/'); if (!clean) return [];
+  const tries: string[] = [path.posix.normalize(clean.replace(/^\.\//, ''))];
+  if (path.posix.isAbsolute(clean)) for (const root of L.c.paths) { const r = path.posix.normalize(String(root).replace(/\\/g, '/')).replace(/\/+$/, ''); if (r && clean.toLowerCase().startsWith(r.toLowerCase() + '/')) tries.push(clean.slice(r.length + 1)); }
+  for (const t of tries) { const hit = L.byPath.get(t.toLowerCase()); if (hit?.length) return hit; }
+  if (!clean.includes('/')) return L.byFile.get(clean.toLowerCase()) ?? [];
+  return [];
+}
 const edgeOf = (r: GraphRelation): GraphEdge => ({ src: r.src, dst: r.dst, kind: text(r.kind, 30), weight: r.weight, ...(r.evidence ? { evidence: text(r.evidence, 160) } : {}) });
 const edgeRank = (a: GraphRelation, b: GraphRelation): number => (KIND_PRIORITY[b.kind] ?? 0) - (KIND_PRIORITY[a.kind] ?? 0) || b.weight - a.weight || (a.id < b.id ? -1 : 1);
 
@@ -100,7 +115,7 @@ export function graphForHits(cfg: LibrarianConfig, store: string, env: NodeJS.Pr
     const mine = hits.filter((h) => h.corpus === c.id); if (!mine.length) continue;
     let idx; try { idx = buildIndex(c, store); } catch { continue; }
     const lookup = keyLookup(c, store, idx.chunks); const keys = new Set<string>(); const L = prepare(c, g); const selfDocs = new Set<number>();
-    for (const h of mine) { const k = lookup.get(`${h.file}|${h.start}|${h.end}`); if (k) keys.add(k); const di = g.documents.findIndex((d) => d.rel === h.rel); if (di >= 0) selfDocs.add(di); }
+    for (const h of mine) { const k = lookup.get(`${h.file}|${h.start}|${h.end}`); if (k) keys.add(k); const di = g.documents.findIndex((d) => d.rel === h.rel || (Array.isArray(d.copies) && d.copies.includes(h.rel))); if (di >= 0) selfDocs.add(di); }
     const v = viewFor(L, keys, selfDocs); nodes.push(...v.graph.nodes); edges.push(...v.graph.edges); related.push(...v.related);
   }
   const keepNodes = nodes.sort((a, b) => Number(!!b.hit) - Number(!!a.hit) || (b.mentions ?? 0) - (a.mentions ?? 0)).slice(0, VIEW_HIT_NODES + VIEW_NEIGHBOURS); const ids = new Set(keepNodes.map((x) => x.id));
@@ -122,6 +137,10 @@ export function entityOf(cfg: LibrarianConfig, store: string, env: NodeJS.Proces
   const lib = libOfId(libs, q);
   if (lib) { const L = loaded.find((x) => x.L.c.id === lib.id)?.L; const p = L && pick(L, q); if (p) found = [p]; }
   if (!found.length) { const k1 = termKey(q); const k2 = identKey(q).toLowerCase(); for (const { L } of loaded) { const ids = new Set([...(L.byName.get(k1) ?? []), ...(L.byName.get(k2) ?? [])]); for (const id of [...ids].sort()) found.push({ L, id }); } }
+  if (!found.length) {   // a path as the library shows it (a document of the library): its own entity
+    for (const { L } of loaded) { for (const i of documentsNamed(L, lib && L.c.id === lib.id ? q.slice(lib.id.length + 1) : q)) { const id = L.docEnt.get(i); if (id && !found.some((f) => f.id === id)) found.push({ L, id }); } }
+    if (!found.length && lib) for (const { L } of loaded) for (const i of documentsNamed(L, q)) { const id = L.docEnt.get(i); if (id && !found.some((f) => f.id === id)) found.push({ L, id }); }
+  }
   const note = notes.length ? notes.join(' ') : undefined;
   if (!found.length) return { ...none, ...(note ? { note } : {}) };
   if (found.length > 1) return { ...none, matches: found.slice(0, 10).map((f) => { const e = f.L.g.entities[f.id]!; return { id: f.id, kind: text(e.kind, 40), name: text(e.name, 100) }; }), ...(note ? { note } : {}) };
@@ -150,15 +169,18 @@ export function relatedOf(cfg: LibrarianConfig, store: string, env: NodeJS.Proce
   for (const base of [{ lib, rest: lib ? q.slice(lib.id.length + 1) : q }, ...(lib ? [{ lib: undefined, rest: q }] : [])]) {
     const m = lineRx.exec(base.rest); if (m) attempts.push({ ...(base.lib ? { lib: base.lib } : {}), rest: m[1]!, lines: [Number(m[2]), Number(m[3] ?? m[2])] }); attempts.push({ ...(base.lib ? { lib: base.lib } : {}), rest: base.rest });
   }
+  const many: Array<{ id: string; drivePath: string }> = [];
   for (const a of attempts) {
     for (const { L } of loaded) {
       if (a.lib && L.c.id !== a.lib.id) continue;
-      const lc = a.rest.toLowerCase(); const di = L.g.documents.findIndex((d) => d.rel === a.rest); const at = di >= 0 ? di : L.g.documents.findIndex((d) => d.rel.toLowerCase() === lc);
-      if (at < 0) continue;
+      const hits = documentsNamed(L, a.rest);
+      if (hits.length > 1) { for (const i of hits) { const d = docOf(L, i); if (d && !many.some((x) => x.id === d.id)) many.push({ id: d.id, drivePath: d.drivePath ?? d.id }); } continue; }
+      const at = hits[0]; if (at === undefined) continue;
       const keys = new Set<string>(); for (const [k, info] of Object.entries(L.g.chunks)) if (info[0] === at && (!a.lines || (info[1] <= a.lines[1] && info[2] >= a.lines[0]))) keys.add(k);
       const v = viewFor(L, keys, new Set([at])); const d = docOf(L, at)!;
       return { found: true, target: { library: L.c.id, documentId: d.id, ...(a.lines ? { passage: `${a.lines[0]}-${a.lines[1]}` } : {}) }, graph: v.graph, related: v.related, ...(note ? { note } : {}) };
     }
   }
+  if (many.length) return { ...none, matches: many.sort((x, y) => (x.id < y.id ? -1 : 1)).slice(0, 10), ...(note ? { note } : {}) };
   return { ...none, ...(note ? { note } : {}) };
 }

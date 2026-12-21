@@ -3,7 +3,8 @@
 /** Written into `graph.json`. A graph whose `version` differs is ignored (and made again by the next `index`). */
 export declare const GRAPH_VERSION = 1;
 /** Bump when a rule changes what it extracts (a new default pattern, a different merge): the next `index` makes the graph again, whatever the documents did. */
-export declare const GRAPH_RULES_VERSION = 1;
+/** 2 = 0.10.1: defined terms need a definition, copies of one document are one document, a standard with and without its year is one entity, numbers written with a space, cleaned topics (the heading is the name), `mentionsCut` instead of a truncation for a short mentions list. */
+export declare const GRAPH_RULES_VERSION = 2;
 export declare const GRAPH_FILE = "graph.json";
 /** The cache of what the rules found in each document (so a refresh reads only the documents that changed). Safe to delete: the next `index` makes it again. */
 export declare const GRAPH_DOCS_FILE = "graph.docs.json";
@@ -29,7 +30,8 @@ export interface RelatedDoc {
     title: string;
     kind: string;
     drivePath?: string;
-    shared?: number;
+    shared?: number; /** only a document that has copies (the same file name with another extension, merged into it): their paths inside the library */
+    copies?: string[];
 }
 /** The small graph and the related documents of one result (a search, an answer, or a document / passage given to `related`). */
 export interface GraphView {
@@ -73,7 +75,11 @@ export interface RelatedResult {
         nodes: GraphNode[];
         edges: GraphEdge[];
     };
-    related: RelatedDoc[];
+    related: RelatedDoc[]; /** only when a bare file name matched several documents: the candidates (give one path) */
+    matches?: Array<{
+        id: string;
+        drivePath: string;
+    }>;
     note?: string;
 }
 export interface GraphEntity {
@@ -92,19 +98,21 @@ export interface GraphRelation {
     evidence?: string;
     chunkKey?: string;
 }
-/** What a cap did: how many were kept, how many there were. Present only for a cap that was hit. */
+/** What a cap DROPPED: how many entities / relations were kept, how many there were. Present only for a cap that was hit. A mentions list cut to `maxMentions` drops nothing (the count is kept) and is `GraphFile.mentionsCut`, not a truncation. */
 export interface GraphTruncation {
     entities?: {
         kept: number;
         total: number;
     };
-    mentions?: {
-        entities: number;
-    };
     relations?: {
         kept: number;
         total: number;
     };
+}
+/** `entities` entities list only their first `max` mentions (`maxMentions`); their true counts are kept in `n`. */
+export interface GraphMentionsCut {
+    entities: number;
+    max: number;
 }
 export interface GraphFile {
     version: typeof GRAPH_VERSION;
@@ -121,13 +129,15 @@ export interface GraphFile {
         documents: number;
         mentions: number;
     };
-    /** true when a cap dropped something; `dropped` says what */ truncated: boolean;
-    dropped?: GraphTruncation;
+    /** true when `maxEntities` or `maxRelations` dropped something; `dropped` says what */ truncated: boolean;
+    dropped?: GraphTruncation; /** only when some entity has more mentions than `maxMentions`: not a truncation */
+    mentionsCut?: GraphMentionsCut;
     /** patterns that could not be used and what happened to them */ problems?: string[];
     /** the documents that appear in the graph, by index */ documents: Array<{
         rel: string;
         title: string;
-        ext: string;
+        ext: string; /** only a document with copies merged into it (same path, other extension): their paths */
+        copies?: string[];
     }>;
     entities: Record<string, GraphEntity>;
     /** entity id -> the content keys of the passages that mention it (file, heading trail and text: never the position, which shifts when a heading is inserted above) */ mentions: Record<string, string[]>;
@@ -148,6 +158,7 @@ export interface GraphReport {
     rulesVersion?: number;
     truncated?: boolean;
     dropped?: GraphTruncation;
+    mentionsCut?: GraphMentionsCut;
     /** only `doctor`: the passages changed since the graph was made (run index) */ outOfDate?: boolean;
     /** configured patterns (not counting the built-in ones) */ patterns: number;
     problems?: string[];

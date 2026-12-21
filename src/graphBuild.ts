@@ -9,9 +9,10 @@ import path from 'node:path';
 import type { Chunk } from './chunk.js';
 import type { CorpusConfig, LibrarianConfig } from './config.js';
 import { resolveGraph, type GraphSettings } from './graphConfig.js';
-import { cleanName, extractChunk, identKey, looksLikePerson, makeMatchers, oneLine, ownNumbers, slug, termKey, type ChunkEx, type Found } from './graphRules.js';
+import { cleanName, extractChunk, foldText, identKey, isRunningLine, joinSpaced, looksLikePerson, makeMatchers, oneLine, ownNumbers, slug, termKey, weakOwnNumbers, type ChunkEx, type Found } from './graphRules.js';
+import { docStem } from './perDocument.js';
 import { readDocsCache, readGraphFile, graphDocsPath, graphPath, writeJsonAtomic, forgetGraph, type DocEx, type DocsCache } from './graphStore.js';
-import { GRAPH_RULES_VERSION, GRAPH_VERSION, type GraphEntity, type GraphFile, type GraphRelation, type GraphTruncation } from './graphTypes.js';
+import { GRAPH_RULES_VERSION, GRAPH_VERSION, type GraphEntity, type GraphFile, type GraphMentionsCut, type GraphRelation, type GraphTruncation } from './graphTypes.js';
 import { relTo } from './retrieve.js';
 import { buildIndex } from './store.js';
 import { chunkKeys } from './vectors.js';
@@ -30,13 +31,26 @@ const escapeRx = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 export interface GraphSummary {
   /** built = made now; unchanged = nothing it is made from changed; invalid = the block cannot be used (reason) */ state: 'built' | 'unchanged' | 'invalid' | 'failed'; reason?: string;
-  entities: number; relations: number; documents: number; mentions: number; reextracted: number; reused: number; truncated: boolean; dropped?: GraphTruncation; problems?: string[]; ms: number;
+  entities: number; relations: number; documents: number; mentions: number; reextracted: number; reused: number; truncated: boolean; dropped?: GraphTruncation; /** only when some entities list fewer mentions than they have (not a truncation) */ mentionsCut?: GraphMentionsCut; problems?: string[]; ms: number;
 }
 
 // ---- the merge -----------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
-interface Ent { id: string; kind: string; name: string; aliases: Set<string>; keys: Set<string>; n: number; doc?: number }
-interface Rel { id: string; src: string; dst: string; kind: string; weight: number; evidence: string; chunkKey: string }
+/** How many times one passage-level thing was counted, by document and by copy. A document with copies (the same file name with another extension) counts a thing ONCE: the count of the copy that names it most, not the sum of the copies. */
+class Tally {
+  private m = new Map<number, number[]>();
+  add(group: number, copy: number): void { let a = this.m.get(group); if (!a) { a = []; this.m.set(group, a); } a[copy] = (a[copy] ?? 0) + 1; }
+  total(): number { let t = 0; for (const a of this.m.values()) { let mx = 0; for (const v of a) if (v !== undefined && v > mx) mx = v; t += mx; } return t; }
+}
+interface Ent { id: string; kind: string; name: string; aliases: Set<string>; keys: Set<string>; t: Tally; n: number; doc?: number }
+interface Rel { id: string; src: string; dst: string; kind: string; weight: number; t: Tally; evidence: string; chunkKey: string }
+
+/** A heading that stands as a heading at least this many times in ONE document is a line repeated on its pages (a running header or footer), not a topic. */
+export const REPEATED_HEADING = 4;
+/** A standard written with its year (`ISO 9001:2015`) and without it is one thing; the year is cut off for the id and the merge. */
+const standardBase = (name: string): string => name.replace(/:\d{4}$/, '');
+/** The extensions that make the PDF copy of a Word file the SECOND copy: the primary copy of a document with copies is the one that is not a PDF, then the first path. */
+const copyRank = (ext: string): number => (ext === 'pdf' ? 1 : 0);
 
 /** The graph of one library from what the rules found in each of its documents (sorted by path). `textOf` gives the text of a passage by its content key (for the dictionary of defined terms and the evidence lines). */
 export function mergeGraph(corpus: string, docs: readonly DocEx[], textOf: (key: string) => string | undefined, s: GraphSettings, meta: { inputKey: string; builtAt: number; problems: string[] }): GraphFile {
@@ -45,30 +59,47 @@ export function mergeGraph(corpus: string, docs: readonly DocEx[], textOf: (key:
     return `${corpus}:${k}:${base || 'u-' + sha1(name).slice(0, 10)}`;
   };
   const ents = new Map<string, Ent>(); const rels = new Map<string, Rel>();
-  const getEnt = (kind: string, name: string, id = idOf(kind, name)): Ent => { let e = ents.get(id); if (!e) { e = { id, kind, name, aliases: new Set(), keys: new Set(), n: 0 }; ents.set(id, e); } return e; };
+  const getEnt = (kind: string, name: string, id = idOf(kind, name)): Ent => { let e = ents.get(id); if (!e) { e = { id, kind, name, aliases: new Set(), keys: new Set(), t: new Tally(), n: 0 }; ents.set(id, e); } return e; };
   const alias = (e: Ent, a: string): void => { const t = cleanName(a); if (t && t.toLowerCase() !== e.name.toLowerCase() && e.aliases.size < 8) e.aliases.add(t); };
-  const addRel = (kind: string, src: string, dst: string, chunkKey: string, evidence: string): void => {
+  // a thing counted in a passage: `gi` = the document (a group of copies), `ci` = which copy of it
+  const addRel = (kind: string, src: string, dst: string, chunkKey: string, evidence: string, gi: number, ci: number): void => {
     if (src === dst) return; const [a, b] = kind === 'related_to' && src > dst ? [dst, src] : [src, dst]; const id = 'r_' + sha1(kind, a, b).slice(0, 12);
-    const r = rels.get(id); if (r) { if (kind !== 'part_of') r.weight++; return; }
-    rels.set(id, { id, kind, src: a, dst: b, weight: 1, evidence, chunkKey });
+    let r = rels.get(id); if (!r) { r = { id, kind, src: a, dst: b, weight: 1, t: new Tally(), evidence, chunkKey }; rels.set(id, r); }
+    if (kind !== 'part_of') r.t.add(gi, ci);
   };
   const ev = (key: string, pos: number): string => { const t = textOf(key); if (!t) return ''; const a = t.lastIndexOf('\n', pos - 1) + 1; const b = t.indexOf('\n', pos); return oneLine(t.slice(a, b < 0 ? t.length : b), 140); };
-  const mentionOf = (e: Ent, key: string): void => { if (!e.keys.has(key)) { e.keys.add(key); e.n++; } };
+  const mentionOf = (e: Ent, key: string, gi: number, ci: number): void => { if (!e.keys.has(key)) { e.keys.add(key); e.t.add(gi, ci); } };
 
-  // -- the documents: a node for each, named by the number it carries or its file name
+  // -- the documents. Files whose path differs only by the extension (`Manual.docx`, `Manual.pdf`: the key `--dedupe stem` uses) are ONE document (a group; the first non-PDF copy is its primary one) unless `mergeCopies` is off.
+  const byKey = new Map<string, number[]>(); docs.forEach((d, i) => { const k = s.mergeCopies ? docStem(d.rel) : d.rel; const l = byKey.get(k); if (l) l.push(i); else byKey.set(k, [i]); });
+  const groups = [...byKey.values()].map((m) => m.sort((a, b) => copyRank(docs[a]!.ext) - copyRank(docs[b]!.ext) || (docs[a]!.rel < docs[b]!.rel ? -1 : 1))).sort((a, b) => (docs[a[0]!]!.rel < docs[b[0]!]!.rel ? -1 : 1));
   const stemOf = (rel: string): string => rel.split('/').pop()!.replace(/\.[^.]+$/, '');
-  const stemCount = new Map<string, number>(); for (const d of docs) stemCount.set(stemOf(d.rel).toLowerCase(), (stemCount.get(stemOf(d.rel).toLowerCase()) ?? 0) + 1);
-  const docName = docs.map((d) => d.numbers[0] ?? ((stemCount.get(stemOf(d.rel).toLowerCase()) ?? 1) > 1 ? d.rel.replace(/\.[^.]+$/, '') : stemOf(d.rel)));
-  const docEntId = docs.map((_, i) => idOf(DOC_KIND, docName[i]!));
-  const numberIndex = new Map<string, number>(); docs.forEach((d, i) => { for (const n of d.numbers) if (!numberIndex.has(n)) numberIndex.set(n, i); });
+  // A document number written some other way than LETTERS-digits (a space, an underscore, lower case in a file name) counts only when the library writes the same number as LETTERS-digits somewhere: in a passage, or as the number a document carries itself.
+  const known = new Set<string>(); for (const d of docs) { for (const n of d.numbers) known.add(n); for (const c of d.chunks) for (const f of c.f) if (f.kind === DOC_KIND && !f.w) known.add(identKey(f.name)); }
+  const numsOf = docs.map((d) => (d.numbers.length ? d.numbers : (d.weak ?? []).filter((n) => known.has(n))));
+  const groupNums = groups.map((m) => [...new Set(m.flatMap((i) => numsOf[i]!))]);
+  // The node of a document is named by the number it carries (`<library>:document:sop-114`: the number's id wins over the id of the file name), else by its file name; the file name is kept as an alias, so `entity <number>` and `entity <file name>` both find it.
+  const stemCount = new Map<string, number>(); for (const m of groups) { const k = stemOf(docs[m[0]!]!.rel).toLowerCase(); stemCount.set(k, (stemCount.get(k) ?? 0) + 1); }
+  const docName = groups.map((m, g) => groupNums[g]![0] ?? ((stemCount.get(stemOf(docs[m[0]!]!.rel).toLowerCase()) ?? 1) > 1 ? docs[m[0]!]!.rel.replace(/\.[^.]+$/, '') : stemOf(docs[m[0]!]!.rel)));
+  const docEntId = groups.map((_, g) => idOf(DOC_KIND, docName[g]!));
+  const numberIndex = new Map<string, number>(); groups.forEach((_, g) => { for (const n of groupNums[g]!) if (!numberIndex.has(n)) numberIndex.set(n, g); });
   const relIndex = new Map<string, number>();
-  docs.forEach((d, i) => { const lc = d.rel.toLowerCase(); relIndex.set(lc, i); const noExt = lc.replace(/\.[^./]+$/, ''); if (!relIndex.has(noExt)) relIndex.set(noExt, i); });
-  const docEnt = (i: number): Ent => { const e = getEnt(DOC_KIND, docName[i]!, docEntId[i]!); e.doc = i; return e; };
+  groups.forEach((m, g) => { for (const i of m) { const lc = docs[i]!.rel.toLowerCase(); relIndex.set(lc, g); const noExt = lc.replace(/\.[^./]+$/, ''); if (!relIndex.has(noExt)) relIndex.set(noExt, g); } });
+  const docEnt = (g: number): Ent => { const e = getEnt(DOC_KIND, docName[g]!, docEntId[g]!); e.doc = g; const st = stemOf(docs[groups[g]![0]!]!.rel); if (st.toLowerCase() !== docName[g]!.toLowerCase()) alias(e, st); return e; };
   const resolveLink = (target: string, fromRel: string): number | undefined => {
     let t = target.split('#')[0]!.split('?')[0]!; if (!t) return undefined; try { t = decodeURIComponent(t); } catch { /* keep as written */ }
     const joined = t.startsWith('/') ? t.slice(1) : path.posix.join(path.posix.dirname(fromRel), t); const norm = path.posix.normalize(joined);
     if (norm.startsWith('../') || norm === '..' || path.posix.isAbsolute(norm)) return undefined;
     const lc = norm.toLowerCase(); return relIndex.get(lc) ?? relIndex.get(lc.replace(/\.[^./]+$/, '')) ?? relIndex.get(lc + '.md');
+  };
+
+  // -- standards: one entity with and without its year (the id has no year; the name is the form without it when the library writes that, else the one form it writes; the years seen are aliases)
+  const stdForms = new Map<string, Set<string>>();
+  for (const d of docs) for (const c of d.chunks) for (const f of c.f) if (f.kind === 'standard') { const k = identKey(standardBase(f.name)); const l = stdForms.get(k) ?? new Set<string>(); l.add(f.name); stdForms.set(k, l); }
+  const stdEnt = (name: string): Ent => {
+    const base = standardBase(name); const forms = [...(stdForms.get(identKey(base)) ?? new Set([name]))].sort();
+    const bare = forms.find((f) => f === standardBase(f)); const display = bare ?? (forms.length === 1 ? forms[0]! : standardBase(forms[0]!));
+    const e = getEnt('standard', display, idOf('standard', base)); for (const f of forms) alias(e, f); return e;
   };
 
   // -- the defined terms of the library, merged: by case, by plural, by abbreviation
@@ -99,46 +130,52 @@ export function mergeGraph(corpus: string, docs: readonly DocEx[], textOf: (key:
 
   // -- every passage: topics, identifiers, defined terms, references, co-mentions
   const chunkInfo = new Map<string, [number, number, number, string]>(); const mentionKeys = new Set<string>();
-  docs.forEach((d, di) => {
-    const title = d.chunks.find((c) => c.t.length)?.t[0] ?? stemOf(d.rel); const stem = stemOf(d.rel);
-    const topicIdByPath = new Map<string, string>(); const numbering = new Map<string, string>();
-    const topicFor = (path0: string[]): string | undefined => {   // the topic node of a heading path (its ancestors are made first)
+  groups.forEach((members, gi) => {
+    const primary = docs[members[0]!]!; const topicIdByPath = new Map<string, string>(); const numbering = new Map<string, string>(); const own = docEnt(gi).id;
+    /** The topic node of a heading path (its ancestors are made first). Its NAME is the heading itself (the file name is in its id and in its `part_of` edge to the document). A heading that is a running header / footer line or repeated on many pages (`rep`) is left out of the path; a letter-spaced one is joined first. */
+    const topicFor = (path0: string[], rep: ReadonlySet<string>): string | undefined => {
       if (!s.topics) return undefined;
-      const kept: string[] = []; for (const h of path0) { const n = cleanName(h); if (n && !looksLikePerson(n)) kept.push(n); }
+      const kept: string[] = []; for (const h of path0) { const n = cleanName(joinSpaced(h)); if (n && !looksLikePerson(n) && !isRunningLine(n) && !rep.has(foldText(n))) kept.push(n); }
       if (!kept.length) return undefined; const pkey = kept.join('\u0001'); const got = topicIdByPath.get(pkey); if (got) return got;
-      const name = (kept[0]!.toLowerCase() === title.toLowerCase() ? kept : [stem, ...kept]).join(' › ').slice(0, 160);
-      const id = `${corpus}:${TOPIC_KIND}:${slug(d.rel.replace(/\.[^.]+$/, '') + ' ' + kept.join(' ')) || 'u-' + sha1(d.rel, pkey).slice(0, 10)}`;
-      const e = getEnt(TOPIC_KIND, name, id); topicIdByPath.set(pkey, e.id);
-      const parent = kept.length > 1 ? topicFor(kept.slice(0, -1)) : docEnt(di).id; if (parent) addRel('part_of', e.id, parent, '', '');
+      const id = `${corpus}:${TOPIC_KIND}:${slug(primary.rel.replace(/\.[^.]+$/, '') + ' ' + kept.join(' ')) || 'u-' + sha1(primary.rel, pkey).slice(0, 10)}`;
+      const e = getEnt(TOPIC_KIND, kept[kept.length - 1]!, id); topicIdByPath.set(pkey, e.id);
+      const parent = kept.length > 1 ? topicFor(kept.slice(0, -1), rep) : own; if (parent) addRel('part_of', e.id, parent, '', '', gi, 0);
       const num = /^(?:section\s+|clause\s+)?(\d{1,3}(?:\.\d{1,3}){0,4})[.)]?\s/i.exec(kept[kept.length - 1]!); if (num && !numbering.has(num[1]!)) numbering.set(num[1]!, e.id);
       return e.id;
     };
-    for (const c of d.chunks) topicFor(c.t);   // (make every heading first, so "see Section 4.2" can find a heading that comes later in the file)
-    for (const c of d.chunks) {
-      const here = new Map<string, { ent: Ent; pos: number }>(); const own = docEnt(di).id;
-      const note = (e: Ent, pos: number): void => { mentionOf(e, c.k); if (!here.has(e.id) || here.get(e.id)!.pos > pos) here.set(e.id, { ent: e, pos }); };
-      const leaf = topicFor(c.t); if (leaf) mentionOf(ents.get(leaf)!, c.k);
-      for (const f of c.f) {
-        if (f.kind === TERM_KIND && f.def) { const key = termKey(f.name); const redirect = ABBR_NAME.test(f.name) ? abbrOf.get(f.name) : undefined; const k2 = terms.has(redirect ?? key) ? (redirect ?? key) : key; if (terms.has(k2)) note(termEnt(k2), f.pos); continue; }
-        if (f.kind === DOC_KIND) {
-          const di2 = numberIndex.get(identKey(f.name));
-          if (di2 !== undefined) { const t = docEnt(di2); note(t, f.pos); if (di2 !== di) addRel('references', own, t.id, c.k, ev(c.k, f.pos)); }
-          else note(getEnt(DOC_KIND, identKey(f.name)), f.pos);
-          continue;
+    members.forEach((di, ci) => {
+      const d = docs[di]!; const heads = new Map<string, number>(); for (const c of d.chunks) if (c.hl) { const k = foldText(cleanName(joinSpaced(c.hl))); heads.set(k, (heads.get(k) ?? 0) + 1); }
+      const rep = new Set([...heads].filter(([, c]) => c >= REPEATED_HEADING).map(([k]) => k));
+      for (const c of d.chunks) topicFor(c.t, rep);   // (make every heading first, so "see Section 4.2" can find a heading that comes later in the file)
+      for (const c of d.chunks) {
+        const here = new Map<string, { ent: Ent; pos: number }>();
+        const note = (e: Ent, pos: number): void => { mentionOf(e, c.k, gi, ci); if (!here.has(e.id) || here.get(e.id)!.pos > pos) here.set(e.id, { ent: e, pos }); };
+        const leaf = topicFor(c.t, rep); if (leaf) mentionOf(ents.get(leaf)!, c.k, gi, ci);
+        for (const f of c.f) {
+          if (f.kind === TERM_KIND && f.def) { const key = termKey(f.name); const redirect = ABBR_NAME.test(f.name) ? abbrOf.get(f.name) : undefined; const k2 = terms.has(redirect ?? key) ? (redirect ?? key) : key; if (terms.has(k2)) note(termEnt(k2), f.pos); continue; }
+          if (f.kind === DOC_KIND) {
+            if (f.w && !known.has(identKey(f.name))) continue;   // ("Section 4" and "Rev 12" are not document numbers: the space form needs the hyphen form elsewhere)
+            const g2 = numberIndex.get(identKey(f.name));
+            if (g2 !== undefined) { const t = docEnt(g2); note(t, f.pos); if (g2 !== gi) addRel('references', own, t.id, c.k, ev(c.k, f.pos), gi, ci); }
+            else note(getEnt(DOC_KIND, identKey(f.name)), f.pos);
+            continue;
+          }
+          if (f.kind === 'standard') { note(stdEnt(f.name), f.pos); continue; }
+          note(getEnt(f.kind, f.name), f.pos);
         }
-        note(getEnt(f.kind, f.name), f.pos);
+        if (terms.size) { const tx = textOf(c.k); if (tx) for (const h of dictionaryHits(tx)) note(termEnt(h.key), h.pos); }
+        for (const r of c.r) {
+          if (r.type === 'link') { const t = resolveLink(r.target, d.rel); if (t !== undefined && t !== gi) addRel('references', own, docEnt(t).id, c.k, ev(c.k, r.pos), gi, ci); }
+          else { const target = numbering.get(r.number); if (target && target !== leaf) addRel('references', leaf ?? own, target, c.k, ev(c.k, r.pos), gi, ci); }
+        }
+        // co-mentions: the things named in one passage (the document's own node and the headings are not "named")
+        const named = [...here.values()].filter((x) => x.ent.kind !== TOPIC_KIND && x.ent.id !== own).sort((a, b) => a.pos - b.pos || (a.ent.id < b.ent.id ? -1 : 1)).slice(0, COMENTION_PER_PASSAGE);
+        for (let i = 0; i < named.length; i++) for (let j = i + 1; j < named.length; j++) addRel('related_to', named[i]!.ent.id, named[j]!.ent.id, c.k, ev(c.k, named[i]!.pos), gi, ci);
+        chunkInfo.set(c.k, [gi, c.s, c.e, c.t.join(' › ')]);
       }
-      if (terms.size) { const tx = textOf(c.k); if (tx) for (const h of dictionaryHits(tx)) note(termEnt(h.key), h.pos); }
-      for (const r of c.r) {
-        if (r.type === 'link') { const t = resolveLink(r.target, d.rel); if (t !== undefined && t !== di) addRel('references', own, docEnt(t).id, c.k, ev(c.k, r.pos)); }
-        else { const target = numbering.get(r.number); if (target && target !== leaf) addRel('references', leaf ?? own, target, c.k, ev(c.k, r.pos)); }
-      }
-      // co-mentions: the things named in one passage (the document's own node and the headings are not "named")
-      const named = [...here.values()].filter((x) => x.ent.kind !== TOPIC_KIND && x.ent.id !== own).sort((a, b) => a.pos - b.pos || (a.ent.id < b.ent.id ? -1 : 1)).slice(0, COMENTION_PER_PASSAGE);
-      for (let i = 0; i < named.length; i++) for (let j = i + 1; j < named.length; j++) addRel('related_to', named[i]!.ent.id, named[j]!.ent.id, c.k, ev(c.k, named[i]!.pos));
-      chunkInfo.set(c.k, [di, c.s, c.e, c.t.join(' › ')]);
-    }
+    });
   });
+  for (const e of ents.values()) e.n = e.t.total(); for (const r of rels.values()) r.weight = r.kind === 'part_of' ? 1 : r.t.total();
 
   // -- caps
   const dropped: GraphTruncation = {}; let keepEnts = [...ents.values()];
@@ -160,13 +197,12 @@ export function mergeGraph(corpus: string, docs: readonly DocEx[], textOf: (key:
     const keys = [...e.keys]; const list = keys.length > s.maxMentions ? keys.slice(0, s.maxMentions) : keys; if (list.length < keys.length) cappedEntities++;
     entities[e.id] = { kind: e.kind, name: e.name, ...(e.aliases.size ? { aliases: [...e.aliases].sort() } : {}), n: e.n, ...(e.doc !== undefined ? { doc: e.doc } : {}) }; if (list.length) { mentions[e.id] = list; mentionTotal += list.length; for (const k of list) mentionKeys.add(k); }
   }
-  if (cappedEntities) dropped.mentions = { entities: cappedEntities };
   const chunks: GraphFile['chunks'] = {}; for (const k of mentionKeys) { const i = chunkInfo.get(k); if (i) chunks[k] = i; }
-  const truncated = Object.keys(dropped).length > 0;
+  const truncated = Object.keys(dropped).length > 0;   // (a mentions list cut to `maxMentions` drops nothing: the count is kept; it is `mentionsCut`, not a truncation)
   return {
     version: GRAPH_VERSION, corpus, builtAt: meta.builtAt, mode: 'rules', rulesVersion: GRAPH_RULES_VERSION, inputKey: meta.inputKey, settingsKey: s.key, kinds: [...new Set(keepEnts.map((e) => e.kind))].sort(),
-    counts: { entities: keepEnts.length, relations: relList.length, documents: docs.length, mentions: mentionTotal }, truncated, ...(truncated ? { dropped } : {}), ...(meta.problems.length ? { problems: meta.problems } : {}),
-    documents: docs.map((d) => ({ rel: d.rel, title: d.title, ext: d.ext })), entities, mentions, chunks,
+    counts: { entities: keepEnts.length, relations: relList.length, documents: groups.length, mentions: mentionTotal }, truncated, ...(truncated ? { dropped } : {}), ...(cappedEntities ? { mentionsCut: { entities: cappedEntities, max: s.maxMentions } } : {}), ...(meta.problems.length ? { problems: meta.problems } : {}),
+    documents: groups.map((m) => { const p = docs[m[0]!]!; return { rel: p.rel, title: p.title, ext: p.ext, ...(m.length > 1 ? { copies: m.slice(1).map((i) => docs[i]!.rel) } : {}) }; }), entities, mentions, chunks,
     relations: relList.map((r): GraphRelation => ({ id: r.id, src: r.src, dst: r.dst, kind: r.kind, weight: r.weight, ...(r.evidence ? { evidence: r.evidence } : {}), ...(r.chunkKey ? { chunkKey: r.chunkKey } : {}) })),
   };
 }
@@ -199,7 +235,7 @@ async function graphStep(c: CorpusConfig, cfg: LibrarianConfig, store: string, e
   const sigs = docsIn.map((d) => ({ rel: d.rel, sig: docSignature(d.chunks) })); const inputKey = inputKeyOf(s.key, sigs);
   const file = graphPath(store, c.id); const stored = readGraphFile(file);
   if (!o.force && stored && stored.inputKey === inputKey && stored.rulesVersion === GRAPH_RULES_VERSION) {
-    return { state: 'unchanged', entities: stored.counts.entities, relations: stored.counts.relations, documents: stored.counts.documents, mentions: stored.counts.mentions, reextracted: 0, reused: stored.counts.documents, truncated: stored.truncated, ...(stored.dropped ? { dropped: stored.dropped } : {}), ...(stored.problems ? { problems: stored.problems } : {}), ms: Date.now() - t0 };
+    return { state: 'unchanged', entities: stored.counts.entities, relations: stored.counts.relations, documents: stored.counts.documents, mentions: stored.counts.mentions, reextracted: 0, reused: stored.counts.documents, truncated: stored.truncated, ...(stored.dropped ? { dropped: stored.dropped } : {}), ...(stored.mentionsCut ? { mentionsCut: stored.mentionsCut } : {}), ...(stored.problems ? { problems: stored.problems } : {}), ms: Date.now() - t0 };
   }
   const cache = o.force ? null : readDocsCache(graphDocsPath(store, c.id)); const usable = cache && cache.settingsKey === s.key ? cache.docs : {};
   const matchers = makeMatchers(s); const timeouts = new Set<number>(); const docs: DocEx[] = []; let reextracted = 0; let reused = 0; let lap = Date.now();
@@ -209,8 +245,8 @@ async function graphStep(c: CorpusConfig, cfg: LibrarianConfig, store: string, e
     const old = usable[d.rel];
     if (old && old.sig === sig) { docs.push(old); reused++; continue; }
     const exs: ChunkEx[] = d.chunks.map((x) => { try { return extractChunk(x.chunk, x.key, matchers, timeouts); } catch { return { k: x.key, t: x.chunk.heading ? x.chunk.heading.split(' › ').filter(Boolean) : [], s: x.chunk.start, e: x.chunk.end, f: [], r: [] }; } });
-    const head = d.chunks[0]?.chunk.text.slice(0, 600) ?? '';
-    docs.push({ rel: d.rel, title: d.rel.split('/').pop()!.replace(/\.[^.]+$/, ''), ext: (d.rel.match(/\.([^./]+)$/)?.[1] ?? '').toLowerCase(), sig, numbers: ownNumbers(d.rel, exs.find((x) => x.t.length)?.t[0] ?? '', head, matchers), chunks: exs });
+    const head = d.chunks.slice(0, 2).map((x) => x.chunk.text).join('\n').slice(0, 1500); const firstHeading = exs.find((x) => x.t.length)?.t[0] ?? '';
+    docs.push({ rel: d.rel, title: d.rel.split('/').pop()!.replace(/\.[^.]+$/, ''), ext: (d.rel.match(/\.([^./]+)$/)?.[1] ?? '').toLowerCase(), sig, numbers: ownNumbers(d.rel, firstHeading, head, matchers), weak: weakOwnNumbers(d.rel, firstHeading), chunks: exs });
     reextracted++;
     if (Date.now() - lap >= 25) { await new Promise<void>((res) => setImmediate(res)); lap = Date.now(); }
   }
@@ -219,15 +255,18 @@ async function graphStep(c: CorpusConfig, cfg: LibrarianConfig, store: string, e
   const builtAt = Date.now(); const graph = mergeGraph(c.id, docs, (k) => texts.get(k), s, { inputKey, builtAt, problems });
   const dc: DocsCache = { version: 1, rulesVersion: GRAPH_RULES_VERSION, settingsKey: s.key, docs: Object.fromEntries(docs.map((d) => [d.rel, d])) };
   writeJsonAtomic(graphDocsPath(store, c.id), dc); writeJsonAtomic(file, graph); forgetGraph(store, c.id);
-  return { state: 'built', entities: graph.counts.entities, relations: graph.counts.relations, documents: graph.counts.documents, mentions: graph.counts.mentions, reextracted, reused, truncated: graph.truncated, ...(graph.dropped ? { dropped: graph.dropped } : {}), ...(problems.length ? { problems } : {}), ms: Date.now() - t0 };
+  return { state: 'built', entities: graph.counts.entities, relations: graph.counts.relations, documents: graph.counts.documents, mentions: graph.counts.mentions, reextracted, reused, truncated: graph.truncated, ...(graph.dropped ? { dropped: graph.dropped } : {}), ...(graph.mentionsCut ? { mentionsCut: graph.mentionsCut } : {}), ...(problems.length ? { problems } : {}), ms: Date.now() - t0 };
 }
 
 const n = (x: number): string => x.toLocaleString('en-US');
+/** The line for a mentions list cut to `maxMentions`: a count, not a truncation (nothing is dropped; the true count of each entity is kept). */
+export const formatMentionsCut = (c: GraphMentionsCut): string => `${n(c.entities)} ${c.entities === 1 ? 'entity lists' : 'entities list'} only ${c.entities === 1 ? 'its' : 'their'} first ${n(c.max)} mentions; the true count is kept (maxMentions sets the length of the list)`;
 /** The lines `index` and `refresh` print for the graph step. */
 export function formatGraphSummary(id: string, g: GraphSummary): string {
   if (g.state === 'invalid' || g.state === 'failed') return `${id}: entity graph not made: ${g.reason}`;
-  const cut = g.truncated ? `; TRUNCATED (${[g.dropped?.entities ? `entities ${n(g.dropped.entities.kept)} of ${n(g.dropped.entities.total)}` : '', g.dropped?.relations ? `relations ${n(g.dropped.relations.kept)} of ${n(g.dropped.relations.total)}` : '', g.dropped?.mentions ? `${g.dropped.mentions.entities} ${g.dropped.mentions.entities === 1 ? 'entity' : 'entities'} with mentions cut` : ''].filter(Boolean).join(', ')}): raise maxEntities, maxMentions or maxRelations in the graph block` : '';
+  const cut = g.truncated ? `; TRUNCATED (${[g.dropped?.entities ? `entities ${n(g.dropped.entities.kept)} of ${n(g.dropped.entities.total)}` : '', g.dropped?.relations ? `relations ${n(g.dropped.relations.kept)} of ${n(g.dropped.relations.total)}` : ''].filter(Boolean).join(', ')}): raise maxEntities or maxRelations in the graph block` : '';
   const lines = [`${id}: entity graph ${g.state === 'unchanged' ? 'up to date' : 'made'}: ${n(g.entities)} entities, ${n(g.relations)} relations, ${n(g.documents)} documents (rules v${GRAPH_RULES_VERSION}; ${g.reextracted} read now, ${g.reused} unchanged)${cut}`];
+  if (g.mentionsCut) lines.push(`  ${formatMentionsCut(g.mentionsCut)}`);
   for (const p of g.problems ?? []) lines.push(`  graph: ${p}`);
   return lines.join('\n');
 }

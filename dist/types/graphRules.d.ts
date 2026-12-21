@@ -2,7 +2,8 @@ import type { GraphSettings } from './graphConfig.js';
 import { type PatternRunner } from './graphRegex.js';
 export interface Found {
     kind: string;
-    name: string; /** other spellings met with it (the abbreviation of a defined term) */
+    name: string; /** true = the space form of a document number (`SOP 114`): kept only when the library also writes it as LETTERS-digits (graphBuild.ts) */
+    w?: true; /** other spellings met with it (the abbreviation of a defined term) */
     aliases?: string[]; /** where in the passage text it starts (for the evidence line) */
     pos: number; /** true = a definition (the passage DEFINES this term) */
     def?: true;
@@ -23,7 +24,8 @@ export interface ChunkEx {
     s: number;
     e: number;
     f: Found[];
-    r: RefRaw[];
+    r: RefRaw[]; /** only a passage that starts with a heading line: the text of that heading (so a line repeated as a heading on many pages can be told from a real heading) */
+    hl?: string;
 }
 /** A name as the graph keeps it: one line, no control or bidirectional characters, no markup characters at the ends, at most 80 characters. */
 export declare function cleanName(s: string): string;
@@ -40,11 +42,16 @@ export declare const identKey: (name: string) => string;
 /** Standards are shown with one space after the body (`ISO 9001:2015`): the display form of a standard. */
 export declare const standardName: (name: string) => string;
 export declare function looksLikePerson(name: string): boolean;
+/** Does the text after a label's colon start with a verb (an instruction)? */
+export declare function isInstruction(rest: string): boolean;
+/** Does the text after the colon read as a definition of `name`: it starts with an article or "means", "is a / an / the", "refers to", "stands for", or it spells out the abbreviation `name` (its initials)? */
+export declare function readsAsDefinition(name: string, rest: string): boolean;
 export interface Matchers {
     runners: Array<{
         kind: string;
         runner: PatternRunner;
-        builtin: boolean;
+        builtin: boolean; /** the built-in space form of a document number */
+        weak?: true;
     }>;
 }
 /** One runner per pattern: built-in ones run directly, configured ones in the guarded context (graphRegex.ts). */
@@ -56,5 +63,13 @@ export declare function extractChunk(c: {
     start: number;
     end: number;
 }, key: string, m: Matchers, timeouts: Set<number>): ChunkEx;
-/** The number a document carries itself: the first document number in its file name, its first heading, or a "Document no." line near the top. */
+/** The number a document carries itself: the first document number in its file name, its first heading, or a "Document no." line near the top (after that label a number may also be written with a space or an underscore: `Document No: WI 204`; the label makes it safe). Numbers in other forms are `weakOwnNumbers`. */
 export declare function ownNumbers(rel: string, firstHeading: string, head: string, m: Matchers): string[];
+/** Numbers a document seems to carry that are NOT written as LETTERS-digits: `SOP 114 Lockout.docx`, `wi_204_press.pdf`, `sop-114-lockout.md`, a first heading `WI 204 Press`. Only candidates (identifier keys): graphBuild.ts accepts one when the library writes the same number as LETTERS-digits somewhere, so "Section 4" or "Rev 2" never become numbers. */
+export declare function weakOwnNumbers(rel: string, firstHeading: string): string[];
+/** A letter-spaced heading ("S A F E T Y") joined: a run of three or more single letters separated by spaces becomes one word; two or more spaces between the letters of a run are a word boundary ("S A F E T Y   P R O C E D U R E" is "SAFETY PROCEDURE"). Anything else is left as it is. */
+export declare function joinSpaced(raw: string): string;
+/** Is this heading a running header / footer line of a page, not a heading of the text: "Page 2 of 5", "Pg. 2 of 2" (alone or after other words: "Revision: A Pg. 2 of 2"), "Rev B", "Revision: A", or a line that is only a date? (A line repeated as a heading on many pages of one document is judged by graphBuild.ts, which can count it.) */
+export declare function isRunningLine(name: string): boolean;
+/** A passage text folded for comparing two copies of one document: lower case, no punctuation, one space. */
+export declare const foldText: (s: string) => string;

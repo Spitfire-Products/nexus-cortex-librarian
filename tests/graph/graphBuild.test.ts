@@ -29,7 +29,7 @@ describe('golden extraction over the manual set', () => {
   it('what each rule finds, by example (the invented set)', async () => {
     await wd.build({}); const g = graph();
     expect(idsOf(g, 'term')).toEqual(expect.arrayContaining(['energy-isolating-device', 'lockout-device', 'pin-gauge', 'hydraulic-ram', 'statistical-process-control', 'first-article-inspection', 'non-conformance-report']));   // **Term**:, tables, "means", Term (ABBR), abbreviation table
-    expect(idsOf(g, 'standard')).toEqual(expect.arrayContaining(['iso-45001-2018', 'iso-9001-2015', 'iso-12100', 'en-693', 'astm-e8']));
+    expect(idsOf(g, 'standard')).toEqual(expect.arrayContaining(['iso-45001', 'iso-9001', 'iso-12100', 'en-693', 'astm-e8']));   // (ids carry no year: 0.10.1)
     expect(idsOf(g, 'part')).toEqual(['4411-203-a', '7782-110-b']); expect(idsOf(g, 'document')).toEqual(expect.arrayContaining(['sop-114', 'sop-201', 'wi-0021']));
     const rel = (kind: string, a: string, b: string) => g.relations.some((r) => r.kind === kind && r.src.endsWith(a) && r.dst.endsWith(b));
     expect(rel('references', 'document:sop-114', 'document:sop-201')).toBe(true);   // a document number that names another document
@@ -113,8 +113,8 @@ describe('caps say so', () => {
     expect(Object.keys(g.entities)).toHaveLength(15); expect(g.counts.entities).toBe(15); expect(g.relations.every((r) => r.src in g.entities && r.dst in g.entities)).toBe(true); expect(Object.keys(g.mentions).every((id) => id in g.entities)).toBe(true);
     expect(g.entities['handbook:term:pin-gauge']).toBeDefined(); expect(s).toMatchObject({ truncated: true });
   });
-  it('maxMentions: the list is cut, the true count is kept in `n`', async () => {
-    await wd.build({ maxMentions: 1 }); const g = graph(); expect(g.truncated).toBe(true); expect(g.dropped?.mentions?.entities).toBeGreaterThan(0);
+  it('maxMentions: the list is cut, the true count is kept in `n`, and it is a count on its own, not a truncation (0.10.1)', async () => {
+    await wd.build({ maxMentions: 1 }); const g = graph(); expect(g.truncated).toBe(false); expect(g).not.toHaveProperty('dropped'); expect(g.mentionsCut?.entities).toBeGreaterThan(0); expect(g.mentionsCut?.max).toBe(1);
     expect(g.mentions['handbook:term:pin-gauge']).toHaveLength(1); expect(g.entities['handbook:term:pin-gauge']!.n).toBe(4);
   });
   it('maxRelations: references and headings are kept before co-mentions', async () => {

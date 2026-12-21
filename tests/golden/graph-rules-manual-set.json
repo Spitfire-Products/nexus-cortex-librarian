@@ -43,12 +43,18 @@
       "id": "handbook:document:sop-114",
       "kind": "document",
       "name": "SOP-114",
+      "aliases": [
+        "SOP-114-lockout-tagout"
+      ],
       "n": 3
     },
     {
       "id": "handbook:document:sop-201",
       "kind": "document",
       "name": "SOP-201",
+      "aliases": [
+        "SOP-201-press-maintenance"
+      ],
       "n": 3
     },
     {
@@ -94,13 +100,13 @@
       "n": 1
     },
     {
-      "id": "handbook:standard:iso-45001-2018",
+      "id": "handbook:standard:iso-45001",
       "kind": "standard",
       "name": "ISO 45001:2018",
       "n": 1
     },
     {
-      "id": "handbook:standard:iso-9001-2015",
+      "id": "handbook:standard:iso-9001",
       "kind": "standard",
       "name": "ISO 9001:2015",
       "n": 2
@@ -171,13 +177,13 @@
     {
       "id": "handbook:topic:manuals-press-manual-hydraulic-press-manual-glossary",
       "kind": "topic",
-      "name": "Hydraulic Press Manual › Glossary",
+      "name": "Glossary",
       "n": 1
     },
     {
       "id": "handbook:topic:manuals-press-manual-hydraulic-press-manual-specifications",
       "kind": "topic",
-      "name": "Hydraulic Press Manual › Specifications",
+      "name": "Specifications",
       "n": 1
     },
     {
@@ -189,19 +195,19 @@
     {
       "id": "handbook:topic:people-team-team-and-approvals-approval",
       "kind": "topic",
-      "name": "Team and approvals › Approval",
+      "name": "Approval",
       "n": 1
     },
     {
       "id": "handbook:topic:people-team-team-and-approvals-contacts",
       "kind": "topic",
-      "name": "Team and approvals › Contacts",
+      "name": "Contacts",
       "n": 1
     },
     {
       "id": "handbook:topic:people-team-team-and-approvals-notes",
       "kind": "topic",
-      "name": "Team and approvals › Notes",
+      "name": "Notes",
       "n": 1
     },
     {
@@ -213,31 +219,31 @@
     {
       "id": "handbook:topic:procedures-sop-114-lockout-tagout-sop-114-lockout-tagout-4-procedure",
       "kind": "topic",
-      "name": "SOP-114 Lockout Tagout › 4 Procedure",
+      "name": "4 Procedure",
       "n": 1
     },
     {
       "id": "handbook:topic:procedures-sop-114-lockout-tagout-sop-114-lockout-tagout-4-procedure-4-2315a635",
       "kind": "topic",
-      "name": "SOP-114 Lockout Tagout › 4 Procedure › 4.2 Verification",
+      "name": "4.2 Verification",
       "n": 1
     },
     {
       "id": "handbook:topic:procedures-sop-114-lockout-tagout-sop-114-lockout-tagout-4-procedure-4-5e3a32b7",
       "kind": "topic",
-      "name": "SOP-114 Lockout Tagout › 4 Procedure › 4.1 Preparation",
+      "name": "4.1 Preparation",
       "n": 1
     },
     {
       "id": "handbook:topic:procedures-sop-114-lockout-tagout-sop-114-lockout-tagout-definitions",
       "kind": "topic",
-      "name": "SOP-114 Lockout Tagout › Definitions",
+      "name": "Definitions",
       "n": 1
     },
     {
       "id": "handbook:topic:procedures-sop-114-lockout-tagout-sop-114-lockout-tagout-purpose",
       "kind": "topic",
-      "name": "SOP-114 Lockout Tagout › Purpose",
+      "name": "Purpose",
       "n": 1
     },
     {
@@ -249,19 +255,19 @@
     {
       "id": "handbook:topic:procedures-sop-201-press-maintenance-sop-201-press-maintenance-purpose",
       "kind": "topic",
-      "name": "SOP-201 Press Maintenance › Purpose",
+      "name": "Purpose",
       "n": 1
     },
     {
       "id": "handbook:topic:procedures-sop-201-press-maintenance-sop-201-press-maintenance-steps",
       "kind": "topic",
-      "name": "SOP-201 Press Maintenance › Steps",
+      "name": "Steps",
       "n": 1
     },
     {
       "id": "handbook:topic:procedures-sop-201-press-maintenance-sop-201-press-maintenance-terms",
       "kind": "topic",
-      "name": "SOP-201 Press Maintenance › Terms",
+      "name": "Terms",
       "n": 1
     }
   ],
@@ -424,12 +430,6 @@
     },
     {
       "kind": "related_to",
-      "src": "handbook:standard:iso-45001-2018",
-      "dst": "handbook:standard:iso-9001-2015",
-      "weight": 1
-    },
-    {
-      "kind": "related_to",
       "src": "handbook:part:7782-110-b",
       "dst": "handbook:term:pin-gauge",
       "weight": 1
@@ -546,6 +546,12 @@
       "kind": "related_to",
       "src": "handbook:document:sop-114",
       "dst": "handbook:standard:astm-e8",
+      "weight": 1
+    },
+    {
+      "kind": "related_to",
+      "src": "handbook:standard:iso-45001",
+      "dst": "handbook:standard:iso-9001",
       "weight": 1
     },
     {

@@ -1,7 +1,7 @@
 import {
   CONTRACT_VERSION,
   createLibrarian
-} from "./chunk-SLPW24X5.js";
+} from "./chunk-W6ZKNJ7W.js";
 import {
   evaluate,
   evaluateAsync,
@@ -28,14 +28,12 @@ import {
   levelOf,
   libraryStatus,
   listDocuments,
-  poolFor,
-  refineBy,
   sortDocuments,
   summarizeLevels
-} from "./chunk-6H5CCLTC.js";
+} from "./chunk-UEI2OIET.js";
 import {
   createLibrarianMCP
-} from "./chunk-2WZZJQUJ.js";
+} from "./chunk-KH62LSKN.js";
 import {
   BATCH_MAX,
   DEFAULT_LOCK_WAIT_SEC,
@@ -118,8 +116,8 @@ import {
   tokenize as tokenize2,
   validateRoot,
   withLibraryLock
-} from "./chunk-Y7HSAKQR.js";
-import "./chunk-XBXDADN7.js";
+} from "./chunk-72GMBVUZ.js";
+import "./chunk-LPSAZBCM.js";
 import {
   BUILTIN_CORPUS_ID,
   Bm25,
@@ -217,11 +215,13 @@ import {
   pdfCopyView,
   planJson,
   planSearch,
+  poolFor,
   probeNeural,
   probeRerank,
   quantizeInt8,
   readGraphFile,
   readVectors,
+  refineBy,
   relatedOf,
   rerankHits,
   rerankKilled,
@@ -250,7 +250,7 @@ import {
   validateMetaFilter,
   vectorCompat,
   writeVectors
-} from "./chunk-TZ5TRT6W.js";
+} from "./chunk-A7Z7ZB4W.js";
 import {
   DEFAULT_CLASS_MAP,
   DEFAULT_EXCLUDES,

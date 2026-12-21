@@ -8,7 +8,7 @@ import {
   pageReadReport,
   pdfCopyReport,
   probeVisionReport
-} from "./chunk-Y7HSAKQR.js";
+} from "./chunk-72GMBVUZ.js";
 import {
   LibrarianError,
   buildIndex,
@@ -17,13 +17,16 @@ import {
   copyNameFor,
   engineOf,
   formatGraphReport,
+  formatLeftoverGraph,
   formatRerank,
   formatSgrep,
   formatSkippedLinks,
+  graphKilled,
   graphReport,
   indexPath,
   isInside,
   isPrivateEndpoint,
+  leftoverGraph,
   listFiles,
   loadConfig,
   metaView,
@@ -44,7 +47,7 @@ import {
   sgrepSearch,
   sgrepTimeoutMs,
   storeRoot
-} from "./chunk-TZ5TRT6W.js";
+} from "./chunk-A7Z7ZB4W.js";
 import {
   DEFAULT_FIELD_NAMES,
   LEGACY_SETUP_EXTENSIONS,
@@ -294,11 +297,12 @@ function libraryStatus(cwd = process.cwd(), o = {}, cfg) {
     const sg = sgrepResolve(env, hint);
     const lv = levelOf({ semanticOff: x.semantic === false, engine: engineOf(c, x), sgrep: sg.binary ? "installed" : "absent", ...on ? { neural: { state: neural.state, embedded: neural.embedded, total: neural.total } } : {} });
     const graph = graphReport(c, x, store, env);
+    const graphLeftover = graph ? void 0 : leftoverGraph(c, x, store, env);
     const graphLeg = graph ? graph.state === "off" || graph.state === "invalid" ? "not-working" : "on" : void 0;
     const detail = levelDetails(c, x, { id: x.id, level: lv, semanticOff: x.semantic === false, engine: engineOf(c, x), sgrep: sg.binary ? "installed" : "absent", hasEmbeddingBlock: hasBlock, ...rerankLeg ? { rerank: rerankLeg } : {}, ...graphLeg ? { graph: graphLeg } : {}, ...neural ? { neural: { state: neural.state, ...neural.reason ? { reason: neural.reason } : {} } } : {} }, env);
     const pdfCopy = o.light ? void 0 : pdfCopyReport(c, x, store, env, false);
     const vision = pageReadReport(c, x, store, env, false, !o.light);
-    return { id: x.id, title: x.title ?? x.id, ...x.root ? { root: x.root } : {}, ...x.builtin ? { builtin: true } : {}, inScope: here.has(x.id), everywhere: !x.builtin && (x.everywhere === true || !x.root), files: idx?.files ?? null, passages: idx?.passages ?? null, lastIndexed: idx?.lastIndexed ?? null, ...otherTypes ? { otherTypes } : {}, ...extraction ? { extraction } : {}, ...pdfCopy ? { pdfCopy } : {}, ...vision ? { vision } : {}, level: lv.level, levelNote: lv.note, answerLeg: detail.answerLeg, notConfigured: detail.notConfigured, nextLevel: detail.nextLevel, ...neural ? { neural } : {}, ...graph ? { graph } : {}, ...hint ? { sgrep: sg } : {} };
+    return { id: x.id, title: x.title ?? x.id, ...x.root ? { root: x.root } : {}, ...x.builtin ? { builtin: true } : {}, inScope: here.has(x.id), everywhere: !x.builtin && (x.everywhere === true || !x.root), files: idx?.files ?? null, passages: idx?.passages ?? null, lastIndexed: idx?.lastIndexed ?? null, ...otherTypes ? { otherTypes } : {}, ...extraction ? { extraction } : {}, ...pdfCopy ? { pdfCopy } : {}, ...vision ? { vision } : {}, level: lv.level, levelNote: lv.note, answerLeg: detail.answerLeg, notConfigured: detail.notConfigured, nextLevel: detail.nextLevel, ...neural ? { neural } : {}, ...graph ? { graph } : {}, ...graphLeftover ? { graphLeftover } : {}, ...hint ? { sgrep: sg } : {} };
   });
   const levelSummary = summarizeLevels(libraries);
   return { cwd, registered: libraries.length, searchedHere: libraries.filter((l) => l.inScope).length, libraries, ...levelSummary ? { levelSummary } : {}, ...rerank ? { rerank } : {} };
@@ -319,6 +323,7 @@ function formatStatus(r) {
     if (ot) lines.push(`    ${ot}`);
     if (l.neural) lines.push(`    neural embeddings ${l.neural.state}${l.neural.state === "off" || l.neural.state === "invalid" || l.neural.state === "absent" || l.neural.state === "reindex" ? `: ${l.neural.reason ?? ""}` : `: ${l.neural.embedded} of ${l.neural.total} passages (${l.neural.model}${l.neural.dim ? `, ${l.neural.dim}-d ${l.neural.quantize}` : ""}, ${l.neural.host}); the endpoint is not probed here (nexus-librarian doctor)`}`);
     if (l.graph) lines.push(...formatGraphReport(l.id, l.graph, "    "));
+    if (l.graphLeftover) lines.push(`    ${formatLeftoverGraph(l.graphLeftover)}`);
     lines.push(`    ${formatLevel({ level: l.level, note: l.levelNote })}`);
     lines.push(...formatLevelDetails({ answerLeg: l.answerLeg, notConfigured: l.notConfigured, nextLevel: l.nextLevel }, "    "));
     if (l.sgrep) lines.push(`    ${formatSgrep(l.sgrep)}`);
@@ -410,7 +415,8 @@ Scanned pages (a "vision" block is configured; README: "Reading scanned pages (o
   doctor / status                          say whether the endpoint answers, its host, whether it is private, the model, and how many pages are read or waiting
   a page read this way is cited "Manual.pdf, p.7 (OCR)"; about 5 percent of its words can be wrong, so check the pages cited (OCR)`;
 }
-function graphHelp(cfg) {
+function graphHelp(cfg, env = process.env) {
+  if (graphKilled(env)) return "";
   if (!cfg.graph && !cfg.corpora.some((c) => c.graph && typeof c.graph === "object")) return "";
   return `
 
@@ -420,6 +426,7 @@ Entity graph (a "graph" block is configured; made by rules, no model; README: "O
       nexus-librarian entity "pin gauge"           what the graph knows about it: its aliases, what it is connected to, the documents and passages that name it
   related <document|passage> [--corpus id] [--all] [--json]
       nexus-librarian related handbook:sop-114.md:20-40   the things named in a document (or in lines 20-40 of it) and the other documents that share them
+      (a document is named by its path inside the library, its absolute path, or its file name when only one document has it; entity takes the same)
   search --json / ask --json        also carry "graph" { nodes, edges } and "related" (the passages the answer is written from do not change)
   doctor / status                   say whether the graph is built, how big, and whether a cap cut it; LIBRARIAN_NO_GRAPH=1 switches the graph off`;
 }
@@ -703,45 +710,8 @@ function formatDoctor(r) {
   return lines.join("\n");
 }
 
-// src/perDocument.ts
-import path3 from "node:path";
-var stemOf = (rel) => {
-  const x = path3.extname(rel);
-  return x ? rel.slice(0, -x.length) : rel;
-};
-function refineBy(mode, perDocument) {
-  if (mode === "none" && perDocument === void 0) return void 0;
-  const n = Math.max(1, Math.floor(perDocument ?? 1));
-  const byStem = mode === "stem";
-  return (hits) => {
-    const primary = /* @__PURE__ */ new Map();
-    const taken = /* @__PURE__ */ new Map();
-    const siblings = /* @__PURE__ */ new Map();
-    const kept = [];
-    for (const h of hits) {
-      const key = `${h.corpus}\0${byStem ? stemOf(h.rel) : h.rel}`;
-      const first = primary.get(key) ?? (primary.set(key, h.rel), h.rel);
-      if (h.rel !== first) {
-        const l = siblings.get(key) ?? [];
-        if (!l.includes(h.rel)) l.push(h.rel);
-        siblings.set(key, l);
-        continue;
-      }
-      const c = taken.get(key) ?? 0;
-      if (c >= n) continue;
-      taken.set(key, c + 1);
-      kept.push({ h, key });
-    }
-    return kept.map(({ h, key }) => {
-      const also = siblings.get(key);
-      return also?.length ? { ...h, alsoIn: [...also] } : h;
-    });
-  };
-}
-var poolFor = (k, perDocument) => Math.min(Math.max(k, 1) * 3 * Math.max(1, perDocument ?? 1), 60);
-
 // src/documents.ts
-import path4 from "node:path";
+import path3 from "node:path";
 import fs4 from "node:fs";
 var BASE_SORT = ["corpus", "rel", "file", "size", "mtime"];
 var FLAGS = ["blank_template", "revisionIsDefault", "patternMiss"];
@@ -775,7 +745,7 @@ var iso = (ms) => new Date(ms).toISOString();
 function pdfCopyOf(e, dir) {
   if (!e) return { status: "pending" };
   if (e.status === "failed") return { status: "failed", ...e.reason ? { reason: e.reason } : {} };
-  return { status: "ok", ...e.pdf ? { path: path4.join(dir, e.pdf) } : {}, ...e.pages !== void 0 ? { pages: e.pages } : {} };
+  return { status: "ok", ...e.pdf ? { path: path3.join(dir, e.pdf) } : {}, ...e.pages !== void 0 ? { pages: e.pages } : {} };
 }
 function listDocuments(cfg, corpora, env, o = {}) {
   const store = storeRoot(cfg, env);
@@ -801,7 +771,7 @@ function listDocuments(cfg, corpora, env, o = {}) {
       const meta = rm ? view?.docs.get(f) : void 0;
       if (test && !test(meta)) continue;
       const rel = relTo(c.paths, f);
-      rows.push({ corpus: c.id, file: f, rel, docKey: rel, size: st.size, mtime: iso(st.mtimeMs), ...isExtractExt(path4.extname(f)) ? { extraction: current ? e.status ?? "ok" : "pending" } : {}, ...meta ? { meta: copyMeta(meta) } : {}, ...pc && pc.extensions.includes(path4.extname(f).toLowerCase()) ? { pdfCopy: pdfCopyOf(pcView?.entries[copyNameFor(c, f).rel], pdfCopyDir(store, c.id)) } : {} });
+      rows.push({ corpus: c.id, file: f, rel, docKey: rel, size: st.size, mtime: iso(st.mtimeMs), ...isExtractExt(path3.extname(f)) ? { extraction: current ? e.status ?? "ok" : "pending" } : {}, ...meta ? { meta: copyMeta(meta) } : {}, ...pc && pc.extensions.includes(path3.extname(f).toLowerCase()) ? { pdfCopy: pdfCopyOf(pcView?.entries[copyNameFor(c, f).rel], pdfCopyDir(store, c.id)) } : {} });
     }
   }
   return o.sort !== void 0 ? sortDocuments(rows, o.sort, metaFieldsOf(cfg, corpora).names) : rows;
@@ -884,8 +854,6 @@ export {
   doctorExitCode,
   degradedSentence,
   formatDoctor,
-  refineBy,
-  poolFor,
   copyMeta,
   metaFieldsOf,
   listDocuments,
@@ -894,4 +862,4 @@ export {
   documentsCsv,
   formatDocuments
 };
-//# sourceMappingURL=chunk-6H5CCLTC.js.map
+//# sourceMappingURL=chunk-UEI2OIET.js.map

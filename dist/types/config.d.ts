@@ -85,7 +85,7 @@ export interface GraphPatternConfig {
     regex?: string;
     flags?: string;
 }
-/** Optional entity graph made by RULES from the passages of a library at `index` / `refresh` time (no model, no network). `mode` is `rules` (the only one). `patterns`: your own identifier patterns, added to the built-in ones (standards numbers, document numbers, labelled part numbers); `defaultPatterns: false` leaves the built-in ones out. `kinds`: keep only these kinds of entity. `topics: false`: no heading nodes. Caps: `maxEntities` (default 5000), `maxMentions` per entity (default 50), `maxRelations` (default 20000); a cap that is hit is said (`truncated`). */
+/** Optional entity graph made by RULES from the passages of a library at `index` / `refresh` time (no model, no network). `mode` is `rules` (the only one). `patterns`: your own identifier patterns, added to the built-in ones (standards numbers, document numbers, labelled part numbers); `defaultPatterns: false` leaves the built-in ones out. `kinds`: keep only these kinds of entity. `topics: false`: no heading nodes. `mergeCopies: false`: files that differ only by their extension (`Manual.docx`, `Manual.pdf`) stay two documents (default true: one document, which lists its copies). Caps: `maxEntities` (default 5000) and `maxRelations` (default 20000): entities or relations beyond them are dropped, and that is said (`truncated`); `maxMentions` (default 100) only shortens the list of passages an entity names (its true count stays). */
 export interface GraphConfig {
     mode?: string;
     patterns?: Array<GraphPatternConfig | null | string | number | boolean>;
@@ -95,6 +95,7 @@ export interface GraphConfig {
     maxRelations?: number;
     defaultPatterns?: boolean;
     topics?: boolean;
+    mergeCopies?: boolean;
 }
 export interface LibrarianConfig {
     corpora: CorpusConfig[];

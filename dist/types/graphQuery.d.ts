@@ -1,7 +1,3 @@
-/** Reading the graph: the small graph and the related documents of a search result, one entity, and the entities and related documents of a document or a passage. Only libraries that have a usable `graph` block are read, and only the
- *  libraries of the configuration it is given: for a caller limited to an allow-list that configuration already holds nothing else (allow.ts), so no entity, mention, edge or document of another library can be reached from here, by id,
- *  by name or by a path, and a library that is not visible behaves exactly like one that does not exist. Reads one file per library (`graph.json`); no index is built, no network is used. Every name that leaves is cut to one line of
- *  plain text (control characters out), so what a document contains can never break the JSON or a terminal. */
 import type { CorpusConfig, LibrarianConfig } from './config.js';
 import { type EntityResult, type GraphView, type RelatedResult } from './graphTypes.js';
 import type { Hit } from './retrieve.js';

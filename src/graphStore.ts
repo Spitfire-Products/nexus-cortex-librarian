@@ -15,7 +15,7 @@ export const graphPath = (storeDir: string, corpusId: string): string => path.jo
 export const graphDocsPath = (storeDir: string, corpusId: string): string => path.join(graphDir(storeDir, corpusId), GRAPH_DOCS_FILE);
 
 /** What the rules found in one document: its signature (a hash of the content keys of its passages), the numbers it carries itself, and the findings of each passage. */
-export interface DocEx { rel: string; title: string; ext: string; sig: string; numbers: string[]; chunks: ChunkEx[] }
+export interface DocEx { rel: string; title: string; ext: string; sig: string; numbers: string[]; /** numbers it seems to carry in another form (a space, lower case): candidates, see weakOwnNumbers */ weak?: string[]; chunks: ChunkEx[] }
 export interface DocsCache { version: 1; rulesVersion: number; settingsKey: string; docs: Record<string, DocEx> }
 
 export function writeJsonAtomic(file: string, value: unknown): void {

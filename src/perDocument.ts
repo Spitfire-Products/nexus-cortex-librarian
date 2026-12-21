@@ -7,7 +7,9 @@ import path from 'node:path';
 import type { Hit } from './retrieve.js';
 
 export type DedupeMode = 'none' | 'document' | 'stem';
-const stemOf = (rel: string): string => { const x = path.extname(rel); return x ? rel.slice(0, -x.length) : rel; };
+/** The key of a document's twin copies: the path inside the library without its extension (`manuals/Manual.docx` and `manuals/Manual.pdf` share `manuals/Manual`). Also the key by which the entity graph merges copies of one document. */
+export const docStem = (rel: string): string => { const x = path.extname(rel); return x ? rel.slice(0, -x.length) : rel; };
+const stemOf = docStem;
 
 /** The step to hand to the search as `refine`, or undefined when neither a mode nor `perDocument` asks for one (the result is then the ranked passages as they are). */
 export function refineBy(mode: DedupeMode, perDocument?: number): ((hits: Hit[]) => Hit[]) | undefined {

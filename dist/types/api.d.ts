@@ -242,19 +242,20 @@ export interface RefreshGraph {
     mentions: number;
     /** documents the rules read in this run, and documents whose earlier findings were kept */ reextracted: number;
     reused: number;
-    /** true when a cap (`maxEntities`, `maxMentions`, `maxRelations`) cut something: `dropped` says what */ truncated: boolean;
+    /** true when `maxEntities` or `maxRelations` DROPPED something: `dropped` says what */ truncated: boolean;
     dropped?: {
         entities?: {
             kept: number;
             total: number;
         };
-        mentions?: {
-            entities: number;
-        };
         relations?: {
             kept: number;
             total: number;
         };
+    };
+    /** only when some entities name more passages than `maxMentions`: they list only their first `max` (their true counts are kept); not a truncation */ mentionsCut?: {
+        entities: number;
+        max: number;
     };
     /** patterns that were refused or ran out of time */ problems?: string[];
 }

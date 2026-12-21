@@ -8,7 +8,8 @@ import { staticProblem } from './graphRegex.js';
 import { GRAPH_RULES_VERSION } from './graphTypes.js';
 
 export const DEFAULT_MAX_ENTITIES = 5000;
-export const DEFAULT_MAX_MENTIONS = 50;
+/** 100 since 0.10.1 (50 before): a list of mentions longer than this is cut and says so as a count, never as a truncation (the true count stays in `n`). */
+export const DEFAULT_MAX_MENTIONS = 100;
 export const DEFAULT_MAX_RELATIONS = 20_000;
 export const MAX_PATTERNS = 40;
 const KIND_RE = /^[a-z][a-z0-9_-]{0,30}$/;
@@ -17,13 +18,15 @@ const RESERVED_KINDS = new Set(['topic']);
 
 /** The built-in patterns: standards numbers, document numbers (letters, a hyphen, digits) and labelled part numbers. Linear (no nested repeats), case-sensitive. A pattern with a capture group names the thing by that group. */
 export const STD_PREFIXES = 'ISO|IEC|ASTM|ASME|ANSI|DIN|EN|BS|IEEE|NFPA|SAE|API|AWS|OSHA|UL';
-export const DEFAULT_PATTERNS: ReadonlyArray<{ kind: string; regex: string }> = [
+/** `weak` = the space form of a document number (`SOP 114`): kept only when the library also writes that number as LETTERS-digits (`SOP-114`) somewhere, or as the label of a document's own number (graphBuild.ts). */
+export const DEFAULT_PATTERNS: ReadonlyArray<{ kind: string; regex: string; weak?: true }> = [
   { kind: 'standard', regex: `\\b(?:${STD_PREFIXES})(?:/[A-Z]{2,5})?[ \\u00a0-][A-Z]?\\d{1,6}[A-Z]?(?:[-.]\\d{1,4})?(?:[-.]\\d{1,4})?(?::\\d{4})?(?![\\w-])` },
   { kind: 'part', regex: '\\b(?:P/N|PN|P\\.N\\.|Part(?:[ \\u00a0]+(?:No\\.?|Number|#))?)[ \\u00a0]*[:#]?[ \\u00a0]*([A-Z0-9][A-Z0-9-]{3,24}[A-Z0-9])(?![\\w-])' },
   { kind: 'document', regex: `\\b(?!(?:${STD_PREFIXES}|HTTP|UTF|COVID|RFC|ISBN)-)[A-Z]{2,5}-\\d{2,6}(?:-\\d{1,3})?(?![\\w-])` },
+  { kind: 'document', weak: true, regex: `(?<![\\w-])(?!(?:${STD_PREFIXES}|HTTP|UTF|COVID|RFC|ISBN)[ \\u00a0])[A-Z]{2,5}[ \\u00a0]\\d{2,6}(?:-\\d{1,3})?(?![\\w-])` },
 ];
 
-const GRAPH_KEYS = ['mode', 'patterns', 'kinds', 'maxEntities', 'maxMentions', 'maxRelations', 'defaultPatterns', 'topics'] as const;
+const GRAPH_KEYS = ['mode', 'patterns', 'kinds', 'maxEntities', 'maxMentions', 'maxRelations', 'defaultPatterns', 'topics', 'mergeCopies'] as const;
 const prim = (v: unknown): v is string | number | boolean => typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean';
 /** The known keys of a `graph` block. Scalars are kept as they are; `patterns` and `kinds` keep their entries (an entry that is not the right shape stays, so that `doctor` can name it: validation happens in `resolveGraph`). */
 export function cleanGraphBlock(raw: unknown): GraphConfig | undefined {
@@ -43,9 +46,9 @@ export function mergeGraphBlocks(base: GraphConfig | undefined, over: GraphConfi
 /** LIBRARIAN_NO_GRAPH=1 (also true, yes, on): no graph is built, read or shown. A package-level variable, not a harness lever. */
 export function graphKilled(env: NodeJS.ProcessEnv = process.env): boolean { return ['1', 'true', 'yes', 'on'].includes(String(env['LIBRARIAN_NO_GRAPH'] ?? '').trim().toLowerCase()); }
 
-export interface GraphPatternSpec { kind: string; source: string; flags: string; builtin: boolean }
+export interface GraphPatternSpec { kind: string; source: string; flags: string; builtin: boolean; /** a built-in space form of a document number: see DEFAULT_PATTERNS */ weak?: true }
 export interface GraphSettings {
-  mode: 'rules'; patterns: GraphPatternSpec[]; kinds?: string[]; maxEntities: number; maxMentions: number; maxRelations: number; topics: boolean; defaults: boolean;
+  mode: 'rules'; patterns: GraphPatternSpec[]; kinds?: string[]; maxEntities: number; maxMentions: number; maxRelations: number; topics: boolean; /** files that differ only by their extension are one document (default true) */ mergeCopies: boolean; defaults: boolean;
   /** configured (not built-in) patterns that are in use */ custom: number;
   /** configured patterns that were refused, with the reason (the graph is made with the others) */ problems: string[];
   /** a key of these settings and of the rules version: a change makes the stored graph out of date */ key: string;
@@ -73,6 +76,7 @@ export function resolveGraph(cfg: LibrarianConfig, c: Pick<CorpusConfig, 'graph'
   if (b.maxRelations !== undefined && !isInt(b.maxRelations, 10, 200_000)) return bad('maxRelations must be a whole number between 10 and 200000');
   if (b.defaultPatterns !== undefined && typeof b.defaultPatterns !== 'boolean') return bad('defaultPatterns must be true or false');
   if (b.topics !== undefined && typeof b.topics !== 'boolean') return bad('topics must be true or false');
+  if (b.mergeCopies !== undefined && typeof b.mergeCopies !== 'boolean') return bad('mergeCopies must be true or false');
   if (b.patterns !== undefined && !Array.isArray(b.patterns)) return bad('patterns must be a list of { "kind", "regex" } entries');
   if (b.kinds !== undefined && (!Array.isArray(b.kinds) || b.kinds.some((k) => typeof k !== 'string' || !KIND_RE.test(k)))) return bad('kinds must be a list of kind names (lower case letters, digits, - and _)');
   if ((b.patterns?.length ?? 0) > MAX_PATTERNS) return bad(`patterns may hold at most ${MAX_PATTERNS} entries`);
@@ -87,9 +91,9 @@ export function resolveGraph(cfg: LibrarianConfig, c: Pick<CorpusConfig, 'graph'
     const why = staticProblem(p.regex, flags); if (why) { problems.push(`${at} (${p.kind}): ${why}`); return; }
     specs.push({ kind: p.kind, source: p.regex, flags, builtin: false });
   });
-  const patterns: GraphPatternSpec[] = [...specs, ...(defaults ? DEFAULT_PATTERNS.map((d): GraphPatternSpec => ({ kind: d.kind, source: d.regex, flags: '', builtin: true })) : [])];
+  const patterns: GraphPatternSpec[] = [...specs, ...(defaults ? DEFAULT_PATTERNS.map((d): GraphPatternSpec => ({ kind: d.kind, source: d.regex, flags: '', builtin: true, ...(d.weak ? { weak: true as const } : {}) })) : [])];
   const kinds = b.kinds ? [...new Set(b.kinds)].sort() : undefined;
-  const maxEntities = b.maxEntities ?? DEFAULT_MAX_ENTITIES; const maxMentions = b.maxMentions ?? DEFAULT_MAX_MENTIONS; const maxRelations = b.maxRelations ?? DEFAULT_MAX_RELATIONS; const topics = b.topics !== false;
-  const key = crypto.createHash('sha1').update(JSON.stringify({ r: GRAPH_RULES_VERSION, p: patterns.map((x) => [x.kind, x.source, x.flags]), kinds: kinds ?? null, maxEntities, maxMentions, maxRelations, topics })).digest('hex');
-  return { kind: 'on', s: { mode: 'rules', patterns, ...(kinds ? { kinds } : {}), maxEntities, maxMentions, maxRelations, topics, defaults, custom: specs.length, problems, key } };
+  const maxEntities = b.maxEntities ?? DEFAULT_MAX_ENTITIES; const maxMentions = b.maxMentions ?? DEFAULT_MAX_MENTIONS; const maxRelations = b.maxRelations ?? DEFAULT_MAX_RELATIONS; const topics = b.topics !== false; const mergeCopies = b.mergeCopies !== false;
+  const key = crypto.createHash('sha1').update(JSON.stringify({ r: GRAPH_RULES_VERSION, p: patterns.map((x) => [x.kind, x.source, x.flags]), kinds: kinds ?? null, maxEntities, maxMentions, maxRelations, topics, mergeCopies })).digest('hex');
+  return { kind: 'on', s: { mode: 'rules', patterns, ...(kinds ? { kinds } : {}), maxEntities, maxMentions, maxRelations, topics, mergeCopies, defaults, custom: specs.length, problems, key } };
 }

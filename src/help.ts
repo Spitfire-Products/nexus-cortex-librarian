@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Spitfire-Commercial
 // Copyright (c) 2025-2026 Spitfire Products. See LICENSE and LICENSE-COMMERCIAL.md.
 import type { LibrarianConfig } from './config.js';
+import { graphKilled } from './graphConfig.js';
 import { VERSION } from './version.js';
 
 /** `nexus-librarian --help`: every verb with one example. Printed to stdout with exit 0 for --help / -h / no arguments; printed to stderr with exit 2 for an unknown verb. */
@@ -93,8 +94,9 @@ Scanned pages (a "vision" block is configured; README: "Reading scanned pages (o
   a page read this way is cited "Manual.pdf, p.7 (OCR)"; about 5 percent of its words can be wrong, so check the pages cited (OCR)`;
 }
 
-/** Printed after the help only when a `graph` block is configured (the help of a library without one is unchanged). */
-export function graphHelp(cfg: LibrarianConfig): string {
+/** Printed after the help only when a `graph` block is configured and the graph is not switched off with LIBRARIAN_NO_GRAPH=1 (the help of a library without a block is unchanged; with the switch on, `entity` and `related` are not available, so the help does not offer them). */
+export function graphHelp(cfg: LibrarianConfig, env: NodeJS.ProcessEnv = process.env): string {
+  if (graphKilled(env)) return '';
   if (!cfg.graph && !cfg.corpora.some((c) => c.graph && typeof c.graph === 'object')) return '';
   return `
 
@@ -104,6 +106,7 @@ Entity graph (a "graph" block is configured; made by rules, no model; README: "O
       nexus-librarian entity "pin gauge"           what the graph knows about it: its aliases, what it is connected to, the documents and passages that name it
   related <document|passage> [--corpus id] [--all] [--json]
       nexus-librarian related handbook:sop-114.md:20-40   the things named in a document (or in lines 20-40 of it) and the other documents that share them
+      (a document is named by its path inside the library, its absolute path, or its file name when only one document has it; entity takes the same)
   search --json / ask --json        also carry "graph" { nodes, edges } and "related" (the passages the answer is written from do not change)
   doctor / status                   say whether the graph is built, how big, and whether a cap cut it; LIBRARIAN_NO_GRAPH=1 switches the graph off`;
 }

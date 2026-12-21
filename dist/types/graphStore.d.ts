@@ -9,7 +9,8 @@ export interface DocEx {
     title: string;
     ext: string;
     sig: string;
-    numbers: string[];
+    numbers: string[]; /** numbers it seems to carry in another form (a space, lower case): candidates, see weakOwnNumbers */
+    weak?: string[];
     chunks: ChunkEx[];
 }
 export interface DocsCache {

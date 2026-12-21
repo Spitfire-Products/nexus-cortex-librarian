@@ -284,14 +284,14 @@ function guardedRunner(source, flags, budgetMs = PATTERN_BUDGET_MS) {
 
 // src/graphTypes.ts
 var GRAPH_VERSION = 1;
-var GRAPH_RULES_VERSION = 1;
+var GRAPH_RULES_VERSION = 2;
 var GRAPH_FILE = "graph.json";
 var GRAPH_DOCS_FILE = "graph.docs.json";
 
 // src/graphConfig.ts
 import crypto from "node:crypto";
 var DEFAULT_MAX_ENTITIES = 5e3;
-var DEFAULT_MAX_MENTIONS = 50;
+var DEFAULT_MAX_MENTIONS = 100;
 var DEFAULT_MAX_RELATIONS = 2e4;
 var MAX_PATTERNS = 40;
 var KIND_RE = /^[a-z][a-z0-9_-]{0,30}$/;
@@ -300,9 +300,10 @@ var STD_PREFIXES = "ISO|IEC|ASTM|ASME|ANSI|DIN|EN|BS|IEEE|NFPA|SAE|API|AWS|OSHA|
 var DEFAULT_PATTERNS = [
   { kind: "standard", regex: `\\b(?:${STD_PREFIXES})(?:/[A-Z]{2,5})?[ \\u00a0-][A-Z]?\\d{1,6}[A-Z]?(?:[-.]\\d{1,4})?(?:[-.]\\d{1,4})?(?::\\d{4})?(?![\\w-])` },
   { kind: "part", regex: "\\b(?:P/N|PN|P\\.N\\.|Part(?:[ \\u00a0]+(?:No\\.?|Number|#))?)[ \\u00a0]*[:#]?[ \\u00a0]*([A-Z0-9][A-Z0-9-]{3,24}[A-Z0-9])(?![\\w-])" },
-  { kind: "document", regex: `\\b(?!(?:${STD_PREFIXES}|HTTP|UTF|COVID|RFC|ISBN)-)[A-Z]{2,5}-\\d{2,6}(?:-\\d{1,3})?(?![\\w-])` }
+  { kind: "document", regex: `\\b(?!(?:${STD_PREFIXES}|HTTP|UTF|COVID|RFC|ISBN)-)[A-Z]{2,5}-\\d{2,6}(?:-\\d{1,3})?(?![\\w-])` },
+  { kind: "document", weak: true, regex: `(?<![\\w-])(?!(?:${STD_PREFIXES}|HTTP|UTF|COVID|RFC|ISBN)[ \\u00a0])[A-Z]{2,5}[ \\u00a0]\\d{2,6}(?:-\\d{1,3})?(?![\\w-])` }
 ];
-var GRAPH_KEYS = ["mode", "patterns", "kinds", "maxEntities", "maxMentions", "maxRelations", "defaultPatterns", "topics"];
+var GRAPH_KEYS = ["mode", "patterns", "kinds", "maxEntities", "maxMentions", "maxRelations", "defaultPatterns", "topics", "mergeCopies"];
 var prim = (v) => typeof v === "string" || typeof v === "number" || typeof v === "boolean";
 function cleanGraphBlock(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return void 0;
@@ -344,6 +345,7 @@ function resolveGraph(cfg, c, env = process.env) {
   if (b.maxRelations !== void 0 && !isInt(b.maxRelations, 10, 2e5)) return bad2("maxRelations must be a whole number between 10 and 200000");
   if (b.defaultPatterns !== void 0 && typeof b.defaultPatterns !== "boolean") return bad2("defaultPatterns must be true or false");
   if (b.topics !== void 0 && typeof b.topics !== "boolean") return bad2("topics must be true or false");
+  if (b.mergeCopies !== void 0 && typeof b.mergeCopies !== "boolean") return bad2("mergeCopies must be true or false");
   if (b.patterns !== void 0 && !Array.isArray(b.patterns)) return bad2('patterns must be a list of { "kind", "regex" } entries');
   if (b.kinds !== void 0 && (!Array.isArray(b.kinds) || b.kinds.some((k) => typeof k !== "string" || !KIND_RE.test(k)))) return bad2("kinds must be a list of kind names (lower case letters, digits, - and _)");
   if ((b.patterns?.length ?? 0) > MAX_PATTERNS) return bad2(`patterns may hold at most ${MAX_PATTERNS} entries`);
@@ -380,14 +382,15 @@ function resolveGraph(cfg, c, env = process.env) {
     }
     specs.push({ kind: p.kind, source: p.regex, flags, builtin: false });
   });
-  const patterns = [...specs, ...defaults ? DEFAULT_PATTERNS.map((d) => ({ kind: d.kind, source: d.regex, flags: "", builtin: true })) : []];
+  const patterns = [...specs, ...defaults ? DEFAULT_PATTERNS.map((d) => ({ kind: d.kind, source: d.regex, flags: "", builtin: true, ...d.weak ? { weak: true } : {} })) : []];
   const kinds = b.kinds ? [...new Set(b.kinds)].sort() : void 0;
   const maxEntities = b.maxEntities ?? DEFAULT_MAX_ENTITIES;
   const maxMentions = b.maxMentions ?? DEFAULT_MAX_MENTIONS;
   const maxRelations = b.maxRelations ?? DEFAULT_MAX_RELATIONS;
   const topics = b.topics !== false;
-  const key = crypto.createHash("sha1").update(JSON.stringify({ r: GRAPH_RULES_VERSION, p: patterns.map((x) => [x.kind, x.source, x.flags]), kinds: kinds ?? null, maxEntities, maxMentions, maxRelations, topics })).digest("hex");
-  return { kind: "on", s: { mode: "rules", patterns, ...kinds ? { kinds } : {}, maxEntities, maxMentions, maxRelations, topics, defaults, custom: specs.length, problems, key } };
+  const mergeCopies = b.mergeCopies !== false;
+  const key = crypto.createHash("sha1").update(JSON.stringify({ r: GRAPH_RULES_VERSION, p: patterns.map((x) => [x.kind, x.source, x.flags]), kinds: kinds ?? null, maxEntities, maxMentions, maxRelations, topics, mergeCopies })).digest("hex");
+  return { kind: "on", s: { mode: "rules", patterns, ...kinds ? { kinds } : {}, maxEntities, maxMentions, maxRelations, topics, mergeCopies, defaults, custom: specs.length, problems, key } };
 }
 
 // src/pageReadConfig.ts
@@ -658,10 +661,10 @@ function applySgrepPath(cfg, explicit) {
     if (c.semantic === false) return c;
     const own = typeof c.semantic === "object" && c.semantic ? c.semantic : {};
     const ownHint = sgrepHintOf(c);
-    const path13 = explicit ?? ownHint?.path ?? top;
-    if (!path13) return c;
+    const path15 = explicit ?? ownHint?.path ?? top;
+    if (!path15) return c;
     const from = explicit ? "option" : ownHint ? ownHint.from : topFrom;
-    return { ...c, semantic: { ...own, sgrepPath: path13, sgrepFrom: from } };
+    return { ...c, semantic: { ...own, sgrepPath: path15, sgrepFrom: from } };
   });
   return { ...cfg, corpora, ...top ? { semantic: { ...cfg.semantic, sgrepPath: top, sgrepFrom: topFrom } } : {} };
 }
@@ -2615,6 +2618,9 @@ function forgetGraph(storeDir, corpusId) {
   memo3.delete(graphPath(storeDir, corpusId));
 }
 
+// src/graphQuery.ts
+import path11 from "node:path";
+
 // src/graphRules.ts
 import crypto4 from "node:crypto";
 var CONTROL = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb]/g;
@@ -2679,7 +2685,29 @@ var lineAt = (text2, pos) => {
   const b = text2.indexOf("\n", pos);
   return { start: a, end: b < 0 ? text2.length : b };
 };
-function boldLabels(text2, inPeopleSection, out) {
+var IMPERATIVE = new Set("run set enable disable use see open close click select press type enter go check make create add remove delete install start stop build configure ensure verify apply copy paste save load call read write edit choose pick turn switch update refresh reset restart download upload send submit review note avoid do don't dont never always keep follow wait try test execute invoke pass specify provide replace move change define list toggle tick navigate visit refer consult contact insert launch register sign log include exclude mark fill attach print export import clean wipe lock tag isolate confirm record collect measure ask take put get give find look write commit push pull merge deploy publish tell make sure remember please let if when once after before to".split(/\s+/));
+var NOUN_FOLLOW = /* @__PURE__ */ new Set(["of", "for", "that", "which", "used", "is", "are", "was"]);
+function isInstruction(rest) {
+  const w = rest.trim().toLowerCase().replace(/^[("'“*_`\s]+/, "").split(/[\s,;:]+/).filter(Boolean);
+  if (!w.length) return false;
+  return IMPERATIVE.has(w[0].replace(/[.!?]+$/, "")) && !NOUN_FOLLOW.has(w[1] ?? "");
+}
+var DEFINITION_START = /^(?:(?:a|an|the)\s|(?:means|denotes|describes|represents)\b|(?:is|are)\s+(?:a|an|the)\b|refers?\s+to\b|stands?\s+for\b)/i;
+function readsAsDefinition(name, rest) {
+  const t = rest.trim().replace(/^[("'“*_`\s]+/, "");
+  if (isInstruction(t)) return false;
+  if (DEFINITION_START.test(t)) return true;
+  if (/^[A-Z][A-Z0-9/.&-]{1,11}$/.test(name)) {
+    const words = t.replace(/[^\p{L}\p{N}'’\s/-]+/gu, " ").split(/\s+/).filter(Boolean);
+    const want = name.replace(/[^A-Z0-9]/g, "");
+    for (let n3 = Math.max(1, want.length - 1); n3 <= Math.min(words.length, want.length + 3); n3++) {
+      const c = words.slice(0, n3);
+      if (c.map((x) => x[0].toUpperCase()).join("") === want || c.filter((x) => !FUNCTION_WORDS.has(x.toLowerCase())).map((x) => x[0].toUpperCase()).join("") === want) return true;
+    }
+  }
+  return false;
+}
+function boldLabels(text2, inPeopleSection, glossary, out) {
   if (inPeopleSection) return;
   const rules = [
     /^[ \t]*(?:[-*+][ \t]+|\d{1,3}[.)][ \t]+)?(?:\*\*|__)([^*_\n]{2,60}?)(?:\*\*|__)[ \t]*[:：][ \t]*(?=\S)/gm,
@@ -2689,6 +2717,7 @@ function boldLabels(text2, inPeopleSection, out) {
     const name = cleanName(m[1] ?? "");
     const rest = text2.slice((m.index ?? 0) + m[0].length, lineAt(text2, (m.index ?? 0) + m[0].length).end);
     if (rest.trim().length < 12 || !okTerm(name)) continue;
+    if (glossary ? isInstruction(rest) : !readsAsDefinition(name, rest)) continue;
     out.push({ kind: "term", name, pos: m.index ?? 0, def: true });
   }
 }
@@ -2763,14 +2792,15 @@ function means(text2, out) {
 function plainDefinitions(text2, out) {
   for (const m of text2.matchAll(new RegExp("^[ \\t]*(?:[-*+][ \\t]+)?(\\p{Lu}[^:\\n|]{1,50}?)[ \\t]*[:\u2013\u2014][ \\t]+(\\S[^\\n]{10,})$", "gmu"))) {
     const name = cleanName(m[1].replace(/[*_`]/g, ""));
-    if (okTerm(name) && !/^(?:https?|mailto|see|note|example)$/i.test(name)) out.push({ kind: "term", name, pos: m.index ?? 0, def: true });
+    if (okTerm(name) && !/^(?:https?|mailto|see|note|example)$/i.test(name) && !isInstruction(m[2])) out.push({ kind: "term", name, pos: m.index ?? 0, def: true });
   }
 }
 var blankLinkTargets = (text2) => text2.replace(/\]\(([^)\n]{0,300})\)/g, (m) => "](" + " ".repeat(m.length - 3) + ")");
+var HEADING_LINE = /^(?:#{1,6}|={1,6})\s+(.*\S)\s*#*\s*$/;
 var SECTION_REF = /\b(?:see|per|refer(?:ring)?\s+to|in\s+accordance\s+with|as\s+(?:per|described\s+in)|according\s+to)\s+(?:also\s+)?(?:the\s+)?(?:section|clause|paragraph|§)\s*(\d{1,3}(?:\.\d{1,3}){0,4})\b(?!\s+of\b)/gi;
 var LINK = /\[([^\]\n]{0,200})\]\(\s*<?([^)\s>]{1,300})>?(?:\s+"[^"\n]*")?\s*\)/g;
 function makeMatchers(s) {
-  return { runners: s.patterns.map((p) => ({ kind: p.kind, builtin: p.builtin, runner: p.builtin ? directRunner(p.source, p.flags) : guardedRunner(p.source, p.flags) })) };
+  return { runners: s.patterns.map((p) => ({ kind: p.kind, builtin: p.builtin, ...p.weak ? { weak: true } : {}, runner: p.builtin ? directRunner(p.source, p.flags) : guardedRunner(p.source, p.flags) })) };
 }
 function extractChunk(c, key, m, timeouts) {
   const trail = c.heading ? c.heading.split(" \u203A ").filter(Boolean) : [];
@@ -2778,7 +2808,7 @@ function extractChunk(c, key, m, timeouts) {
   const found = [];
   const peopleSection = trail.some((h) => PEOPLE_SECTION.test(h));
   const glossary = trail.some((h) => GLOSSARY_SECTION.test(h));
-  boldLabels(text2, peopleSection, found);
+  boldLabels(text2, peopleSection, glossary, found);
   abbreviations(text2, found);
   glossaryTables(text2, glossary && !peopleSection, found);
   means(text2, found);
@@ -2803,7 +2833,7 @@ function extractChunk(c, key, m, timeouts) {
       if (p.builtin && p.kind === "part" && !/\d/.test(name)) continue;
       if (!p.builtin && looksLikePerson(name)) continue;
       claimed.push([at, end]);
-      found.push({ kind: p.kind, name, pos: at });
+      found.push({ kind: p.kind, name, pos: at, ...p.weak ? { w: true } : {} });
     }
   });
   found.sort((a, b) => a.pos - b.pos);
@@ -2814,15 +2844,17 @@ function extractChunk(c, key, m, timeouts) {
     refs.push({ type: "link", target: t, pos: m2.index ?? 0 });
   }
   for (const m2 of scan.matchAll(SECTION_REF)) refs.push({ type: "section", number: m2[1], pos: m2.index ?? 0 });
-  return { k: key, t: trail, s: c.start, e: c.end, f: found, r: refs };
+  const firstLine = text2.slice(0, text2.indexOf("\n") < 0 ? text2.length : text2.indexOf("\n")).trim();
+  const hm = HEADING_LINE.exec(firstLine);
+  return { k: key, t: trail, s: c.start, e: c.end, f: found, r: refs, ...hm ? { hl: cleanName(hm[1]).slice(0, 120) } : {} };
 }
 function ownNumbers(rel, firstHeading, head, m) {
-  const docRunners = m.runners.filter((p) => p.kind === "document");
+  const docRunners = m.runners.filter((p) => p.kind === "document" && !p.weak);
   const out = [];
   const stem = rel.split("/").pop().replace(/\.[^.]+$/, "");
   const where = [stem.replace(/[_.]+/g, " ").replace(new RegExp("-(?=\\p{L})", "gu"), " "), firstHeading, (/(?:document|doc)\.?\s*(?:no\.?|number|id|#)\s*[:|]?\s*([^\n]{2,40})/i.exec(head) ?? [])[1] ?? ""];
-  for (const text2 of where) {
-    if (!text2) continue;
+  where.forEach((text2, i) => {
+    if (!text2 || out.length) return;
     for (const p of docRunners) {
       const res = p.runner.run(text2);
       if (res === "timeout") continue;
@@ -2831,10 +2863,67 @@ function ownNumbers(rel, firstHeading, head, m) {
         if (n3) out.push(identKey(n3));
       }
     }
-    if (out.length) break;
+    if (!out.length && i === 2) {
+      const lab = LABEL_NUMBER.exec(text2);
+      if (lab && !STD_BODY.test(lab[1])) out.push(identKey(`${lab[1]}-${lab[2]}`));
+    }
+  });
+  return [...new Set(out)];
+}
+var LABEL_NUMBER = /^\s*([A-Za-z]{2,5})[ _\u00a0-]?(\d{2,6}(?:-\d{1,3})?)(?![\w-])/;
+var STD_BODY = /^(?:ISO|IEC|ASTM|ASME|ANSI|DIN|EN|BS|IEEE|NFPA|SAE|API|AWS|OSHA|UL|HTTP|UTF|COVID|RFC|ISBN)$/i;
+function weakOwnNumbers(rel, firstHeading) {
+  const stem = rel.split("/").pop().replace(/\.[^.]+$/, "").replace(/[_.]+/g, " ");
+  const out = [];
+  const rx = /(?<![\p{L}\p{N}])([A-Za-z]{2,5})[ \u00a0-](\d{2,6}(?:-\d{1,3})?)(?![\p{L}\p{N}])(?!-\d)/gu;
+  for (const text2 of [stem, firstHeading]) for (const h of text2.matchAll(rx)) {
+    if (STD_BODY.test(h[1])) continue;
+    out.push(identKey(`${h[1]}-${h[2]}`));
   }
   return [...new Set(out)];
 }
+var isLetter = (t) => !!t && new RegExp("^\\p{L}$", "u").test(t);
+function joinSpaced(raw) {
+  const parts = raw.split(/(\s+)/);
+  const out = [];
+  let i = 0;
+  while (i < parts.length) {
+    if (i % 2 === 1 || !isLetter(parts[i])) {
+      out.push(parts[i]);
+      i++;
+      continue;
+    }
+    let j = i;
+    const run = [];
+    const gaps = [];
+    while (j < parts.length && isLetter(parts[j])) {
+      run.push(parts[j]);
+      if (isLetter(parts[j + 2])) gaps.push(parts[j + 1]);
+      j += 2;
+    }
+    if (run.length >= 3) {
+      let w = run[0];
+      for (let k = 1; k < run.length; k++) w += (gaps[k - 1].length >= 2 ? " " : "") + run[k];
+      out.push(w);
+    } else for (let k = 0; k < run.length; k++) {
+      out.push(run[k]);
+      if (k < gaps.length) out.push(gaps[k]);
+    }
+    i = j - 1;
+  }
+  return out.join("");
+}
+var MONTH = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)";
+var DATE_ONLY = new RegExp(`^(?:(?:date|effective(?: date)?|issued|issue date|revised|revision date|printed|last (?:updated|revised))\\s*[:\\-]?\\s*)?(?:\\d{4}[-/.]\\d{1,2}[-/.]\\d{1,2}|\\d{1,2}[-/.]\\d{1,2}[-/.]\\d{2,4}|\\d{1,2}(?:st|nd|rd|th)?\\s+${MONTH}\\.?,?\\s+\\d{2,4}|${MONTH}\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?,?\\s+\\d{2,4}|${MONTH}\\.?\\s+\\d{4})$`, "i");
+var PAGE_OF = /(?<![\p{L}\p{N}])(?:page|pg|p)\.?\s*\d+\s*(?:of|\/|\\)\s*\d+(?![\p{L}\p{N}])/iu;
+var PAGE_ONLY = /^(?:page|pg|p)\.?\s*\d+$/i;
+var REV_ONLY = /^rev(?:ision)?\.?\s*[:#]?\s*[A-Za-z0-9]{1,3}(?:\.\d{1,2})?(?:\s*[,;|]?\s*(?:(?:page|pg)\b.*|\d{4}[-/.]\d{1,2}[-/.]\d{1,2}))?$/i;
+function isRunningLine(name) {
+  const t = name.trim();
+  if (!t) return false;
+  return PAGE_OF.test(t) || PAGE_ONLY.test(t) || REV_ONLY.test(t) || DATE_ONLY.test(t);
+}
+var foldText = (s) => s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
 // src/graphQuery.ts
 var VIEW_HIT_NODES = 24;
@@ -2886,7 +2975,24 @@ function prepare(c, g) {
       add(e.name, id);
       for (const a of e.aliases ?? []) add(a, id);
     }
-    m = { chunkEnts, adj, byName };
+    const byPath = /* @__PURE__ */ new Map();
+    const byFile = /* @__PURE__ */ new Map();
+    const docEnt = /* @__PURE__ */ new Map();
+    const put = (mp, k, i) => {
+      const l = mp.get(k);
+      if (l) {
+        if (!l.includes(i)) l.push(i);
+      } else mp.set(k, [i]);
+    };
+    g.documents.forEach((d, i) => {
+      for (const rel of [d.rel, ...d.copies ?? []]) {
+        const lc = String(rel).toLowerCase();
+        put(byPath, lc, i);
+        put(byFile, lc.split("/").pop(), i);
+      }
+    });
+    for (const [id, e] of Object.entries(g.entities)) if (typeof e.doc === "number") docEnt.set(e.doc, id);
+    m = { chunkEnts, adj, byName, byPath, byFile, docEnt };
     loadedMemo.set(g, m);
   }
   return { c, g, ...m };
@@ -2899,8 +3005,23 @@ var nodeOf = (L, id, hit) => {
 var docOf = (L, di, shared) => {
   const d = L.g.documents[di];
   if (!d) return null;
-  return { id: `${L.c.id}:${text(d.rel, 300)}`, title: text(d.title, 120), kind: text(d.ext, 20), drivePath: text(d.rel, 300), ...shared !== void 0 ? { shared } : {} };
+  return { id: `${L.c.id}:${text(d.rel, 300)}`, title: text(d.title, 120), kind: text(d.ext, 20), drivePath: text(d.rel, 300), ...shared !== void 0 ? { shared } : {}, ...Array.isArray(d.copies) && d.copies.length ? { copies: d.copies.slice(0, 8).map((x) => text(x, 300)) } : {} };
 };
+function documentsNamed(L, q) {
+  const clean = q.trim().replace(/\\/g, "/");
+  if (!clean) return [];
+  const tries = [path11.posix.normalize(clean.replace(/^\.\//, ""))];
+  if (path11.posix.isAbsolute(clean)) for (const root of L.c.paths) {
+    const r = path11.posix.normalize(String(root).replace(/\\/g, "/")).replace(/\/+$/, "");
+    if (r && clean.toLowerCase().startsWith(r.toLowerCase() + "/")) tries.push(clean.slice(r.length + 1));
+  }
+  for (const t of tries) {
+    const hit = L.byPath.get(t.toLowerCase());
+    if (hit?.length) return hit;
+  }
+  if (!clean.includes("/")) return L.byFile.get(clean.toLowerCase()) ?? [];
+  return [];
+}
 var edgeOf = (r) => ({ src: r.src, dst: r.dst, kind: text(r.kind, 30), weight: r.weight, ...r.evidence ? { evidence: text(r.evidence, 160) } : {} });
 var edgeRank = (a, b) => (KIND_PRIORITY[b.kind] ?? 0) - (KIND_PRIORITY[a.kind] ?? 0) || b.weight - a.weight || (a.id < b.id ? -1 : 1);
 function stateNote(c, g, settingsKey) {
@@ -2989,7 +3110,7 @@ function graphForHits(cfg, store, env, hits, searched) {
     for (const h of mine) {
       const k = lookup.get(`${h.file}|${h.start}|${h.end}`);
       if (k) keys.add(k);
-      const di = g.documents.findIndex((d) => d.rel === h.rel);
+      const di = g.documents.findIndex((d) => d.rel === h.rel || Array.isArray(d.copies) && d.copies.includes(h.rel));
       if (di >= 0) selfDocs.add(di);
     }
     const v = viewFor(L, keys, selfDocs);
@@ -3029,6 +3150,18 @@ function entityOf(cfg, store, env, ref, only) {
     for (const { L: L2 } of loaded) {
       const ids = /* @__PURE__ */ new Set([...L2.byName.get(k1) ?? [], ...L2.byName.get(k2) ?? []]);
       for (const id2 of [...ids].sort()) found.push({ L: L2, id: id2 });
+    }
+  }
+  if (!found.length) {
+    for (const { L: L2 } of loaded) {
+      for (const i of documentsNamed(L2, lib && L2.c.id === lib.id ? q.slice(lib.id.length + 1) : q)) {
+        const id2 = L2.docEnt.get(i);
+        if (id2 && !found.some((f) => f.id === id2)) found.push({ L: L2, id: id2 });
+      }
+    }
+    if (!found.length && lib) for (const { L: L2 } of loaded) for (const i of documentsNamed(L2, q)) {
+      const id2 = L2.docEnt.get(i);
+      if (id2 && !found.some((f) => f.id === id2)) found.push({ L: L2, id: id2 });
     }
   }
   const note = notes.length ? notes.join(" ") : void 0;
@@ -3080,13 +3213,20 @@ function relatedOf(cfg, store, env, target, only) {
     if (m) attempts.push({ ...base.lib ? { lib: base.lib } : {}, rest: m[1], lines: [Number(m[2]), Number(m[3] ?? m[2])] });
     attempts.push({ ...base.lib ? { lib: base.lib } : {}, rest: base.rest });
   }
+  const many = [];
   for (const a of attempts) {
     for (const { L } of loaded) {
       if (a.lib && L.c.id !== a.lib.id) continue;
-      const lc = a.rest.toLowerCase();
-      const di = L.g.documents.findIndex((d2) => d2.rel === a.rest);
-      const at = di >= 0 ? di : L.g.documents.findIndex((d2) => d2.rel.toLowerCase() === lc);
-      if (at < 0) continue;
+      const hits = documentsNamed(L, a.rest);
+      if (hits.length > 1) {
+        for (const i of hits) {
+          const d2 = docOf(L, i);
+          if (d2 && !many.some((x) => x.id === d2.id)) many.push({ id: d2.id, drivePath: d2.drivePath ?? d2.id });
+        }
+        continue;
+      }
+      const at = hits[0];
+      if (at === void 0) continue;
       const keys = /* @__PURE__ */ new Set();
       for (const [k, info] of Object.entries(L.g.chunks)) if (info[0] === at && (!a.lines || info[1] <= a.lines[1] && info[2] >= a.lines[0])) keys.add(k);
       const v = viewFor(L, keys, /* @__PURE__ */ new Set([at]));
@@ -3094,6 +3234,7 @@ function relatedOf(cfg, store, env, target, only) {
       return { found: true, target: { library: L.c.id, documentId: d.id, ...a.lines ? { passage: `${a.lines[0]}-${a.lines[1]}` } : {} }, graph: v.graph, related: v.related, ...note ? { note } : {} };
     }
   }
+  if (many.length) return { ...none, matches: many.sort((x, y) => x.id < y.id ? -1 : 1).slice(0, 10), ...note ? { note } : {} };
   return { ...none, ...note ? { note } : {} };
 }
 
@@ -3206,17 +3347,17 @@ function parseMetaFlags(flags) {
 
 // src/library.ts
 import fs9 from "node:fs";
-import path11 from "node:path";
+import path12 from "node:path";
 var canon = (p) => {
   try {
     return fs9.realpathSync(p);
   } catch {
-    return path11.resolve(p);
+    return path12.resolve(p);
   }
 };
 function isInside(outer, inner) {
-  const rel = path11.relative(outer, inner);
-  return rel === "" || !rel.startsWith("..") && !path11.isAbsolute(rel);
+  const rel = path12.relative(outer, inner);
+  return rel === "" || !rel.startsWith("..") && !path12.isAbsolute(rel);
 }
 function resolveScope(cfg, cwd = process.cwd(), all = false) {
   if (cfg.allowedCorpora) return { corpora: cfg.corpora, reason: "all" };
@@ -3371,9 +3512,47 @@ Sources
 ${src}` : ""}`;
 }
 
+// src/perDocument.ts
+import path13 from "node:path";
+var docStem = (rel) => {
+  const x = path13.extname(rel);
+  return x ? rel.slice(0, -x.length) : rel;
+};
+var stemOf = docStem;
+function refineBy(mode, perDocument) {
+  if (mode === "none" && perDocument === void 0) return void 0;
+  const n3 = Math.max(1, Math.floor(perDocument ?? 1));
+  const byStem = mode === "stem";
+  return (hits) => {
+    const primary = /* @__PURE__ */ new Map();
+    const taken = /* @__PURE__ */ new Map();
+    const siblings = /* @__PURE__ */ new Map();
+    const kept = [];
+    for (const h of hits) {
+      const key = `${h.corpus}\0${byStem ? stemOf(h.rel) : h.rel}`;
+      const first = primary.get(key) ?? (primary.set(key, h.rel), h.rel);
+      if (h.rel !== first) {
+        const l = siblings.get(key) ?? [];
+        if (!l.includes(h.rel)) l.push(h.rel);
+        siblings.set(key, l);
+        continue;
+      }
+      const c = taken.get(key) ?? 0;
+      if (c >= n3) continue;
+      taken.set(key, c + 1);
+      kept.push({ h, key });
+    }
+    return kept.map(({ h, key }) => {
+      const also = siblings.get(key);
+      return also?.length ? { ...h, alsoIn: [...also] } : h;
+    });
+  };
+}
+var poolFor = (k, perDocument) => Math.min(Math.max(k, 1) * 3 * Math.max(1, perDocument ?? 1), 60);
+
 // src/graphBuild.ts
 import crypto5 from "node:crypto";
-import path12 from "node:path";
+import path14 from "node:path";
 var TOPIC_KIND = "topic";
 var DOC_KIND = "document";
 var TERM_KIND = "term";
@@ -3388,6 +3567,29 @@ var sha1 = (...parts) => {
   return h.digest("hex");
 };
 var escapeRx = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+var Tally = class {
+  m = /* @__PURE__ */ new Map();
+  add(group, copy) {
+    let a = this.m.get(group);
+    if (!a) {
+      a = [];
+      this.m.set(group, a);
+    }
+    a[copy] = (a[copy] ?? 0) + 1;
+  }
+  total() {
+    let t = 0;
+    for (const a of this.m.values()) {
+      let mx = 0;
+      for (const v of a) if (v !== void 0 && v > mx) mx = v;
+      t += mx;
+    }
+    return t;
+  }
+};
+var REPEATED_HEADING = 4;
+var standardBase = (name) => name.replace(/:\d{4}$/, "");
+var copyRank = (ext) => ext === "pdf" ? 1 : 0;
 function mergeGraph(corpus, docs, textOf2, s, meta) {
   const idOf = (kind, name) => {
     const base = slug(IDENT_KINDS.has(kind) ? identKey(name) : termKey(name));
@@ -3399,7 +3601,7 @@ function mergeGraph(corpus, docs, textOf2, s, meta) {
   const getEnt = (kind, name, id = idOf(kind, name)) => {
     let e = ents.get(id);
     if (!e) {
-      e = { id, kind, name, aliases: /* @__PURE__ */ new Set(), keys: /* @__PURE__ */ new Set(), n: 0 };
+      e = { id, kind, name, aliases: /* @__PURE__ */ new Set(), keys: /* @__PURE__ */ new Set(), t: new Tally(), n: 0 };
       ents.set(id, e);
     }
     return e;
@@ -3408,16 +3610,16 @@ function mergeGraph(corpus, docs, textOf2, s, meta) {
     const t = cleanName(a);
     if (t && t.toLowerCase() !== e.name.toLowerCase() && e.aliases.size < 8) e.aliases.add(t);
   };
-  const addRel = (kind, src, dst, chunkKey2, evidence) => {
+  const addRel = (kind, src, dst, chunkKey2, evidence, gi, ci) => {
     if (src === dst) return;
     const [a, b] = kind === "related_to" && src > dst ? [dst, src] : [src, dst];
     const id = "r_" + sha1(kind, a, b).slice(0, 12);
-    const r = rels.get(id);
-    if (r) {
-      if (kind !== "part_of") r.weight++;
-      return;
+    let r = rels.get(id);
+    if (!r) {
+      r = { id, kind, src: a, dst: b, weight: 1, t: new Tally(), evidence, chunkKey: chunkKey2 };
+      rels.set(id, r);
     }
-    rels.set(id, { id, kind, src: a, dst: b, weight: 1, evidence, chunkKey: chunkKey2 });
+    if (kind !== "part_of") r.t.add(gi, ci);
   };
   const ev = (key, pos) => {
     const t = textOf2(key);
@@ -3426,31 +3628,53 @@ function mergeGraph(corpus, docs, textOf2, s, meta) {
     const b = t.indexOf("\n", pos);
     return oneLine(t.slice(a, b < 0 ? t.length : b), 140);
   };
-  const mentionOf = (e, key) => {
+  const mentionOf = (e, key, gi, ci) => {
     if (!e.keys.has(key)) {
       e.keys.add(key);
-      e.n++;
+      e.t.add(gi, ci);
     }
   };
-  const stemOf = (rel) => rel.split("/").pop().replace(/\.[^.]+$/, "");
-  const stemCount = /* @__PURE__ */ new Map();
-  for (const d of docs) stemCount.set(stemOf(d.rel).toLowerCase(), (stemCount.get(stemOf(d.rel).toLowerCase()) ?? 0) + 1);
-  const docName = docs.map((d) => d.numbers[0] ?? ((stemCount.get(stemOf(d.rel).toLowerCase()) ?? 1) > 1 ? d.rel.replace(/\.[^.]+$/, "") : stemOf(d.rel)));
-  const docEntId = docs.map((_, i) => idOf(DOC_KIND, docName[i]));
-  const numberIndex = /* @__PURE__ */ new Map();
+  const byKey = /* @__PURE__ */ new Map();
   docs.forEach((d, i) => {
-    for (const n3 of d.numbers) if (!numberIndex.has(n3)) numberIndex.set(n3, i);
+    const k = s.mergeCopies ? docStem(d.rel) : d.rel;
+    const l = byKey.get(k);
+    if (l) l.push(i);
+    else byKey.set(k, [i]);
+  });
+  const groups = [...byKey.values()].map((m) => m.sort((a, b) => copyRank(docs[a].ext) - copyRank(docs[b].ext) || (docs[a].rel < docs[b].rel ? -1 : 1))).sort((a, b) => docs[a[0]].rel < docs[b[0]].rel ? -1 : 1);
+  const stemOf2 = (rel) => rel.split("/").pop().replace(/\.[^.]+$/, "");
+  const known = /* @__PURE__ */ new Set();
+  for (const d of docs) {
+    for (const n3 of d.numbers) known.add(n3);
+    for (const c of d.chunks) for (const f of c.f) if (f.kind === DOC_KIND && !f.w) known.add(identKey(f.name));
+  }
+  const numsOf = docs.map((d) => d.numbers.length ? d.numbers : (d.weak ?? []).filter((n3) => known.has(n3)));
+  const groupNums = groups.map((m) => [...new Set(m.flatMap((i) => numsOf[i]))]);
+  const stemCount = /* @__PURE__ */ new Map();
+  for (const m of groups) {
+    const k = stemOf2(docs[m[0]].rel).toLowerCase();
+    stemCount.set(k, (stemCount.get(k) ?? 0) + 1);
+  }
+  const docName = groups.map((m, g) => groupNums[g][0] ?? ((stemCount.get(stemOf2(docs[m[0]].rel).toLowerCase()) ?? 1) > 1 ? docs[m[0]].rel.replace(/\.[^.]+$/, "") : stemOf2(docs[m[0]].rel)));
+  const docEntId = groups.map((_, g) => idOf(DOC_KIND, docName[g]));
+  const numberIndex = /* @__PURE__ */ new Map();
+  groups.forEach((_, g) => {
+    for (const n3 of groupNums[g]) if (!numberIndex.has(n3)) numberIndex.set(n3, g);
   });
   const relIndex = /* @__PURE__ */ new Map();
-  docs.forEach((d, i) => {
-    const lc = d.rel.toLowerCase();
-    relIndex.set(lc, i);
-    const noExt = lc.replace(/\.[^./]+$/, "");
-    if (!relIndex.has(noExt)) relIndex.set(noExt, i);
+  groups.forEach((m, g) => {
+    for (const i of m) {
+      const lc = docs[i].rel.toLowerCase();
+      relIndex.set(lc, g);
+      const noExt = lc.replace(/\.[^./]+$/, "");
+      if (!relIndex.has(noExt)) relIndex.set(noExt, g);
+    }
   });
-  const docEnt = (i) => {
-    const e = getEnt(DOC_KIND, docName[i], docEntId[i]);
-    e.doc = i;
+  const docEnt = (g) => {
+    const e = getEnt(DOC_KIND, docName[g], docEntId[g]);
+    e.doc = g;
+    const st = stemOf2(docs[groups[g][0]].rel);
+    if (st.toLowerCase() !== docName[g].toLowerCase()) alias(e, st);
     return e;
   };
   const resolveLink = (target, fromRel) => {
@@ -3460,11 +3684,27 @@ function mergeGraph(corpus, docs, textOf2, s, meta) {
       t = decodeURIComponent(t);
     } catch {
     }
-    const joined = t.startsWith("/") ? t.slice(1) : path12.posix.join(path12.posix.dirname(fromRel), t);
-    const norm = path12.posix.normalize(joined);
-    if (norm.startsWith("../") || norm === ".." || path12.posix.isAbsolute(norm)) return void 0;
+    const joined = t.startsWith("/") ? t.slice(1) : path14.posix.join(path14.posix.dirname(fromRel), t);
+    const norm = path14.posix.normalize(joined);
+    if (norm.startsWith("../") || norm === ".." || path14.posix.isAbsolute(norm)) return void 0;
     const lc = norm.toLowerCase();
     return relIndex.get(lc) ?? relIndex.get(lc.replace(/\.[^./]+$/, "")) ?? relIndex.get(lc + ".md");
+  };
+  const stdForms = /* @__PURE__ */ new Map();
+  for (const d of docs) for (const c of d.chunks) for (const f of c.f) if (f.kind === "standard") {
+    const k = identKey(standardBase(f.name));
+    const l = stdForms.get(k) ?? /* @__PURE__ */ new Set();
+    l.add(f.name);
+    stdForms.set(k, l);
+  }
+  const stdEnt = (name) => {
+    const base = standardBase(name);
+    const forms = [...stdForms.get(identKey(base)) ?? /* @__PURE__ */ new Set([name])].sort();
+    const bare = forms.find((f) => f === standardBase(f));
+    const display = bare ?? (forms.length === 1 ? forms[0] : standardBase(forms[0]));
+    const e = getEnt("standard", display, idOf("standard", base));
+    for (const f of forms) alias(e, f);
+    return e;
   };
   const terms = /* @__PURE__ */ new Map();
   const abbrOf = /* @__PURE__ */ new Map();
@@ -3522,79 +3762,93 @@ function mergeGraph(corpus, docs, textOf2, s, meta) {
   };
   const chunkInfo = /* @__PURE__ */ new Map();
   const mentionKeys = /* @__PURE__ */ new Set();
-  docs.forEach((d, di) => {
-    const title = d.chunks.find((c) => c.t.length)?.t[0] ?? stemOf(d.rel);
-    const stem = stemOf(d.rel);
+  groups.forEach((members, gi) => {
+    const primary = docs[members[0]];
     const topicIdByPath = /* @__PURE__ */ new Map();
     const numbering = /* @__PURE__ */ new Map();
-    const topicFor = (path0) => {
+    const own = docEnt(gi).id;
+    const topicFor = (path0, rep) => {
       if (!s.topics) return void 0;
       const kept2 = [];
       for (const h of path0) {
-        const n3 = cleanName(h);
-        if (n3 && !looksLikePerson(n3)) kept2.push(n3);
+        const n3 = cleanName(joinSpaced(h));
+        if (n3 && !looksLikePerson(n3) && !isRunningLine(n3) && !rep.has(foldText(n3))) kept2.push(n3);
       }
       if (!kept2.length) return void 0;
       const pkey = kept2.join("");
       const got = topicIdByPath.get(pkey);
       if (got) return got;
-      const name = (kept2[0].toLowerCase() === title.toLowerCase() ? kept2 : [stem, ...kept2]).join(" \u203A ").slice(0, 160);
-      const id = `${corpus}:${TOPIC_KIND}:${slug(d.rel.replace(/\.[^.]+$/, "") + " " + kept2.join(" ")) || "u-" + sha1(d.rel, pkey).slice(0, 10)}`;
-      const e = getEnt(TOPIC_KIND, name, id);
+      const id = `${corpus}:${TOPIC_KIND}:${slug(primary.rel.replace(/\.[^.]+$/, "") + " " + kept2.join(" ")) || "u-" + sha1(primary.rel, pkey).slice(0, 10)}`;
+      const e = getEnt(TOPIC_KIND, kept2[kept2.length - 1], id);
       topicIdByPath.set(pkey, e.id);
-      const parent = kept2.length > 1 ? topicFor(kept2.slice(0, -1)) : docEnt(di).id;
-      if (parent) addRel("part_of", e.id, parent, "", "");
+      const parent = kept2.length > 1 ? topicFor(kept2.slice(0, -1), rep) : own;
+      if (parent) addRel("part_of", e.id, parent, "", "", gi, 0);
       const num2 = /^(?:section\s+|clause\s+)?(\d{1,3}(?:\.\d{1,3}){0,4})[.)]?\s/i.exec(kept2[kept2.length - 1]);
       if (num2 && !numbering.has(num2[1])) numbering.set(num2[1], e.id);
       return e.id;
     };
-    for (const c of d.chunks) topicFor(c.t);
-    for (const c of d.chunks) {
-      const here = /* @__PURE__ */ new Map();
-      const own = docEnt(di).id;
-      const note = (e, pos) => {
-        mentionOf(e, c.k);
-        if (!here.has(e.id) || here.get(e.id).pos > pos) here.set(e.id, { ent: e, pos });
-      };
-      const leaf = topicFor(c.t);
-      if (leaf) mentionOf(ents.get(leaf), c.k);
-      for (const f of c.f) {
-        if (f.kind === TERM_KIND && f.def) {
-          const key = termKey(f.name);
-          const redirect = ABBR_NAME.test(f.name) ? abbrOf.get(f.name) : void 0;
-          const k2 = terms.has(redirect ?? key) ? redirect ?? key : key;
-          if (terms.has(k2)) note(termEnt(k2), f.pos);
-          continue;
-        }
-        if (f.kind === DOC_KIND) {
-          const di2 = numberIndex.get(identKey(f.name));
-          if (di2 !== void 0) {
-            const t = docEnt(di2);
-            note(t, f.pos);
-            if (di2 !== di) addRel("references", own, t.id, c.k, ev(c.k, f.pos));
-          } else note(getEnt(DOC_KIND, identKey(f.name)), f.pos);
-          continue;
-        }
-        note(getEnt(f.kind, f.name), f.pos);
+    members.forEach((di, ci) => {
+      const d = docs[di];
+      const heads = /* @__PURE__ */ new Map();
+      for (const c of d.chunks) if (c.hl) {
+        const k = foldText(cleanName(joinSpaced(c.hl)));
+        heads.set(k, (heads.get(k) ?? 0) + 1);
       }
-      if (terms.size) {
-        const tx = textOf2(c.k);
-        if (tx) for (const h of dictionaryHits(tx)) note(termEnt(h.key), h.pos);
-      }
-      for (const r of c.r) {
-        if (r.type === "link") {
-          const t = resolveLink(r.target, d.rel);
-          if (t !== void 0 && t !== di) addRel("references", own, docEnt(t).id, c.k, ev(c.k, r.pos));
-        } else {
-          const target = numbering.get(r.number);
-          if (target && target !== leaf) addRel("references", leaf ?? own, target, c.k, ev(c.k, r.pos));
+      const rep = new Set([...heads].filter(([, c]) => c >= REPEATED_HEADING).map(([k]) => k));
+      for (const c of d.chunks) topicFor(c.t, rep);
+      for (const c of d.chunks) {
+        const here = /* @__PURE__ */ new Map();
+        const note = (e, pos) => {
+          mentionOf(e, c.k, gi, ci);
+          if (!here.has(e.id) || here.get(e.id).pos > pos) here.set(e.id, { ent: e, pos });
+        };
+        const leaf = topicFor(c.t, rep);
+        if (leaf) mentionOf(ents.get(leaf), c.k, gi, ci);
+        for (const f of c.f) {
+          if (f.kind === TERM_KIND && f.def) {
+            const key = termKey(f.name);
+            const redirect = ABBR_NAME.test(f.name) ? abbrOf.get(f.name) : void 0;
+            const k2 = terms.has(redirect ?? key) ? redirect ?? key : key;
+            if (terms.has(k2)) note(termEnt(k2), f.pos);
+            continue;
+          }
+          if (f.kind === DOC_KIND) {
+            if (f.w && !known.has(identKey(f.name))) continue;
+            const g2 = numberIndex.get(identKey(f.name));
+            if (g2 !== void 0) {
+              const t = docEnt(g2);
+              note(t, f.pos);
+              if (g2 !== gi) addRel("references", own, t.id, c.k, ev(c.k, f.pos), gi, ci);
+            } else note(getEnt(DOC_KIND, identKey(f.name)), f.pos);
+            continue;
+          }
+          if (f.kind === "standard") {
+            note(stdEnt(f.name), f.pos);
+            continue;
+          }
+          note(getEnt(f.kind, f.name), f.pos);
         }
+        if (terms.size) {
+          const tx = textOf2(c.k);
+          if (tx) for (const h of dictionaryHits(tx)) note(termEnt(h.key), h.pos);
+        }
+        for (const r of c.r) {
+          if (r.type === "link") {
+            const t = resolveLink(r.target, d.rel);
+            if (t !== void 0 && t !== gi) addRel("references", own, docEnt(t).id, c.k, ev(c.k, r.pos), gi, ci);
+          } else {
+            const target = numbering.get(r.number);
+            if (target && target !== leaf) addRel("references", leaf ?? own, target, c.k, ev(c.k, r.pos), gi, ci);
+          }
+        }
+        const named = [...here.values()].filter((x) => x.ent.kind !== TOPIC_KIND && x.ent.id !== own).sort((a, b) => a.pos - b.pos || (a.ent.id < b.ent.id ? -1 : 1)).slice(0, COMENTION_PER_PASSAGE);
+        for (let i = 0; i < named.length; i++) for (let j = i + 1; j < named.length; j++) addRel("related_to", named[i].ent.id, named[j].ent.id, c.k, ev(c.k, named[i].pos), gi, ci);
+        chunkInfo.set(c.k, [gi, c.s, c.e, c.t.join(" \u203A ")]);
       }
-      const named = [...here.values()].filter((x) => x.ent.kind !== TOPIC_KIND && x.ent.id !== own).sort((a, b) => a.pos - b.pos || (a.ent.id < b.ent.id ? -1 : 1)).slice(0, COMENTION_PER_PASSAGE);
-      for (let i = 0; i < named.length; i++) for (let j = i + 1; j < named.length; j++) addRel("related_to", named[i].ent.id, named[j].ent.id, c.k, ev(c.k, named[i].pos));
-      chunkInfo.set(c.k, [di, c.s, c.e, c.t.join(" \u203A ")]);
-    }
+    });
   });
+  for (const e of ents.values()) e.n = e.t.total();
+  for (const r of rels.values()) r.weight = r.kind === "part_of" ? 1 : r.t.total();
   const dropped = {};
   let keepEnts = [...ents.values()];
   if (s.kinds) {
@@ -3631,7 +3885,6 @@ function mergeGraph(corpus, docs, textOf2, s, meta) {
       for (const k of list) mentionKeys.add(k);
     }
   }
-  if (cappedEntities) dropped.mentions = { entities: cappedEntities };
   const chunks = {};
   for (const k of mentionKeys) {
     const i = chunkInfo.get(k);
@@ -3647,11 +3900,15 @@ function mergeGraph(corpus, docs, textOf2, s, meta) {
     inputKey: meta.inputKey,
     settingsKey: s.key,
     kinds: [...new Set(keepEnts.map((e) => e.kind))].sort(),
-    counts: { entities: keepEnts.length, relations: relList.length, documents: docs.length, mentions: mentionTotal },
+    counts: { entities: keepEnts.length, relations: relList.length, documents: groups.length, mentions: mentionTotal },
     truncated,
     ...truncated ? { dropped } : {},
+    ...cappedEntities ? { mentionsCut: { entities: cappedEntities, max: s.maxMentions } } : {},
     ...meta.problems.length ? { problems: meta.problems } : {},
-    documents: docs.map((d) => ({ rel: d.rel, title: d.title, ext: d.ext })),
+    documents: groups.map((m) => {
+      const p = docs[m[0]];
+      return { rel: p.rel, title: p.title, ext: p.ext, ...m.length > 1 ? { copies: m.slice(1).map((i) => docs[i].rel) } : {} };
+    }),
     entities,
     mentions,
     chunks,
@@ -3692,7 +3949,7 @@ async function graphStep(c, cfg, store, env, o) {
   const file = graphPath(store, c.id);
   const stored = readGraphFile(file);
   if (!o.force && stored && stored.inputKey === inputKey && stored.rulesVersion === GRAPH_RULES_VERSION) {
-    return { state: "unchanged", entities: stored.counts.entities, relations: stored.counts.relations, documents: stored.counts.documents, mentions: stored.counts.mentions, reextracted: 0, reused: stored.counts.documents, truncated: stored.truncated, ...stored.dropped ? { dropped: stored.dropped } : {}, ...stored.problems ? { problems: stored.problems } : {}, ms: Date.now() - t0 };
+    return { state: "unchanged", entities: stored.counts.entities, relations: stored.counts.relations, documents: stored.counts.documents, mentions: stored.counts.mentions, reextracted: 0, reused: stored.counts.documents, truncated: stored.truncated, ...stored.dropped ? { dropped: stored.dropped } : {}, ...stored.mentionsCut ? { mentionsCut: stored.mentionsCut } : {}, ...stored.problems ? { problems: stored.problems } : {}, ms: Date.now() - t0 };
   }
   const cache = o.force ? null : readDocsCache(graphDocsPath(store, c.id));
   const usable = cache && cache.settingsKey === s.key ? cache.docs : {};
@@ -3720,8 +3977,9 @@ async function graphStep(c, cfg, store, env, o) {
         return { k: x.key, t: x.chunk.heading ? x.chunk.heading.split(" \u203A ").filter(Boolean) : [], s: x.chunk.start, e: x.chunk.end, f: [], r: [] };
       }
     });
-    const head = d.chunks[0]?.chunk.text.slice(0, 600) ?? "";
-    docs.push({ rel: d.rel, title: d.rel.split("/").pop().replace(/\.[^.]+$/, ""), ext: (d.rel.match(/\.([^./]+)$/)?.[1] ?? "").toLowerCase(), sig, numbers: ownNumbers(d.rel, exs.find((x) => x.t.length)?.t[0] ?? "", head, matchers), chunks: exs });
+    const head = d.chunks.slice(0, 2).map((x) => x.chunk.text).join("\n").slice(0, 1500);
+    const firstHeading = exs.find((x) => x.t.length)?.t[0] ?? "";
+    docs.push({ rel: d.rel, title: d.rel.split("/").pop().replace(/\.[^.]+$/, ""), ext: (d.rel.match(/\.([^./]+)$/)?.[1] ?? "").toLowerCase(), sig, numbers: ownNumbers(d.rel, firstHeading, head, matchers), weak: weakOwnNumbers(d.rel, firstHeading), chunks: exs });
     reextracted++;
     if (Date.now() - lap >= 25) {
       await new Promise((res) => setImmediate(res));
@@ -3738,18 +3996,21 @@ async function graphStep(c, cfg, store, env, o) {
   writeJsonAtomic(graphDocsPath(store, c.id), dc);
   writeJsonAtomic(file, graph);
   forgetGraph(store, c.id);
-  return { state: "built", entities: graph.counts.entities, relations: graph.counts.relations, documents: graph.counts.documents, mentions: graph.counts.mentions, reextracted, reused, truncated: graph.truncated, ...graph.dropped ? { dropped: graph.dropped } : {}, ...problems.length ? { problems } : {}, ms: Date.now() - t0 };
+  return { state: "built", entities: graph.counts.entities, relations: graph.counts.relations, documents: graph.counts.documents, mentions: graph.counts.mentions, reextracted, reused, truncated: graph.truncated, ...graph.dropped ? { dropped: graph.dropped } : {}, ...graph.mentionsCut ? { mentionsCut: graph.mentionsCut } : {}, ...problems.length ? { problems } : {}, ms: Date.now() - t0 };
 }
 var n = (x) => x.toLocaleString("en-US");
+var formatMentionsCut = (c) => `${n(c.entities)} ${c.entities === 1 ? "entity lists" : "entities list"} only ${c.entities === 1 ? "its" : "their"} first ${n(c.max)} mentions; the true count is kept (maxMentions sets the length of the list)`;
 function formatGraphSummary(id, g) {
   if (g.state === "invalid" || g.state === "failed") return `${id}: entity graph not made: ${g.reason}`;
-  const cut2 = g.truncated ? `; TRUNCATED (${[g.dropped?.entities ? `entities ${n(g.dropped.entities.kept)} of ${n(g.dropped.entities.total)}` : "", g.dropped?.relations ? `relations ${n(g.dropped.relations.kept)} of ${n(g.dropped.relations.total)}` : "", g.dropped?.mentions ? `${g.dropped.mentions.entities} ${g.dropped.mentions.entities === 1 ? "entity" : "entities"} with mentions cut` : ""].filter(Boolean).join(", ")}): raise maxEntities, maxMentions or maxRelations in the graph block` : "";
+  const cut2 = g.truncated ? `; TRUNCATED (${[g.dropped?.entities ? `entities ${n(g.dropped.entities.kept)} of ${n(g.dropped.entities.total)}` : "", g.dropped?.relations ? `relations ${n(g.dropped.relations.kept)} of ${n(g.dropped.relations.total)}` : ""].filter(Boolean).join(", ")}): raise maxEntities or maxRelations in the graph block` : "";
   const lines = [`${id}: entity graph ${g.state === "unchanged" ? "up to date" : "made"}: ${n(g.entities)} entities, ${n(g.relations)} relations, ${n(g.documents)} documents (rules v${GRAPH_RULES_VERSION}; ${g.reextracted} read now, ${g.reused} unchanged)${cut2}`];
+  if (g.mentionsCut) lines.push(`  ${formatMentionsCut(g.mentionsCut)}`);
   for (const p of g.problems ?? []) lines.push(`  graph: ${p}`);
   return lines.join("\n");
 }
 
 // src/graphReport.ts
+import fs10 from "node:fs";
 var n2 = (x) => x.toLocaleString("en-US");
 function graphReport(cfg, c, store, env = process.env, chunks) {
   const r = resolveGraph(cfg, c, env);
@@ -3782,10 +4043,21 @@ function graphReport(cfg, c, store, env = process.env, chunks) {
     rulesVersion: g.rulesVersion,
     truncated: g.truncated,
     ...g.dropped ? { dropped: g.dropped } : {},
+    ...g.mentionsCut ? { mentionsCut: g.mentionsCut } : {},
     ...outOfDate !== void 0 ? { outOfDate } : {},
     ...probs.length ? { problems: probs } : {}
   };
 }
+function leftoverGraph(cfg, c, store, env = process.env) {
+  if (resolveGraph(cfg, c, env).kind !== "none") return void 0;
+  const file = graphPath(store, c.id);
+  try {
+    return fs10.statSync(file).isFile() ? file : void 0;
+  } catch {
+    return void 0;
+  }
+}
+var formatLeftoverGraph = (file) => `a graph from an earlier configuration is on disk and is not used; delete ${file} or configure a graph block`;
 function formatGraphReport(id, g, indent = "") {
   const head = `${indent}entity graph (rules)`;
   if (g.state === "off") return [`${head} off: ${g.reason ?? "not used"}`];
@@ -3793,9 +4065,10 @@ function formatGraphReport(id, g, indent = "") {
   const lines = [];
   if (g.state === "absent") lines.push(`${head} absent: ${g.reason ?? `run nexus-librarian index ${id}`}`);
   else {
-    const cut2 = g.truncated ? `; TRUNCATED${g.dropped?.entities ? ` (entities ${n2(g.dropped.entities.kept)} of ${n2(g.dropped.entities.total)})` : ""}${g.dropped?.relations ? ` (relations ${n2(g.dropped.relations.kept)} of ${n2(g.dropped.relations.total)})` : ""}${g.dropped?.mentions ? ` (${g.dropped.mentions.entities} entities with mentions cut)` : ""}` : "; not truncated";
+    const cut2 = g.truncated ? `; TRUNCATED${g.dropped?.entities ? ` (entities ${n2(g.dropped.entities.kept)} of ${n2(g.dropped.entities.total)})` : ""}${g.dropped?.relations ? ` (relations ${n2(g.dropped.relations.kept)} of ${n2(g.dropped.relations.total)})` : ""}` : "; not truncated";
     lines.push(`${head} ${g.state}: ${n2(g.entities ?? 0)} entities, ${n2(g.relations ?? 0)} relations, ${n2(g.documents ?? 0)} documents (rules v${g.rulesVersion}, made ${g.builtAt}${cut2})${g.state === "stale" ? `; ${g.reason}` : ""}${g.outOfDate ? `; the passages changed since: run nexus-librarian index ${id}` : ""}`);
   }
+  if (g.mentionsCut) lines.push(`${indent}  ${formatMentionsCut(g.mentionsCut)}`);
   for (const p of g.problems ?? []) lines.push(`${indent}  graph pattern: ${p}`);
   return lines;
 }
@@ -3806,6 +4079,18 @@ function formatGraphView(v, indent = "") {
   if (v.note) lines.push(`${indent}${oneLine(v.note, 300)}`);
   return lines;
 }
+function neighbours(self, edges) {
+  const by = /* @__PURE__ */ new Map();
+  for (const x of edges) {
+    const id = x.src === self ? x.dst : x.src;
+    const b = by.get(id) ?? { id, kinds: [], total: 0 };
+    by.set(id, b);
+    if (!b.kinds.includes(x.kind)) b.kinds.push(x.kind);
+    b.total += x.weight && x.weight > 0 ? x.weight : 1;
+  }
+  return [...by.values()];
+}
+var docLabel = (d, max = 100) => `${oneLine(d.drivePath ?? d.title, max)}${d.copies?.length ? ` (also ${d.copies.slice(0, 3).map((c) => oneLine(c, 60)).join(", ")})` : ""}`;
 function formatEntityResult(ref, r) {
   const q = oneLine(ref, 100);
   if (r.matches?.length) return [`Several things match "${q}": give the id of one.`, ...r.matches.map((m) => `  ${oneLine(m.kind, 30)}  ${oneLine(m.name, 100)}  (${oneLine(m.id, 200)})`), ...r.note ? [oneLine(r.note, 300)] : []].join("\n");
@@ -3815,14 +4100,15 @@ function formatEntityResult(ref, r) {
   const lines = [`${oneLine(e.kind, 30)}  ${oneLine(e.name, 100)}  (${oneLine(e.id, 200)})`];
   if (e.aliases?.length) lines.push(`  also written: ${e.aliases.map((a) => oneLine(a, 80)).join(", ")}`);
   lines.push(`  named in ${e.mentions ?? 0} ${e.mentions === 1 ? "passage" : "passages"}${r.documents.length ? ` of ${r.documents.length}${r.documents.length >= 20 ? "+" : ""} ${r.documents.length === 1 ? "document" : "documents"}` : ""}`);
-  if (r.edges.length) lines.push(`  connected to: ${r.edges.slice(0, 12).map((x) => `${nameOf.get(x.src === e.id ? x.dst : x.src) ?? "?"} (${oneLine(x.kind, 30)}${x.weight && x.weight > 1 ? `, ${x.weight}` : ""})`).join("; ")}`);
-  if (r.documents.length) lines.push(`  documents: ${r.documents.slice(0, 10).map((d) => `${oneLine(d.drivePath ?? d.title, 100)}${d.shared ? ` (${d.shared})` : ""}`).join("; ")}`);
+  if (r.edges.length) lines.push(`  connected to: ${neighbours(e.id, r.edges).slice(0, 12).map((x) => `${nameOf.get(x.id) ?? "?"} (${x.kinds.length === 1 ? `${oneLine(x.kinds[0], 30)}${x.total > 1 ? `, ${x.total}` : ""}` : `${x.kinds.map((k) => oneLine(k, 30)).join(", ")}; ${x.total} in all`})`).join("; ")}`);
+  if (r.documents.length) lines.push(`  documents: ${r.documents.slice(0, 10).map((d) => `${docLabel(d)}${d.shared ? ` (${d.shared})` : ""}`).join("; ")}`);
   for (const p of (r.passages ?? []).slice(0, 8)) lines.push(`  passage: ${oneLine(p.documentId, 160)}${p.heading ? ` \u203A ${oneLine(p.heading, 100)}` : ""}  (lines ${oneLine(p.lines, 20)})`);
   if (r.note) lines.push(oneLine(r.note, 300));
   return lines.join("\n");
 }
 function formatRelatedResult(ref, r) {
   const q = oneLine(ref, 100);
+  if (r.matches?.length) return [`Several documents match "${q}": give the path of one.`, ...r.matches.map((m) => `  ${oneLine(m.id, 200)}`), ...r.note ? [oneLine(r.note, 300)] : []].join("\n");
   if (!r.found) return [`No document or passage "${q}" in a graph of the libraries searched.`, ...r.note ? [oneLine(r.note, 300)] : []].join("\n");
   const t = r.target;
   const lines = [`Related to ${oneLine(t.documentId, 200)}${t.passage ? `, lines ${oneLine(t.passage, 20)}` : ""}`];
@@ -3982,13 +4268,17 @@ export {
   planJson,
   openLibrary,
   formatAnswer,
+  refineBy,
+  poolFor,
   mergeGraph,
   graphCorpus,
   formatGraphSummary,
   graphReport,
+  leftoverGraph,
+  formatLeftoverGraph,
   formatGraphReport,
   formatGraphView,
   formatEntityResult,
   formatRelatedResult
 };
-//# sourceMappingURL=chunk-TZ5TRT6W.js.map
+//# sourceMappingURL=chunk-A7Z7ZB4W.js.map

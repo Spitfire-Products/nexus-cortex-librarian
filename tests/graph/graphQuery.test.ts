@@ -9,6 +9,7 @@ import type { GraphConfig } from '../../src/config.js';
 import { doctorReport } from '../../src/doctor.js';
 import { formatGraphReport, graphReport } from '../../src/graphReport.js';
 import { graphPath } from '../../src/graphStore.js';
+import { GRAPH_RULES_VERSION } from '../../src/graphTypes.js';
 import type { EntityResult, GraphEdge, GraphNode, GraphView, RelatedDoc } from '../../src/graphTypes.js';
 import { levelDetails } from '../../src/levelReport.js';
 import { levelOf } from '../../src/level.js';
@@ -77,7 +78,7 @@ describe('one entity', () => {
   });
   it('an id of a library that is not in `only` is not found; an empty `only` finds nothing', () => { expect(entity('handbook:term:pin-gauge', ['vault']).entity).toBeUndefined(); expect(entity('pin gauge', []).entity).toBeUndefined(); });
   it('a document node that IS a document of the library; a topic node for a heading', () => {
-    expect(entity('SOP-114').entity).toMatchObject({ kind: 'document', name: 'SOP-114' }); expect(entity('SOP-114 Lockout Tagout › Definitions').entity?.kind).toBe('topic');
+    expect(entity('SOP-114').entity).toMatchObject({ kind: 'document', name: 'SOP-114' }); expect(entity('handbook:topic:procedures-sop-114-lockout-tagout-sop-114-lockout-tagout-definitions').entity).toMatchObject({ kind: 'topic', name: 'Definitions' });   // (the name of a topic is the heading itself; the file is in its id)
   });
 });
 
@@ -108,10 +109,10 @@ describe('every name is one line of plain text, whatever the graph file holds', 
 describe('status and doctor', () => {
   it('without a block: no graph key, no graph line', () => { const cfg = wd.cfg(null); const r = libraryStatus(wd.home, { env: wd.env, light: true }, cfg); for (const l of r.libraries) expect(l).not.toHaveProperty('graph'); expect(formatStatus(r)).not.toMatch(/entity graph \(rules\)/); });
   it('built: counts, when, rules version, truncated or not; doctor adds whether the passages changed since', async () => {
-    const cfg = wd.cfg({}); const r = libraryStatus(wd.home, { env: wd.env, light: true }, cfg).libraries.find((l) => l.id === 'handbook')!.graph!; expect(r).toMatchObject({ state: 'built', mode: 'rules', entities: 38, relations: 48, documents: 5, truncated: false, rulesVersion: 1, patterns: 0 }); expect(r.builtAt).toMatch(/^\d{4}-\d\d-\d\dT/); expect(r).not.toHaveProperty('outOfDate');
+    const cfg = wd.cfg({}); const r = libraryStatus(wd.home, { env: wd.env, light: true }, cfg).libraries.find((l) => l.id === 'handbook')!.graph!; expect(r).toMatchObject({ state: 'built', mode: 'rules', entities: 38, relations: 48, documents: 5, truncated: false, rulesVersion: GRAPH_RULES_VERSION, patterns: 0 }); expect(r.builtAt).toMatch(/^\d{4}-\d\d-\d\dT/); expect(r).not.toHaveProperty('outOfDate');
     const d = doctorReport(cfg, { env: wd.env, cwd: wd.home, all: true }).corpora.find((c) => c.id === 'handbook')!.graph!; expect(d.outOfDate).toBe(false);
     put(path.join(wd.docs, 'manuals/glossary.md'), '# Abbreviations\n\nOne new line about ISO 1234 here for the graph to read.\n'); const d2 = doctorReport(cfg, { env: wd.env, cwd: wd.home, all: true }).corpora.find((c) => c.id === 'handbook')!.graph!; expect(d2.outOfDate).toBe(true);
-    expect(formatGraphReport('handbook', d2).join('\n')).toMatch(/entity graph \(rules\) built: 38 entities, 48 relations, 5 documents \(rules v1, made \d{4}.*; not truncated\); the passages changed since: run nexus-librarian index handbook/);
+    expect(formatGraphReport('handbook', d2).join('\n')).toMatch(/entity graph \(rules\) built: 38 entities, 48 relations, 5 documents \(rules v2, made \d{4}.*; not truncated\); the passages changed since: run nexus-librarian index handbook/);
   });
   it('absent, stale (other settings), truncated, off (kill switch), invalid: each says what to do', async () => {
     const cfg = wd.cfg({}); fs.rmSync(graphPath(wd.store, 'handbook')); expect(graphReport(cfg, cfg.corpora[0]!, wd.store, wd.env)).toMatchObject({ state: 'absent' });

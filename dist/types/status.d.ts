@@ -27,6 +27,7 @@ export interface LibraryStatus {
     /** only when an `embedding` block applies (or is switched off) */ neural?: NeuralReport;
     /** only when a `pdfCopy` block applies: how many Word files have a PDF copy (nothing is run; `doctor` asks the converter for its version) */ pdfCopy?: PdfCopyReport;
     /** only when a `vision` block applies: reading scanned pages: off / on (not asked here) / refused / invalid, the host and whether it is private, the model, and the pages without a text layer, read, and that the next refresh would send (nothing is run; `doctor` asks the endpoint) */ vision?: VisionReport;
+    /** only when NO `graph` block applies and a `graph.json` is on disk from an earlier configuration: its path (it is not used) */ graphLeftover?: string;
     /** only when a `graph` block applies: the entity graph (built / absent / stale / off / invalid, how many entities, relations and documents, when, whether a cap cut it; nothing is made here: `index` makes it) */ graph?: GraphReport;
     /** only when the library names an sgrep path (`semantic.sgrepPath`, or the `sgrepPath` option of `createLibrarian`): the binary in use, where it was found, and whether the path named was usable */ sgrep?: SgrepResolution;
 }

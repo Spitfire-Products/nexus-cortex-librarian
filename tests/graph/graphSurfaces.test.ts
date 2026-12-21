@@ -28,7 +28,7 @@ const Q = 'pin gauge lockout press';
 
 describe('command line', () => {
   it('index prints the graph line (and "up to date" the second time); the files are there with mode 0600', () => {
-    reg({}); const a = run(['index', 'handbook', '--force']); expect(a.out).toMatch(/handbook: entity graph made: \d+ entities, \d+ relations, 6 documents \(rules v1; 6 read now, 0 unchanged\)/); const b = run(['index', 'handbook']); expect(b.out).toMatch(/handbook: entity graph up to date: .*0 read now, 6 unchanged/);
+    reg({}); const a = run(['index', 'handbook', '--force']); expect(a.out).toMatch(/handbook: entity graph made: \d+ entities, \d+ relations, 6 documents \(rules v2; 6 read now, 0 unchanged\)/); const b = run(['index', 'handbook']); expect(b.out).toMatch(/handbook: entity graph up to date: .*0 read now, 6 unchanged/);
     expect(fs.statSync(path.join(wd.store, 'handbook', 'graph.json')).mode & 0o777).toBe(0o600);
   });
   it('search --json carries graph and related; the text carries two lines; the passages are those of a search without a block', () => {
@@ -57,7 +57,7 @@ describe('command line', () => {
     const s = run(['search', 'bidirectional mark escape sequence defined term', '--all']).out; const g = s.split('\n').filter((l) => /^(Entities in these passages|Related documents):/.test(l)); expect(g.length).toBeGreaterThan(0); for (const l of g) expect(l).not.toMatch(/[\u0000-\u0008\u000b-\u001f\u007f\u2028\u202a-\u202e]/);   // (the passages themselves print as the package always printed them; the graph lines are plain text)
   });
   it('status and doctor say it; --help shows the verbs only with a block', () => {
-    expect(run(['status']).out).toMatch(/entity graph \(rules\) built: \d+ entities, \d+ relations, \d+ documents \(rules v1, made \d{4}.*; not truncated\)/); expect(run(['doctor', '--all']).out).toMatch(/entity graph \(rules\) built/);
+    expect(run(['status']).out).toMatch(/entity graph \(rules\) built: \d+ entities, \d+ relations, \d+ documents \(rules v2, made \d{4}.*; not truncated\)/); expect(run(['doctor', '--all']).out).toMatch(/entity graph \(rules\) built/);
     expect(run(['--help']).out).toMatch(/Entity graph \(a "graph" block is configured/); reg(null); expect(run(['--help']).out).not.toMatch(/Entity graph/); expect(run(['entity', 'x']).err).toMatch(/unknown command "entity"/); reg({});
   });
   it('an invalid block: index says why (exit 3), entity says the graph is not available (exit 3), search carries no graph; the kill switch: the same, with its reason', () => {
