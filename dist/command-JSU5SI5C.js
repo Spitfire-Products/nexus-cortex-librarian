@@ -1,18 +1,19 @@
 import {
   CONTRACT_VERSION,
   createLibrarian
-} from "./chunk-RDRC3KI7.js";
+} from "./chunk-SLPW24X5.js";
 import {
   libraryStatus
-} from "./chunk-SWESL2ZR.js";
+} from "./chunk-6H5CCLTC.js";
 import {
   VERSION
-} from "./chunk-OYUB77NQ.js";
+} from "./chunk-Y7HSAKQR.js";
 import {
   LibrarianError,
+  graphActive,
   loadConfig,
   storeRoot
-} from "./chunk-PKGPM4TZ.js";
+} from "./chunk-TZ5TRT6W.js";
 import "./chunk-GWO4SI2K.js";
 import "./chunk-7KO66BL4.js";
 import "./chunk-3SYJYB7Y.js";
@@ -438,6 +439,7 @@ var ORIGIN_REFUSED = { error: "origin_not_allowed", message: "That origin is not
 var HOST_REFUSED = { error: "host_not_allowed", message: "This server does not answer to that host name." };
 var NOT_FOUND = { error: "not_found", message: "No such route." };
 var NO_HIT = { error: "not_found", message: "No such hit (it may have expired: search again)." };
+var NO_ENTITY = { error: "not_found", message: "No such entity." };
 var asInt = (v, what, max) => {
   const n = typeof v === "number" ? v : typeof v === "string" && /^\d{1,6}$/.test(v) ? Number(v) : NaN;
   if (!Number.isInteger(n) || n < 1) throw bad("invalid_argument", `${what} must be a whole number of at least 1.`);
@@ -518,6 +520,13 @@ function createHttpServer(o) {
     for (const r of roots) t = t.split(r).join("<server path>");
     return t;
   };
+  const graphOn = () => {
+    try {
+      return graphActive(config(), env);
+    } catch {
+      return false;
+    }
+  };
   const health = () => ({ ok: true, version: VERSION, contractVersion: CONTRACT_VERSION });
   const statusCache = /* @__PURE__ */ new Map();
   const statusOf2 = (key) => {
@@ -560,6 +569,7 @@ function createHttpServer(o) {
     return { chunkId: `${String(h["library"])}:${rel}:${String(h["start"])}-${String(h["end"])}`, documentId: `${String(h["library"])}:${rel}`, title: dot > 0 ? name.slice(0, dot) : name, kind: dot > 0 ? name.slice(dot + 1).toLowerCase() : "", ...loc?.page !== void 0 ? { page: loc.page } : {}, heading: h["heading"], passage: h["text"], drivePath: rel, score: h["score"], cite: h["cite"], ...h["rerankScore"] !== void 0 ? { rerank: h["rerankScore"] } : {} };
   };
   const notes = (r, cfg) => ({ ...r.note ? { note: scrub(r.note, cfg) } : {}, ...r.rerank ? { rerank: { ...r.rerank } } : {}, ...r.notExtracted?.length ? { notExtracted: r.notExtracted.map((x) => ({ library: x.corpus, pending: x.pending, total: x.total })) } : {} });
+  const graphFields = (r) => r.graph ? { graph: r.graph, related: r.related ?? [], ...r.graphNote ? { graphNote: r.graphNote } : {} } : {};
   const doSearch = async (key, p, withAnswer) => {
     const t0 = now();
     const { lib, cfg } = librarianFor(key, p.extractive);
@@ -568,14 +578,14 @@ function createHttpServer(o) {
     if (!withAnswer) {
       const r2 = await lib.search(p.query, opts);
       const hits2 = r2.hits.map((h) => shapeHit(h, lib, key, cfg));
-      return { ...common, searched: r2.searched, hits: hits2, ...p.hosted ? { results: hits2.map(hostedResult) } : {}, ...notes(r2, cfg), took: now() - t0 };
+      return { ...common, searched: r2.searched, hits: hits2, ...p.hosted ? { results: hits2.map(hostedResult) } : {}, ...notes(r2, cfg), ...graphFields(r2), took: now() - t0 };
     }
     const r = await lib.answer(p.query, opts);
     const hits = r.hits.map((h) => shapeHit(h, lib, key, cfg));
     const tokenOf = (n) => hits[n - 1]?.["open"]?.token;
     const sources = r.sources.map((s) => ({ n: s.n, rel: s.rel, heading: s.heading, start: s.start, end: s.end, cite: s.cite, ...s.loc ? { loc: locOf(s.loc) } : {}, ...tokenOf(s.n) ? { open: { token: tokenOf(s.n) } } : {} }));
     const answer = { text: r.answer.text, mode: r.answer.mode, ...r.answer.mode === "model" && cfg.answer?.model ? { model: cfg.answer.model } : {}, sources, ...r.answer.note ? { note: scrub(r.answer.note, cfg) } : {} };
-    return { ...common, searched: r.searched, hits, answer, ...p.hosted ? { results: hits.map(hostedResult) } : {}, ...notes(r, cfg), took: now() - t0 };
+    return { ...common, searched: r.searched, hits, answer, ...p.hosted ? { results: hits.map(hostedResult) } : {}, ...notes(r, cfg), ...graphFields(r), took: now() - t0 };
   };
   const hostOk = (req) => {
     if (!strictHost) return true;
@@ -630,7 +640,8 @@ function createHttpServer(o) {
       res.setHeader("Access-Control-Max-Age", "600");
     }
     const allowed = { "/v1/libraries": ["GET"], "/v1/corpora": ["GET"], "/v1/search": ["GET", "POST"], "/v1/answer": ["GET", "POST"], "/v1/open": ["GET"], "/v1/status": ["GET"] };
-    const presenting = !!allowed[route] && typeof req.headers.authorization === "string" && req.headers.authorization.trim() !== "";
+    const entityId = route.startsWith("/v1/entity/") && graphOn() ? route.slice("/v1/entity/".length) : void 0;
+    const presenting = !!(allowed[route] ?? (entityId !== void 0 ? ["GET"] : void 0)) && typeof req.headers.authorization === "string" && req.headers.authorization.trim() !== "";
     const a = (presenting ? byAddress : anonymous).hit(addr);
     if (!a.ok) return send(429, { error: "rate_limited", message: "Too many requests from this address." }, { "Retry-After": a.retryAfterSec });
     if (method === "OPTIONS") {
@@ -651,7 +662,7 @@ function createHttpServer(o) {
       if (method !== "GET") return send(405, { error: "method_not_allowed", message: "Use GET." }, { Allow: "GET" });
       return send(200, health());
     }
-    const methods = allowed[route];
+    const methods = allowed[route] ?? (entityId !== void 0 ? ["GET"] : void 0);
     if (!methods) return send(404, NOT_FOUND);
     if (!methods.includes(method)) return send(405, { error: "method_not_allowed", message: `Use ${methods.join(" or ")}.` }, { Allow: methods.join(", ") });
     if (!presenting) return send(401, UNAUTHORIZED, { "WWW-Authenticate": 'Bearer realm="librarian"' });
@@ -678,6 +689,19 @@ function createHttpServer(o) {
         const e = TOKEN_RE.test(t) ? tokens.get(key.id, t) : null;
         if (!e || !key.libraries.includes(e.library)) return send(404, NO_HIT);
         return send(200, { library: e.library, rel: e.rel, cite: e.cite, heading: e.heading, ...e.headingPath ? { headingPath: e.headingPath } : {}, start: e.start, end: e.end, ...e.page !== void 0 ? { page: e.page } : {}, ...e.pageEnd !== void 0 ? { pageEnd: e.pageEnd } : {}, ...e.sheet !== void 0 ? { sheet: e.sheet } : {}, ...e.range !== void 0 ? { range: e.range } : {}, hint: e.hint, text: e.text });
+      }
+      if (entityId !== void 0) {
+        let id = "";
+        try {
+          id = decodeURIComponent(entityId);
+        } catch {
+          return send(404, NO_ENTITY);
+        }
+        if (!id || id.length > 300 || /[\u0000-\u001f\u007f]/.test(id)) return send(404, NO_ENTITY);
+        const r = await librarianFor(key).lib.entity(id);
+        if (!r.entity && !r.matches) return send(404, NO_ENTITY);
+        const { note, ...rest } = r;
+        return send(200, { ...rest, ...note ? { note: scrub(note, config()) } : {} });
       }
       let src;
       if (method === "GET") src = Object.fromEntries(params.entries());
@@ -949,4 +973,4 @@ export {
   looseKeyFileMode,
   runHttpCommand
 };
-//# sourceMappingURL=command-CCBURBBZ.js.map
+//# sourceMappingURL=command-JSU5SI5C.js.map

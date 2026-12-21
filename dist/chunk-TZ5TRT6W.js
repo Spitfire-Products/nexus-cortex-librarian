@@ -136,6 +136,260 @@ function resolvePdfCopy(cfg, corpus) {
   return { converter: "libreoffice", ...m.soffice ? { soffice: m.soffice } : {}, ...m.fontconfig ? { fontconfig: m.fontconfig } : {}, timeoutSec: m.timeoutSec ?? PDF_COPY_DEFAULT_TIMEOUT_SEC, extensions: m.extensions ?? [...PDF_COPY_WORD_EXTENSIONS], pages: m.pages ?? "prefer", problems: [...m._problems ?? []] };
 }
 
+// src/graphRegex.ts
+import vm from "node:vm";
+var MAX_PATTERN_CHARS = 400;
+var ALLOWED_FLAGS = "imsu";
+var PATTERN_BUDGET_MS = 40;
+var PATTERN_STRIKES = 3;
+var MAX_SCAN_CHARS = 2e4;
+var MAX_MATCHES_PER_PASSAGE = 200;
+function braceQuantifier(src, i) {
+  const m = /^\{(\d{1,5})(?:(,)(\d{0,5}))?\}/.exec(src.slice(i, i + 16));
+  if (!m) return null;
+  const max = m[2] === void 0 ? Number(m[1]) : m[3] === "" ? Infinity : Number(m[3]);
+  return { max, end: i + m[0].length };
+}
+function staticProblem(source, flags = "") {
+  if (typeof source !== "string" || !source) return "the pattern is empty";
+  if (source.length > MAX_PATTERN_CHARS) return `the pattern is longer than ${MAX_PATTERN_CHARS} characters`;
+  if (typeof flags !== "string" || [...flags].some((f) => !ALLOWED_FLAGS.includes(f)) || new Set(flags).size !== flags.length) return `flags may only be some of ${[...ALLOWED_FLAGS].join(", ")} (once each)`;
+  const stack = [{ varQuant: false, alt: false }];
+  let i = 0;
+  while (i < source.length) {
+    const ch = source[i];
+    if (ch === "\\") {
+      const n3 = source[i + 1];
+      if (n3 === void 0) return "the pattern ends with a backslash";
+      if (/[1-9]/.test(n3) || n3 === "k" && source[i + 2] === "<") return "back-references are not allowed (they can take exponential time)";
+      if ((n3 === "p" || n3 === "P" || n3 === "u" || n3 === "x") && source[i + 2] === "{") {
+        const close = source.indexOf("}", i + 3);
+        i = close < 0 ? source.length : close + 1;
+        continue;
+      }
+      i += 2;
+      continue;
+    }
+    if (ch === "[") {
+      i++;
+      while (i < source.length && source[i] !== "]") i += source[i] === "\\" ? 2 : 1;
+      i++;
+      continue;
+    }
+    if (ch === "(") {
+      stack.push({ varQuant: false, alt: false });
+      i++;
+      if (source[i] === "?") {
+        const t = source.slice(i, i + 4);
+        i += t.startsWith("?<=") || t.startsWith("?<!") ? 3 : t.startsWith("?<") && !t.startsWith("?<=") && !t.startsWith("?<!") ? source.indexOf(">", i) - i + 1 : 2;
+      }
+      continue;
+    }
+    if (ch === ")") {
+      if (stack.length < 2) return "unbalanced parentheses";
+      const f = stack.pop();
+      i++;
+      let max = 1;
+      const q = source[i];
+      if (q === "*" || q === "+") max = Infinity;
+      else if (q === "?") max = 1;
+      else if (q === "{") {
+        const b = braceQuantifier(source, i);
+        if (b) max = b.max;
+      }
+      if (max > 1 && (f.varQuant || f.alt)) return "a repeated group holds a repeat or an alternative (nested repeats can take exponential time): rewrite it without nesting";
+      const parent = stack[stack.length - 1];
+      parent.varQuant ||= f.varQuant || max > 1;
+      parent.alt ||= f.alt;
+      continue;
+    }
+    if (ch === "|") {
+      stack[stack.length - 1].alt = true;
+      i++;
+      continue;
+    }
+    if (ch === "*" || ch === "+") {
+      stack[stack.length - 1].varQuant = true;
+      i++;
+      continue;
+    }
+    if (ch === "{") {
+      const b = braceQuantifier(source, i);
+      if (b) {
+        if (b.max > 1) stack[stack.length - 1].varQuant = true;
+        i = b.end;
+        continue;
+      }
+    }
+    i++;
+  }
+  if (stack.length !== 1) return "unbalanced parentheses";
+  let rx;
+  try {
+    rx = new RegExp(source, flags + "g");
+  } catch (e) {
+    return `not a valid regular expression (${String(e.message).replace(/^Invalid regular expression: /, "").slice(0, 120)})`;
+  }
+  if (new RegExp(rx.source, rx.flags.replace("g", "")).test("")) return "the pattern matches the empty text";
+  return null;
+}
+function directRunner(source, flags = "") {
+  const rx = new RegExp(source, flags.includes("g") ? flags : flags + "g");
+  return { run: (text2) => collect(rx, text2.length > MAX_SCAN_CHARS ? text2.slice(0, MAX_SCAN_CHARS) : text2), strikes: () => 0, off: () => false };
+}
+function collect(rx, text2) {
+  const out = [];
+  rx.lastIndex = 0;
+  let m;
+  while ((m = rx.exec(text2)) !== null) {
+    out.push({ index: m.index, text: m[0], ...m[1] !== void 0 ? { group: m[1] } : {} });
+    if (out.length >= MAX_MATCHES_PER_PASSAGE) break;
+    if (m[0] === "") rx.lastIndex++;
+  }
+  return out;
+}
+var SCRIPT = new vm.Script(`(function () {
+  const rx = new RegExp(__src, __flags); const out = []; let m;
+  while ((m = rx.exec(__text)) !== null) { out.push([m.index, m[0], m[1] === undefined ? null : m[1]]); if (out.length >= __max) break; if (m[0] === '') rx.lastIndex++; }
+  return out;
+})()`, { filename: "librarian-graph-pattern.js" });
+function guardedRunner(source, flags, budgetMs = PATTERN_BUDGET_MS) {
+  const ctx = vm.createContext(/* @__PURE__ */ Object.create(null), { name: "librarian-graph", codeGeneration: { strings: false, wasm: false } });
+  const c = ctx;
+  c["__src"] = source;
+  c["__flags"] = flags.includes("g") ? flags : flags + "g";
+  c["__max"] = MAX_MATCHES_PER_PASSAGE;
+  let strikes = 0;
+  return {
+    run: (text2) => {
+      if (strikes >= PATTERN_STRIKES) return "timeout";
+      c["__text"] = text2.length > MAX_SCAN_CHARS ? text2.slice(0, MAX_SCAN_CHARS) : text2;
+      try {
+        const rows = SCRIPT.runInContext(ctx, { timeout: budgetMs, breakOnSigint: false });
+        return rows.map((r) => ({ index: r[0], text: r[1], ...r[2] !== null ? { group: r[2] } : {} }));
+      } catch (e) {
+        if (e.code === "ERR_SCRIPT_EXECUTION_TIMEOUT") {
+          strikes++;
+          return "timeout";
+        }
+        return [];
+      } finally {
+        c["__text"] = "";
+      }
+    },
+    strikes: () => strikes,
+    off: () => strikes >= PATTERN_STRIKES
+  };
+}
+
+// src/graphTypes.ts
+var GRAPH_VERSION = 1;
+var GRAPH_RULES_VERSION = 1;
+var GRAPH_FILE = "graph.json";
+var GRAPH_DOCS_FILE = "graph.docs.json";
+
+// src/graphConfig.ts
+import crypto from "node:crypto";
+var DEFAULT_MAX_ENTITIES = 5e3;
+var DEFAULT_MAX_MENTIONS = 50;
+var DEFAULT_MAX_RELATIONS = 2e4;
+var MAX_PATTERNS = 40;
+var KIND_RE = /^[a-z][a-z0-9_-]{0,30}$/;
+var RESERVED_KINDS = /* @__PURE__ */ new Set(["topic"]);
+var STD_PREFIXES = "ISO|IEC|ASTM|ASME|ANSI|DIN|EN|BS|IEEE|NFPA|SAE|API|AWS|OSHA|UL";
+var DEFAULT_PATTERNS = [
+  { kind: "standard", regex: `\\b(?:${STD_PREFIXES})(?:/[A-Z]{2,5})?[ \\u00a0-][A-Z]?\\d{1,6}[A-Z]?(?:[-.]\\d{1,4})?(?:[-.]\\d{1,4})?(?::\\d{4})?(?![\\w-])` },
+  { kind: "part", regex: "\\b(?:P/N|PN|P\\.N\\.|Part(?:[ \\u00a0]+(?:No\\.?|Number|#))?)[ \\u00a0]*[:#]?[ \\u00a0]*([A-Z0-9][A-Z0-9-]{3,24}[A-Z0-9])(?![\\w-])" },
+  { kind: "document", regex: `\\b(?!(?:${STD_PREFIXES}|HTTP|UTF|COVID|RFC|ISBN)-)[A-Z]{2,5}-\\d{2,6}(?:-\\d{1,3})?(?![\\w-])` }
+];
+var GRAPH_KEYS = ["mode", "patterns", "kinds", "maxEntities", "maxMentions", "maxRelations", "defaultPatterns", "topics"];
+var prim = (v) => typeof v === "string" || typeof v === "number" || typeof v === "boolean";
+function cleanGraphBlock(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return void 0;
+  const o = raw;
+  const out = {};
+  for (const k of GRAPH_KEYS) {
+    const v = o[k];
+    if (v === void 0) continue;
+    if (k === "patterns") {
+      if (Array.isArray(v)) out[k] = v.slice(0, MAX_PATTERNS + 10).map((e) => e && typeof e === "object" && !Array.isArray(e) ? Object.fromEntries(Object.entries(e).filter(([, x]) => prim(x))) : e === null || prim(e) ? e : null);
+      else out[k] = null;
+    } else if (k === "kinds") {
+      if (Array.isArray(v)) out[k] = v.slice(0, 100).map((e) => prim(e) ? e : null);
+      else out[k] = null;
+    } else if (prim(v)) out[k] = v;
+  }
+  return out;
+}
+function mergeGraphBlocks(base, over) {
+  return base || over ? { ...base, ...over } : void 0;
+}
+function graphKilled(env = process.env) {
+  return ["1", "true", "yes", "on"].includes(String(env["LIBRARIAN_NO_GRAPH"] ?? "").trim().toLowerCase());
+}
+var isInt = (v, lo, hi) => typeof v === "number" && Number.isInteger(v) && v >= lo && v <= hi;
+function graphBlockOf(cfg, c) {
+  if (c.graph === false) return void 0;
+  return mergeGraphBlocks(cfg.graph, typeof c.graph === "object" ? c.graph : void 0);
+}
+var hasGraphBlock = (cfg, corpora = cfg.corpora) => corpora.some((c) => graphBlockOf(cfg, c) !== void 0);
+function resolveGraph(cfg, c, env = process.env) {
+  const b = graphBlockOf(cfg, c);
+  if (!b) return { kind: "none" };
+  if (graphKilled(env)) return { kind: "off", reason: "switched off with LIBRARIAN_NO_GRAPH=1", killed: true };
+  const bad2 = (reason) => ({ kind: "invalid", reason });
+  if (b.mode !== void 0 && b.mode !== "rules") return bad2('mode must be "rules" (the only mode this version has: the graph is made by rules, with no model)');
+  if (b.maxEntities !== void 0 && !isInt(b.maxEntities, 10, 1e5)) return bad2("maxEntities must be a whole number between 10 and 100000");
+  if (b.maxMentions !== void 0 && !isInt(b.maxMentions, 1, 1e3)) return bad2("maxMentions must be a whole number between 1 and 1000");
+  if (b.maxRelations !== void 0 && !isInt(b.maxRelations, 10, 2e5)) return bad2("maxRelations must be a whole number between 10 and 200000");
+  if (b.defaultPatterns !== void 0 && typeof b.defaultPatterns !== "boolean") return bad2("defaultPatterns must be true or false");
+  if (b.topics !== void 0 && typeof b.topics !== "boolean") return bad2("topics must be true or false");
+  if (b.patterns !== void 0 && !Array.isArray(b.patterns)) return bad2('patterns must be a list of { "kind", "regex" } entries');
+  if (b.kinds !== void 0 && (!Array.isArray(b.kinds) || b.kinds.some((k) => typeof k !== "string" || !KIND_RE.test(k)))) return bad2("kinds must be a list of kind names (lower case letters, digits, - and _)");
+  if ((b.patterns?.length ?? 0) > MAX_PATTERNS) return bad2(`patterns may hold at most ${MAX_PATTERNS} entries`);
+  const defaults = b.defaultPatterns !== false;
+  const problems = [];
+  const specs = [];
+  (b.patterns ?? []).forEach((p, i) => {
+    const at = `pattern ${i + 1}`;
+    if (!p || typeof p !== "object") {
+      problems.push(`${at}: must be an object with a "kind" and a "regex"`);
+      return;
+    }
+    if (typeof p.kind !== "string" || !KIND_RE.test(p.kind)) {
+      problems.push(`${at}: kind must be a name of lower case letters, digits, - and _ (at most 31 characters)`);
+      return;
+    }
+    if (RESERVED_KINDS.has(p.kind)) {
+      problems.push(`${at}: the kind "${p.kind}" is made by the rules from headings; pick another name`);
+      return;
+    }
+    if (typeof p.regex !== "string") {
+      problems.push(`${at}: regex must be a text`);
+      return;
+    }
+    const flags = p.flags === void 0 ? "" : p.flags;
+    if (typeof flags !== "string") {
+      problems.push(`${at}: flags must be a text`);
+      return;
+    }
+    const why = staticProblem(p.regex, flags);
+    if (why) {
+      problems.push(`${at} (${p.kind}): ${why}`);
+      return;
+    }
+    specs.push({ kind: p.kind, source: p.regex, flags, builtin: false });
+  });
+  const patterns = [...specs, ...defaults ? DEFAULT_PATTERNS.map((d) => ({ kind: d.kind, source: d.regex, flags: "", builtin: true })) : []];
+  const kinds = b.kinds ? [...new Set(b.kinds)].sort() : void 0;
+  const maxEntities = b.maxEntities ?? DEFAULT_MAX_ENTITIES;
+  const maxMentions = b.maxMentions ?? DEFAULT_MAX_MENTIONS;
+  const maxRelations = b.maxRelations ?? DEFAULT_MAX_RELATIONS;
+  const topics = b.topics !== false;
+  const key = crypto.createHash("sha1").update(JSON.stringify({ r: GRAPH_RULES_VERSION, p: patterns.map((x) => [x.kind, x.source, x.flags]), kinds: kinds ?? null, maxEntities, maxMentions, maxRelations, topics })).digest("hex");
+  return { kind: "on", s: { mode: "rules", patterns, ...kinds ? { kinds } : {}, maxEntities, maxMentions, maxRelations, topics, defaults, custom: specs.length, problems, key } };
+}
+
 // src/pageReadConfig.ts
 import { createHash } from "node:crypto";
 var VISION_DEFAULTS = { maxPages: 40, maxPagesPerRun: 200, timeoutSec: 90, dpi: 150, concurrency: 1, maxPixels: 4e3, imageFirst: true };
@@ -144,7 +398,7 @@ var DEFAULT_VISION_PROMPT = "Transcribe this page exactly as written, in reading
 var isObj2 = (x) => typeof x === "object" && x !== null && !Array.isArray(x);
 var ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 var KNOWN = ["enabled", "endpoint", "model", "apiKeyEnv", "private", "sensitive", "maxPages", "maxPagesPerRun", "timeoutSec", "dpi", "maxPixels", "imageFirst", "prompt", "concurrency", "_problems"];
-var isInt = (v, lo, hi) => typeof v === "number" && Number.isInteger(v) && v >= lo && v <= hi;
+var isInt2 = (v, lo, hi) => typeof v === "number" && Number.isInteger(v) && v >= lo && v <= hi;
 function cleanVisionBlock(raw) {
   if (raw === void 0 || raw === null) return void 0;
   if (raw === false) return false;
@@ -179,7 +433,7 @@ function cleanVisionBlock(raw) {
   const int = (k, lo, hi) => {
     const v = raw[k];
     if (v === void 0) return;
-    if (isInt(v, lo, hi)) out[k] = v;
+    if (isInt2(v, lo, hi)) out[k] = v;
     else problems.push(`"${k}" must be a whole number from ${lo} to ${hi}`);
   };
   int("maxPages", 1, 1e4);
@@ -301,7 +555,7 @@ function resolveVision(cfg, corpus) {
 var pageKeyOf = (s) => sha16(`${s.model}\0${s.promptHash}\0${s.dpi}\0${s.maxPixels}\0${s.imageFirst ? 1 : 0}\0${PAGE_READ_FORMAT_VERSION}`);
 
 // src/config.ts
-import crypto from "node:crypto";
+import crypto2 from "node:crypto";
 import fs from "node:fs";
 import os2 from "node:os";
 import path2 from "node:path";
@@ -374,7 +628,7 @@ function builtinCorpusDir(pkgDir = packageDir()) {
 function builtinCorpus(dir) {
   let key = "";
   try {
-    key = crypto.createHash("sha256").update(fs.readFileSync(path2.join(dir, "MANIFEST.json"))).digest("hex");
+    key = crypto2.createHash("sha256").update(fs.readFileSync(path2.join(dir, "MANIFEST.json"))).digest("hex");
   } catch {
   }
   return { id: BUILTIN_CORPUS_ID, title: "nexus-cortex documentation", paths: [dir], extensions: [".md"], builtin: true, ...key ? { indexKey: key } : {} };
@@ -404,10 +658,10 @@ function applySgrepPath(cfg, explicit) {
     if (c.semantic === false) return c;
     const own = typeof c.semantic === "object" && c.semantic ? c.semantic : {};
     const ownHint = sgrepHintOf(c);
-    const path11 = explicit ?? ownHint?.path ?? top;
-    if (!path11) return c;
+    const path13 = explicit ?? ownHint?.path ?? top;
+    if (!path13) return c;
     const from = explicit ? "option" : ownHint ? ownHint.from : topFrom;
-    return { ...c, semantic: { ...own, sgrepPath: path11, sgrepFrom: from } };
+    return { ...c, semantic: { ...own, sgrepPath: path13, sgrepFrom: from } };
   });
   return { ...cfg, corpora, ...top ? { semantic: { ...cfg.semantic, sgrepPath: top, sgrepFrom: topFrom } } : {} };
 }
@@ -416,6 +670,7 @@ function mergeFiles(files, env) {
   let answer2;
   let embedding;
   let rerank;
+  let graph;
   let semantic;
   let metadata;
   let pdfCopy;
@@ -429,19 +684,21 @@ function mergeFiles(files, env) {
       if (!corpus || typeof corpus.id !== "string" || !Array.isArray(corpus.paths)) continue;
       const prose = typeof corpus.root === "string" && corpus.root ? { ...corpus.stem === void 0 ? { stem: true } : {}, ...corpus.minMass === void 0 ? { minMass: 0.35 } : {} } : {};
       const extract = cleanExtractSettings(corpus.extract);
-      const { extract: _x, sensitive: _s, embedding: _e, metadata: _m, pdfCopy: _p, vision: _v, ...rest } = corpus;
+      const { extract: _x, sensitive: _s, embedding: _e, metadata: _m, pdfCopy: _p, vision: _v, graph: _g, ...rest } = corpus;
       void _x;
       void _s;
       void _e;
       void _m;
       void _p;
       void _v;
+      void _g;
       const corpusMeta = cleanMetadataBlock(corpus.metadata);
       const corpusPdf = cleanPdfCopyBlock(corpus.pdfCopy, { file: f, env });
       const corpusVision = cleanVisionBlock(corpus.vision);
+      const corpusGraph = corpus.graph === false ? false : cleanGraphBlock(corpus.graph);
       const corpusEmbedding = corpus.embedding === false ? false : cleanEmbeddingBlock(corpus.embedding);
       const sem = cleanSemantic(corpus.semantic, f, env);
-      byId.set(corpus.id, { ...prose, ...rest, ...sem !== corpus.semantic ? { semantic: sem } : {}, ...extract ? { extract } : {}, ...corpusEmbedding !== void 0 ? { embedding: corpusEmbedding } : {}, ...corpusMeta !== void 0 ? { metadata: corpusMeta } : {}, ...corpusPdf !== void 0 ? { pdfCopy: corpusPdf } : {}, ...corpusVision !== void 0 ? { vision: corpusVision } : {}, ...corpus.sensitive === true ? { sensitive: true } : {}, paths: corpus.paths.map((p) => path2.resolve(path2.dirname(f), p)), ...typeof corpus.root === "string" && corpus.root ? { root: path2.resolve(path2.dirname(f), corpus.root) } : {} });
+      byId.set(corpus.id, { ...prose, ...rest, ...sem !== corpus.semantic ? { semantic: sem } : {}, ...extract ? { extract } : {}, ...corpusEmbedding !== void 0 ? { embedding: corpusEmbedding } : {}, ...corpusMeta !== void 0 ? { metadata: corpusMeta } : {}, ...corpusPdf !== void 0 ? { pdfCopy: corpusPdf } : {}, ...corpusVision !== void 0 ? { vision: corpusVision } : {}, ...corpusGraph !== void 0 ? { graph: corpusGraph } : {}, ...corpus.sensitive === true ? { sensitive: true } : {}, paths: corpus.paths.map((p) => path2.resolve(path2.dirname(f), p)), ...typeof corpus.root === "string" && corpus.root ? { root: path2.resolve(path2.dirname(f), corpus.root) } : {} });
     }
     if (c.answer) answer2 = { ...answer2, ...c.answer };
     {
@@ -451,6 +708,10 @@ function mergeFiles(files, env) {
     {
       const r = cleanRerankBlock(c.rerank);
       if (r) rerank = { ...rerank, ...r };
+    }
+    {
+      const g = cleanGraphBlock(c.graph);
+      if (g) graph = mergeGraphBlocks(graph, g);
     }
     {
       const sc = cleanSemantic(c.semantic, f, env);
@@ -471,9 +732,9 @@ function mergeFiles(files, env) {
     if (c.storeDir) storeDir = c.storeDir;
     if (typeof c.builtin === "boolean") builtin = c.builtin;
   }
-  return { corpora: byId, ...answer2 ? { answer: answer2 } : {}, ...embedding ? { embedding } : {}, ...rerank ? { rerank } : {}, ...semantic ? { semantic } : {}, ...metadata ? { metadata } : {}, ...pdfCopy ? { pdfCopy } : {}, ...vision ? { vision } : {}, ...storeDir ? { storeDir } : {}, ...builtin !== void 0 ? { builtin } : {} };
+  return { corpora: byId, ...answer2 ? { answer: answer2 } : {}, ...embedding ? { embedding } : {}, ...rerank ? { rerank } : {}, ...graph ? { graph } : {}, ...semantic ? { semantic } : {}, ...metadata ? { metadata } : {}, ...pdfCopy ? { pdfCopy } : {}, ...vision ? { vision } : {}, ...storeDir ? { storeDir } : {}, ...builtin !== void 0 ? { builtin } : {} };
 }
-var assemble = (m, corpora) => ({ corpora, ...m.answer ? { answer: m.answer } : {}, ...m.embedding ? { embedding: m.embedding } : {}, ...m.rerank ? { rerank: m.rerank } : {}, ...m.semantic ? { semantic: m.semantic } : {}, ...m.metadata ? { metadata: m.metadata } : {}, ...m.pdfCopy ? { pdfCopy: m.pdfCopy } : {}, ...m.vision ? { vision: m.vision } : {}, ...m.storeDir ? { storeDir: m.storeDir } : {}, ...m.builtin !== void 0 ? { builtin: m.builtin } : {} });
+var assemble = (m, corpora) => ({ corpora, ...m.answer ? { answer: m.answer } : {}, ...m.embedding ? { embedding: m.embedding } : {}, ...m.rerank ? { rerank: m.rerank } : {}, ...m.graph ? { graph: m.graph } : {}, ...m.semantic ? { semantic: m.semantic } : {}, ...m.metadata ? { metadata: m.metadata } : {}, ...m.pdfCopy ? { pdfCopy: m.pdfCopy } : {}, ...m.vision ? { vision: m.vision } : {}, ...m.storeDir ? { storeDir: m.storeDir } : {}, ...m.builtin !== void 0 ? { builtin: m.builtin } : {} });
 function loadConfig(env = process.env, cwd = process.cwd(), builtinDir = void 0, allowedCorpora = void 0) {
   const m = mergeFiles(configFiles(env, cwd), env);
   const dir = m.builtin === false ? null : builtinDir === void 0 ? builtinCorpusDir() : builtinDir;
@@ -499,12 +760,13 @@ function mergeConfigs(base, over) {
   const embedding = base.embedding || over.embedding ? { ...base.embedding, ...over.embedding } : void 0;
   const semantic = base.semantic || over.semantic ? { ...base.semantic, ...over.semantic } : void 0;
   const rerank = base.rerank || over.rerank ? { ...base.rerank, ...over.rerank } : void 0;
+  const graph = mergeGraphBlocks(base.graph, over.graph);
   const metadata = mergeMetadataBlocks(base.metadata, over.metadata);
   const pdfCopy = mergePdfCopyBlocks(base.pdfCopy, over.pdfCopy);
   const vision = mergeVisionBlocks(base.vision, over.vision);
   const storeDir = over.storeDir ?? base.storeDir;
   const builtin = over.builtin ?? base.builtin;
-  return { corpora: [...byId.values()], ...answer2 ? { answer: answer2 } : {}, ...embedding ? { embedding } : {}, ...rerank ? { rerank } : {}, ...semantic ? { semantic } : {}, ...metadata ? { metadata } : {}, ...pdfCopy ? { pdfCopy } : {}, ...vision ? { vision } : {}, ...storeDir ? { storeDir } : {}, ...builtin !== void 0 ? { builtin } : {} };
+  return { corpora: [...byId.values()], ...answer2 ? { answer: answer2 } : {}, ...embedding ? { embedding } : {}, ...rerank ? { rerank } : {}, ...graph ? { graph } : {}, ...semantic ? { semantic } : {}, ...metadata ? { metadata } : {}, ...pdfCopy ? { pdfCopy } : {}, ...vision ? { vision } : {}, ...storeDir ? { storeDir } : {}, ...builtin !== void 0 ? { builtin } : {} };
 }
 function storeRoot(cfg, env = process.env) {
   return cfg.storeDir ?? path2.join(env.CORTEX_HOME || env.HOME || os2.homedir(), ".cortex", "librarian");
@@ -531,8 +793,8 @@ function chunkText(file, raw, ext = ".md", maxChars = MAX, opts = {}) {
     const base = start;
     buf = [];
     start = endLine + 1;
-    const text = sec.join("\n").trim();
-    if (text.length < 20) return;
+    const text2 = sec.join("\n").trim();
+    if (text2.length < 20) return;
     const paras = [];
     let run = [];
     const close = () => {
@@ -585,18 +847,18 @@ function chunkText(file, raw, ext = ".md", maxChars = MAX, opts = {}) {
     buf.push(line);
   });
   flush(lines.length);
-  if (opts.src === void 0) return out.map((c, n) => ({ ...c, id: file + "#" + n }));
+  if (opts.src === void 0) return out.map((c, n3) => ({ ...c, id: file + "#" + n3 }));
   const locs = locForLine(src);
   const srcFile = opts.src;
   const stamped = [];
   for (const c of out) {
-    const text = c.text.split("\n").filter((l2) => !MARKER_LINE.test(l2)).join("\n").trim();
-    if (text.length < 20) continue;
+    const text2 = c.text.split("\n").filter((l2) => !MARKER_LINE.test(l2)).join("\n").trim();
+    if (text2.length < 20) continue;
     const l = locForRange(locs, c.start, c.end);
     const loc = { ...l.page !== void 0 ? { page: l.page } : {}, ...l.pageEnd !== void 0 ? { pageEnd: l.pageEnd } : {}, ...l.headingPath?.length ? { headingPath: l.headingPath } : {}, ...l.sheet !== void 0 ? { sheet: l.sheet } : {}, ...l.range ? { range: l.range } : {}, ...l.ocr ? { ocr: true } : {}, src: srcFile };
-    stamped.push({ ...c, text, loc });
+    stamped.push({ ...c, text: text2, loc });
   }
-  return stamped.map((c, n) => ({ ...c, id: file + "#" + n }));
+  return stamped.map((c, n3) => ({ ...c, id: file + "#" + n3 }));
 }
 
 // src/bm25.ts
@@ -737,7 +999,7 @@ function listFilesDetailed(corpus) {
       } catch {
         return;
       }
-      for (const n of names) walk(path3.join(p, n), base, [...ancestors, here]);
+      for (const n3 of names) walk(path3.join(p, n3), base, [...ancestors, here]);
     } else if (st.isFile() && exts.has(path3.extname(p).toLowerCase()) && (isExtractExt(path3.extname(p)) ? st.size <= resolveExtractConfig(corpus).maxFileMB * 1024 * 1024 && !formatSwitchedOff(path3.extname(p), corpus) : st.size <= MAX_FILE_BYTES)) {
       const low = p.toLowerCase();
       if (!excl.some((e) => low.includes(path3.sep + e + path3.sep) || low.endsWith(path3.sep + e))) out.push(p);
@@ -1022,7 +1284,7 @@ function removeCopyFile(dir, file) {
   }
 }
 function sweepCopies(dir, keep) {
-  let n = 0;
+  let n3 = 0;
   const walk = (d) => {
     let names;
     try {
@@ -1041,14 +1303,14 @@ function sweepCopies(dir, keep) {
       } else if (e.isFile() && !keep.has(path5.relative(dir, p))) {
         try {
           fs4.unlinkSync(p);
-          n++;
+          n3++;
         } catch {
         }
       }
     }
   };
   walk(dir);
-  return n;
+  return n3;
 }
 var views2 = /* @__PURE__ */ new Map();
 function pdfCopyView(storeDir, corpusId) {
@@ -1108,10 +1370,10 @@ function extractiveAnswer(query, hits, searched) {
   return { text: lines.join("\n\n"), mode: "extractive", sources: sources(hits) };
 }
 function whyUnreachable(e) {
-  const text = `${String(e?.message ?? "")} ${String(e?.cause?.message ?? "")}`.toLowerCase();
-  if (/redirect/.test(text)) return "the endpoint answered with a redirect, which is never followed";
-  if (e?.name === "TimeoutError" || /timeout|timed out|aborted/.test(text)) return "no answer within 60 seconds";
-  if (/invalid url|failed to parse url|invalid_url/.test(text) || e?.cause?.code === "ERR_INVALID_URL" || e?.code === "ERR_INVALID_URL") return "the endpoint address is not a valid URL";
+  const text2 = `${String(e?.message ?? "")} ${String(e?.cause?.message ?? "")}`.toLowerCase();
+  if (/redirect/.test(text2)) return "the endpoint answered with a redirect, which is never followed";
+  if (e?.name === "TimeoutError" || /timeout|timed out|aborted/.test(text2)) return "no answer within 60 seconds";
+  if (/invalid url|failed to parse url|invalid_url/.test(text2) || e?.cause?.code === "ERR_INVALID_URL" || e?.code === "ERR_INVALID_URL") return "the endpoint address is not a valid URL";
   return "the connection failed";
 }
 async function answer(query, hits, cfg, env = process.env, fetchFn = fetch, searched) {
@@ -1146,8 +1408,8 @@ Question: ${query}` }
     });
     if (!res.ok) return { ...base, note: `answer model returned HTTP ${res.status}; showing the extracted passages` };
     const body = await res.json();
-    const text = body.choices?.[0]?.message?.content?.trim();
-    return text ? { text, mode: "model", sources: sources(hits) } : { ...base, note: "answer model returned no text; showing the extracted passages" };
+    const text2 = body.choices?.[0]?.message?.content?.trim();
+    return text2 ? { text: text2, mode: "model", sources: sources(hits) } : { ...base, note: "answer model returned no text; showing the extracted passages" };
   } catch (e) {
     return { ...base, note: `answer model unreachable (${whyUnreachable(e)}); showing the extracted passages` };
   }
@@ -1162,7 +1424,7 @@ function embeddingKilled(env = process.env) {
   return ["off", "0", "false", "no"].includes(String(env["LIBRARIAN_EMBEDDING"] ?? "").trim().toLowerCase());
 }
 var ENV_NAME2 = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
-var isInt2 = (v, lo, hi) => typeof v === "number" && Number.isInteger(v) && v >= lo && v <= hi;
+var isInt3 = (v, lo, hi) => typeof v === "number" && Number.isInteger(v) && v >= lo && v <= hi;
 var isNum = (v, lo, hi) => typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
 var ENGINES = ["auto", "sgrep", "embedding", "both"];
 function engineOf(cfg, corpus) {
@@ -1192,8 +1454,8 @@ function resolveEmbedding(cfg, corpus, env = process.env) {
   if (url.username || url.password) return bad2("baseUrl must not contain a user name or password (put the key in an environment variable and name it in apiKeyEnv)");
   if (typeof b.model !== "string" || !b.model.trim()) return bad2("model is required");
   if (b.apiKeyEnv !== void 0 && (typeof b.apiKeyEnv !== "string" || !ENV_NAME2.test(b.apiKeyEnv))) return bad2("apiKeyEnv must be the NAME of an environment variable (the key itself must never be written in a configuration file)");
-  if (b.dimensions !== void 0 && !isInt2(b.dimensions, 1, 16384)) return bad2("dimensions must be a whole number between 1 and 16384");
-  if (b.batch !== void 0 && !isInt2(b.batch, 1, 512)) return bad2("batch must be a whole number between 1 and 512");
+  if (b.dimensions !== void 0 && !isInt3(b.dimensions, 1, 16384)) return bad2("dimensions must be a whole number between 1 and 16384");
+  if (b.batch !== void 0 && !isInt3(b.batch, 1, 512)) return bad2("batch must be a whole number between 1 and 512");
   if (b.timeoutMs !== void 0 && !isNum(b.timeoutMs, 100, 6e5)) return bad2("timeoutMs must be between 100 and 600000");
   if (b.quantize !== void 0 && b.quantize !== "int8" && b.quantize !== "float32") return bad2('quantize must be "int8" or "float32"');
   if (b.semanticMin !== void 0 && !isNum(b.semanticMin, -1, 1)) return bad2("semanticMin must be a number between -1 and 1");
@@ -1228,13 +1490,13 @@ var EmbedError = class extends Error {
 };
 function l2normalize(v) {
   const out = new Float32Array(v.length);
-  let n = 0;
+  let n3 = 0;
   for (let i = 0; i < v.length; i++) {
     out[i] = v[i];
-    n += out[i] * out[i];
+    n3 += out[i] * out[i];
   }
-  n = Math.sqrt(n);
-  if (n > 0) for (let i = 0; i < out.length; i++) out[i] = out[i] / n;
+  n3 = Math.sqrt(n3);
+  if (n3 > 0) for (let i = 0; i < out.length; i++) out[i] = out[i] / n3;
   return out;
 }
 var redact = (msg, key) => {
@@ -1243,8 +1505,8 @@ var redact = (msg, key) => {
   return m.replace(/Bearer\s+\S+/gi, "Bearer ***").slice(0, 160);
 };
 var isAbort = (e) => {
-  const n = e?.name;
-  return n === "TimeoutError" || n === "AbortError";
+  const n3 = e?.name;
+  return n3 === "TimeoutError" || n3 === "AbortError";
 };
 async function embedTexts(s, texts, o) {
   const fetchFn = o.fetchFn ?? fetch;
@@ -1385,8 +1647,8 @@ function resetSemanticHealth() {
 }
 var DEFAULT_SGREP_TIMEOUT_MS = 8e3;
 function sgrepTimeoutMs(env = process.env) {
-  const n = Number(env["LIBRARIAN_SGREP_TIMEOUT_MS"]);
-  return Number.isFinite(n) && n > 0 ? Math.round(n) : DEFAULT_SGREP_TIMEOUT_MS;
+  const n3 = Number(env["LIBRARIAN_SGREP_TIMEOUT_MS"]);
+  return Number.isFinite(n3) && n3 > 0 ? Math.round(n3) : DEFAULT_SGREP_TIMEOUT_MS;
 }
 function sgrepSearch(query, root, k, cacheDir, env = process.env, hint) {
   const bin = sgrepBinary(env, hint);
@@ -1414,7 +1676,7 @@ function sgrepSearch(query, root, k, cacheDir, env = process.env, hint) {
 }
 
 // src/vectors.ts
-import crypto2 from "node:crypto";
+import crypto3 from "node:crypto";
 import fs6 from "node:fs";
 import path7 from "node:path";
 var VECTORS_BIN = "vectors.bin";
@@ -1423,8 +1685,8 @@ var MAGIC = "LBV1";
 var HEADER = 16;
 var LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
 var vectorDir = (storeDir, corpusId) => path7.dirname(indexPath(storeDir, corpusId));
-function chunkKey(file, heading, text) {
-  return crypto2.createHash("sha1").update(file).update("\0").update(heading).update("\0").update(text).digest("hex");
+function chunkKey(file, heading, text2) {
+  return crypto3.createHash("sha1").update(file).update("\0").update(heading).update("\0").update(text2).digest("hex");
 }
 function keyFile(corpus, storeDir, file) {
   const bases = [[path7.join(vectorDir(storeDir, corpus.id), "mirror"), "mirror:"], ...(corpus.root ? [corpus.root] : []).concat(corpus.paths).map((r) => [r, ""])];
@@ -1476,8 +1738,8 @@ function headerHex(file) {
     const fd = fs6.openSync(file, "r");
     try {
       const b = Buffer.alloc(HEADER);
-      const n = fs6.readSync(fd, b, 0, HEADER, 0);
-      return b.toString("hex", 0, n);
+      const n3 = fs6.readSync(fd, b, 0, HEADER, 0);
+      return b.toString("hex", 0, n3);
     } finally {
       fs6.closeSync(fd);
     }
@@ -1541,7 +1803,7 @@ function writeVectors(storeDir, corpusId, rows, info) {
   fs6.mkdirSync(dir, { recursive: true, mode: 448 });
   const bytes = info.quantize === "int8" ? 1 : 4;
   const rowBytes = info.dim * bytes;
-  const buildId = crypto2.randomBytes(8).toString("hex");
+  const buildId = crypto3.randomBytes(8).toString("hex");
   const buf = Buffer.alloc(HEADER + rows.length * rowBytes);
   buf.write(MAGIC, 0, "latin1");
   buf[4] = info.quantize === "int8" ? 1 : 0;
@@ -1706,7 +1968,7 @@ async function probeNeural(cfg, corpus, env, report, probeQuery, o = {}) {
     return { ...report, state: timeout ? "timeout" : "error", probe: { state: timeout ? "timeout" : "error", ms: Date.now() - t0, message: ee instanceof EmbedError ? ee.message : "the endpoint failed" } };
   }
 }
-var num = (n) => n.toLocaleString("en-US");
+var num = (n3) => n3.toLocaleString("en-US");
 async function embedIndex(corpus, cfg, store, env, o = {}) {
   const t0 = Date.now();
   const id = corpus.id;
@@ -1733,7 +1995,7 @@ async function embedIndex(corpus, cfg, store, env, o = {}) {
     }
   }
   const todo = [...entries].filter(([k]) => !keep.has(k));
-  const chars = todo.reduce((n, [, t]) => n + t.length, 0);
+  const chars = todo.reduce((n3, [, t]) => n3 + t.length, 0);
   const estimate = { passages: todo.length, chars, tokens: Math.ceil(chars / 4) };
   const rows = () => [...entries.keys()].filter((k) => keep.has(k)).map((k) => ({ key: k, raw: keep.get(k) }));
   const info = (dim2) => ({ model: s.model, endpointHost: s.host, dim: dim2, quantize: s.quantize, prefixes: { query: s.queryPrefix, document: s.documentPrefix } });
@@ -1818,8 +2080,8 @@ function headerMatches(file, pattern) {
     const fd = fs7.openSync(file, "r");
     try {
       const buf = Buffer.alloc(1500);
-      const n = fs7.readSync(fd, buf, 0, 1500, 0);
-      hit = new RegExp(pattern).test(buf.toString("utf8", 0, n));
+      const n3 = fs7.readSync(fd, buf, 0, 1500, 0);
+      hit = new RegExp(pattern).test(buf.toString("utf8", 0, n3));
     } finally {
       fs7.closeSync(fd);
     }
@@ -2042,7 +2304,7 @@ function rerankKilled(env = process.env) {
   return ["1", "true", "yes", "on"].includes(String(env["LIBRARIAN_NO_RERANK"] ?? "").trim().toLowerCase());
 }
 var ENV_NAME3 = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
-var isInt3 = (v, lo, hi) => typeof v === "number" && Number.isInteger(v) && v >= lo && v <= hi;
+var isInt4 = (v, lo, hi) => typeof v === "number" && Number.isInteger(v) && v >= lo && v <= hi;
 var isNum2 = (v, lo, hi) => typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
 function resolveRerank(cfg, searched, env = process.env) {
   const b = cfg.rerank;
@@ -2063,9 +2325,9 @@ function resolveRerank(cfg, searched, env = process.env) {
   if (provider === "cohere-compatible" && (typeof b.model !== "string" || !b.model.trim())) return bad2('model is required for the "cohere-compatible" provider');
   if (b.model !== void 0 && (typeof b.model !== "string" || b.model.length > 200)) return bad2("model must be a text of at most 200 characters");
   if (b.apiKeyEnv !== void 0 && (typeof b.apiKeyEnv !== "string" || !ENV_NAME3.test(b.apiKeyEnv))) return bad2("apiKeyEnv must be the NAME of an environment variable (the key itself must never be written in a configuration file)");
-  if (b.topN !== void 0 && !isInt3(b.topN, 2, 50)) return bad2("topN must be a whole number between 2 and 50");
+  if (b.topN !== void 0 && !isInt4(b.topN, 2, 50)) return bad2("topN must be a whole number between 2 and 50");
   if (b.blend !== void 0 && !isNum2(b.blend, 0, 1)) return bad2("blend must be a number between 0 (the fused order) and 1 (the reranker order)");
-  if (b.maxChars !== void 0 && !isInt3(b.maxChars, 100, 2e4)) return bad2("maxChars must be a whole number between 100 and 20000");
+  if (b.maxChars !== void 0 && !isInt4(b.maxChars, 100, 2e4)) return bad2("maxChars must be a whole number between 100 and 20000");
   if (b.timeoutMs !== void 0 && !isNum2(b.timeoutMs, 100, 6e5)) return bad2("timeoutMs must be between 100 and 600000");
   if (b.private !== void 0 && typeof b.private !== "boolean") return bad2("private must be true or false");
   const isPrivate = isPrivateEndpoint(b.baseUrl);
@@ -2102,8 +2364,8 @@ var redact2 = (msg, key) => {
   return m.replace(/Bearer\s+\S+/gi, "Bearer ***").slice(0, 160);
 };
 var isAbort2 = (e) => {
-  const n = e?.name;
-  return n === "TimeoutError" || n === "AbortError";
+  const n3 = e?.name;
+  return n3 === "TimeoutError" || n3 === "AbortError";
 };
 var secs = (ms) => `${Math.round(ms / 100) / 10} s`.replace(/\.0 s$/, " s");
 async function readCapped(res) {
@@ -2114,12 +2376,12 @@ async function readCapped(res) {
     return t;
   }
   const parts = [];
-  let n = 0;
+  let n3 = 0;
   for (; ; ) {
     const { done, value } = await rd.read();
     if (done) break;
-    n += value.length;
-    if (n > MAX_REPLY_BYTES) {
+    n3 += value.length;
+    if (n3 > MAX_REPLY_BYTES) {
       try {
         await rd.cancel();
       } catch {
@@ -2196,14 +2458,14 @@ async function rerankScores(s, query, docs, o) {
   }
 }
 function blendOrder(scores, blend) {
-  const n = scores.length;
+  const n3 = scores.length;
   const idx = scores.map((_, i) => i);
   const byRerank = [...idx].sort((a, b) => scores[b] - scores[a] || a - b);
-  const rr = new Array(n);
+  const rr = new Array(n3);
   byRerank.forEach((c, pos) => {
     rr[c] = pos;
   });
-  const norm = (rank) => n > 1 ? 1 - rank / (n - 1) : 1;
+  const norm = (rank) => n3 > 1 ? 1 - rank / (n3 - 1) : 1;
   const total = idx.map((i) => (1 - blend) * norm(i) + blend * norm(rr[i]));
   return idx.sort((a, b) => total[b] - total[a] || scores[b] - scores[a] || a - b);
 }
@@ -2288,6 +2550,551 @@ function formatRerank(r) {
     default:
       return [`rerank ${r.state}  ${ms}${where} (top ${r.topN} passages of at most ${r.maxChars} characters, blend ${r.blend})${r.state === "configured" ? "; the endpoint is not probed here (nexus-librarian doctor)" : ""}${r.keySet === false ? "; the variable named in apiKeyEnv is not set" : ""}`];
   }
+}
+
+// src/graphStore.ts
+import { randomBytes as randomBytes2 } from "node:crypto";
+import fs8 from "node:fs";
+import path10 from "node:path";
+var graphDir = (storeDir, corpusId) => path10.dirname(indexPath(storeDir, corpusId));
+var graphPath = (storeDir, corpusId) => path10.join(graphDir(storeDir, corpusId), GRAPH_FILE);
+var graphDocsPath = (storeDir, corpusId) => path10.join(graphDir(storeDir, corpusId), GRAPH_DOCS_FILE);
+function writeJsonAtomic(file, value) {
+  fs8.mkdirSync(path10.dirname(file), { recursive: true, mode: 448 });
+  const tmp = `${file}.${process.pid}.${randomBytes2(3).toString("hex")}.tmp`;
+  try {
+    fs8.writeFileSync(tmp, JSON.stringify(value), { mode: 384 });
+    fs8.chmodSync(tmp, 384);
+    fs8.renameSync(tmp, file);
+  } catch (e) {
+    try {
+      fs8.unlinkSync(tmp);
+    } catch {
+    }
+    throw e;
+  }
+}
+var isObj5 = (x) => !!x && typeof x === "object" && !Array.isArray(x);
+function readGraphFile(file) {
+  let j;
+  try {
+    j = JSON.parse(fs8.readFileSync(file, "utf8"));
+  } catch {
+    return null;
+  }
+  if (!isObj5(j) || j["version"] !== GRAPH_VERSION || !isObj5(j["entities"]) || !isObj5(j["mentions"]) || !isObj5(j["chunks"]) || !Array.isArray(j["relations"]) || !Array.isArray(j["documents"]) || !isObj5(j["counts"])) return null;
+  return j;
+}
+function readDocsCache(file) {
+  let j;
+  try {
+    j = JSON.parse(fs8.readFileSync(file, "utf8"));
+  } catch {
+    return null;
+  }
+  if (!isObj5(j) || j["version"] !== 1 || j["rulesVersion"] !== GRAPH_RULES_VERSION || typeof j["settingsKey"] !== "string" || !isObj5(j["docs"])) return null;
+  return j;
+}
+var memo3 = /* @__PURE__ */ new Map();
+function loadGraphFile(storeDir, corpusId) {
+  const file = graphPath(storeDir, corpusId);
+  let st;
+  try {
+    st = fs8.statSync(file);
+  } catch {
+    memo3.delete(file);
+    return null;
+  }
+  const hit = memo3.get(file);
+  if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) return hit.graph;
+  const graph = readGraphFile(file);
+  memo3.set(file, { mtimeMs: st.mtimeMs, size: st.size, graph });
+  return graph;
+}
+function forgetGraph(storeDir, corpusId) {
+  memo3.delete(graphPath(storeDir, corpusId));
+}
+
+// src/graphRules.ts
+import crypto4 from "node:crypto";
+var CONTROL = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb]/g;
+function cleanName(s) {
+  let t = s.normalize("NFKC").replace(CONTROL, " ").replace(/\s+/g, " ").trim();
+  t = t.replace(/^[\s*_`"'“”‘’«»[\](){}<>#:;,.\-–—]+/, "").replace(/[\s*_`"'“”‘’«»[\](){}<>#:;,.\-–—]+$/, "");
+  return t.length > 80 ? t.slice(0, 80).trim() : t;
+}
+function oneLine(s, max = 160) {
+  const t = s.replace(CONTROL, " ").replace(/\s+/g, " ").trim();
+  return t.length > max ? t.slice(0, max - 1).trimEnd() + "\u2026" : t;
+}
+function slug(s) {
+  const t = s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  if (t.length <= 80) return t;
+  return t.slice(0, 70).replace(/-+$/g, "") + "-" + crypto4.createHash("sha1").update(t).digest("hex").slice(0, 8);
+}
+function singular(w) {
+  if (w.length < 4) return w;
+  if (/ies$/.test(w) && w.length > 4) return w.slice(0, -3) + "y";
+  if (/(?:ss|us|is|ous)$/.test(w)) return w;
+  if (/(?:[sxz]|ch|sh)es$/.test(w)) return w.slice(0, -2);
+  if (/s$/.test(w)) return w.slice(0, -1);
+  return w;
+}
+function termKey(name) {
+  const words = name.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}\s/-]+/gu, " ").split(/\s+/).filter(Boolean);
+  if (words.length) words[words.length - 1] = singular(words[words.length - 1]);
+  return words.join(" ");
+}
+var identKey = (name) => name.normalize("NFKC").toUpperCase().replace(/[\s\u00a0_-]+/g, "-");
+var standardName = (name) => name.replace(/^([A-Z]+(?:\/[A-Z]+)?)[\s\u00a0-]+/, "$1 ");
+var GIVEN = new Set("james john robert michael william david richard joseph thomas charles christopher daniel matthew anthony mark donald steven paul andrew joshua kenneth kevin brian george timothy ronald edward jason jeffrey ryan jacob gary nicholas eric jonathan stephen larry justin scott brandon benjamin samuel gregory alexander frank patrick raymond jack dennis jerry tyler aaron jose adam nathan henry douglas zachary peter kyle walter ethan jeremy harold keith christian roger noah gerald carl terry sean austin arthur lawrence jesse dylan bryan joe jordan billy bruce albert willie gabriel logan alan juan wayne roy ralph randy eugene vincent russell elijah louis bobby philip johnny mary patricia jennifer linda elizabeth barbara susan jessica sarah karen lisa nancy betty margaret sandra ashley kimberly emily donna michelle carol amanda dorothy melissa deborah stephanie rebecca sharon laura cynthia kathleen amy angela shirley anna brenda pamela emma nicole helen samantha katherine christine debra rachel carolyn janet catherine maria heather diane ruth julie olivia joyce virginia victoria kelly lauren christina joan evelyn judith megan andrea cheryl hannah jacqueline martha gloria teresa ann sara madison frances kathryn janice jean abigail alice julia judy sophia grace denise amber doris marilyn danielle beverly isabella theresa diana natalie brittany charlotte marie kayla alexis lori pierre jean luc marc hans klaus stefan jurgen wolfgang dieter heinz carlos miguel luis pedro jorge pablo diego fernando antonio manuel francisco javier ricardo raul sergio giovanni marco paolo giuseppe luca matteo andrei ivan dmitri sergei vladimir boris olga natasha irina svetlana wei li chen hiroshi takeshi kenji akira yuki haruto ahmed mohamed mohammed ali omar hassan ibrahim fatima aisha priya anil rajesh sanjay amit sunita ananya lars sven erik nils anders ingrid astrid magnus".split(/\s+/));
+var TITLE_WORDS = /* @__PURE__ */ new Set(["mr", "mrs", "ms", "miss", "dr", "prof", "sir", "mx", "herr", "frau", "mme", "mlle", "sra", "sig"]);
+function looksLikePerson(name) {
+  const n3 = name.trim();
+  if (!n3 || /\d/.test(n3)) return false;
+  const words = n3.split(/\s+/);
+  if (words.length < 2 || words.length > 4) return false;
+  if (TITLE_WORDS.has(words[0].toLowerCase().replace(/\.$/, "")) && new RegExp("^\\p{Lu}", "u").test(words[1])) return true;
+  if (/^(?:jr|sr|ii|iii|phd|md)\.?$/i.test(words[words.length - 1]) && words.length >= 2) return true;
+  return words.every((w) => new RegExp("^\\p{Lu}[\\p{L}'\u2019.-]*$", "u").test(w)) && GIVEN.has(words[0].toLowerCase().replace(/[^\p{L}]/gu, ""));
+}
+var STOP_TERMS = /* @__PURE__ */ new Set(["scope", "purpose", "definition", "definitions", "responsibility", "responsibilities", "general", "overview", "introduction", "references", "reference", "procedure", "procedures", "note", "notes", "example", "examples", "summary", "contents", "appendix", "revision", "history", "abbreviations", "abbreviation", "terms", "term", "description", "details", "status", "owner", "author", "date", "version", "title", "page", "section", "table", "figure", "yes", "no", "none", "n/a", "tbd", "step", "steps", "warning", "caution", "important", "see", "required", "optional"]);
+var FIELD_LABELS = /^(?:author|authors|owner|approved(?: by)?|prepared(?: by)?|reviewed(?: by)?|issued(?: by)?|checked(?: by)?|signed(?: by)?|signature|department|dept|revision|rev|version|date|effective(?: date)?|review(?: date)?|status|document(?: no\.?| number| id)?|doc(?: no\.?| number| id)?|classification|class|contact|phone|tel|email|e-mail|title|subject|distribution|supersedes|page|pages|copy|location|site|name)$/i;
+var PEOPLE_SECTION = /(?:contact|team|staff|people|personnel|author|approv|signature|sign-?off|revision history|distribution|owner|committee|attendee|reviewer|prepared by|issued by)/i;
+var GLOSSARY_SECTION = /(?:glossar|definition|terminology|abbreviation|acronym|terms)/i;
+var FUNCTION_WORDS = /* @__PURE__ */ new Set(["of", "and", "the", "for", "per", "to", "in", "on", "a", "an", "by", "with", "or", "de", "la", "des", "du", "von", "der", "und", "fur", "f\xFCr"]);
+var NOT_A_SUBJECT = /* @__PURE__ */ new Set(["this", "that", "it", "which", "what", "there", "these", "those", "here", "where", "when", "who", "he", "she", "they", "we", "you", "i", "also", "if", "then", "thus", "however", "therefore", "note", "because", "as", "while", "and", "but", "or", "so", "each", "any", "all", "some", "no", "one"]);
+var okTerm = (name) => {
+  if (name.length < 2 || name.length > 60) return false;
+  const words = name.split(/\s+/);
+  if (words.length > 6) return false;
+  if (!new RegExp("\\p{L}", "u").test(name)) return false;
+  const k = name.toLowerCase();
+  if (STOP_TERMS.has(k) || FIELD_LABELS.test(name)) return false;
+  if (looksLikePerson(name)) return false;
+  return true;
+};
+var lineAt = (text2, pos) => {
+  const a = text2.lastIndexOf("\n", pos - 1) + 1;
+  const b = text2.indexOf("\n", pos);
+  return { start: a, end: b < 0 ? text2.length : b };
+};
+function boldLabels(text2, inPeopleSection, out) {
+  if (inPeopleSection) return;
+  const rules = [
+    /^[ \t]*(?:[-*+][ \t]+|\d{1,3}[.)][ \t]+)?(?:\*\*|__)([^*_\n]{2,60}?)(?:\*\*|__)[ \t]*[:：][ \t]*(?=\S)/gm,
+    /^[ \t]*(?:[-*+][ \t]+|\d{1,3}[.)][ \t]+)?(?:\*\*|__)([^*_\n]{2,60}?)[ \t]*[:：](?:\*\*|__)[ \t]*(?=\S)/gm
+  ];
+  for (const rx of rules) for (const m of text2.matchAll(rx)) {
+    const name = cleanName(m[1] ?? "");
+    const rest = text2.slice((m.index ?? 0) + m[0].length, lineAt(text2, (m.index ?? 0) + m[0].length).end);
+    if (rest.trim().length < 12 || !okTerm(name)) continue;
+    out.push({ kind: "term", name, pos: m.index ?? 0, def: true });
+  }
+}
+function abbreviations(text2, out) {
+  for (const m of text2.matchAll(/\(([A-Z][A-Z0-9]{1,9})\)/g)) {
+    const abbr = m[1];
+    const before = text2.slice(Math.max(0, (m.index ?? 0) - 90), m.index ?? 0);
+    const words = before.replace(/[^\p{L}\p{N}'’\s/-]+/gu, " ").split(/\s+/).filter(Boolean);
+    if (words.length < 2) continue;
+    for (let n3 = abbr.length; n3 <= Math.min(words.length, abbr.length + 3); n3++) {
+      const cand = words.slice(-n3);
+      const sig = cand.filter((w) => !FUNCTION_WORDS.has(w.toLowerCase())).map((w) => w[0].toUpperCase()).join("");
+      const sigAll = cand.map((w) => w[0].toUpperCase()).join("");
+      if ((sig === abbr || sigAll === abbr) && !FUNCTION_WORDS.has(cand[0].toLowerCase())) {
+        const name = cleanName(cand.join(" "));
+        if (okTerm(name)) out.push({ kind: "term", name, aliases: [abbr], pos: m.index ?? 0, def: true });
+        break;
+      }
+    }
+  }
+}
+function splitRow(line) {
+  const t = line.trim();
+  if (!t.startsWith("|") || t.length < 3) return null;
+  return t.replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+}
+var isSeparatorRow = (cells) => cells.length > 0 && cells.every((c) => /^:?-{2,}:?$/.test(c));
+var plainCell = (c) => cleanName(c.replace(/<br\s*\/?>/gi, " ").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_`]/g, ""));
+function glossaryTables(text2, glossary, out) {
+  const lines = text2.split("\n");
+  let abbrCol = false;
+  let termCol = false;
+  let pos = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const here = pos;
+    pos += line.length + 1;
+    const cells = splitRow(line);
+    if (!cells) {
+      abbrCol = false;
+      termCol = false;
+      continue;
+    }
+    const next = i + 1 < lines.length ? splitRow(lines[i + 1]) : null;
+    if (next && isSeparatorRow(next) && !isSeparatorRow(cells)) {
+      const h = (cells[0] ?? "").toLowerCase();
+      abbrCol = /^(?:abbreviation|acronym|abbr\.?)s?$/.test(h);
+      termCol = /^(?:term|word|name|keyword)s?$/.test(h) || abbrCol;
+      continue;
+    }
+    if (isSeparatorRow(cells) || cells.length < 2) continue;
+    if (!termCol && !glossary) continue;
+    const first = plainCell(cells[0]);
+    const second = plainCell(cells[1]);
+    if (abbrCol && /^[A-Z][A-Z0-9/.&-]{1,11}$/.test(first) && second && second.split(/\s+/).length <= 8) {
+      if (okTerm(second)) out.push({ kind: "term", name: second, aliases: [first], pos: here, def: true });
+    } else if (okTerm(first) && second.length >= 8) out.push({ kind: "term", name: first, pos: here, def: true });
+  }
+}
+function means(text2, out) {
+  const verb = "(?:means|shall mean|is defined as|are defined as|is the term for)";
+  for (const m of text2.matchAll(new RegExp(`["\u201C]([\\p{L}][\\p{L}\\p{N} '\u2019/-]{1,50}?)["\u201D]\\s+${verb}\\b`, "gu"))) {
+    const name = cleanName(m[1]);
+    if (okTerm(name)) out.push({ kind: "term", name, pos: m.index ?? 0, def: true });
+  }
+  for (const m of text2.matchAll(new RegExp(`(?:^|[.!?]\\s+|\\n)(?:\\*\\*|__)?(\\p{Lu}[\\p{L}\\p{N}'\u2019/-]*(?:[ \\t]+[\\p{L}\\p{N}'\u2019/-]+){0,4}?)(?:\\*\\*|__)?[ \\t]+${verb}\\b`, "gu"))) {
+    const name = cleanName(m[1]);
+    if (NOT_A_SUBJECT.has(name.split(/\s+/)[0].toLowerCase()) || /^(?:the|a|an)\s/i.test(name) || !okTerm(name)) continue;
+    out.push({ kind: "term", name, pos: (m.index ?? 0) + m[0].indexOf(m[1]), def: true });
+  }
+}
+function plainDefinitions(text2, out) {
+  for (const m of text2.matchAll(new RegExp("^[ \\t]*(?:[-*+][ \\t]+)?(\\p{Lu}[^:\\n|]{1,50}?)[ \\t]*[:\u2013\u2014][ \\t]+(\\S[^\\n]{10,})$", "gmu"))) {
+    const name = cleanName(m[1].replace(/[*_`]/g, ""));
+    if (okTerm(name) && !/^(?:https?|mailto|see|note|example)$/i.test(name)) out.push({ kind: "term", name, pos: m.index ?? 0, def: true });
+  }
+}
+var blankLinkTargets = (text2) => text2.replace(/\]\(([^)\n]{0,300})\)/g, (m) => "](" + " ".repeat(m.length - 3) + ")");
+var SECTION_REF = /\b(?:see|per|refer(?:ring)?\s+to|in\s+accordance\s+with|as\s+(?:per|described\s+in)|according\s+to)\s+(?:also\s+)?(?:the\s+)?(?:section|clause|paragraph|§)\s*(\d{1,3}(?:\.\d{1,3}){0,4})\b(?!\s+of\b)/gi;
+var LINK = /\[([^\]\n]{0,200})\]\(\s*<?([^)\s>]{1,300})>?(?:\s+"[^"\n]*")?\s*\)/g;
+function makeMatchers(s) {
+  return { runners: s.patterns.map((p) => ({ kind: p.kind, builtin: p.builtin, runner: p.builtin ? directRunner(p.source, p.flags) : guardedRunner(p.source, p.flags) })) };
+}
+function extractChunk(c, key, m, timeouts) {
+  const trail = c.heading ? c.heading.split(" \u203A ").filter(Boolean) : [];
+  const text2 = c.text;
+  const found = [];
+  const peopleSection = trail.some((h) => PEOPLE_SECTION.test(h));
+  const glossary = trail.some((h) => GLOSSARY_SECTION.test(h));
+  boldLabels(text2, peopleSection, found);
+  abbreviations(text2, found);
+  glossaryTables(text2, glossary && !peopleSection, found);
+  means(text2, found);
+  if (glossary && !peopleSection) plainDefinitions(text2, found);
+  const scan = blankLinkTargets(text2);
+  const claimed = [];
+  const free = (a, b) => claimed.every(([x, y]) => b <= x || a >= y);
+  m.runners.forEach((p, idx) => {
+    const res = p.runner.run(scan);
+    if (res === "timeout") {
+      timeouts.add(idx);
+      return;
+    }
+    for (const h of res) {
+      const raw = h.group ?? h.text;
+      const at = h.group !== void 0 ? h.index + Math.max(0, h.text.indexOf(h.group)) : h.index;
+      const end = at + raw.length;
+      if (!free(at, end)) continue;
+      let name = cleanName(raw);
+      if (!name) continue;
+      if (p.kind === "standard") name = standardName(name);
+      if (p.builtin && p.kind === "part" && !/\d/.test(name)) continue;
+      if (!p.builtin && looksLikePerson(name)) continue;
+      claimed.push([at, end]);
+      found.push({ kind: p.kind, name, pos: at });
+    }
+  });
+  found.sort((a, b) => a.pos - b.pos);
+  const refs = [];
+  for (const m2 of text2.matchAll(LINK)) {
+    const t = (m2[2] ?? "").trim();
+    if (!t || t.startsWith("#") || /^[a-z][a-z0-9+.-]*:/i.test(t) || t.startsWith("//")) continue;
+    refs.push({ type: "link", target: t, pos: m2.index ?? 0 });
+  }
+  for (const m2 of scan.matchAll(SECTION_REF)) refs.push({ type: "section", number: m2[1], pos: m2.index ?? 0 });
+  return { k: key, t: trail, s: c.start, e: c.end, f: found, r: refs };
+}
+function ownNumbers(rel, firstHeading, head, m) {
+  const docRunners = m.runners.filter((p) => p.kind === "document");
+  const out = [];
+  const stem = rel.split("/").pop().replace(/\.[^.]+$/, "");
+  const where = [stem.replace(/[_.]+/g, " ").replace(new RegExp("-(?=\\p{L})", "gu"), " "), firstHeading, (/(?:document|doc)\.?\s*(?:no\.?|number|id|#)\s*[:|]?\s*([^\n]{2,40})/i.exec(head) ?? [])[1] ?? ""];
+  for (const text2 of where) {
+    if (!text2) continue;
+    for (const p of docRunners) {
+      const res = p.runner.run(text2);
+      if (res === "timeout") continue;
+      for (const h of res) {
+        const n3 = cleanName(h.group ?? h.text);
+        if (n3) out.push(identKey(n3));
+      }
+    }
+    if (out.length) break;
+  }
+  return [...new Set(out)];
+}
+
+// src/graphQuery.ts
+var VIEW_HIT_NODES = 24;
+var VIEW_NEIGHBOURS = 16;
+var VIEW_EDGES = 60;
+var VIEW_RELATED = 8;
+var ENTITY_EDGES = 40;
+var ENTITY_PASSAGES = 20;
+var ENTITY_DOCUMENTS = 20;
+var KIND_PRIORITY = { references: 3, related_to: 2, part_of: 1 };
+function graphLibraries(cfg, env, corpora = cfg.corpora) {
+  const out = [];
+  for (const c of corpora) {
+    const r = resolveGraph(cfg, c, env);
+    if (r.kind === "on") out.push({ c, key: r.s.key });
+  }
+  return out;
+}
+var graphActive = (cfg, env = process.env) => graphLibraries(cfg, env).length > 0;
+var loadedMemo = /* @__PURE__ */ new WeakMap();
+function prepare(c, g) {
+  let m = loadedMemo.get(g);
+  if (!m) {
+    const chunkEnts = /* @__PURE__ */ new Map();
+    const adj = /* @__PURE__ */ new Map();
+    const byName = /* @__PURE__ */ new Map();
+    for (const [id, keys] of Object.entries(g.mentions)) for (const k of keys) {
+      const l = chunkEnts.get(k);
+      if (l) l.push(id);
+      else chunkEnts.set(k, [id]);
+    }
+    for (const r of g.relations) {
+      for (const end of [r.src, r.dst]) {
+        const l = adj.get(end);
+        if (l) l.push(r);
+        else adj.set(end, [r]);
+      }
+    }
+    const add = (n3, id) => {
+      for (const k of /* @__PURE__ */ new Set([termKey(n3), identKey(n3).toLowerCase()])) {
+        if (!k) continue;
+        const l = byName.get(k);
+        if (l) {
+          if (!l.includes(id)) l.push(id);
+        } else byName.set(k, [id]);
+      }
+    };
+    for (const [id, e] of Object.entries(g.entities)) {
+      add(e.name, id);
+      for (const a of e.aliases ?? []) add(a, id);
+    }
+    m = { chunkEnts, adj, byName };
+    loadedMemo.set(g, m);
+  }
+  return { c, g, ...m };
+}
+var text = (s, max = 160) => typeof s === "string" ? oneLine(s, max) : "";
+var nodeOf = (L, id, hit) => {
+  const e = L.g.entities[id];
+  return e ? { id, kind: text(e.kind, 40), name: text(e.name, 100), mentions: e.n, ...hit ? { hit: true } : {} } : null;
+};
+var docOf = (L, di, shared) => {
+  const d = L.g.documents[di];
+  if (!d) return null;
+  return { id: `${L.c.id}:${text(d.rel, 300)}`, title: text(d.title, 120), kind: text(d.ext, 20), drivePath: text(d.rel, 300), ...shared !== void 0 ? { shared } : {} };
+};
+var edgeOf = (r) => ({ src: r.src, dst: r.dst, kind: text(r.kind, 30), weight: r.weight, ...r.evidence ? { evidence: text(r.evidence, 160) } : {} });
+var edgeRank = (a, b) => (KIND_PRIORITY[b.kind] ?? 0) - (KIND_PRIORITY[a.kind] ?? 0) || b.weight - a.weight || (a.id < b.id ? -1 : 1);
+function stateNote(c, g, settingsKey) {
+  if (!g) return `${c.id} has no entity graph yet: run nexus-librarian index ${c.id}.`;
+  if (g.rulesVersion !== GRAPH_RULES_VERSION || g.settingsKey !== settingsKey) return `the entity graph of ${c.id} was made with other rules or settings: run nexus-librarian index ${c.id} to make it again.`;
+  return void 0;
+}
+function viewFor(L, keys, selfDocs) {
+  const hitIds = /* @__PURE__ */ new Map();
+  for (const k of keys) for (const id of L.chunkEnts.get(k) ?? []) hitIds.set(id, (hitIds.get(id) ?? 0) + 1);
+  const ranked = [...hitIds.keys()].filter((id) => L.g.entities[id]).sort((a, b) => {
+    const ea = L.g.entities[a];
+    const eb = L.g.entities[b];
+    return Number(ea.kind === "topic") - Number(eb.kind === "topic") || hitIds.get(b) - hitIds.get(a) || eb.n - ea.n || (a < b ? -1 : 1);
+  }).slice(0, VIEW_HIT_NODES);
+  const nodeIds = new Set(ranked);
+  const hit = new Set(ranked);
+  const cand = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const id of ranked) for (const r of L.adj.get(id) ?? []) if (!seen.has(r.id)) {
+    seen.add(r.id);
+    cand.push(r);
+  }
+  cand.sort(edgeRank);
+  const edges = [];
+  let extra = 0;
+  for (const r of cand) {
+    if (edges.length >= VIEW_EDGES) break;
+    const need = [r.src, r.dst].filter((x) => !nodeIds.has(x) && L.g.entities[x]);
+    if (need.length && extra + need.length > VIEW_NEIGHBOURS) continue;
+    if (![r.src, r.dst].every((x) => L.g.entities[x])) continue;
+    for (const x of need) {
+      nodeIds.add(x);
+      extra++;
+    }
+    edges.push(r);
+  }
+  const nodes = [...nodeIds].map((id) => nodeOf(L, id, hit.has(id))).filter((n3) => !!n3);
+  const shared = /* @__PURE__ */ new Map();
+  for (const id of ranked) {
+    const e = L.g.entities[id];
+    if (e.kind === "topic") continue;
+    for (const k of L.g.mentions[id] ?? []) {
+      const di = L.g.chunks[k]?.[0];
+      if (di !== void 0 && !selfDocs.has(di)) (shared.get(di) ?? shared.set(di, /* @__PURE__ */ new Set()).get(di)).add(id);
+    }
+    if (e.doc !== void 0 && !selfDocs.has(e.doc)) (shared.get(e.doc) ?? shared.set(e.doc, /* @__PURE__ */ new Set()).get(e.doc)).add(id);
+  }
+  const related = [...shared.entries()].map(([di, s]) => ({ di, n: s.size })).sort((a, b) => b.n - a.n || (L.g.documents[a.di].rel < L.g.documents[b.di].rel ? -1 : 1)).slice(0, VIEW_RELATED).map((x) => docOf(L, x.di, x.n)).filter((d) => !!d);
+  return { graph: { nodes, edges: edges.map(edgeOf) }, related };
+}
+var lookupMemo = /* @__PURE__ */ new WeakMap();
+function keyLookup(c, store, chunks) {
+  let m = lookupMemo.get(chunks);
+  if (m) return m;
+  const keys = chunkKeys(c, store, chunks);
+  m = /* @__PURE__ */ new Map();
+  chunks.forEach((ch, i) => m.set(`${ch.loc?.src ?? ch.file}|${ch.start}|${ch.end}`, keys[i]));
+  lookupMemo.set(chunks, m);
+  return m;
+}
+function graphForHits(cfg, store, env, hits, searched) {
+  const libs = graphLibraries(cfg, env, cfg.corpora.filter((c) => searched.includes(c.id)));
+  if (!libs.length) return null;
+  const nodes = [];
+  const edges = [];
+  const related = [];
+  const notes = [];
+  for (const { c, key } of libs) {
+    const g = loadGraphFile(store, c.id);
+    const n3 = stateNote(c, g, key);
+    if (n3) notes.push(n3);
+    if (!g) continue;
+    const mine = hits.filter((h) => h.corpus === c.id);
+    if (!mine.length) continue;
+    let idx;
+    try {
+      idx = buildIndex(c, store);
+    } catch {
+      continue;
+    }
+    const lookup = keyLookup(c, store, idx.chunks);
+    const keys = /* @__PURE__ */ new Set();
+    const L = prepare(c, g);
+    const selfDocs = /* @__PURE__ */ new Set();
+    for (const h of mine) {
+      const k = lookup.get(`${h.file}|${h.start}|${h.end}`);
+      if (k) keys.add(k);
+      const di = g.documents.findIndex((d) => d.rel === h.rel);
+      if (di >= 0) selfDocs.add(di);
+    }
+    const v = viewFor(L, keys, selfDocs);
+    nodes.push(...v.graph.nodes);
+    edges.push(...v.graph.edges);
+    related.push(...v.related);
+  }
+  const keepNodes = nodes.sort((a, b) => Number(!!b.hit) - Number(!!a.hit) || (b.mentions ?? 0) - (a.mentions ?? 0)).slice(0, VIEW_HIT_NODES + VIEW_NEIGHBOURS);
+  const ids = new Set(keepNodes.map((x) => x.id));
+  return { graph: { nodes: keepNodes, edges: edges.filter((e) => ids.has(e.src) && ids.has(e.dst)).slice(0, VIEW_EDGES) }, related: related.sort((a, b) => (b.shared ?? 0) - (a.shared ?? 0) || (a.id < b.id ? -1 : 1)).slice(0, VIEW_RELATED), ...notes.length ? { note: notes.join(" ") } : {} };
+}
+var libOfId = (libs, ref) => libs.map((l) => l.c).filter((c) => ref.startsWith(c.id + ":")).sort((a, b) => b.id.length - a.id.length)[0];
+function entityOf(cfg, store, env, ref, only) {
+  const none = { nodes: [], edges: [], documents: [] };
+  const q = String(ref ?? "").trim();
+  if (!q || q.length > 300) return none;
+  const libs = graphLibraries(cfg, env, cfg.corpora.filter((c) => !only || only.includes(c.id)));
+  const loaded = [];
+  const notes = [];
+  for (const { c, key } of libs) {
+    const g = loadGraphFile(store, c.id);
+    const n3 = stateNote(c, g, key);
+    if (n3) notes.push(n3);
+    if (g) loaded.push({ L: prepare(c, g), key });
+  }
+  const pick = (L2, id2) => Object.prototype.hasOwnProperty.call(L2.g.entities, id2) ? { L: L2, id: id2 } : void 0;
+  let found = [];
+  const lib = libOfId(libs, q);
+  if (lib) {
+    const L2 = loaded.find((x) => x.L.c.id === lib.id)?.L;
+    const p = L2 && pick(L2, q);
+    if (p) found = [p];
+  }
+  if (!found.length) {
+    const k1 = termKey(q);
+    const k2 = identKey(q).toLowerCase();
+    for (const { L: L2 } of loaded) {
+      const ids = /* @__PURE__ */ new Set([...L2.byName.get(k1) ?? [], ...L2.byName.get(k2) ?? []]);
+      for (const id2 of [...ids].sort()) found.push({ L: L2, id: id2 });
+    }
+  }
+  const note = notes.length ? notes.join(" ") : void 0;
+  if (!found.length) return { ...none, ...note ? { note } : {} };
+  if (found.length > 1) return { ...none, matches: found.slice(0, 10).map((f) => {
+    const e2 = f.L.g.entities[f.id];
+    return { id: f.id, kind: text(e2.kind, 40), name: text(e2.name, 100) };
+  }), ...note ? { note } : {} };
+  const { L, id } = found[0];
+  const e = L.g.entities[id];
+  const rels = [...L.adj.get(id) ?? []].sort(edgeRank).slice(0, ENTITY_EDGES);
+  const nbr = /* @__PURE__ */ new Set();
+  for (const r of rels) for (const x of [r.src, r.dst]) if (x !== id) nbr.add(x);
+  const nodes = [...nbr].map((x) => nodeOf(L, x, false)).filter((n3) => !!n3);
+  const perDoc = /* @__PURE__ */ new Map();
+  const passages = [];
+  for (const k of L.g.mentions[id] ?? []) {
+    const info = L.g.chunks[k];
+    if (!info) continue;
+    perDoc.set(info[0], (perDoc.get(info[0]) ?? 0) + 1);
+    if (passages.length < ENTITY_PASSAGES) {
+      const d = docOf(L, info[0]);
+      if (d) passages.push({ documentId: d.id, heading: text(info[3], 200), lines: `${info[1]}-${info[2]}` });
+    }
+  }
+  const documents = [...perDoc.entries()].sort((a, b) => b[1] - a[1] || (L.g.documents[a[0]].rel < L.g.documents[b[0]].rel ? -1 : 1)).slice(0, ENTITY_DOCUMENTS).map(([di, n3]) => docOf(L, di, n3)).filter((d) => !!d);
+  const self = e;
+  return { entity: { id, kind: text(self.kind, 40), name: text(self.name, 100), mentions: self.n, ...self.aliases?.length ? { aliases: self.aliases.map((a) => text(a, 100)) } : {}, library: L.c.id }, nodes, edges: rels.map(edgeOf), documents, ...passages.length ? { passages } : {}, ...note ? { note } : {} };
+}
+function relatedOf(cfg, store, env, target, only) {
+  const none = { found: false, graph: { nodes: [], edges: [] }, related: [] };
+  const q = String(target ?? "").trim();
+  if (!q || q.length > 600) return none;
+  const libs = graphLibraries(cfg, env, cfg.corpora.filter((c) => !only || only.includes(c.id)));
+  const loaded = [];
+  const notes = [];
+  for (const { c, key } of libs) {
+    const g = loadGraphFile(store, c.id);
+    const n3 = stateNote(c, g, key);
+    if (n3) notes.push(n3);
+    if (g) loaded.push({ L: prepare(c, g), key });
+  }
+  const note = notes.length ? notes.join(" ") : void 0;
+  const attempts = [];
+  const lib = libOfId(libs, q);
+  const lineRx = /^(.*):(\d+)(?:-(\d+))?$/;
+  for (const base of [{ lib, rest: lib ? q.slice(lib.id.length + 1) : q }, ...lib ? [{ lib: void 0, rest: q }] : []]) {
+    const m = lineRx.exec(base.rest);
+    if (m) attempts.push({ ...base.lib ? { lib: base.lib } : {}, rest: m[1], lines: [Number(m[2]), Number(m[3] ?? m[2])] });
+    attempts.push({ ...base.lib ? { lib: base.lib } : {}, rest: base.rest });
+  }
+  for (const a of attempts) {
+    for (const { L } of loaded) {
+      if (a.lib && L.c.id !== a.lib.id) continue;
+      const lc = a.rest.toLowerCase();
+      const di = L.g.documents.findIndex((d2) => d2.rel === a.rest);
+      const at = di >= 0 ? di : L.g.documents.findIndex((d2) => d2.rel.toLowerCase() === lc);
+      if (at < 0) continue;
+      const keys = /* @__PURE__ */ new Set();
+      for (const [k, info] of Object.entries(L.g.chunks)) if (info[0] === at && (!a.lines || info[1] <= a.lines[1] && info[2] >= a.lines[0])) keys.add(k);
+      const v = viewFor(L, keys, /* @__PURE__ */ new Set([at]));
+      const d = docOf(L, at);
+      return { found: true, target: { library: L.c.id, documentId: d.id, ...a.lines ? { passage: `${a.lines[0]}-${a.lines[1]}` } : {} }, graph: v.graph, related: v.related, ...note ? { note } : {} };
+    }
+  }
+  return { ...none, ...note ? { note } : {} };
 }
 
 // src/metaFilter.ts
@@ -2398,18 +3205,18 @@ function parseMetaFlags(flags) {
 }
 
 // src/library.ts
-import fs8 from "node:fs";
-import path10 from "node:path";
+import fs9 from "node:fs";
+import path11 from "node:path";
 var canon = (p) => {
   try {
-    return fs8.realpathSync(p);
+    return fs9.realpathSync(p);
   } catch {
-    return path10.resolve(p);
+    return path11.resolve(p);
   }
 };
 function isInside(outer, inner) {
-  const rel = path10.relative(outer, inner);
-  return rel === "" || !rel.startsWith("..") && !path10.isAbsolute(rel);
+  const rel = path11.relative(outer, inner);
+  return rel === "" || !rel.startsWith("..") && !path11.isAbsolute(rel);
 }
 function resolveScope(cfg, cwd = process.cwd(), all = false) {
   if (cfg.allowedCorpora) return { corpora: cfg.corpora, reason: "all" };
@@ -2531,6 +3338,9 @@ function openLibrary(cfg = loadConfig(), env = process.env, lo = {}) {
     },
     search: search2,
     searchAsync: searchAsync2,
+    graph: (hits, plan) => graphForHits(cfg, store, env, hits, plan.searched.map((e) => e.id)),
+    entity: (ref, only) => entityOf(cfg, store, env, ref, only),
+    related: (target, only) => relatedOf(cfg, store, env, target, only),
     plan: (opts = {}) => planSearch(cfg, opts),
     better: (query, hits, plan) => betterElsewhere(cfg, store, env, query, hits, plan),
     pending: (plan) => plan.searched.flatMap((p) => {
@@ -2561,6 +3371,465 @@ Sources
 ${src}` : ""}`;
 }
 
+// src/graphBuild.ts
+import crypto5 from "node:crypto";
+import path12 from "node:path";
+var TOPIC_KIND = "topic";
+var DOC_KIND = "document";
+var TERM_KIND = "term";
+var IDENT_KINDS = /* @__PURE__ */ new Set(["standard", "document", "part"]);
+var COMENTION_PER_PASSAGE = 12;
+var DICT_GROUP = 300;
+var PLURAL = "(?:es|s)?";
+var ABBR_NAME = /^[A-Z][A-Z0-9/.&-]{1,11}$/;
+var sha1 = (...parts) => {
+  const h = crypto5.createHash("sha1");
+  for (const p of parts) h.update(p).update("\0");
+  return h.digest("hex");
+};
+var escapeRx = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function mergeGraph(corpus, docs, textOf2, s, meta) {
+  const idOf = (kind, name) => {
+    const base = slug(IDENT_KINDS.has(kind) ? identKey(name) : termKey(name));
+    const k = kind.replace(/[^a-z0-9_-]/g, "");
+    return `${corpus}:${k}:${base || "u-" + sha1(name).slice(0, 10)}`;
+  };
+  const ents = /* @__PURE__ */ new Map();
+  const rels = /* @__PURE__ */ new Map();
+  const getEnt = (kind, name, id = idOf(kind, name)) => {
+    let e = ents.get(id);
+    if (!e) {
+      e = { id, kind, name, aliases: /* @__PURE__ */ new Set(), keys: /* @__PURE__ */ new Set(), n: 0 };
+      ents.set(id, e);
+    }
+    return e;
+  };
+  const alias = (e, a) => {
+    const t = cleanName(a);
+    if (t && t.toLowerCase() !== e.name.toLowerCase() && e.aliases.size < 8) e.aliases.add(t);
+  };
+  const addRel = (kind, src, dst, chunkKey2, evidence) => {
+    if (src === dst) return;
+    const [a, b] = kind === "related_to" && src > dst ? [dst, src] : [src, dst];
+    const id = "r_" + sha1(kind, a, b).slice(0, 12);
+    const r = rels.get(id);
+    if (r) {
+      if (kind !== "part_of") r.weight++;
+      return;
+    }
+    rels.set(id, { id, kind, src: a, dst: b, weight: 1, evidence, chunkKey: chunkKey2 });
+  };
+  const ev = (key, pos) => {
+    const t = textOf2(key);
+    if (!t) return "";
+    const a = t.lastIndexOf("\n", pos - 1) + 1;
+    const b = t.indexOf("\n", pos);
+    return oneLine(t.slice(a, b < 0 ? t.length : b), 140);
+  };
+  const mentionOf = (e, key) => {
+    if (!e.keys.has(key)) {
+      e.keys.add(key);
+      e.n++;
+    }
+  };
+  const stemOf = (rel) => rel.split("/").pop().replace(/\.[^.]+$/, "");
+  const stemCount = /* @__PURE__ */ new Map();
+  for (const d of docs) stemCount.set(stemOf(d.rel).toLowerCase(), (stemCount.get(stemOf(d.rel).toLowerCase()) ?? 0) + 1);
+  const docName = docs.map((d) => d.numbers[0] ?? ((stemCount.get(stemOf(d.rel).toLowerCase()) ?? 1) > 1 ? d.rel.replace(/\.[^.]+$/, "") : stemOf(d.rel)));
+  const docEntId = docs.map((_, i) => idOf(DOC_KIND, docName[i]));
+  const numberIndex = /* @__PURE__ */ new Map();
+  docs.forEach((d, i) => {
+    for (const n3 of d.numbers) if (!numberIndex.has(n3)) numberIndex.set(n3, i);
+  });
+  const relIndex = /* @__PURE__ */ new Map();
+  docs.forEach((d, i) => {
+    const lc = d.rel.toLowerCase();
+    relIndex.set(lc, i);
+    const noExt = lc.replace(/\.[^./]+$/, "");
+    if (!relIndex.has(noExt)) relIndex.set(noExt, i);
+  });
+  const docEnt = (i) => {
+    const e = getEnt(DOC_KIND, docName[i], docEntId[i]);
+    e.doc = i;
+    return e;
+  };
+  const resolveLink = (target, fromRel) => {
+    let t = target.split("#")[0].split("?")[0];
+    if (!t) return void 0;
+    try {
+      t = decodeURIComponent(t);
+    } catch {
+    }
+    const joined = t.startsWith("/") ? t.slice(1) : path12.posix.join(path12.posix.dirname(fromRel), t);
+    const norm = path12.posix.normalize(joined);
+    if (norm.startsWith("../") || norm === ".." || path12.posix.isAbsolute(norm)) return void 0;
+    const lc = norm.toLowerCase();
+    return relIndex.get(lc) ?? relIndex.get(lc.replace(/\.[^./]+$/, "")) ?? relIndex.get(lc + ".md");
+  };
+  const terms = /* @__PURE__ */ new Map();
+  const abbrOf = /* @__PURE__ */ new Map();
+  const defsOf = (f) => f.filter((x) => x.def && x.kind === TERM_KIND);
+  for (const d of docs) for (const c of d.chunks) for (const f of defsOf(c.f)) for (const a of f.aliases ?? []) {
+    if (!abbrOf.has(a)) abbrOf.set(a, termKey(f.name));
+  }
+  for (const d of docs) for (const c of d.chunks) for (const f of defsOf(c.f)) {
+    let key = termKey(f.name);
+    const redirect = ABBR_NAME.test(f.name) ? abbrOf.get(f.name) : void 0;
+    if (redirect && redirect !== key) key = redirect;
+    const t = terms.get(key) ?? { name: redirect ? terms.get(redirect)?.name ?? f.name : f.name, aliases: /* @__PURE__ */ new Set() };
+    terms.set(key, t);
+    if (f.name !== t.name) t.aliases.add(f.name);
+    for (const a of f.aliases ?? []) t.aliases.add(a);
+  }
+  const dictNames = [];
+  const dictAbbr = /* @__PURE__ */ new Map();
+  const formKey = /* @__PURE__ */ new Map();
+  const addForm = (key, form) => {
+    if (ABBR_NAME.test(form)) {
+      if (!dictAbbr.has(form)) dictAbbr.set(form, key);
+    } else if (form.length >= 3 && !/^\d+$/.test(form)) {
+      dictNames.push({ key, form });
+      if (!formKey.has(termKey(form))) formKey.set(termKey(form), key);
+    }
+  };
+  for (const [key, t] of terms) {
+    addForm(key, t.name);
+    for (const a of t.aliases) addForm(key, a);
+  }
+  const nameRx = [];
+  dictNames.sort((a, b) => b.form.length - a.form.length || (a.form < b.form ? -1 : 1));
+  for (let i = 0; i < dictNames.length; i += DICT_GROUP) nameRx.push(new RegExp(`(?<![\\p{L}\\p{N}])(?:${dictNames.slice(i, i + DICT_GROUP).map((x) => escapeRx(x.form).replace(/\s+/g, "\\s+")).join("|")})${PLURAL}(?![\\p{L}\\p{N}])`, "giu"));
+  const abbrKeys = [...dictAbbr.keys()].sort((a, b) => b.length - a.length || (a < b ? -1 : 1));
+  const abbrRx = [];
+  for (let i = 0; i < abbrKeys.length; i += DICT_GROUP) abbrRx.push(new RegExp(`(?<![\\p{L}\\p{N}])(?:${abbrKeys.slice(i, i + DICT_GROUP).map(escapeRx).join("|")})(?![\\p{L}\\p{N}])`, "gu"));
+  const termEnt = (key) => {
+    const t = terms.get(key);
+    const e = getEnt(TERM_KIND, t.name, idOf(TERM_KIND, t.name));
+    for (const a of t.aliases) alias(e, a);
+    return e;
+  };
+  const dictionaryHits = (text2) => {
+    const out = [];
+    for (const rx of nameRx) for (const m of text2.matchAll(rx)) {
+      const k2 = formKey.get(termKey(m[0].replace(/\s+/g, " ")));
+      if (k2 && terms.has(k2)) out.push({ key: k2, pos: m.index ?? 0 });
+    }
+    for (const rx of abbrRx) for (const m of text2.matchAll(rx)) {
+      const key = dictAbbr.get(m[0]);
+      if (key) out.push({ key, pos: m.index ?? 0 });
+    }
+    return out;
+  };
+  const chunkInfo = /* @__PURE__ */ new Map();
+  const mentionKeys = /* @__PURE__ */ new Set();
+  docs.forEach((d, di) => {
+    const title = d.chunks.find((c) => c.t.length)?.t[0] ?? stemOf(d.rel);
+    const stem = stemOf(d.rel);
+    const topicIdByPath = /* @__PURE__ */ new Map();
+    const numbering = /* @__PURE__ */ new Map();
+    const topicFor = (path0) => {
+      if (!s.topics) return void 0;
+      const kept2 = [];
+      for (const h of path0) {
+        const n3 = cleanName(h);
+        if (n3 && !looksLikePerson(n3)) kept2.push(n3);
+      }
+      if (!kept2.length) return void 0;
+      const pkey = kept2.join("");
+      const got = topicIdByPath.get(pkey);
+      if (got) return got;
+      const name = (kept2[0].toLowerCase() === title.toLowerCase() ? kept2 : [stem, ...kept2]).join(" \u203A ").slice(0, 160);
+      const id = `${corpus}:${TOPIC_KIND}:${slug(d.rel.replace(/\.[^.]+$/, "") + " " + kept2.join(" ")) || "u-" + sha1(d.rel, pkey).slice(0, 10)}`;
+      const e = getEnt(TOPIC_KIND, name, id);
+      topicIdByPath.set(pkey, e.id);
+      const parent = kept2.length > 1 ? topicFor(kept2.slice(0, -1)) : docEnt(di).id;
+      if (parent) addRel("part_of", e.id, parent, "", "");
+      const num2 = /^(?:section\s+|clause\s+)?(\d{1,3}(?:\.\d{1,3}){0,4})[.)]?\s/i.exec(kept2[kept2.length - 1]);
+      if (num2 && !numbering.has(num2[1])) numbering.set(num2[1], e.id);
+      return e.id;
+    };
+    for (const c of d.chunks) topicFor(c.t);
+    for (const c of d.chunks) {
+      const here = /* @__PURE__ */ new Map();
+      const own = docEnt(di).id;
+      const note = (e, pos) => {
+        mentionOf(e, c.k);
+        if (!here.has(e.id) || here.get(e.id).pos > pos) here.set(e.id, { ent: e, pos });
+      };
+      const leaf = topicFor(c.t);
+      if (leaf) mentionOf(ents.get(leaf), c.k);
+      for (const f of c.f) {
+        if (f.kind === TERM_KIND && f.def) {
+          const key = termKey(f.name);
+          const redirect = ABBR_NAME.test(f.name) ? abbrOf.get(f.name) : void 0;
+          const k2 = terms.has(redirect ?? key) ? redirect ?? key : key;
+          if (terms.has(k2)) note(termEnt(k2), f.pos);
+          continue;
+        }
+        if (f.kind === DOC_KIND) {
+          const di2 = numberIndex.get(identKey(f.name));
+          if (di2 !== void 0) {
+            const t = docEnt(di2);
+            note(t, f.pos);
+            if (di2 !== di) addRel("references", own, t.id, c.k, ev(c.k, f.pos));
+          } else note(getEnt(DOC_KIND, identKey(f.name)), f.pos);
+          continue;
+        }
+        note(getEnt(f.kind, f.name), f.pos);
+      }
+      if (terms.size) {
+        const tx = textOf2(c.k);
+        if (tx) for (const h of dictionaryHits(tx)) note(termEnt(h.key), h.pos);
+      }
+      for (const r of c.r) {
+        if (r.type === "link") {
+          const t = resolveLink(r.target, d.rel);
+          if (t !== void 0 && t !== di) addRel("references", own, docEnt(t).id, c.k, ev(c.k, r.pos));
+        } else {
+          const target = numbering.get(r.number);
+          if (target && target !== leaf) addRel("references", leaf ?? own, target, c.k, ev(c.k, r.pos));
+        }
+      }
+      const named = [...here.values()].filter((x) => x.ent.kind !== TOPIC_KIND && x.ent.id !== own).sort((a, b) => a.pos - b.pos || (a.ent.id < b.ent.id ? -1 : 1)).slice(0, COMENTION_PER_PASSAGE);
+      for (let i = 0; i < named.length; i++) for (let j = i + 1; j < named.length; j++) addRel("related_to", named[i].ent.id, named[j].ent.id, c.k, ev(c.k, named[i].pos));
+      chunkInfo.set(c.k, [di, c.s, c.e, c.t.join(" \u203A ")]);
+    }
+  });
+  const dropped = {};
+  let keepEnts = [...ents.values()];
+  if (s.kinds) {
+    const ok = new Set(s.kinds);
+    keepEnts = keepEnts.filter((e) => ok.has(e.kind));
+  }
+  if (keepEnts.length > s.maxEntities) {
+    const rank = (e) => e.kind === TOPIC_KIND ? 0 : e.kind === DOC_KIND && e.n === 0 ? 1 : 2;
+    keepEnts = keepEnts.sort((a, b) => rank(b) - rank(a) || b.n - a.n || (a.id < b.id ? -1 : 1)).slice(0, s.maxEntities);
+    dropped.entities = { kept: keepEnts.length, total: ents.size };
+  }
+  const kept = new Set(keepEnts.map((e) => e.id));
+  keepEnts.sort((a, b) => a.id < b.id ? -1 : 1);
+  let relList = [...rels.values()].filter((r) => kept.has(r.src) && kept.has(r.dst));
+  if (relList.length > s.maxRelations) {
+    const prio = (k) => k === "references" ? 2 : k === "part_of" ? 1 : 0;
+    const total = relList.length;
+    relList = relList.sort((a, b) => prio(b.kind) - prio(a.kind) || b.weight - a.weight || (a.id < b.id ? -1 : 1)).slice(0, s.maxRelations);
+    dropped.relations = { kept: relList.length, total };
+  }
+  relList.sort((a, b) => a.kind < b.kind ? -1 : a.kind > b.kind ? 1 : a.id < b.id ? -1 : 1);
+  const entities = {};
+  const mentions = {};
+  let cappedEntities = 0;
+  let mentionTotal = 0;
+  for (const e of keepEnts) {
+    const keys = [...e.keys];
+    const list = keys.length > s.maxMentions ? keys.slice(0, s.maxMentions) : keys;
+    if (list.length < keys.length) cappedEntities++;
+    entities[e.id] = { kind: e.kind, name: e.name, ...e.aliases.size ? { aliases: [...e.aliases].sort() } : {}, n: e.n, ...e.doc !== void 0 ? { doc: e.doc } : {} };
+    if (list.length) {
+      mentions[e.id] = list;
+      mentionTotal += list.length;
+      for (const k of list) mentionKeys.add(k);
+    }
+  }
+  if (cappedEntities) dropped.mentions = { entities: cappedEntities };
+  const chunks = {};
+  for (const k of mentionKeys) {
+    const i = chunkInfo.get(k);
+    if (i) chunks[k] = i;
+  }
+  const truncated = Object.keys(dropped).length > 0;
+  return {
+    version: GRAPH_VERSION,
+    corpus,
+    builtAt: meta.builtAt,
+    mode: "rules",
+    rulesVersion: GRAPH_RULES_VERSION,
+    inputKey: meta.inputKey,
+    settingsKey: s.key,
+    kinds: [...new Set(keepEnts.map((e) => e.kind))].sort(),
+    counts: { entities: keepEnts.length, relations: relList.length, documents: docs.length, mentions: mentionTotal },
+    truncated,
+    ...truncated ? { dropped } : {},
+    ...meta.problems.length ? { problems: meta.problems } : {},
+    documents: docs.map((d) => ({ rel: d.rel, title: d.title, ext: d.ext })),
+    entities,
+    mentions,
+    chunks,
+    relations: relList.map((r) => ({ id: r.id, src: r.src, dst: r.dst, kind: r.kind, weight: r.weight, ...r.evidence ? { evidence: r.evidence } : {}, ...r.chunkKey ? { chunkKey: r.chunkKey } : {} }))
+  };
+}
+function groupByDocument(c, store, chunks) {
+  const keys = chunkKeys(c, store, chunks);
+  const by = /* @__PURE__ */ new Map();
+  chunks.forEach((chunk, i) => {
+    const rel = relTo(c.paths, chunk.loc?.src ?? chunk.file);
+    (by.get(rel) ?? by.set(rel, []).get(rel)).push({ chunk, key: keys[i] });
+  });
+  return [...by.entries()].sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0).map(([rel, list]) => ({ rel, chunks: list }));
+}
+function inputKeyOf(settingsKey, docs) {
+  return sha1(String(GRAPH_VERSION), String(GRAPH_RULES_VERSION), settingsKey, ...docs.flatMap((d) => [d.rel, d.sig]));
+}
+var docSignature = (list) => sha1(...list.map((x) => x.key));
+async function graphCorpus(c, cfg, store, env = process.env, o = {}) {
+  try {
+    return await graphStep(c, cfg, store, env, o);
+  } catch (e) {
+    return { state: "failed", reason: `could not be made (${String(e?.message ?? e).replace(/\s+/g, " ").slice(0, 160)}); the index and the other steps are not affected`, entities: 0, relations: 0, documents: 0, mentions: 0, reextracted: 0, reused: 0, truncated: false, ms: 0 };
+  }
+}
+async function graphStep(c, cfg, store, env, o) {
+  const r = resolveGraph(cfg, c, env);
+  if (r.kind === "none" || r.kind === "off") return null;
+  const t0 = Date.now();
+  const empty = { entities: 0, relations: 0, documents: 0, mentions: 0, reextracted: 0, reused: 0, truncated: false, ms: 0 };
+  if (r.kind === "invalid") return { state: "invalid", reason: r.reason, ...empty };
+  const s = r.s;
+  const idx = buildIndex(c, store);
+  const docsIn = groupByDocument(c, store, idx.chunks);
+  const sigs = docsIn.map((d) => ({ rel: d.rel, sig: docSignature(d.chunks) }));
+  const inputKey = inputKeyOf(s.key, sigs);
+  const file = graphPath(store, c.id);
+  const stored = readGraphFile(file);
+  if (!o.force && stored && stored.inputKey === inputKey && stored.rulesVersion === GRAPH_RULES_VERSION) {
+    return { state: "unchanged", entities: stored.counts.entities, relations: stored.counts.relations, documents: stored.counts.documents, mentions: stored.counts.mentions, reextracted: 0, reused: stored.counts.documents, truncated: stored.truncated, ...stored.dropped ? { dropped: stored.dropped } : {}, ...stored.problems ? { problems: stored.problems } : {}, ms: Date.now() - t0 };
+  }
+  const cache = o.force ? null : readDocsCache(graphDocsPath(store, c.id));
+  const usable = cache && cache.settingsKey === s.key ? cache.docs : {};
+  const matchers = makeMatchers(s);
+  const timeouts = /* @__PURE__ */ new Set();
+  const docs = [];
+  let reextracted = 0;
+  let reused = 0;
+  let lap = Date.now();
+  const texts = /* @__PURE__ */ new Map();
+  for (let i = 0; i < docsIn.length; i++) {
+    const d = docsIn[i];
+    const sig = sigs[i].sig;
+    for (const x of d.chunks) texts.set(x.key, x.chunk.text);
+    const old = usable[d.rel];
+    if (old && old.sig === sig) {
+      docs.push(old);
+      reused++;
+      continue;
+    }
+    const exs = d.chunks.map((x) => {
+      try {
+        return extractChunk(x.chunk, x.key, matchers, timeouts);
+      } catch {
+        return { k: x.key, t: x.chunk.heading ? x.chunk.heading.split(" \u203A ").filter(Boolean) : [], s: x.chunk.start, e: x.chunk.end, f: [], r: [] };
+      }
+    });
+    const head = d.chunks[0]?.chunk.text.slice(0, 600) ?? "";
+    docs.push({ rel: d.rel, title: d.rel.split("/").pop().replace(/\.[^.]+$/, ""), ext: (d.rel.match(/\.([^./]+)$/)?.[1] ?? "").toLowerCase(), sig, numbers: ownNumbers(d.rel, exs.find((x) => x.t.length)?.t[0] ?? "", head, matchers), chunks: exs });
+    reextracted++;
+    if (Date.now() - lap >= 25) {
+      await new Promise((res) => setImmediate(res));
+      lap = Date.now();
+    }
+  }
+  const problems = [...s.problems];
+  matchers.runners.forEach((m, i) => {
+    if (!m.builtin && m.runner.strikes() > 0) problems.push(`pattern "${s.patterns[i].kind}" ran out of time on ${m.runner.strikes()} ${m.runner.strikes() === 1 ? "passage" : "passages"}${m.runner.off() ? " and was switched off for the rest of this run" : ""}: write it without nested repeats`);
+  });
+  const builtAt = Date.now();
+  const graph = mergeGraph(c.id, docs, (k) => texts.get(k), s, { inputKey, builtAt, problems });
+  const dc = { version: 1, rulesVersion: GRAPH_RULES_VERSION, settingsKey: s.key, docs: Object.fromEntries(docs.map((d) => [d.rel, d])) };
+  writeJsonAtomic(graphDocsPath(store, c.id), dc);
+  writeJsonAtomic(file, graph);
+  forgetGraph(store, c.id);
+  return { state: "built", entities: graph.counts.entities, relations: graph.counts.relations, documents: graph.counts.documents, mentions: graph.counts.mentions, reextracted, reused, truncated: graph.truncated, ...graph.dropped ? { dropped: graph.dropped } : {}, ...problems.length ? { problems } : {}, ms: Date.now() - t0 };
+}
+var n = (x) => x.toLocaleString("en-US");
+function formatGraphSummary(id, g) {
+  if (g.state === "invalid" || g.state === "failed") return `${id}: entity graph not made: ${g.reason}`;
+  const cut2 = g.truncated ? `; TRUNCATED (${[g.dropped?.entities ? `entities ${n(g.dropped.entities.kept)} of ${n(g.dropped.entities.total)}` : "", g.dropped?.relations ? `relations ${n(g.dropped.relations.kept)} of ${n(g.dropped.relations.total)}` : "", g.dropped?.mentions ? `${g.dropped.mentions.entities} ${g.dropped.mentions.entities === 1 ? "entity" : "entities"} with mentions cut` : ""].filter(Boolean).join(", ")}): raise maxEntities, maxMentions or maxRelations in the graph block` : "";
+  const lines = [`${id}: entity graph ${g.state === "unchanged" ? "up to date" : "made"}: ${n(g.entities)} entities, ${n(g.relations)} relations, ${n(g.documents)} documents (rules v${GRAPH_RULES_VERSION}; ${g.reextracted} read now, ${g.reused} unchanged)${cut2}`];
+  for (const p of g.problems ?? []) lines.push(`  graph: ${p}`);
+  return lines.join("\n");
+}
+
+// src/graphReport.ts
+var n2 = (x) => x.toLocaleString("en-US");
+function graphReport(cfg, c, store, env = process.env, chunks) {
+  const r = resolveGraph(cfg, c, env);
+  if (r.kind === "none") return void 0;
+  if (r.kind === "off") return { state: "off", mode: "rules", reason: r.reason, patterns: 0 };
+  if (r.kind === "invalid") return { state: "invalid", mode: "rules", reason: r.reason, patterns: 0 };
+  const s = r.s;
+  const g = loadGraphFile(store, c.id);
+  const base = { mode: "rules", patterns: s.custom, ...s.problems.length ? { problems: s.problems } : {} };
+  if (!g) return { state: "absent", ...base, reason: `no graph made yet: run nexus-librarian index ${c.id}` };
+  const stale = g.rulesVersion !== GRAPH_RULES_VERSION || g.settingsKey !== s.key;
+  const probs = [...base.problems ?? [], ...(g.problems ?? []).filter((p) => !(base.problems ?? []).includes(p))];
+  let outOfDate;
+  if (chunks && !stale) {
+    try {
+      const docs = groupByDocument(c, store, chunks).map((d) => ({ rel: d.rel, sig: docSignature(d.chunks) }));
+      outOfDate = inputKeyOf(s.key, docs) !== g.inputKey;
+    } catch {
+    }
+  }
+  return {
+    state: stale ? "stale" : "built",
+    ...base,
+    ...stale ? { reason: g.rulesVersion !== GRAPH_RULES_VERSION ? "made by other rules: run index to make it again" : "made with other settings: run index to make it again" } : {},
+    entities: g.counts.entities,
+    relations: g.counts.relations,
+    documents: g.counts.documents,
+    mentions: g.counts.mentions,
+    builtAt: new Date(g.builtAt).toISOString(),
+    rulesVersion: g.rulesVersion,
+    truncated: g.truncated,
+    ...g.dropped ? { dropped: g.dropped } : {},
+    ...outOfDate !== void 0 ? { outOfDate } : {},
+    ...probs.length ? { problems: probs } : {}
+  };
+}
+function formatGraphReport(id, g, indent = "") {
+  const head = `${indent}entity graph (rules)`;
+  if (g.state === "off") return [`${head} off: ${g.reason ?? "not used"}`];
+  if (g.state === "invalid") return [`${head} invalid: ${g.reason ?? "the block cannot be used"}. No graph is made or shown until it is fixed.`];
+  const lines = [];
+  if (g.state === "absent") lines.push(`${head} absent: ${g.reason ?? `run nexus-librarian index ${id}`}`);
+  else {
+    const cut2 = g.truncated ? `; TRUNCATED${g.dropped?.entities ? ` (entities ${n2(g.dropped.entities.kept)} of ${n2(g.dropped.entities.total)})` : ""}${g.dropped?.relations ? ` (relations ${n2(g.dropped.relations.kept)} of ${n2(g.dropped.relations.total)})` : ""}${g.dropped?.mentions ? ` (${g.dropped.mentions.entities} entities with mentions cut)` : ""}` : "; not truncated";
+    lines.push(`${head} ${g.state}: ${n2(g.entities ?? 0)} entities, ${n2(g.relations ?? 0)} relations, ${n2(g.documents ?? 0)} documents (rules v${g.rulesVersion}, made ${g.builtAt}${cut2})${g.state === "stale" ? `; ${g.reason}` : ""}${g.outOfDate ? `; the passages changed since: run nexus-librarian index ${id}` : ""}`);
+  }
+  for (const p of g.problems ?? []) lines.push(`${indent}  graph pattern: ${p}`);
+  return lines;
+}
+function formatGraphView(v, indent = "") {
+  const hit = v.graph.nodes.filter((x) => x.hit && x.kind !== "topic").slice(0, 10);
+  const lines = [`${indent}Entities in these passages: ${hit.length ? hit.map((x) => `${oneLine(x.kind, 30)} ${oneLine(x.name, 60)}`).join("; ") : "(none)"}.`];
+  if (v.related.length) lines.push(`${indent}Related documents: ${v.related.map((d) => `${oneLine(d.drivePath ?? d.title, 80)}${d.shared ? ` (${d.shared} in common)` : ""}`).join("; ")}.`);
+  if (v.note) lines.push(`${indent}${oneLine(v.note, 300)}`);
+  return lines;
+}
+function formatEntityResult(ref, r) {
+  const q = oneLine(ref, 100);
+  if (r.matches?.length) return [`Several things match "${q}": give the id of one.`, ...r.matches.map((m) => `  ${oneLine(m.kind, 30)}  ${oneLine(m.name, 100)}  (${oneLine(m.id, 200)})`), ...r.note ? [oneLine(r.note, 300)] : []].join("\n");
+  const e = r.entity;
+  if (!e) return [`No entity "${q}" in the libraries searched.`, ...r.note ? [oneLine(r.note, 300)] : []].join("\n");
+  const nameOf = new Map(r.nodes.map((x) => [x.id, `${oneLine(x.kind, 30)} ${oneLine(x.name, 80)}`]));
+  const lines = [`${oneLine(e.kind, 30)}  ${oneLine(e.name, 100)}  (${oneLine(e.id, 200)})`];
+  if (e.aliases?.length) lines.push(`  also written: ${e.aliases.map((a) => oneLine(a, 80)).join(", ")}`);
+  lines.push(`  named in ${e.mentions ?? 0} ${e.mentions === 1 ? "passage" : "passages"}${r.documents.length ? ` of ${r.documents.length}${r.documents.length >= 20 ? "+" : ""} ${r.documents.length === 1 ? "document" : "documents"}` : ""}`);
+  if (r.edges.length) lines.push(`  connected to: ${r.edges.slice(0, 12).map((x) => `${nameOf.get(x.src === e.id ? x.dst : x.src) ?? "?"} (${oneLine(x.kind, 30)}${x.weight && x.weight > 1 ? `, ${x.weight}` : ""})`).join("; ")}`);
+  if (r.documents.length) lines.push(`  documents: ${r.documents.slice(0, 10).map((d) => `${oneLine(d.drivePath ?? d.title, 100)}${d.shared ? ` (${d.shared})` : ""}`).join("; ")}`);
+  for (const p of (r.passages ?? []).slice(0, 8)) lines.push(`  passage: ${oneLine(p.documentId, 160)}${p.heading ? ` \u203A ${oneLine(p.heading, 100)}` : ""}  (lines ${oneLine(p.lines, 20)})`);
+  if (r.note) lines.push(oneLine(r.note, 300));
+  return lines.join("\n");
+}
+function formatRelatedResult(ref, r) {
+  const q = oneLine(ref, 100);
+  if (!r.found) return [`No document or passage "${q}" in a graph of the libraries searched.`, ...r.note ? [oneLine(r.note, 300)] : []].join("\n");
+  const t = r.target;
+  const lines = [`Related to ${oneLine(t.documentId, 200)}${t.passage ? `, lines ${oneLine(t.passage, 20)}` : ""}`];
+  lines.push(...formatGraphView({ graph: r.graph, related: r.related, ...r.note ? { note: r.note } : {} }, "  "));
+  return lines.join("\n");
+}
+
 export {
   LibrarianError,
   normalizeAllowList,
@@ -2573,6 +3842,23 @@ export {
   cleanPdfCopyBlock,
   mergePdfCopyBlocks,
   resolvePdfCopy,
+  MAX_PATTERN_CHARS,
+  PATTERN_BUDGET_MS,
+  staticProblem,
+  GRAPH_VERSION,
+  GRAPH_RULES_VERSION,
+  GRAPH_FILE,
+  GRAPH_DOCS_FILE,
+  DEFAULT_MAX_ENTITIES,
+  DEFAULT_MAX_MENTIONS,
+  DEFAULT_MAX_RELATIONS,
+  DEFAULT_PATTERNS,
+  cleanGraphBlock,
+  mergeGraphBlocks,
+  graphKilled,
+  graphBlockOf,
+  hasGraphBlock,
+  resolveGraph,
   VISION_DEFAULTS,
   PAGE_READ_FORMAT_VERSION,
   DEFAULT_VISION_PROMPT,
@@ -2679,6 +3965,13 @@ export {
   rerankReport,
   probeRerank,
   formatRerank,
+  graphPath,
+  graphDocsPath,
+  readGraphFile,
+  graphActive,
+  graphForHits,
+  entityOf,
+  relatedOf,
   validateMetaFilter,
   compileMetaFilter,
   parseMetaFlags,
@@ -2688,6 +3981,14 @@ export {
   describePlan,
   planJson,
   openLibrary,
-  formatAnswer
+  formatAnswer,
+  mergeGraph,
+  graphCorpus,
+  formatGraphSummary,
+  graphReport,
+  formatGraphReport,
+  formatGraphView,
+  formatEntityResult,
+  formatRelatedResult
 };
-//# sourceMappingURL=chunk-PKGPM4TZ.js.map
+//# sourceMappingURL=chunk-TZ5TRT6W.js.map

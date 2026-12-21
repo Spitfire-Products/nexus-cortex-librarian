@@ -8,12 +8,14 @@
  *  stale or unreadable rebuilds that index under the store folder, as the command line does) and the day a key was last used (a second file next to the key file).
  *
  *  Routes (JSON): GET / (the search page), GET /health (no key: only that it runs, the version and the contract version), GET /v1/libraries, GET /v1/status (the level summary of the key's own libraries), GET|POST /v1/search, GET|POST /v1/answer, GET /v1/open?hit=<token> (README: "Serve it over HTTP").
+ *  With a `graph` block configured (and only then): search and answer also carry `graph` and `related`, and GET /v1/entity/<id> returns one entity of a library the key may read (a library the key may not read has no entities: 404, as for an id that never existed).
  *  Nothing that leaves the server names a path on the server: hits carry the path INSIDE the library (`rel`) and the citation; `open` is a token the server issued for a hit of a library the same key may read, never a path. */
 import crypto from 'node:crypto';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createLibrarian, CONTRACT_VERSION, type AnswerResult, type Librarian, type LibrarianHit, type LibrarianSearchOptions, type SearchResult } from '../api.js';
 import { loadConfig, storeRoot, type LibrarianConfig } from '../config.js';
+import { graphActive } from '../graphQuery.js';
 import { LibrarianError } from '../errors.js';
 import { libraryStatus } from '../status.js';
 import { VERSION } from '../version.js';
@@ -102,6 +104,7 @@ const ORIGIN_REFUSED = { error: 'origin_not_allowed', message: 'That origin is n
 const HOST_REFUSED = { error: 'host_not_allowed', message: 'This server does not answer to that host name.' };
 const NOT_FOUND = { error: 'not_found', message: 'No such route.' };
 const NO_HIT = { error: 'not_found', message: 'No such hit (it may have expired: search again).' };
+const NO_ENTITY = { error: 'not_found', message: 'No such entity.' };
 
 const asInt = (v: unknown, what: string, max: number): number => {
   const n = typeof v === 'number' ? v : typeof v === 'string' && /^\d{1,6}$/.test(v) ? Number(v) : NaN;
@@ -156,6 +159,7 @@ export function createHttpServer(o: HttpServerOptions): LibrarianHttpServer {
   };
 
   /** What a stranger may learn from the server: that it runs, and which version. Nothing about the install (no count of libraries, no model endpoint, no level): that is behind a key (`/v1/status`) and limited to the key's own libraries. */
+  const graphOn = (): boolean => { try { return graphActive(config(), env); } catch { return false; } };   // (the `/v1/entity` route exists only while a `graph` block is configured)
   const health = (): unknown => ({ ok: true, version: VERSION, contractVersion: CONTRACT_VERSION });
   /** The level summary of the libraries ONE key may read (counts, how answers are made), cached for ten seconds per key. */
   const statusCache = new Map<string, { at: number; body: unknown }>();
@@ -180,18 +184,19 @@ export function createHttpServer(o: HttpServerOptions): LibrarianHttpServer {
   };
   const notes = (r: { note?: string; rerank?: { state: string; order: string; reason?: string; blend?: number; candidates?: number }; notExtracted?: Array<{ corpus: string; pending: number; total: number }> }, cfg: LibrarianConfig): Record<string, unknown> => ({ ...(r.note ? { note: scrub(r.note, cfg) } : {}), ...(r.rerank ? { rerank: { ...r.rerank } } : {}), ...(r.notExtracted?.length ? { notExtracted: r.notExtracted.map((x) => ({ library: x.corpus, pending: x.pending, total: x.total })) } : {}) });
 
+  const graphFields = (r: { graph?: unknown; related?: unknown; graphNote?: string }): Record<string, unknown> => (r.graph ? { graph: r.graph, related: r.related ?? [], ...(r.graphNote ? { graphNote: r.graphNote } : {}) } : {});
   const doSearch = async (key: AuthKey, p: Params, withAnswer: boolean): Promise<Record<string, unknown>> => {
     const t0 = now(); const { lib, cfg } = librarianFor(key, p.extractive);
     const opts: LibrarianSearchOptions = { ...(p.k ? { k: p.k } : {}), ...(p.library ? { corpus: p.library } : {}), ...(p.dedupe ? { dedupe: p.dedupe } : {}), ...(p.perDocument ? { perDocument: p.perDocument } : {}), ...(p.lexical ? { lexical: true } : {}) };
     const common = { query: p.query, library: p.library ?? null, corpus: p.library ?? null, corpora: [...key.libraries] };
     if (!withAnswer) {
       const r: SearchResult = await lib.search(p.query, opts); const hits = r.hits.map((h) => shapeHit(h, lib, key, cfg));
-      return { ...common, searched: r.searched, hits, ...(p.hosted ? { results: hits.map(hostedResult) } : {}), ...notes(r, cfg), took: now() - t0 };
+      return { ...common, searched: r.searched, hits, ...(p.hosted ? { results: hits.map(hostedResult) } : {}), ...notes(r, cfg), ...graphFields(r), took: now() - t0 };
     }
     const r: AnswerResult = await lib.answer(p.query, opts); const hits = r.hits.map((h) => shapeHit(h, lib, key, cfg)); const tokenOf = (n: number): unknown => (hits[n - 1]?.['open'] as { token?: string } | undefined)?.token;
     const sources = r.sources.map((s) => ({ n: s.n, rel: s.rel, heading: s.heading, start: s.start, end: s.end, cite: s.cite, ...(s.loc ? { loc: locOf(s.loc) } : {}), ...(tokenOf(s.n) ? { open: { token: tokenOf(s.n) } } : {}) }));
     const answer = { text: r.answer.text, mode: r.answer.mode, ...(r.answer.mode === 'model' && cfg.answer?.model ? { model: cfg.answer.model } : {}), sources, ...(r.answer.note ? { note: scrub(r.answer.note, cfg) } : {}) };
-    return { ...common, searched: r.searched, hits, answer, ...(p.hosted ? { results: hits.map(hostedResult) } : {}), ...notes(r, cfg), took: now() - t0 };
+    return { ...common, searched: r.searched, hits, answer, ...(p.hosted ? { results: hits.map(hostedResult) } : {}), ...notes(r, cfg), ...graphFields(r), took: now() - t0 };
   };
 
   const hostOk = (req: http.IncomingMessage): boolean => {
@@ -229,14 +234,15 @@ export function createHttpServer(o: HttpServerOptions): LibrarianHttpServer {
     if (cors.size && typeof origin === 'string' && cors.has(origin)) { res.setHeader('Access-Control-Allow-Origin', origin); res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type'); res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS'); res.setHeader('Access-Control-Max-Age', '600'); }
     const allowed: Record<string, string[]> = { '/v1/libraries': ['GET'], '/v1/corpora': ['GET'], '/v1/search': ['GET', 'POST'], '/v1/answer': ['GET', 'POST'], '/v1/open': ['GET'], '/v1/status': ['GET'] };
     // Two counters per address: requests that PRESENT a key (the per-address limit), and every other request (a counter of the same size, of its own). A request without a key can then never use up what a request with one is allowed.
-    const presenting = !!allowed[route] && typeof req.headers.authorization === 'string' && req.headers.authorization.trim() !== '';
+    const entityId = route.startsWith('/v1/entity/') && graphOn() ? route.slice('/v1/entity/'.length) : undefined;   // the route of one entity: the id is the rest of the path, exactly as sent
+    const presenting = !!(allowed[route] ?? (entityId !== undefined ? ['GET'] : undefined)) && typeof req.headers.authorization === 'string' && req.headers.authorization.trim() !== '';
     const a = (presenting ? byAddress : anonymous).hit(addr); if (!a.ok) return send(429, { error: 'rate_limited', message: 'Too many requests from this address.' }, { 'Retry-After': a.retryAfterSec });
     if (method === 'OPTIONS') { if (typeof origin === 'string' && cors.has(origin)) { res.writeHead(204, { 'content-length': 0 }); res.end(); return; } return send(403, ORIGIN_REFUSED); }
 
     // routes that need no key
     if (route === '/') { if (method !== 'GET') return send(405, { error: 'method_not_allowed', message: 'Use GET.' }, { Allow: 'GET' }); res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-length': Buffer.byteLength(PAGE_HTML), 'content-security-policy': PAGE_CSP }); res.end(PAGE_HTML); return; }
     if (route === '/health') { if (method !== 'GET') return send(405, { error: 'method_not_allowed', message: 'Use GET.' }, { Allow: 'GET' }); return send(200, health()); }
-    const methods = allowed[route]; if (!methods) return send(404, NOT_FOUND);
+    const methods = allowed[route] ?? (entityId !== undefined ? ['GET'] : undefined); if (!methods) return send(404, NOT_FOUND);
     if (!methods.includes(method)) return send(405, { error: 'method_not_allowed', message: `Use ${methods.join(' or ')}.` }, { Allow: methods.join(', ') });
 
     // the key: the same answer and the same steps whatever is wrong with a key that was presented. A request that presents NO key is answered 401 and is not a failed sign-in (a web page can send those from the user's own browser).
@@ -260,6 +266,13 @@ export function createHttpServer(o: HttpServerOptions): LibrarianHttpServer {
         // the token must have been issued to THIS key, and the key must still read that library: anything else is "no such hit"
         if (!e || !key.libraries.includes(e.library)) return send(404, NO_HIT);
         return send(200, { library: e.library, rel: e.rel, cite: e.cite, heading: e.heading, ...(e.headingPath ? { headingPath: e.headingPath } : {}), start: e.start, end: e.end, ...(e.page !== undefined ? { page: e.page } : {}), ...(e.pageEnd !== undefined ? { pageEnd: e.pageEnd } : {}), ...(e.sheet !== undefined ? { sheet: e.sheet } : {}), ...(e.range !== undefined ? { range: e.range } : {}), hint: e.hint, text: e.text });
+      }
+      if (entityId !== undefined) {
+        let id = ''; try { id = decodeURIComponent(entityId); } catch { return send(404, NO_ENTITY); }
+        if (!id || id.length > 300 || /[\u0000-\u001f\u007f]/.test(id)) return send(404, NO_ENTITY);
+        const r = await librarianFor(key).lib.entity(id);   // (through the key's own allow-list: an entity of another library does not exist for it)
+        if (!r.entity && !r.matches) return send(404, NO_ENTITY);
+        const { note, ...rest } = r; return send(200, { ...rest, ...(note ? { note: scrub(note, config()) } : {}) });
       }
       // /v1/search and /v1/answer: the parameters come from the query string (GET) or a JSON body (POST)
       let src: Record<string, unknown>;

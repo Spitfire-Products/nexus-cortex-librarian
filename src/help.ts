@@ -92,3 +92,18 @@ Scanned pages (a "vision" block is configured; README: "Reading scanned pages (o
   doctor / status                          say whether the endpoint answers, its host, whether it is private, the model, and how many pages are read or waiting
   a page read this way is cited "Manual.pdf, p.7 (OCR)"; about 5 percent of its words can be wrong, so check the pages cited (OCR)`;
 }
+
+/** Printed after the help only when a `graph` block is configured (the help of a library without one is unchanged). */
+export function graphHelp(cfg: LibrarianConfig): string {
+  if (!cfg.graph && !cfg.corpora.some((c) => c.graph && typeof c.graph === 'object')) return '';
+  return `
+
+Entity graph (a "graph" block is configured; made by rules, no model; README: "Optional entity graph (rules)"):
+  index / refresh                   also reads the passages of changed documents for defined terms, standards and document numbers, references and headings; prints "<id>: entity graph made: N entities, ..."
+  entity <id|name> [--corpus id] [--all] [--json]
+      nexus-librarian entity "pin gauge"           what the graph knows about it: its aliases, what it is connected to, the documents and passages that name it
+  related <document|passage> [--corpus id] [--all] [--json]
+      nexus-librarian related handbook:sop-114.md:20-40   the things named in a document (or in lines 20-40 of it) and the other documents that share them
+  search --json / ask --json        also carry "graph" { nodes, edges } and "related" (the passages the answer is written from do not change)
+  doctor / status                   say whether the graph is built, how big, and whether a cap cut it; LIBRARIAN_NO_GRAPH=1 switches the graph off`;
+}

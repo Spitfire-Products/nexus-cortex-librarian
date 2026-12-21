@@ -2,6 +2,7 @@ import { type Answer } from './answer.js';
 import { type CorpusConfig, type LibrarianConfig } from './config.js';
 import { type Hit } from './retrieve.js';
 import { type RerankInfo } from './rerank.js';
+import type { EntityResult, GraphView, RelatedResult } from './graphTypes.js';
 import type { MetaFilter } from './metaTypes.js';
 export interface ListedCorpus {
     id: string;
@@ -47,7 +48,10 @@ export interface Library {
         cwd?: string;
     }): SearchPlan; /** when the passages found are weak and a library that was NOT searched here (the built-in docs included) matches the question clearly better: where to ask instead */
     better(query: string, hits: Hit[], plan: SearchPlan): Better | null; /** the searched libraries that hold document files (docx, xlsx, pdf, csv) with no up-to-date extraction yet: a search never extracts them, `nexus-librarian index` does */
-    pending(plan: SearchPlan): PendingExtraction[];
+    pending(plan: SearchPlan): PendingExtraction[]; /** the small graph and the related documents of passages a search returned (only for a library with a usable `graph` block; null = none of the searched libraries has one: no graph field is shown) */
+    graph(hits: Hit[], plan: SearchPlan): GraphView | null; /** one entity of the libraries with a `graph` block, by id or by name (README: "Optional entity graph (rules)"); `only` limits it to these library ids */
+    entity(ref: string, only?: readonly string[]): EntityResult; /** the entities and related documents of a document (`<library>:<path>` or the path) or of one passage of it (`...:<line>` or `...:<first>-<last>`) */
+    related(target: string, only?: readonly string[]): RelatedResult;
     ask(query: string, opts?: Omit<SearchOptions, 'perFile'>): Promise<{
         answer: Answer;
         hits: Hit[];

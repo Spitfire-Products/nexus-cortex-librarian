@@ -23,6 +23,8 @@ import { poolFor, refineBy } from './perDocument.js';
 import type { Hit } from './retrieve.js';
 import type { RerankInfo } from './rerank.js';
 import type { Answer } from './answer.js';
+import type { EntityResult, GraphEdge, GraphNode, RelatedDoc, RelatedResult } from './graphTypes.js';
+import { graphActive } from './graphQuery.js';
 import { refreshCorpus, SetupError } from './setup.js';
 import { libraryStatus } from './status.js';
 import type { AnswerLeg } from './levelReport.js';
@@ -110,6 +112,9 @@ export interface SearchResult {
   /** present only when a top-level `rerank` block is configured: how the reranking went and the order the hits are in (`blend` = the fused top passages reordered by the reranker blended with the fused order; `fused` = untouched, with `reason`) */ rerank?: RerankInfo;
   /** present only when document files in the searched libraries are not extracted yet (their text cannot be found until `refresh`) */ notExtracted?: NotExtracted[];
   /** present only when a library that was not read matches the question clearly better: `{ corpus, file }` */ better?: { corpus: string; file: string };
+  /** present only when a searched library has a `graph` block that is not switched off: the small graph of the things named in the passages (nodes found in a passage have `hit: true`) */ graph?: { nodes: GraphNode[]; edges: GraphEdge[] };
+  /** present only with `graph`: the other documents that share the most things with the passages, best first (at most 8) */ related?: RelatedDoc[];
+  /** present only with `graph`, and only when a searched library has a block but no usable graph yet (not made, or made by other rules): what to do */ graphNote?: string;
 }
 
 /** One source of an answer: a numbered passage, the `[n]` in the answer text. */
@@ -160,6 +165,10 @@ export interface AnswerResult {
   note?: string;
   /** only when a top-level `rerank` block is configured (see `SearchResult.rerank`) */
   rerank?: RerankInfo;
+  /** only when a searched library has a `graph` block (see `SearchResult.graph`); the answer is written from the passages alone, the graph is never part of it */
+  graph?: { nodes: GraphNode[]; edges: GraphEdge[] };
+  /** only with `graph` (see `SearchResult.related`) */ related?: RelatedDoc[];
+  /** only with `graph` (see `SearchResult.graphNote`) */ graphNote?: string;
 }
 
 /** One library, as `list()` shows it. */
@@ -235,8 +244,18 @@ export interface RefreshResult {
   metadata?: RefreshMetadata;
   /** present only when a `pdfCopy` block applies to the library: what the PDF-copy step did (`refresh` prints it as `<id>: pdf copies: N of M Word files rendered (...)`) */
   pdfCopy?: RefreshPdfCopy;
+  /** present only when a `graph` block applies to the library: what the entity-graph step did (`refresh` prints it as `<id>: entity graph made: N entities, M relations, K documents (...)`) */
+  graph?: RefreshGraph;
   /** present only when an enabled, refused or invalid `vision` block applies to the library: what the page-reading step did (`refresh` prints it as `<id>: page reading: N pages without a text layer in M files: ...`) */
   pageRead?: RefreshPageRead;
+}
+/** What the entity-graph step of a refresh did to one library. */
+export interface RefreshGraph {
+  /** `built` = made now; `unchanged` = nothing it is made from changed; `invalid` = the block cannot be used (`reason`); `failed` = it could not be made (`reason`) */ state: 'built' | 'unchanged' | 'invalid' | 'failed'; reason?: string;
+  entities: number; relations: number; documents: number; mentions: number;
+  /** documents the rules read in this run, and documents whose earlier findings were kept */ reextracted: number; reused: number;
+  /** true when a cap (`maxEntities`, `maxMentions`, `maxRelations`) cut something: `dropped` says what */ truncated: boolean; dropped?: { entities?: { kept: number; total: number }; mentions?: { entities: number }; relations?: { kept: number; total: number } };
+  /** patterns that were refused or ran out of time */ problems?: string[];
 }
 /** What the page-reading step of a refresh did to one library: scanned pages (PDF pages with no text layer) read from their pictures by a vision model. */
 export interface RefreshPageRead {
@@ -337,6 +356,10 @@ export interface Librarian {
   doctor(id?: string): Promise<DoctorResult>;
   /** The register of a library: one row per ORIGINAL document (a Word, PDF, Excel, CSV or text file) with its path, size, change time and, when a `metadata` block applies, its metadata. `documents(id)` = one library; without an id the libraries a search would read (every library on the allow-list; without one, the CLI's directory rule). Reads the stored index and the stored metadata, opens no document. */
   documents(corpusId?: string, opts?: DocumentsOptions): Promise<DocumentInfo[]>;
+  /** One thing the entity graph knows, by id (`<library>:<kind>:<name>`, as in a search result's `graph.nodes`) or by name (a name, an alias, an abbreviation): what it is connected to, the documents and passages that name it. Only when a `graph` block is configured and the graph is made (`refresh`); otherwise the empty result with a `note`. `corpus` limits the lookup to one visible library (an id that is not visible is `unknown_corpus`). A library outside the allow-list has no entity here. */
+  entity(ref: string, opts?: { corpus?: string }): Promise<EntityResult>;
+  /** The things the graph finds in a document (`<library>:<path inside the library>` or the path) or one passage of it (`...:<line>` or `...:<first>-<last>`) and the other documents that share them. Same conditions as `entity`. */
+  related(target: string, opts?: { corpus?: string }): Promise<RelatedResult>;
 }
 
 // ---- helpers ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -467,15 +490,16 @@ export function createLibrarian(opts: LibrarianOptions = {}): Librarian {
       const lib = openLibrary(scoped, env); const scope = scopeOf(p); const plan = lib.plan(scope); const meta = metaOf(scoped, plan.searched.map((e) => e.id), p);
       const found = await lib.searchAsync(q, engine(p, scope, meta));
       const better = p.lexical ? null : lib.better(q, found.hits, plan); const searched = plan.searched.map((e) => e.id);
-      return { query, hits: found.hits.map(toHit), searched, notSearched: plan.notSearched.map((e) => e.id), ...(found.note ? { note: found.note } : {}), ...(found.rerank ? { rerank: { ...found.rerank } } : {}), ...toNotExtracted(lib.pending(plan)), ...(better ? { better: { corpus: better.corpus, file: better.rel } } : {}) };
+      const gv = lib.graph(found.hits, plan);   // (null without a usable `graph` block: no graph field at all)
+      return { query, hits: found.hits.map(toHit), searched, notSearched: plan.notSearched.map((e) => e.id), ...(found.note ? { note: found.note } : {}), ...(found.rerank ? { rerank: { ...found.rerank } } : {}), ...toNotExtracted(lib.pending(plan)), ...(better ? { better: { corpus: better.corpus, file: better.rel } } : {}), ...(gv ? { graph: gv.graph, related: gv.related, ...(gv.note ? { graphNote: gv.note } : {}) } : {}) };
     }),
 
     answer: (query, o) => guard(async () => {
       const q = checkQuery(query); const p = parseOptions(o); const cfg = current(); const scoped = target(cfg, p);
       const lib = openLibrary(scoped, env); const scope = scopeOf(p); const meta = metaOf(scoped, lib.plan(scope).searched.map((e) => e.id), p);
-      const r = await lib.ask(q, engine(p, scope, meta));
+      const r = await lib.ask(q, engine(p, scope, meta)); const gv = lib.graph(r.hits, r.plan);
       const searched = r.plan.searched.map((e) => e.id); const sources = r.answer.sources.map(toSource);
-      return { query, answer: { text: r.answer.text, mode: r.answer.mode, sources: r.answer.sources.map(toSource), ...(r.answer.note ? { note: r.answer.note } : {}) }, sources, hits: r.hits.map(toHit), searched, notSearched: r.plan.notSearched.map((e) => e.id), ...toNotExtracted(lib.pending(r.plan)), ...(r.better ? { better: { corpus: r.better.corpus, file: r.better.rel } } : {}), ...(r.note ? { note: r.note } : {}), ...(r.rerank ? { rerank: { ...r.rerank } } : {}) };
+      return { query, answer: { text: r.answer.text, mode: r.answer.mode, sources: r.answer.sources.map(toSource), ...(r.answer.note ? { note: r.answer.note } : {}) }, sources, hits: r.hits.map(toHit), searched, notSearched: r.plan.notSearched.map((e) => e.id), ...toNotExtracted(lib.pending(r.plan)), ...(r.better ? { better: { corpus: r.better.corpus, file: r.better.rel } } : {}), ...(r.note ? { note: r.note } : {}), ...(r.rerank ? { rerank: { ...r.rerank } } : {}), ...(gv ? { graph: gv.graph, related: gv.related, ...(gv.note ? { graphNote: gv.note } : {}) } : {}) };
     }),
 
     open: (hit) => guardSync((): OpenTarget => {
@@ -518,8 +542,8 @@ export function createLibrarian(opts: LibrarianOptions = {}): Librarian {
       const r = rs.find((x) => x.id === id) ?? rs[0]; if (!r) throw unknownCorpusError(id, current());
       const ex = r.extraction; const extracted = ex?.processed ?? 0;
       const noText = Object.entries(ex?.byStatus ?? {}).filter(([s]) => s !== 'ok' && s !== 'partial').reduce((n, [, v]) => n + v, 0);
-      const m = r.metadata; const pc = r.pdfCopy; const pr = r.pageRead;
-      return { id: r.id, files: r.files, extracted, unchanged: Math.max(0, r.reused - extracted), chunks: r.chunks, unreadable: noText + (r.skipped?.unreadable ?? 0), ms: r.ms, ...(m ? { metadata: { documents: m.documents, read: m.read, withPlaceholders: m.withPlaceholders, withoutBlock: m.withoutBlock, unchanged: m.unchanged, opened: m.opened, ...(m.problems?.length ? { problems: [...m.problems] } : {}) } } : {}), ...(pc ? { pdfCopy: { words: pc.words, rendered: pc.rendered, converted: pc.converted, unchanged: pc.unchanged, failed: pc.failed, gaveUp: pc.gaveUp, absent: pc.absent, pending: pc.pending, mapped: pc.mapped, passages: pc.passages, approx: pc.approx, converter: pc.converter.state, batches: pc.batches, ...(pc.fonts ? { fonts: { state: pc.fonts.state, checked: pc.fonts.checked, unresolved: pc.fonts.unresolved.map((u) => ({ ...u })), ...(pc.fonts.installable ? { installable: pc.fonts.installable.map((u) => ({ ...u })) } : {}), ...(pc.fonts.needsAlias ? { needsAlias: pc.fonts.needsAlias.map((u) => ({ ...u })) } : {}), ...(pc.fonts.noFreeEquivalent ? { noFreeEquivalent: pc.fonts.noFreeEquivalent.map((u) => ({ ...u })) } : {}), ...(pc.fonts.notKnown ? { notKnown: pc.fonts.notKnown.map((u) => ({ ...u })) } : {}), ...(pc.fonts.reason ? { reason: pc.fonts.reason } : {}) } } : {}), ...(pc.problems?.length ? { problems: [...pc.problems] } : {}) } } : {}), ...(pr ? { pageRead: { state: pr.state, ...(pr.host ? { host: pr.host } : {}), ...(pr.private !== undefined ? { private: pr.private } : {}), ...(pr.model ? { model: pr.model } : {}), ...(pr.reason ? { reason: pr.reason } : {}), files: pr.files, pagesNoText: pr.pagesNoText, sent: pr.sent, accepted: pr.accepted, read: pr.read, cached: pr.cached, failed: pr.failed, gaveUp: pr.gaveUp, skipped: pr.skipped, deferred: pr.deferred, blank: pr.blank, unsure: pr.unsure, unreadable: pr.unreadable, rasteriser: pr.rasteriser, ...(pr.stopped ? { stopped: pr.stopped } : {}), seconds: pr.seconds } } : {}) };
+      const m = r.metadata; const pc = r.pdfCopy; const pr = r.pageRead; const gx = r.graph;
+      return { id: r.id, files: r.files, extracted, unchanged: Math.max(0, r.reused - extracted), chunks: r.chunks, unreadable: noText + (r.skipped?.unreadable ?? 0), ms: r.ms, ...(gx ? { graph: { state: gx.state, ...(gx.reason ? { reason: gx.reason } : {}), entities: gx.entities, relations: gx.relations, documents: gx.documents, mentions: gx.mentions, reextracted: gx.reextracted, reused: gx.reused, truncated: gx.truncated, ...(gx.dropped ? { dropped: structuredClone(gx.dropped) } : {}), ...(gx.problems?.length ? { problems: [...gx.problems] } : {}) } } : {}), ...(m ? { metadata: { documents: m.documents, read: m.read, withPlaceholders: m.withPlaceholders, withoutBlock: m.withoutBlock, unchanged: m.unchanged, opened: m.opened, ...(m.problems?.length ? { problems: [...m.problems] } : {}) } } : {}), ...(pc ? { pdfCopy: { words: pc.words, rendered: pc.rendered, converted: pc.converted, unchanged: pc.unchanged, failed: pc.failed, gaveUp: pc.gaveUp, absent: pc.absent, pending: pc.pending, mapped: pc.mapped, passages: pc.passages, approx: pc.approx, converter: pc.converter.state, batches: pc.batches, ...(pc.fonts ? { fonts: { state: pc.fonts.state, checked: pc.fonts.checked, unresolved: pc.fonts.unresolved.map((u) => ({ ...u })), ...(pc.fonts.installable ? { installable: pc.fonts.installable.map((u) => ({ ...u })) } : {}), ...(pc.fonts.needsAlias ? { needsAlias: pc.fonts.needsAlias.map((u) => ({ ...u })) } : {}), ...(pc.fonts.noFreeEquivalent ? { noFreeEquivalent: pc.fonts.noFreeEquivalent.map((u) => ({ ...u })) } : {}), ...(pc.fonts.notKnown ? { notKnown: pc.fonts.notKnown.map((u) => ({ ...u })) } : {}), ...(pc.fonts.reason ? { reason: pc.fonts.reason } : {}) } } : {}), ...(pc.problems?.length ? { problems: [...pc.problems] } : {}) } } : {}), ...(pr ? { pageRead: { state: pr.state, ...(pr.host ? { host: pr.host } : {}), ...(pr.private !== undefined ? { private: pr.private } : {}), ...(pr.model ? { model: pr.model } : {}), ...(pr.reason ? { reason: pr.reason } : {}), files: pr.files, pagesNoText: pr.pagesNoText, sent: pr.sent, accepted: pr.accepted, read: pr.read, cached: pr.cached, failed: pr.failed, gaveUp: pr.gaveUp, skipped: pr.skipped, deferred: pr.deferred, blank: pr.blank, unsure: pr.unsure, unreadable: pr.unreadable, rasteriser: pr.rasteriser, ...(pr.stopped ? { stopped: pr.stopped } : {}), seconds: pr.seconds } } : {}) };
     }),
 
     doctor: (id) => guard(async () => {
@@ -527,6 +551,24 @@ export function createLibrarian(opts: LibrarianOptions = {}): Librarian {
       const cfg = current(); if (id !== undefined && !cfg.corpora.some((c) => c.id === id)) throw unknownCorpusError(id, cfg);
       const read = filesRead();
       return doctorReportAsync(cfg, { env, ...(cwd ? { cwd } : {}), ...(id !== undefined ? { corpus: id } : {}), ...(read ? { configRead: read } : {}) });
+    }),
+
+    entity: (ref, o) => guard(() => {
+      if (typeof ref !== 'string' || !ref.trim()) throw invalid('entity() needs an entity id or a name (a non-empty string).');
+      if (o !== undefined && (typeof o !== 'object' || o === null || Array.isArray(o))) throw invalid('options must be an object.');
+      const corpus = (o as { corpus?: unknown } | undefined)?.corpus; if (corpus !== undefined && (typeof corpus !== 'string' || corpus === '')) throw invalid('corpus must be a library id (a non-empty string).');
+      const cfg = current(); if (corpus !== undefined && !cfg.corpora.some((c) => c.id === corpus)) throw unknownCorpusError(corpus, cfg);   // outside the allow-list or never registered: the same error
+      const lib = openLibrary(cfg, env); if (!graphActive(cfg, env)) return { nodes: [], edges: [], documents: [], note: 'No entity graph is configured: add a "graph" block to the configuration and run refresh.' };
+      return lib.entity(ref.trim(), corpus !== undefined ? [corpus] : undefined);
+    }),
+
+    related: (target, o) => guard(() => {
+      if (typeof target !== 'string' || !target.trim()) throw invalid('related() needs a document (a path, or <library>:<path>), optionally followed by :<line> or :<first>-<last>.');
+      if (o !== undefined && (typeof o !== 'object' || o === null || Array.isArray(o))) throw invalid('options must be an object.');
+      const corpus = (o as { corpus?: unknown } | undefined)?.corpus; if (corpus !== undefined && (typeof corpus !== 'string' || corpus === '')) throw invalid('corpus must be a library id (a non-empty string).');
+      const cfg = current(); if (corpus !== undefined && !cfg.corpora.some((c) => c.id === corpus)) throw unknownCorpusError(corpus, cfg);
+      const lib = openLibrary(cfg, env); if (!graphActive(cfg, env)) return { found: false, graph: { nodes: [], edges: [] }, related: [], note: 'No entity graph is configured: add a "graph" block to the configuration and run refresh.' };
+      return lib.related(target.trim(), corpus !== undefined ? [corpus] : undefined);
     }),
 
     documents: (corpusId, o) => guard(() => {

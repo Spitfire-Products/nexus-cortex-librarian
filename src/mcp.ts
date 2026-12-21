@@ -3,7 +3,8 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { normalizeAllowList, restrictConfig } from './allow.js';
-import { loadConfig } from './config.js';
+import { loadConfig, type LibrarianConfig } from './config.js';
+import { graphActive } from './graphQuery.js';
 import { VERSION } from './version.js';
 import { openLibrary, type Library } from './library.js';
 import { runConfigured, runReadOp, type ReadArgs, type ReadOp } from './ops.js';
@@ -58,6 +59,21 @@ export function createLibrarianMCP(lib?: Library, opts: LibrarianMcpOptions = {}
     description: 'Answer a question about the user\'s own documents (their SOPs, notes, project docs, the nexus-cortex docs) with numbered citations to source files and lines; for Word, Excel and PDF files the citation is the page or the sheet and cell range ("Manual.pdf, p.7", "Parts.xlsx › Parts!A12:F18"). Use it FIRST for any "what do our documents say about X" question, before grepping files. The answer ends with the libraries searched and not searched (out of scope here: pass all: true, or corpus: "<id>"). Relay the [n] sources; if nothing matches, say which libraries were searched.',
     inputSchema: { query: z.string().min(2), corpus: z.string().optional(), k: z.number().int().min(1).max(20).optional(), all: allField, cwd: cwdField },
   }, async ({ query, corpus, k, all, cwd }) => json(await readOp('answer', { query, ...(corpus ? { corpus } : {}), ...(k ? { k } : {}), ...(all ? { all } : {}), ...(cwd ? { cwd } : {}) })));
+
+  // Two more READ tools, only when a `graph` block is configured and not switched off (looked at when the server is created): without one the tool list is exactly what it was. They read graph.json of the libraries this server may see and
+  // nothing else, so they stay in a read-only server, and a library outside the allow-list is not there for them either.
+  let graphCfg: LibrarianConfig | undefined; try { graphCfg = scoped ? scoped.cfg : loadConfig(env, process.cwd(), undefined, allowed); } catch { graphCfg = undefined; }
+  if (graphCfg && graphActive(graphCfg, env)) {
+    const missing = { isError: true, content: [{ type: 'text' as const, text: 'Give an id (the id of an entity a search returned) or a name.' }] };
+    server.registerTool('corpus_entity', {
+      description: 'Look up one thing the entity graph of a library knows: a defined term, a standard, a document or part number, a heading, by id (as returned in a search result\'s graph) or by name (a name, an alias or an abbreviation). Returns the entity, what it is connected to, the documents that mention it and where (heading and lines). The graph is made by rules at index time (no model): it finds what the text names, not what it means. Searches the libraries that cover the working directory by default.',
+      inputSchema: { id: z.string().min(3).max(300).optional().describe('The id of an entity (for example "handbook:term:pin-gauge")'), name: z.string().min(2).max(300).optional().describe('A name, alias or abbreviation (used when no id is given)'), corpus: z.string().optional(), all: allField, cwd: cwdField },
+    }, async ({ id, name, corpus, all, cwd }) => (!id && !name ? missing : json(await readOp('entity', { query: '', ...(id ? { id } : {}), ...(name ? { name } : {}), ...(corpus ? { corpus } : {}), ...(all ? { all } : {}), ...(cwd ? { cwd } : {}) }))));
+    server.registerTool('corpus_related', {
+      description: 'The things the entity graph finds in a document or one passage of it, and the other documents that share them. document is "<library>:<path inside the library>" (as in a search result\'s related list) or the path alone; add ":<line>" or ":<first>-<last>" to name one passage. Made by rules at index time (no model).',
+      inputSchema: { document: z.string().min(1).max(600), corpus: z.string().optional(), all: allField, cwd: cwdField },
+    }, async ({ document, corpus, all, cwd }) => json(await readOp('related', { query: '', document, ...(corpus ? { corpus } : {}), ...(all ? { all } : {}), ...(cwd ? { cwd } : {}) })));
+  }
 
   if (readOnly) return server;   // sub-agents and headless runs: the configuration tools do not exist at all
 

@@ -15,6 +15,7 @@ import { extractCorpus, formatExtractSummary, type ExtractPhaseSummary, type Ext
 import { formatMetaSummary, metaCorpus } from './metaPhase.js';
 import { formatPdfCopySummary, pdfCopyCorpus, type PdfCopyProgress, type PdfCopySummary } from './pdfCopyPhase.js';
 import { formatPageReadSummary, pageReadCorpus, type PageReadProgress, type PageReadSummary } from './pageReadPhase.js';
+import { formatGraphSummary, graphCorpus, type GraphSummary } from './graphBuild.js';
 import type { MetaSummary } from './metaTypes.js';
 import { isExtractExt } from './extractFormats.js';
 import { LibraryBusyError, withLibraryLock, type LockOptions } from './lock.js';
@@ -191,6 +192,7 @@ export interface SetupSummary {
   /** files left out only because of their type (extension -> count) */ otherTypes: Record<string, number>;
   /** document files (docx, xlsx, pdf, csv) found, by extension: they are read by the extraction phase, not counted in `chunks` of a dry run */ extractable: Record<string, number>;
   /** a real add: how the extraction of those went */ extraction?: ExtractPhaseSummary;
+  /** a real add, only when a `graph` block applies: the entity-graph step */ graph?: GraphSummary;
   /** a real add, only when a top-level `metadata` block applies: the metadata step */ metadata?: MetaSummary;
   /** a real add, only when a top-level `pdfCopy` block applies: the PDF-copy step (Word files rendered to PDF, their passages given the page of the copy) */ pdfCopy?: PdfCopySummary;
   /** only when this library is NOT searched from the directory `add` ran in: what a question there still searches */ fromHere?: { cwd: string; searches: string[] };
@@ -198,7 +200,7 @@ export interface SetupSummary {
   /** Dry run only: the directory is over a cap; the numbers are lower bounds and a real add needs `force`. */
   overCap?: string;
 }
-export interface RefreshSummary { extraction?: ExtractPhaseSummary; /** only when a `metadata` block applies to the library */ metadata?: MetaSummary; /** only when a `pdfCopy` block applies to the library */ pdfCopy?: PdfCopySummary; /** only when an enabled, refused or invalid `vision` block applies to the library: the page-reading step */ pageRead?: PageReadSummary; id: string; root?: string; files: number; chunks: number; reparsed: number; reused: number; removed: number; ms: number; skipped?: ScanSkipped; otherTypes?: Record<string, number>; error?: string; }
+export interface RefreshSummary { /** only when a `graph` block applies to the library: the entity-graph step */ graph?: GraphSummary; extraction?: ExtractPhaseSummary; /** only when a `metadata` block applies to the library */ metadata?: MetaSummary; /** only when a `pdfCopy` block applies to the library */ pdfCopy?: PdfCopySummary; /** only when an enabled, refused or invalid `vision` block applies to the library: the page-reading step */ pageRead?: PageReadSummary; id: string; root?: string; files: number; chunks: number; reparsed: number; reused: number; removed: number; ms: number; skipped?: ScanSkipped; otherTypes?: Record<string, number>; error?: string; }
 export interface RemoveSummary { id: string; removedFrom: string[]; indexDeleted: boolean; }
 
 interface Common { cwd?: string; env?: NodeJS.ProcessEnv; /** tests/embedders: the built-in snapshot to assume (null = none) */ builtinDir?: string | null; /** use this configuration instead of reading the configuration files (embedders that build theirs in code) */ config?: LibrarianConfig; /** limit the call to the libraries with exactly these ids (allow.ts, the choke point): any other library does not exist for it; add / remove / scope are refused, refresh and scope description see only these */ allowedCorpora?: readonly string[]; }
@@ -280,9 +282,9 @@ export async function addCorpus(o: AddCorpusOptions): Promise<SetupSummary> {
   const store = storeRoot(cfg, env); const indexDir = path.dirname(indexPath(store, id)); const hadIndex = fs.existsSync(indexDir);
   let idx;
   let extraction: ExtractPhaseSummary | undefined;
-  let metadata: MetaSummary | null = null; let pdfCopy: PdfCopySummary | null = null;
+  let metadata: MetaSummary | null = null; let pdfCopy: PdfCopySummary | null = null; let graph: GraphSummary | null = null;
   try {
-    await locked(store, id, { env }, async () => { if (scan.files.some((f) => isExtractExt(path.extname(f)))) extraction = await extractCorpus(entry, store, o.onProgress ? { onProgress: o.onProgress } : {}); idx = await buildIndexAsync(entry, store); metadata = await metaCorpus(entry, cfg, store); pdfCopy = await pdfCopyCorpus(entry, cfg, store, { env, ...(o.onPdfCopyProgress ? { onProgress: o.onPdfCopyProgress } : {}) }); });
+    await locked(store, id, { env }, async () => { if (scan.files.some((f) => isExtractExt(path.extname(f)))) extraction = await extractCorpus(entry, store, o.onProgress ? { onProgress: o.onProgress } : {}); idx = await buildIndexAsync(entry, store); metadata = await metaCorpus(entry, cfg, store); pdfCopy = await pdfCopyCorpus(entry, cfg, store, { env, ...(o.onPdfCopyProgress ? { onProgress: o.onPdfCopyProgress } : {}) }); graph = await graphCorpus(entry, cfg, store, env); });
   } catch (e) {
     if (e instanceof SetupError && e.code === 'busy') throw e;   // (another process is indexing a library of this id: its files are not ours to remove)
     if (!hadIndex) fs.rmSync(indexDir, { recursive: true, force: true }); throw new SetupError('write-failed', `Could not build the index (${(e as Error).message}); nothing was registered.`);
@@ -294,7 +296,7 @@ export async function addCorpus(o: AddCorpusOptions): Promise<SetupSummary> {
       return { ...doc, corpora: [...list, entry] };
     });
   } catch (e) { if (!hadIndex) fs.rmSync(indexDir, { recursive: true, force: true }); resetCaches(); throw e; }
-  return { ...base, dryRun: false, files: scan.files.length, chunks: idx!.chunks.length, bytes: scan.bytes, ms: Date.now() - t0, ...(extraction && extraction.total ? { extraction } : {}), ...(metadata ? { metadata } : {}), ...(pdfCopy ? { pdfCopy } : {}) };
+  return { ...base, dryRun: false, files: scan.files.length, chunks: idx!.chunks.length, bytes: scan.bytes, ms: Date.now() - t0, ...(extraction && extraction.total ? { extraction } : {}), ...(metadata ? { metadata } : {}), ...(pdfCopy ? { pdfCopy } : {}), ...(graph ? { graph } : {}) };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -358,7 +360,8 @@ export async function refreshCorpus(id?: string, o: RefreshCorpusOptions = {}): 
         const ixAt = (): number => { try { return fs.statSync(indexPath(store, c.id)).mtimeMs; } catch { return 0; } }; const ixBefore = ixAt();
         const pr = await pageReadCorpus(c, cfg, store, { env, ...(o.force ? { force: true } : {}), ...(o.onPageReadProgress ? { onProgress: o.onPageReadProgress } : {}) });   // the page-reading step (only for a library with an enabled `vision` block): scanned pages are read here, never by a search
         const chunksNow = ixAt() !== ixBefore ? (await buildIndexAsync(c, store)).chunks.length : idx.chunks.length;   // (the step rewrote the index: the passages it added or took out count)
-        return { ...(ex.total ? { extraction: ex } : {}), ...(mx ? { metadata: mx } : {}), ...(pc ? { pdfCopy: pc } : {}), ...(pr ? { pageRead: pr } : {}), id: c.id, ...(c.root ? { root: c.root } : {}), files: idx.reused + idx.reparsed, chunks: chunksNow, reparsed: idx.reparsed, reused: idx.reused, removed: idx.removed, ms: Date.now() - t0, ...(skipped ? { skipped } : {}), ...(otherTypes ? { otherTypes } : {}) };
+        const gx = await graphCorpus(c, cfg, store, env, o.force ? { force: true } : {});   // the entity-graph step (only for a library with a `graph` block): the rules read the passages here, never a search
+        return { ...(gx ? { graph: gx } : {}), ...(ex.total ? { extraction: ex } : {}), ...(mx ? { metadata: mx } : {}), ...(pc ? { pdfCopy: pc } : {}), ...(pr ? { pageRead: pr } : {}), id: c.id, ...(c.root ? { root: c.root } : {}), files: idx.reused + idx.reparsed, chunks: chunksNow, reparsed: idx.reparsed, reused: idx.reused, removed: idx.removed, ms: Date.now() - t0, ...(skipped ? { skipped } : {}), ...(otherTypes ? { otherTypes } : {}) };
       }));
     } catch (e) {
       if (want) throw e;   // a single named corpus: the caller gets the real error
@@ -429,6 +432,7 @@ export function formatSetupSummary(s: SetupSummary): string {
   if (s.extraction) lines.push(`  ${formatExtractSummary(s.extraction)}`);
   if (s.metadata) lines.push(`  ${formatMetaSummary(s.metadata).split('\n').join('\n  ')}`);
   if (s.pdfCopy) lines.push(`  ${formatPdfCopySummary(s.pdfCopy).split('\n').join('\n  ')}`);
+  if (s.graph) lines.push(`  ${formatGraphSummary(s.id, s.graph).split('\n').join('\n  ')}`);
   const ot = formatOtherTypes(s.otherTypes, s.extensions); if (ot) lines.push(`  ${ot}`);
   if (s.files === 0 && !s.overCap) lines.push(`  NOTHING TO INDEX: this folder holds no ${s.extensions.join(' ')} files${Object.keys(s.otherTypes).length ? ' (every file in it is of an unsupported type, listed above)' : ''}. ${s.dryRun ? 'A real add would be refused' : 'The library was registered empty because of --force'}${s.dryRun ? ' (exit code 3); nothing is registered unless you use --force.' : '.'}`);
   lines.push(...scopeNote(s));
@@ -450,7 +454,7 @@ export function scopeNote(s: Pick<SetupSummary, 'id' | 'root' | 'scope' | 'every
   if (s.scope === 'project') return [`  ${tense}: only when you work from ${s.root} itself (it is registered in that folder's own .cortex/corpora.json)${here}`, `  from elsewhere: re-add it with --everywhere (not --project), or name it per question with --corpus ${s.id}`];
   return [`  ${tense}: only from inside ${s.root} (a question asked from another directory skips it)${here}`, `  from elsewhere: --everywhere at add time (or later: nexus-librarian scope ${s.id} --everywhere), --corpus ${s.id} for one question, or --all`];
 }
-export function formatRefresh(r: RefreshSummary): string { const ot = formatOtherTypes(r.otherTypes, SETUP_DEFAULT_EXTENSIONS); return r.error ? `${r.id}: FAILED — ${r.error}` : `${r.id}: ${r.chunks} passages in ${r.files} files (${r.reparsed} re-read, ${r.reused} unchanged, ${r.removed} gone) in ${r.ms} ms${r.extraction ? `\n  ${formatExtractSummary(r.extraction)}` : ''}${r.metadata ? `\n  ${formatMetaSummary(r.metadata).split('\n').join('\n  ')}` : ''}${r.pdfCopy ? `\n  ${formatPdfCopySummary(r.pdfCopy).split('\n').join('\n  ')}` : ''}${r.pageRead ? `\n  ${formatPageReadSummary(r.pageRead).split('\n').join('\n  ')}` : ''}${ot ? `\n  ${ot}` : ''}`; }
+export function formatRefresh(r: RefreshSummary): string { const ot = formatOtherTypes(r.otherTypes, SETUP_DEFAULT_EXTENSIONS); return r.error ? `${r.id}: FAILED — ${r.error}` : `${r.id}: ${r.chunks} passages in ${r.files} files (${r.reparsed} re-read, ${r.reused} unchanged, ${r.removed} gone) in ${r.ms} ms${r.extraction ? `\n  ${formatExtractSummary(r.extraction)}` : ''}${r.metadata ? `\n  ${formatMetaSummary(r.metadata).split('\n').join('\n  ')}` : ''}${r.pdfCopy ? `\n  ${formatPdfCopySummary(r.pdfCopy).split('\n').join('\n  ')}` : ''}${r.pageRead ? `\n  ${formatPageReadSummary(r.pageRead).split('\n').join('\n  ')}` : ''}${r.graph ? `\n  ${formatGraphSummary(r.id, r.graph).split('\n').join('\n  ')}` : ''}${ot ? `\n  ${ot}` : ''}`; }
 export function formatScope(d: ScopeDescription): string {
   return [d.message, ...d.corpora.map((c) => `  ${c.inScope ? '*' : ' '} ${c.id}${c.builtin ? ' (built-in)' : ''}${c.root ? `  ${c.root}` : ''}${c.everywhere ? '  (searched from every directory)' : c.root && !c.builtin ? '  (only from inside that folder)' : !c.root && !c.builtin ? '  (hand-written entry: searched from every directory)' : ''}`)].join('\n');
 }

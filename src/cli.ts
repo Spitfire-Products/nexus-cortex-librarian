@@ -9,7 +9,7 @@
  *  serve [--port N] [--host A] [--cors-origin O] [--log-queries] | key add <library...> | key list | key revoke <id>: the HTTP server and its API keys (src/http/, nexus-librarian serve --help)
  *  exit codes: 0 ok · 1 unexpected error · 2 usage · 3 refused or failed precondition (nothing configured, bad path, over the size cap, corrupt registry, read-only) */
 import { evaluateAsync, loadCases } from './eval.js';
-import { DOCUMENTS_HELP, embeddingHelp, HELP, metadataHelp, NO_LIBRARY, visionHelp } from './help.js';
+import { DOCUMENTS_HELP, embeddingHelp, graphHelp, HELP, metadataHelp, NO_LIBRARY, visionHelp } from './help.js';
 import { poolFor, refineBy, type DedupeMode } from './perDocument.js';
 import { VERSION } from './version.js';
 import { describePlan, formatAnswer, openLibrary, planJson } from './library.js';
@@ -18,6 +18,10 @@ import { LibraryBusyError, withLibraryLock } from './lock.js';
 import { extractCorpus, formatExtractSummary } from './extractPhase.js';
 import { doctorExitCode, doctorReportAsync, formatDoctor } from './doctor.js';
 import { embedIndex } from './neural.js';
+import { formatGraphSummary, graphCorpus } from './graphBuild.js';
+import { hasGraphBlock, resolveGraph } from './graphConfig.js';
+import { graphActive } from './graphQuery.js';
+import { formatEntityResult, formatGraphView, formatRelatedResult } from './graphReport.js';
 import { loadConfig, storeRoot } from './config.js';
 import { addCorpus, describeScope, formatRefresh, formatScope, formatScopeChange, formatSetupSummary, refreshCorpus, removeCorpus, scopeNote, setCorpusScope, SetupError } from './setup.js';
 import { formatStatus, libraryStatus } from './status.js';
@@ -33,7 +37,7 @@ if (cmd === '--version' || cmd === '-v' || cmd === 'version') { console.log(VERS
 if (cmd === 'documents' && (args.includes('--help') || args.includes('-h'))) { console.log(DOCUMENTS_HELP); process.exit(0); }
 // `serve` (the HTTP server) and `key` (its API keys): loaded only when one of them is run, so every other command starts exactly as before; `serve` stays running until it is stopped (README: "Serve it over HTTP")
 if (cmd === 'serve' || cmd === 'key') { const { runHttpCommand } = await import('./http/command.js'); process.exit(await runHttpCommand(args)); }
-if (cmd === undefined || args.includes('--help') || args.includes('-h') || cmd === 'help') { const hc = loadConfig(); console.log(HELP + embeddingHelp(hc) + metadataHelp(hc) + visionHelp(hc)); process.exit(0); }
+if (cmd === undefined || args.includes('--help') || args.includes('-h') || cmd === 'help') { const hc = loadConfig(); console.log(HELP + embeddingHelp(hc) + metadataHelp(hc) + visionHelp(hc) + graphHelp(hc)); process.exit(0); }
 const flag = (n: string): string | undefined => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : undefined; };
 const has = (n: string): boolean => args.includes(n);
 const VALUE_FLAGS = ['--corpus', '-k', '--per-file', '--per-document', '--dedupe', '--id', '--title', '--ext', '--exclude', '--meta', '--sort'];
@@ -87,7 +91,8 @@ async function setupCommand(): Promise<boolean> {
 }
 if (await setupCommand()) process.exit(process.exitCode ?? 0);
 
-if (!['list', 'index', 'search', 'ask', 'eval', 'doctor', 'documents'].includes(cmd ?? '')) { console.error(`nexus-librarian: unknown command "${cmd}".\n\n${HELP}`); process.exit(2); }
+const graphBlock = hasGraphBlock(lib.cfg); const graphOn = graphActive(lib.cfg);   // `entity` and `related` exist only when a `graph` block is configured
+if (![...['list', 'index', 'search', 'ask', 'eval', 'doctor', 'documents'], ...(graphBlock ? ['entity', 'related'] : [])].includes(cmd ?? '')) { console.error(`nexus-librarian: unknown command "${cmd}".\n\n${HELP}`); process.exit(2); }
 if (!lib.cfg.corpora.length && cmd !== 'doctor') { console.error(`${NO_LIBRARY}\n(The built-in cortex-docs library is missing or switched off with "builtin": false. Config files read: ~/.cortex/corpora.json, ./.cortex/corpora.json, $LIBRARIAN_CONFIG.)`); process.exit(3); }
 const unknownCorpus = (): void => { if (corpus && !lib.cfg.corpora.some((c) => c.id === corpus)) { console.error(`No library "${corpus}". Known: ${lib.cfg.corpora.map((c) => c.id).join(', ')}.`); process.exit(3); } };
 switch (cmd) {
@@ -107,6 +112,8 @@ switch (cmd) {
     const px = await pdfCopyCorpus(c, lib.cfg, storeRoot(lib.cfg), { ...(has('--force') ? { force: true } : {}), onProgress: (p) => { if (p.status !== 'unchanged') console.error(`  [pdf ${p.done}/${p.total}] ${p.rel}: ${p.status}${p.reason ? ' (' + p.reason + ')' : ''}${p.ms ? ` (${p.ms} ms)` : ''}`); } }); if (px) console.log(formatPdfCopySummary(px));
     // the page-reading step (only for a library with an enabled `vision` block): scanned pages are read HERE (one request per page, progress on stderr), never by a search; one summary line
     const rx = await pageReadCorpus(c, lib.cfg, storeRoot(lib.cfg), { ...(has('--force') ? { force: true } : {}), onProgress: (p) => console.error(`  [page ${p.done}/${p.total}] ${p.rel} p.${p.page}: ${p.status}${p.reason ? ' (' + p.reason + ')' : ''} (${p.ms} ms)`) }); if (rx) { console.log(formatPageReadSummary(rx)); if (rx.state !== 'on') process.exitCode = Math.max(Number(process.exitCode ?? 0), 3); }
+    // the entity graph (only for a library with a `graph` block that is not switched off): the rules read the passages of changed documents HERE, never a search; no model, no network; one summary line
+    const gx = await graphCorpus(c, lib.cfg, storeRoot(lib.cfg), process.env, has('--force') ? { force: true } : {}); if (gx) { console.log(formatGraphSummary(c.id, gx)); if (gx.state === 'invalid' || gx.state === 'failed') process.exitCode = Math.max(Number(process.exitCode ?? 0), 3); }
     // the neural embeddings (only when an `embedding` block applies to this library; nothing is printed and nothing is sent otherwise)
     const e = await embedIndex(c, lib.cfg, storeRoot(lib.cfg), process.env, { ...(has('--yes') ? { yes: true } : {}), ...(has('--dry-run') ? { dryRun: true } : {}), ...(has('--force') ? { force: true } : {}), onProgress: (p) => console.error(`  embedding [${p.done}/${p.total}] passages (${p.ms} ms)`) });
     for (const l of e.lines) console.log(l);
@@ -114,16 +121,27 @@ switch (cmd) {
     }, { onWait: (h, sec) => console.error(`nexus-librarian: library "${c.id}" is being indexed by pid ${h?.pid ?? 'unknown'} (started ${h?.started ?? 'unknown'}); waiting up to ${sec} s for it (LIBRARIAN_LOCK_WAIT_SEC)`) }); }
     catch (err) { if (err instanceof LibraryBusyError) { console.error(`nexus-librarian: ${err.message}`); process.exitCode = 3; } else throw err; }
   } break;
-  case 'search': { const q = positional.join(' '); if (!q) usage(); unknownCorpus(); const plan = lib.plan({ ...(corpus ? { corpus } : {}), ...(all ? { all } : {}) }); const meta = metaFilter(plan.searched.map((e) => e.id)); const refine = refineBy(dedupe, perDocument); const found = await lib.searchAsync(q, { ...(corpus ? { corpus } : {}), k, ...(perFile ? { perFile } : {}), ...(all ? { all } : {}), ...(meta ? { meta } : {}), ...(refine ? { pool: poolFor(k, perDocument), refine } : {}) }); const hits = found.hits; const better = lib.better(q, hits, plan); const pend = lib.pending(plan);
+  case 'search': { const q = positional.join(' '); if (!q) usage(); unknownCorpus(); const plan = lib.plan({ ...(corpus ? { corpus } : {}), ...(all ? { all } : {}) }); const meta = metaFilter(plan.searched.map((e) => e.id)); const refine = refineBy(dedupe, perDocument); const found = await lib.searchAsync(q, { ...(corpus ? { corpus } : {}), k, ...(perFile ? { perFile } : {}), ...(all ? { all } : {}), ...(meta ? { meta } : {}), ...(refine ? { pool: poolFor(k, perDocument), refine } : {}) }); const hits = found.hits; const better = lib.better(q, hits, plan); const pend = lib.pending(plan); const gv = graphOn ? lib.graph(hits, plan) : null;
     // --json: ONE object (0.1.2; 0.1.0/0.1.1 printed a bare array of hits): the passages plus which libraries were and were not read, the same keys `ask --json` and the corpus_search tool carry
-    console.log(has('--json') ? JSON.stringify({ hits: refine ? hits.map((h) => ({ ...h, docKey: h.rel })) : hits, ...planJson(plan), ...(pend.length ? { notExtracted: pend } : {}), ...(better ? { better: { corpus: better.corpus, file: better.rel } } : {}), ...(found.note ? { note: found.note } : {}), ...(found.rerank ? { rerank: found.rerank } : {}) }, null, 2) : `${hits.map((h) => `[${h.n}] ${h.cite ?? `${h.rel}${h.heading ? ' › ' + h.heading : ''}:${h.start}-${h.end}`}  (${h.score}, ${h.via.join('+')}${h.rerankScore !== undefined ? `, rerank ${h.rerankScore}` : ''})\n    ${h.text.replace(/\s+/g, ' ').slice(0, 200)}`).join('\n') || 'No matches.'}\n\n${describePlan(plan, 'cli', better, pend).join('\n')}${found.note ? `\n${found.note}` : ''}${found.rerank?.state === 'ok' ? `\nOrdered by the reranker blended with the fused order (blend ${found.rerank.blend}; the first ${found.rerank.candidates} passages were reranked).` : ''}`); break; }
-  case 'ask': { const q = positional.join(' '); if (!q) usage(); unknownCorpus(); const r = await lib.ask(q, { ...(corpus ? { corpus } : {}), k, ...(all ? { all } : {}) }); console.log(has('--json') ? JSON.stringify({ answer: r.answer, sources: r.answer.sources, hits: r.hits, ...planJson(r.plan), ...(lib.pending(r.plan).length ? { notExtracted: lib.pending(r.plan) } : {}), ...(r.better ? { better: { corpus: r.better.corpus, file: r.better.rel } } : {}), ...(r.note ? { note: r.note } : {}), ...(r.rerank ? { rerank: r.rerank } : {}) }, null, 2) : `${formatAnswer(r.answer)}\n\n${describePlan(r.plan, 'cli', r.better, lib.pending(r.plan)).join('\n')}${r.note ? `\n${r.note}` : ''}`); break; }
+    console.log(has('--json') ? JSON.stringify({ hits: refine ? hits.map((h) => ({ ...h, docKey: h.rel })) : hits, ...planJson(plan), ...(pend.length ? { notExtracted: pend } : {}), ...(better ? { better: { corpus: better.corpus, file: better.rel } } : {}), ...(found.note ? { note: found.note } : {}), ...(found.rerank ? { rerank: found.rerank } : {}), ...(gv ? { graph: gv.graph, related: gv.related, ...(gv.note ? { graphNote: gv.note } : {}) } : {}) }, null, 2) : `${hits.map((h) => `[${h.n}] ${h.cite ?? `${h.rel}${h.heading ? ' › ' + h.heading : ''}:${h.start}-${h.end}`}  (${h.score}, ${h.via.join('+')}${h.rerankScore !== undefined ? `, rerank ${h.rerankScore}` : ''})\n    ${h.text.replace(/\s+/g, ' ').slice(0, 200)}`).join('\n') || 'No matches.'}\n\n${describePlan(plan, 'cli', better, pend).join('\n')}${found.note ? `\n${found.note}` : ''}${found.rerank?.state === 'ok' ? `\nOrdered by the reranker blended with the fused order (blend ${found.rerank.blend}; the first ${found.rerank.candidates} passages were reranked).` : ''}${gv ? `\n${formatGraphView(gv).join('\n')}` : ''}`); break; }
+  case 'ask': { const q = positional.join(' '); if (!q) usage(); unknownCorpus(); const r = await lib.ask(q, { ...(corpus ? { corpus } : {}), k, ...(all ? { all } : {}) }); const gv = graphOn ? lib.graph(r.hits, r.plan) : null; console.log(has('--json') ? JSON.stringify({ answer: r.answer, sources: r.answer.sources, hits: r.hits, ...planJson(r.plan), ...(lib.pending(r.plan).length ? { notExtracted: lib.pending(r.plan) } : {}), ...(r.better ? { better: { corpus: r.better.corpus, file: r.better.rel } } : {}), ...(r.note ? { note: r.note } : {}), ...(r.rerank ? { rerank: r.rerank } : {}), ...(gv ? { graph: gv.graph, related: gv.related, ...(gv.note ? { graphNote: gv.note } : {}) } : {}) }, null, 2) : `${formatAnswer(r.answer)}\n\n${describePlan(r.plan, 'cli', r.better, lib.pending(r.plan)).join('\n')}${r.note ? `\n${r.note}` : ''}${gv ? `\n${formatGraphView(gv).join('\n')}` : ''}`); break; }
   case 'eval': { const f = positional[0]; if (!f) usage(); const r = await evaluateAsync(loadCases(f!), async (q) => (await lib.searchAsync(q, { ...(corpus ? { corpus } : {}), k, ...(perFile ? { perFile } : {}) })).hits, k);
     console.log(`cases=${r.cases} positives=${r.positives} hit@1=${r.hitAt1}/${r.positives} hit@${k}=${r.hitAtK}/${r.positives} negatives-that-fired=${r.negFire}/${r.negatives}`); for (const m of r.misses) console.log('MISS', m.query.slice(0, 70), '| want', m.expected.join('|'), '| got', m.got.join(', ')); break; }
   case 'doctor': {
     if (corpus && !lib.cfg.corpora.some((c) => c.id === corpus)) { console.error(`No corpus "${corpus}". Known: ${lib.cfg.corpora.map((c) => c.id).join(', ')}.`); process.exit(3); }
     const r = await doctorReportAsync(lib.cfg, { ...(corpus ? { corpus } : {}), ...(all ? { all } : {}) });
     console.log(has('--json') ? JSON.stringify(r, null, 2) : formatDoctor(r)); process.exitCode = doctorExitCode(r); break;
+  }
+  case 'entity': case 'related': {   // only with a `graph` block (see `graphBlock` above): what the graph of the libraries searched knows, from graph.json alone
+    const ref = positional.join(' ');
+    if (!ref) { console.error(`usage: nexus-librarian ${cmd} ${cmd === 'entity' ? '<id|name>' : '<document|passage>'} [--corpus ID] [--all] [--json]`); process.exit(2); }
+    if (!graphOn) { const why = lib.cfg.corpora.map((c) => resolveGraph(lib.cfg, c)).find((r) => r.kind === 'invalid' || r.kind === 'off'); console.error(`nexus-librarian: the entity graph is not available${why && (why.kind === 'invalid' || why.kind === 'off') ? `: ${why.reason}` : ''}.`); process.exit(3); }
+    unknownCorpus(); const plan = lib.plan({ ...(corpus ? { corpus } : {}), ...(all ? { all } : {}) }); const ids = plan.searched.map((e) => e.id);
+    if (cmd === 'entity') {
+      let r = ref.includes(':') ? lib.entity(ref, corpus ? [corpus] : undefined) : lib.entity(ref, ids); if (ref.includes(':') && !r.entity && !r.matches) r = lib.entity(ref, ids);
+      console.log(has('--json') ? JSON.stringify(r, null, 2) : formatEntityResult(ref, r));
+    } else { let r = lib.related(ref, ids); if (!r.found && !corpus) r = lib.related(ref); console.log(has('--json') ? JSON.stringify(r, null, 2) : formatRelatedResult(ref, r)); }
+    break;
   }
   case 'documents': {   // one row per original document of the libraries a search would read (--corpus, --all); with a `metadata` block each row carries its metadata
     unknownCorpus(); const plan = lib.plan({ ...(corpus ? { corpus } : {}), ...(all ? { all } : {}) }); const libs = lib.cfg.corpora.filter((c) => plan.searched.some((e) => e.id === c.id));

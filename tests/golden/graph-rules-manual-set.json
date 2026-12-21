@@ -1,0 +1,571 @@
+{
+  "documents": [
+    {
+      "rel": "manuals/glossary.md",
+      "title": "glossary",
+      "ext": "md"
+    },
+    {
+      "rel": "manuals/press-manual.md",
+      "title": "press-manual",
+      "ext": "md"
+    },
+    {
+      "rel": "people/team.md",
+      "title": "team",
+      "ext": "md"
+    },
+    {
+      "rel": "procedures/SOP-114-lockout-tagout.md",
+      "title": "SOP-114-lockout-tagout",
+      "ext": "md"
+    },
+    {
+      "rel": "procedures/SOP-201-press-maintenance.md",
+      "title": "SOP-201-press-maintenance",
+      "ext": "md"
+    }
+  ],
+  "entities": [
+    {
+      "id": "handbook:document:glossary",
+      "kind": "document",
+      "name": "glossary",
+      "n": 0
+    },
+    {
+      "id": "handbook:document:press-manual",
+      "kind": "document",
+      "name": "press-manual",
+      "n": 0
+    },
+    {
+      "id": "handbook:document:sop-114",
+      "kind": "document",
+      "name": "SOP-114",
+      "n": 3
+    },
+    {
+      "id": "handbook:document:sop-201",
+      "kind": "document",
+      "name": "SOP-201",
+      "n": 3
+    },
+    {
+      "id": "handbook:document:team",
+      "kind": "document",
+      "name": "team",
+      "n": 0
+    },
+    {
+      "id": "handbook:document:wi-0021",
+      "kind": "document",
+      "name": "WI-0021",
+      "n": 1
+    },
+    {
+      "id": "handbook:part:4411-203-a",
+      "kind": "part",
+      "name": "4411-203-A",
+      "n": 1
+    },
+    {
+      "id": "handbook:part:7782-110-b",
+      "kind": "part",
+      "name": "7782-110-B",
+      "n": 1
+    },
+    {
+      "id": "handbook:standard:astm-e8",
+      "kind": "standard",
+      "name": "ASTM E8",
+      "n": 1
+    },
+    {
+      "id": "handbook:standard:en-693",
+      "kind": "standard",
+      "name": "EN 693",
+      "n": 1
+    },
+    {
+      "id": "handbook:standard:iso-12100",
+      "kind": "standard",
+      "name": "ISO 12100",
+      "n": 1
+    },
+    {
+      "id": "handbook:standard:iso-45001-2018",
+      "kind": "standard",
+      "name": "ISO 45001:2018",
+      "n": 1
+    },
+    {
+      "id": "handbook:standard:iso-9001-2015",
+      "kind": "standard",
+      "name": "ISO 9001:2015",
+      "n": 2
+    },
+    {
+      "id": "handbook:term:energy-isolating-device",
+      "kind": "term",
+      "name": "Energy Isolating Device",
+      "n": 1
+    },
+    {
+      "id": "handbook:term:first-article-inspection",
+      "kind": "term",
+      "name": "First Article Inspection",
+      "aliases": [
+        "FAI"
+      ],
+      "n": 2
+    },
+    {
+      "id": "handbook:term:hydraulic-ram",
+      "kind": "term",
+      "name": "Hydraulic Ram",
+      "n": 1
+    },
+    {
+      "id": "handbook:term:lockout-device",
+      "kind": "term",
+      "name": "Lockout Device",
+      "n": 2
+    },
+    {
+      "id": "handbook:term:non-conformance-report",
+      "kind": "term",
+      "name": "Non-Conformance Report",
+      "aliases": [
+        "NCR"
+      ],
+      "n": 1
+    },
+    {
+      "id": "handbook:term:pin-gauge",
+      "kind": "term",
+      "name": "Pin Gauge",
+      "n": 4
+    },
+    {
+      "id": "handbook:term:statistical-process-control",
+      "kind": "term",
+      "name": "Statistical Process Control",
+      "aliases": [
+        "SPC"
+      ],
+      "n": 3
+    },
+    {
+      "id": "handbook:topic:manuals-glossary-abbreviations",
+      "kind": "topic",
+      "name": "Abbreviations",
+      "n": 1
+    },
+    {
+      "id": "handbook:topic:manuals-press-manual-hydraulic-press-manual",
+      "kind": "topic",
+      "name": "Hydraulic Press Manual",
+      "n": 1
+    },
+    {
+      "id": "handbook:topic:manuals-press-manual-hydraulic-press-manual-glossary",
+      "kind": "topic",
+      "name": "Hydraulic Press Manual › Glossary",
+      "n": 1
+    },
+    {
+      "id": "handbook:topic:manuals-press-manual-hydraulic-press-manual-specifications",
+      "kind": "topic",
+      "name": "Hydraulic Press Manual › Specifications",
+      "n": 1
+    },
+    {
+      "id": "handbook:topic:people-team-team-and-approvals",
+      "kind": "topic",
+      "name": "Team and approvals",
+      "n": 1
+    },
+    {
+      "id": "handbook:topic:people-team-team-and-approvals-approval",
+      "kind": "topic",
+      "name": "Team and approvals › Approval",
+      "n": 1
+    },
+    {
+      "id": "handbook:topic:people-team-team-and-approvals-contacts",
+      "kind": "topic",
+      "name": "Team and approvals › Contacts",
+      "n": 1
+    },
+    {
+      "id": "handbook:topic:people-team-team-and-approvals-notes",
+      "kind": "topic",
+      "name": "Team and approvals › Notes",
+      "n": 1
+    },
+    {
+      "id": "handbook:topic:procedures-sop-114-lockout-tagout-sop-114-lockout-tagout",
+      "kind": "topic",
+      "name": "SOP-114 Lockout Tagout",
+      "n": 1
+    },
+    {
+      "id": "handbook:topic:procedures-sop-114-lockout-tagout-sop-114-lockout-tagout-4-procedure",
+      "kind": "topic",
+      "name": "SOP-114 Lockout Tagout › 4 Procedure",
+      "n": 1
+    },
+    {
+      "id": "handbook:topic:procedures-sop-114-lockout-tagout-sop-114-lockout-tagout-4-procedure-4-2315a635",
+      "kind": "topic",
+      "name": "SOP-114 Lockout Tagout › 4 Procedure › 4.2 Verification",
+      "n": 1
+    },
+    {
+      "id": "handbook:topic:procedures-sop-114-lockout-tagout-sop-114-lockout-tagout-4-procedure-4-5e3a32b7",
+      "kind": "topic",
+      "name": "SOP-114 Lockout Tagout › 4 Procedure › 4.1 Preparation",
+      "n": 1
+    },
+    {
+      "id": "handbook:topic:procedures-sop-114-lockout-tagout-sop-114-lockout-tagout-definitions",
+      "kind": "topic",
+      "name": "SOP-114 Lockout Tagout › Definitions",
+      "n": 1
+    },
+    {
+      "id": "handbook:topic:procedures-sop-114-lockout-tagout-sop-114-lockout-tagout-purpose",
+      "kind": "topic",
+      "name": "SOP-114 Lockout Tagout › Purpose",
+      "n": 1
+    },
+    {
+      "id": "handbook:topic:procedures-sop-201-press-maintenance-sop-201-press-maintenance",
+      "kind": "topic",
+      "name": "SOP-201 Press Maintenance",
+      "n": 1
+    },
+    {
+      "id": "handbook:topic:procedures-sop-201-press-maintenance-sop-201-press-maintenance-purpose",
+      "kind": "topic",
+      "name": "SOP-201 Press Maintenance › Purpose",
+      "n": 1
+    },
+    {
+      "id": "handbook:topic:procedures-sop-201-press-maintenance-sop-201-press-maintenance-steps",
+      "kind": "topic",
+      "name": "SOP-201 Press Maintenance › Steps",
+      "n": 1
+    },
+    {
+      "id": "handbook:topic:procedures-sop-201-press-maintenance-sop-201-press-maintenance-terms",
+      "kind": "topic",
+      "name": "SOP-201 Press Maintenance › Terms",
+      "n": 1
+    }
+  ],
+  "relations": [
+    {
+      "kind": "part_of",
+      "src": "handbook:topic:procedures-sop-114-lockout-tagout-sop-114-lockout-tagout-definitions",
+      "dst": "handbook:topic:procedures-sop-114-lockout-tagout-sop-114-lockout-tagout",
+      "weight": 1
+    },
+    {
+      "kind": "part_of",
+      "src": "handbook:topic:people-team-team-and-approvals-approval",
+      "dst": "handbook:topic:people-team-team-and-approvals",
+      "weight": 1
+    },
+    {
+      "kind": "part_of",
+      "src": "handbook:topic:procedures-sop-201-press-maintenance-sop-201-press-maintenance-purpose",
+      "dst": "handbook:topic:procedures-sop-201-press-maintenance-sop-201-press-maintenance",
+      "weight": 1
+    },
+    {
+      "kind": "part_of",
+      "src": "handbook:topic:people-team-team-and-approvals-notes",
+      "dst": "handbook:topic:people-team-team-and-approvals",
+      "weight": 1
+    },
+    {
+      "kind": "part_of",
+      "src": "handbook:topic:manuals-press-manual-hydraulic-press-manual-specifications",
+      "dst": "handbook:topic:manuals-press-manual-hydraulic-press-manual",
+      "weight": 1
+    },
+    {
+      "kind": "part_of",
+      "src": "handbook:topic:people-team-team-and-approvals",
+      "dst": "handbook:document:team",
+      "weight": 1
+    },
+    {
+      "kind": "part_of",
+      "src": "handbook:topic:manuals-press-manual-hydraulic-press-manual-glossary",
+      "dst": "handbook:topic:manuals-press-manual-hydraulic-press-manual",
+      "weight": 1
+    },
+    {
+      "kind": "part_of",
+      "src": "handbook:topic:procedures-sop-201-press-maintenance-sop-201-press-maintenance-terms",
+      "dst": "handbook:topic:procedures-sop-201-press-maintenance-sop-201-press-maintenance",
+      "weight": 1
+    },
+    {
+      "kind": "part_of",
+      "src": "handbook:topic:procedures-sop-114-lockout-tagout-sop-114-lockout-tagout-purpose",
+      "dst": "handbook:topic:procedures-sop-114-lockout-tagout-sop-114-lockout-tagout",
+      "weight": 1
+    },
+    {
+      "kind": "part_of",
+      "src": "handbook:topic:procedures-sop-114-lockout-tagout-sop-114-lockout-tagout-4-procedure",
+      "dst": "handbook:topic:procedures-sop-114-lockout-tagout-sop-114-lockout-tagout",
+      "weight": 1
+    },
+    {
+      "kind": "part_of",
+      "src": "handbook:topic:procedures-sop-114-lockout-tagout-sop-114-lockout-tagout",
+      "dst": "handbook:document:sop-114",
+      "weight": 1
+    },
+    {
+      "kind": "part_of",
+      "src": "handbook:topic:manuals-glossary-abbreviations",
+      "dst": "handbook:document:glossary",
+      "weight": 1
+    },
+    {
+      "kind": "part_of",
+      "src": "handbook:topic:procedures-sop-114-lockout-tagout-sop-114-lockout-tagout-4-procedure-4-2315a635",
+      "dst": "handbook:topic:procedures-sop-114-lockout-tagout-sop-114-lockout-tagout-4-procedure",
+      "weight": 1
+    },
+    {
+      "kind": "part_of",
+      "src": "handbook:topic:manuals-press-manual-hydraulic-press-manual",
+      "dst": "handbook:document:press-manual",
+      "weight": 1
+    },
+    {
+      "kind": "part_of",
+      "src": "handbook:topic:procedures-sop-114-lockout-tagout-sop-114-lockout-tagout-4-procedure-4-5e3a32b7",
+      "dst": "handbook:topic:procedures-sop-114-lockout-tagout-sop-114-lockout-tagout-4-procedure",
+      "weight": 1
+    },
+    {
+      "kind": "part_of",
+      "src": "handbook:topic:procedures-sop-201-press-maintenance-sop-201-press-maintenance-steps",
+      "dst": "handbook:topic:procedures-sop-201-press-maintenance-sop-201-press-maintenance",
+      "weight": 1
+    },
+    {
+      "kind": "part_of",
+      "src": "handbook:topic:people-team-team-and-approvals-contacts",
+      "dst": "handbook:topic:people-team-team-and-approvals",
+      "weight": 1
+    },
+    {
+      "kind": "part_of",
+      "src": "handbook:topic:procedures-sop-201-press-maintenance-sop-201-press-maintenance",
+      "dst": "handbook:document:sop-201",
+      "weight": 1
+    },
+    {
+      "kind": "references",
+      "src": "handbook:document:sop-114",
+      "dst": "handbook:document:sop-201",
+      "weight": 1
+    },
+    {
+      "kind": "references",
+      "src": "handbook:document:press-manual",
+      "dst": "handbook:document:sop-201",
+      "weight": 1
+    },
+    {
+      "kind": "references",
+      "src": "handbook:document:sop-201",
+      "dst": "handbook:document:sop-114",
+      "weight": 1
+    },
+    {
+      "kind": "references",
+      "src": "handbook:document:press-manual",
+      "dst": "handbook:document:sop-114",
+      "weight": 1
+    },
+    {
+      "kind": "references",
+      "src": "handbook:topic:procedures-sop-114-lockout-tagout-sop-114-lockout-tagout-4-procedure-4-2315a635",
+      "dst": "handbook:topic:procedures-sop-114-lockout-tagout-sop-114-lockout-tagout-4-procedure-4-5e3a32b7",
+      "weight": 1
+    },
+    {
+      "kind": "references",
+      "src": "handbook:document:sop-114",
+      "dst": "handbook:document:press-manual",
+      "weight": 1
+    },
+    {
+      "kind": "related_to",
+      "src": "handbook:term:first-article-inspection",
+      "dst": "handbook:term:statistical-process-control",
+      "weight": 1
+    },
+    {
+      "kind": "related_to",
+      "src": "handbook:part:7782-110-b",
+      "dst": "handbook:term:statistical-process-control",
+      "weight": 1
+    },
+    {
+      "kind": "related_to",
+      "src": "handbook:standard:iso-45001-2018",
+      "dst": "handbook:standard:iso-9001-2015",
+      "weight": 1
+    },
+    {
+      "kind": "related_to",
+      "src": "handbook:part:7782-110-b",
+      "dst": "handbook:term:pin-gauge",
+      "weight": 1
+    },
+    {
+      "kind": "related_to",
+      "src": "handbook:document:sop-114",
+      "dst": "handbook:standard:iso-12100",
+      "weight": 1
+    },
+    {
+      "kind": "related_to",
+      "src": "handbook:document:sop-201",
+      "dst": "handbook:term:pin-gauge",
+      "weight": 1
+    },
+    {
+      "kind": "related_to",
+      "src": "handbook:term:first-article-inspection",
+      "dst": "handbook:term:non-conformance-report",
+      "weight": 1
+    },
+    {
+      "kind": "related_to",
+      "src": "handbook:part:4411-203-a",
+      "dst": "handbook:term:pin-gauge",
+      "weight": 1
+    },
+    {
+      "kind": "related_to",
+      "src": "handbook:term:pin-gauge",
+      "dst": "handbook:term:statistical-process-control",
+      "weight": 2
+    },
+    {
+      "kind": "related_to",
+      "src": "handbook:term:first-article-inspection",
+      "dst": "handbook:term:hydraulic-ram",
+      "weight": 1
+    },
+    {
+      "kind": "related_to",
+      "src": "handbook:term:lockout-device",
+      "dst": "handbook:term:pin-gauge",
+      "weight": 1
+    },
+    {
+      "kind": "related_to",
+      "src": "handbook:part:4411-203-a",
+      "dst": "handbook:part:7782-110-b",
+      "weight": 1
+    },
+    {
+      "kind": "related_to",
+      "src": "handbook:term:energy-isolating-device",
+      "dst": "handbook:term:lockout-device",
+      "weight": 1
+    },
+    {
+      "kind": "related_to",
+      "src": "handbook:term:hydraulic-ram",
+      "dst": "handbook:term:pin-gauge",
+      "weight": 1
+    },
+    {
+      "kind": "related_to",
+      "src": "handbook:part:4411-203-a",
+      "dst": "handbook:term:statistical-process-control",
+      "weight": 1
+    },
+    {
+      "kind": "related_to",
+      "src": "handbook:standard:en-693",
+      "dst": "handbook:standard:iso-12100",
+      "weight": 1
+    },
+    {
+      "kind": "related_to",
+      "src": "handbook:term:first-article-inspection",
+      "dst": "handbook:term:pin-gauge",
+      "weight": 1
+    },
+    {
+      "kind": "related_to",
+      "src": "handbook:document:sop-201",
+      "dst": "handbook:standard:iso-12100",
+      "weight": 1
+    },
+    {
+      "kind": "related_to",
+      "src": "handbook:document:sop-114",
+      "dst": "handbook:document:sop-201",
+      "weight": 1
+    },
+    {
+      "kind": "related_to",
+      "src": "handbook:document:sop-201",
+      "dst": "handbook:standard:en-693",
+      "weight": 1
+    },
+    {
+      "kind": "related_to",
+      "src": "handbook:term:non-conformance-report",
+      "dst": "handbook:term:statistical-process-control",
+      "weight": 1
+    },
+    {
+      "kind": "related_to",
+      "src": "handbook:document:sop-114",
+      "dst": "handbook:standard:en-693",
+      "weight": 1
+    },
+    {
+      "kind": "related_to",
+      "src": "handbook:document:sop-114",
+      "dst": "handbook:standard:astm-e8",
+      "weight": 1
+    },
+    {
+      "kind": "related_to",
+      "src": "handbook:document:sop-201",
+      "dst": "handbook:term:lockout-device",
+      "weight": 1
+    }
+  ],
+  "counts": {
+    "entities": 38,
+    "relations": 48,
+    "documents": 5,
+    "mentions": 47
+  },
+  "kinds": [
+    "document",
+    "part",
+    "standard",
+    "term",
+    "topic"
+  ]
+}

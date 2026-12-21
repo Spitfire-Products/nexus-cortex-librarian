@@ -11,6 +11,8 @@ import { formatLevel, levelOf, type NeuralLeg } from './level.js';
 import { formatLevelDetails, formatLevelSummary, levelDetails, summarizeLevels, type AnswerLeg, type LevelSummary } from './levelReport.js';
 import { neuralReport, type NeuralReport } from './neural.js';
 import { formatRerank, rerankReport, type RerankReport } from './rerank.js';
+import { formatGraphReport, graphReport } from './graphReport.js';
+import type { GraphReport } from './graphTypes.js';
 import { formatSgrep, sgrepResolve, type SgrepResolution } from './sgrep.js';
 import { indexPath, readIndexFile } from './store.js';
 import { LEGACY_SETUP_EXTENSIONS, scanDirectory } from './scan.js';
@@ -34,6 +36,7 @@ export interface LibraryStatus {
   /** only when an `embedding` block applies (or is switched off) */ neural?: NeuralReport;
   /** only when a `pdfCopy` block applies: how many Word files have a PDF copy (nothing is run; `doctor` asks the converter for its version) */ pdfCopy?: PdfCopyReport;
   /** only when a `vision` block applies: reading scanned pages: off / on (not asked here) / refused / invalid, the host and whether it is private, the model, and the pages without a text layer, read, and that the next refresh would send (nothing is run; `doctor` asks the endpoint) */ vision?: VisionReport;
+  /** only when a `graph` block applies: the entity graph (built / absent / stale / off / invalid, how many entities, relations and documents, when, whether a cap cut it; nothing is made here: `index` makes it) */ graph?: GraphReport;
   /** only when the library names an sgrep path (`semantic.sgrepPath`, or the `sgrepPath` option of `createLibrarian`): the binary in use, where it was found, and whether the path named was usable */ sgrep?: SgrepResolution;
 }
 export interface StatusReport { cwd: string; registered: number; searchedHere: number; libraries: LibraryStatus[]; /** the install as a whole (the lowest level, how answers are made, what is not configured, the next step); absent when no library is registered */ levelSummary?: LevelSummary; /** only when a top-level `rerank` block is configured: its settings, host and whether the host is private (nothing is probed here; `doctor` asks the endpoint) */ rerank?: RerankReport; }
@@ -61,10 +64,11 @@ export function libraryStatus(cwd: string = process.cwd(), o: StatusOptions = {}
     const on = !!neural && neural.state !== 'off';
     const hint = sgrepHintOf(x); const sg = sgrepResolve(env, hint);
     const lv = levelOf({ semanticOff: x.semantic === false, engine: engineOf(c, x), sgrep: sg.binary ? 'installed' : 'absent', ...(on ? { neural: { state: neural!.state as NeuralLeg, embedded: neural!.embedded, total: neural!.total } } : {}) });
-    const detail = levelDetails(c, x, { id: x.id, level: lv, semanticOff: x.semantic === false, engine: engineOf(c, x), sgrep: sg.binary ? 'installed' : 'absent', hasEmbeddingBlock: hasBlock, ...(rerankLeg ? { rerank: rerankLeg } : {}), ...(neural ? { neural: { state: neural.state as NeuralLeg | 'off', ...(neural.reason ? { reason: neural.reason } : {}) } } : {}) }, env);
+    const graph = graphReport(c, x, store, env); const graphLeg: 'on' | 'not-working' | undefined = graph ? (graph.state === 'off' || graph.state === 'invalid' ? 'not-working' : 'on') : undefined;
+    const detail = levelDetails(c, x, { id: x.id, level: lv, semanticOff: x.semantic === false, engine: engineOf(c, x), sgrep: sg.binary ? 'installed' : 'absent', hasEmbeddingBlock: hasBlock, ...(rerankLeg ? { rerank: rerankLeg } : {}), ...(graphLeg ? { graph: graphLeg } : {}), ...(neural ? { neural: { state: neural.state as NeuralLeg | 'off', ...(neural.reason ? { reason: neural.reason } : {}) } } : {}) }, env);
     const pdfCopy = o.light ? undefined : pdfCopyReport(c, x, store, env, false);
     const vision = pageReadReport(c, x, store, env, false, !o.light);   // (light: the state of the block only; the page counts need the stored index)
-    return { id: x.id, title: x.title ?? x.id, ...(x.root ? { root: x.root } : {}), ...(x.builtin ? { builtin: true as const } : {}), inScope: here.has(x.id), everywhere: !x.builtin && (x.everywhere === true || !x.root), files: idx?.files ?? null, passages: idx?.passages ?? null, lastIndexed: idx?.lastIndexed ?? null, ...(otherTypes ? { otherTypes } : {}), ...(extraction ? { extraction } : {}), ...(pdfCopy ? { pdfCopy } : {}), ...(vision ? { vision } : {}), level: lv.level, levelNote: lv.note, answerLeg: detail.answerLeg, notConfigured: detail.notConfigured, nextLevel: detail.nextLevel, ...(neural ? { neural } : {}), ...(hint ? { sgrep: sg } : {}) };
+    return { id: x.id, title: x.title ?? x.id, ...(x.root ? { root: x.root } : {}), ...(x.builtin ? { builtin: true as const } : {}), inScope: here.has(x.id), everywhere: !x.builtin && (x.everywhere === true || !x.root), files: idx?.files ?? null, passages: idx?.passages ?? null, lastIndexed: idx?.lastIndexed ?? null, ...(otherTypes ? { otherTypes } : {}), ...(extraction ? { extraction } : {}), ...(pdfCopy ? { pdfCopy } : {}), ...(vision ? { vision } : {}), level: lv.level, levelNote: lv.note, answerLeg: detail.answerLeg, notConfigured: detail.notConfigured, nextLevel: detail.nextLevel, ...(neural ? { neural } : {}), ...(graph ? { graph } : {}), ...(hint ? { sgrep: sg } : {}) };
   });
   const levelSummary = summarizeLevels(libraries);
   return { cwd, registered: libraries.length, searchedHere: libraries.filter((l) => l.inScope).length, libraries, ...(levelSummary ? { levelSummary } : {}), ...(rerank ? { rerank } : {}) };
@@ -84,6 +88,7 @@ export function formatStatus(r: StatusReport): string {
     if (l.vision) for (const t of formatVisionReport(l.id, l.vision)) lines.push(`    ${t}`);
     if (ot) lines.push(`    ${ot}`);
     if (l.neural) lines.push(`    neural embeddings ${l.neural.state}${l.neural.state === 'off' || l.neural.state === 'invalid' || l.neural.state === 'absent' || l.neural.state === 'reindex' ? `: ${l.neural.reason ?? ''}` : `: ${l.neural.embedded} of ${l.neural.total} passages (${l.neural.model}${l.neural.dim ? `, ${l.neural.dim}-d ${l.neural.quantize}` : ''}, ${l.neural.host}); the endpoint is not probed here (nexus-librarian doctor)`}`);
+    if (l.graph) lines.push(...formatGraphReport(l.id, l.graph, '    '));
     lines.push(`    ${formatLevel({ level: l.level, note: l.levelNote })}`);
     lines.push(...formatLevelDetails({ answerLeg: l.answerLeg, notConfigured: l.notConfigured, nextLevel: l.nextLevel }, '    '));
     if (l.sgrep) lines.push(`    ${formatSgrep(l.sgrep)}`);

@@ -13,6 +13,8 @@ import { formatLevel, levelOf, type NeuralLeg, type SgrepLeg } from './level.js'
 import { formatLevelDetails, formatLevelSummary, levelDetails, summarizeLevels, type AnswerLeg, type LevelSummary } from './levelReport.js';
 import { neuralReport, probeNeural, type NeuralReport } from './neural.js';
 import { formatRerank, probeRerank, rerankReport, type RerankReport } from './rerank.js';
+import { formatGraphReport, graphReport } from './graphReport.js';
+import type { GraphReport } from './graphTypes.js';
 import { formatSgrep, sgrepResolve, sgrepSearch, sgrepTimeoutMs, semanticHealth, type SemanticState, type SgrepHint, type SgrepResolution } from './sgrep.js';
 import { NO_LIBRARY } from './help.js';
 import { LEGACY_SETUP_EXTENSIONS, scanDirectory } from './scan.js';
@@ -64,6 +66,8 @@ export interface DoctorCorpus {
   /** one line on how to reach the next level */ nextLevel: string;
   /** only when an `embedding` block applies (or is switched off): the neural leg (state, model, host, passages embedded, the probe that `doctor` ran) */
   neural?: NeuralReport;
+  /** only when a `graph` block applies: the entity graph (state, entities, relations, documents, when it was made, whether a cap cut it, whether the passages changed since, patterns that were refused) */
+  graph?: GraphReport;
   /** only when this library names its OWN sgrep path (a `semantic.sgrepPath` that differs from the top-level one): the binary in use for it and where it was found */
   sgrep?: SgrepResolution;
 }
@@ -93,15 +97,18 @@ const neuralUsable = (n: NeuralReport | undefined): boolean => !!n && (n.state =
 /** The one-word state of the neural leg as the semantic-state vocabulary of the report (`degraded`): timeout and absent keep their meaning, everything else is an error. */
 const asSemantic = (n: NeuralReport): Exclude<SemanticState, 'ok'> => (n.state === 'timeout' ? 'timeout' : n.state === 'absent' ? 'absent' : 'error');
 
+/** The leg the level sentence mentions for a graph report: `on` = a valid block that is not switched off (nothing is probed: there is no endpoint), `not-working` = switched off or invalid. */
+const graphLegOf = (g: GraphReport | undefined): 'on' | 'not-working' | undefined => (g ? (g.state === 'off' || g.state === 'invalid' ? 'not-working' : 'on') : undefined);
+
 /** status, degraded and level of one library from what was measured: the sgrep folders and the neural report. Without an embedding block this is exactly the earlier rule. With one, the leg that ANSWERS counts:
  *  the neural leg replaces sgrep (engine auto) while it works, so a missing sgrep binary is not a degradation then; when it does not work the library is degraded whatever sgrep does. */
-function derive(cfg: LibrarianConfig, c: CorpusConfig, engine: SemanticEngine, folders: DoctorFolder[], neural: NeuralReport | undefined, env: NodeJS.ProcessEnv, extractedText?: DoctorCorpus['extractedText'], rerank?: 'on' | 'not-working'): Pick<DoctorCorpus, 'status' | 'level' | 'levelNote' | 'answerLeg' | 'notConfigured' | 'nextLevel'> & { degraded?: Exclude<SemanticState, 'ok'> } {
+function derive(cfg: LibrarianConfig, c: CorpusConfig, engine: SemanticEngine, folders: DoctorFolder[], neural: NeuralReport | undefined, env: NodeJS.ProcessEnv, extractedText?: DoctorCorpus['extractedText'], rerank?: 'on' | 'not-working', graph?: 'on' | 'not-working'): Pick<DoctorCorpus, 'status' | 'level' | 'levelNote' | 'answerLeg' | 'notConfigured' | 'nextLevel'> & { degraded?: Exclude<SemanticState, 'ok'> } {
   const sgrepBad = worst(folders.map((f) => f.state)); const on = isNeuralOn(neural); const usable = neuralUsable(neural);
   // nothing to ask sgrep about (only documents that are not extracted yet): not an sgrep failure, and not a degraded library; the level says what is missing
   const sgrepLeg: SgrepLeg = sgrepBad ?? (extractedText && !folders.length ? extractedText : 'ok');
   const lv = levelOf({ semanticOff: c.semantic === false, engine, sgrep: sgrepLeg, ...(on ? { neural: { state: neural!.state as NeuralLeg, embedded: neural!.embedded, total: neural!.total } } : {}) });
   const hasBlock = !!cfg.embedding || (typeof c.embedding === 'object' && c.embedding !== null);
-  const det = levelDetails(cfg, c, { id: c.id, level: lv, semanticOff: c.semantic === false, engine, sgrep: sgrepLeg, hasEmbeddingBlock: hasBlock, ...(rerank ? { rerank } : {}), ...(neural && neural.state !== 'none' ? { neural: { state: neural.state as NeuralLeg | 'off', ...(neural.reason ? { reason: neural.reason } : {}) } } : {}) }, env);
+  const det = levelDetails(cfg, c, { id: c.id, level: lv, semanticOff: c.semantic === false, engine, sgrep: sgrepLeg, hasEmbeddingBlock: hasBlock, ...(rerank ? { rerank } : {}), ...(graph ? { graph } : {}), ...(neural && neural.state !== 'none' ? { neural: { state: neural.state as NeuralLeg | 'off', ...(neural.reason ? { reason: neural.reason } : {}) } } : {}) }, env);
   const more = { answerLeg: det.answerLeg, notConfigured: det.notConfigured, nextLevel: det.nextLevel };
   if (c.semantic === false) return { status: 'off', level: lv.level, levelNote: lv.note, ...more };
   let degraded: Exclude<SemanticState, 'ok'> | undefined = sgrepBad;
@@ -142,12 +149,13 @@ function checkCorpus(cfg: LibrarianConfig, c: CorpusConfig, store: string, env: 
   let otherTypes: Record<string, number> | undefined; if (c.root && !c.builtin) { try { const t = scanDirectory(c.root, { extensions: c.extensions ?? LEGACY_SETUP_EXTENSIONS, exclude: c.exclude ?? [], enforceCaps: true, ...(c.extract ? { extract: c.extract } : {}) }).otherTypes; if (Object.keys(t).length) otherTypes = t; } catch { /* folder gone */ } }
   let extraction: ExtractionCoverage | undefined; try { extraction = extractionCoverage(c, store); } catch { /* none */ }
   const rk = cfg.rerank ? rerankReport(cfg, [c], env) : undefined;
-  const d = derive(cfg, c, engine, folders, neural, env, extractedText, rk ? (rk.state === 'configured' ? 'on' : 'not-working') : undefined); const metadata = metaReport(cfg, c, store, idx.reused + idx.reparsed + idx.pending); const pdfCopy = pdfCopyReport(cfg, c, store, env, true); const vision = pageReadReport(cfg, c, store, env, true);   // (every document: the ones not extracted yet count too)
+  const gr = graphReport(cfg, c, store, env, idx.chunks);
+  const d = derive(cfg, c, engine, folders, neural, env, extractedText, rk ? (rk.state === 'configured' ? 'on' : 'not-working') : undefined, graphLegOf(gr)); const metadata = metaReport(cfg, c, store, idx.reused + idx.reparsed + idx.pending); const pdfCopy = pdfCopyReport(cfg, c, store, env, true); const vision = pageReadReport(cfg, c, store, env, true);   // (every document: the ones not extracted yet count too)
   const own = ((): SgrepHint | undefined => { const h = sgrepHintOf(c); return h && h.path !== cfg.semantic?.sgrepPath ? h : undefined; })();   // an sgrep path of its own, not the top-level one
   return {
     id: c.id, title: c.title ?? c.id, inScope: inScope.has(c.id),
     files: idx.reused + idx.reparsed, chunks: idx.chunks.length, index: { rebuilt: idx.reparsed > 0 || idx.removed > 0, reused: idx.reused, reparsed: idx.reparsed, removed: idx.removed },
-    semantic: c.semantic !== false, status: d.status, ...(d.degraded ? { degraded: d.degraded } : {}), folders, ...(notProbed ? { notProbed } : {}), ...(extractedText ? { extractedText } : {}), ...(otherTypes ? { otherTypes } : {}), ...(idx.skippedLinks ? { skippedLinks: idx.skippedLinks } : {}), ...(extraction ? { extraction } : {}), level: d.level, levelNote: d.levelNote, answerLeg: d.answerLeg, notConfigured: d.notConfigured, nextLevel: d.nextLevel, ...(neural.state !== 'none' ? { neural } : {}), ...(metadata ? { metadata } : {}), ...(pdfCopy ? { pdfCopy } : {}), ...(vision ? { vision } : {}),
+    semantic: c.semantic !== false, status: d.status, ...(d.degraded ? { degraded: d.degraded } : {}), folders, ...(notProbed ? { notProbed } : {}), ...(extractedText ? { extractedText } : {}), ...(otherTypes ? { otherTypes } : {}), ...(idx.skippedLinks ? { skippedLinks: idx.skippedLinks } : {}), ...(extraction ? { extraction } : {}), level: d.level, levelNote: d.levelNote, answerLeg: d.answerLeg, notConfigured: d.notConfigured, nextLevel: d.nextLevel, ...(neural.state !== 'none' ? { neural } : {}), ...(gr ? { graph: gr } : {}), ...(metadata ? { metadata } : {}), ...(pdfCopy ? { pdfCopy } : {}), ...(vision ? { vision } : {}),
     ...(own ? { sgrep: sgrepResolve(env, own) } : {}),
   };
 }
@@ -189,10 +197,10 @@ export async function doctorReportAsync(cfg0: LibrarianConfig, o: DoctorOptions 
     const c = cfg.corpora.find((x) => x.id === dc0.id); let dc = dc0;
     // reading scanned pages: ask the endpoint for its model list (a GET: no page is sent)
     if (c && dc.vision?.state === 'configured') dc = { ...dc, vision: await probeVisionReport(cfg, c, dc.vision, { env, ...(o.fetchFn ? { fetchFn: o.fetchFn } : {}) }) };
-    if (c && rerankLeg) dc = { ...dc, nextLevel: derive(cfg, c, engineOf(cfg, c), dc.folders, dc.neural, env, dc.extractedText, rerankLeg).nextLevel };   // (the next-level sentence says whether reranking works)
+    if (c && rerankLeg) dc = { ...dc, nextLevel: derive(cfg, c, engineOf(cfg, c), dc.folders, dc.neural, env, dc.extractedText, rerankLeg, graphLegOf(dc.graph)).nextLevel };   // (the next-level sentence says whether reranking works)
     if (!c || !dc.neural || (dc.neural.state !== 'ready' && dc.neural.state !== 'stale')) { corpora.push(dc); continue; }
     const neural = await probeNeural(cfg, c, env, dc.neural, PROBE_QUERY, { ...(o.fetchFn ? { fetchFn: o.fetchFn } : {}), ...(o.sleep ? { sleep: o.sleep } : {}) });
-    const d = derive(cfg, c, engineOf(cfg, c), dc.folders, neural, env, dc.extractedText, rerankLeg);
+    const d = derive(cfg, c, engineOf(cfg, c), dc.folders, neural, env, dc.extractedText, rerankLeg, graphLegOf(dc.graph));
     const { degraded: _drop, ...rest } = dc; void _drop;
     corpora.push({ ...rest, status: d.status, ...(d.degraded ? { degraded: d.degraded } : {}), level: d.level, levelNote: d.levelNote, answerLeg: d.answerLeg, notConfigured: d.notConfigured, nextLevel: d.nextLevel, neural });
   }
@@ -245,7 +253,7 @@ export function formatDoctor(r: DoctorReport): string {
       if (c.metadata) lines.push(`  ${formatMetaReport(c.id, c.metadata).split('\n').join('\n  ')}`);
       if (c.pdfCopy) for (const l of formatPdfCopyReport(c.id, c.pdfCopy)) lines.push(`  ${l}`);
       if (c.vision) for (const l of formatVisionReport(c.id, c.vision)) lines.push(`  ${l}`);
-      if (!c.semantic) { lines.push(`  semantic search off for this library`); lines.push(`  ${formatLevel({ level: c.level, note: c.levelNote })}`); lines.push(...formatLevelDetails(c, '  ')); continue; }
+      if (!c.semantic) { lines.push(`  semantic search off for this library`); if (c.graph) lines.push(...formatGraphReport(c.id, c.graph, '  ')); lines.push(`  ${formatLevel({ level: c.level, note: c.levelNote })}`); lines.push(...formatLevelDetails(c, '  ')); continue; }
       const pathW = Math.max(...c.folders.map((f) => f.path.length));
       for (const f of c.folders) lines.push(`  semantic ${f.state.padEnd(7)} ${String(f.ms).padStart(6)} ms  ${String(f.hits).padStart(3)} hits  ${f.path.padEnd(pathW)}${f.kind ? '  (extracted-text copy)' : ''}`.trimEnd());
       for (const np of c.notProbed ?? []) lines.push(`  not probed: ${np.path}  (${np.reason})`);
@@ -256,6 +264,7 @@ export function formatDoctor(r: DoctorReport): string {
       // sgrep's own sentence: whenever it is the leg that answers (no embedding block, engine "both", or "auto" while the neural leg is not usable)
       const sgrepBad = worst(c.folders.map((f) => f.state));
       if (sgrepBad && (!nOn || n!.engine === 'both' || (n!.engine === 'auto' && !neuralUsable(n)))) lines.push(`  ${degradedSentence(sgrepBad, r.sgrep.timeoutMs)}`);
+      if (c.graph) lines.push(...formatGraphReport(c.id, c.graph, '  '));
       lines.push(`  ${formatLevel({ level: c.level, note: c.levelNote })}`);
       lines.push(...formatLevelDetails(c, '  '));
     }

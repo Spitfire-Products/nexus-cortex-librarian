@@ -9,17 +9,18 @@ import {
   removeCorpus,
   scopeNote,
   setCorpusScope
-} from "./chunk-OYUB77NQ.js";
+} from "./chunk-Y7HSAKQR.js";
 import {
   runConfigured,
   runReadOp
-} from "./chunk-R2JSO5SJ.js";
+} from "./chunk-XBXDADN7.js";
 import {
+  graphActive,
   loadConfig,
   normalizeAllowList,
   openLibrary,
   restrictConfig
-} from "./chunk-PKGPM4TZ.js";
+} from "./chunk-TZ5TRT6W.js";
 
 // src/mcp.ts
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -262,6 +263,23 @@ function createLibrarianMCP(lib, opts = {}) {
     description: `Answer a question about the user's own documents (their SOPs, notes, project docs, the nexus-cortex docs) with numbered citations to source files and lines; for Word, Excel and PDF files the citation is the page or the sheet and cell range ("Manual.pdf, p.7", "Parts.xlsx \u203A Parts!A12:F18"). Use it FIRST for any "what do our documents say about X" question, before grepping files. The answer ends with the libraries searched and not searched (out of scope here: pass all: true, or corpus: "<id>"). Relay the [n] sources; if nothing matches, say which libraries were searched.`,
     inputSchema: { query: z.string().min(2), corpus: z.string().optional(), k: z.number().int().min(1).max(20).optional(), all: allField, cwd: cwdField }
   }, async ({ query, corpus, k, all, cwd }) => json(await readOp("answer", { query, ...corpus ? { corpus } : {}, ...k ? { k } : {}, ...all ? { all } : {}, ...cwd ? { cwd } : {} })));
+  let graphCfg;
+  try {
+    graphCfg = scoped ? scoped.cfg : loadConfig(env, process.cwd(), void 0, allowed);
+  } catch {
+    graphCfg = void 0;
+  }
+  if (graphCfg && graphActive(graphCfg, env)) {
+    const missing = { isError: true, content: [{ type: "text", text: "Give an id (the id of an entity a search returned) or a name." }] };
+    server.registerTool("corpus_entity", {
+      description: "Look up one thing the entity graph of a library knows: a defined term, a standard, a document or part number, a heading, by id (as returned in a search result's graph) or by name (a name, an alias or an abbreviation). Returns the entity, what it is connected to, the documents that mention it and where (heading and lines). The graph is made by rules at index time (no model): it finds what the text names, not what it means. Searches the libraries that cover the working directory by default.",
+      inputSchema: { id: z.string().min(3).max(300).optional().describe('The id of an entity (for example "handbook:term:pin-gauge")'), name: z.string().min(2).max(300).optional().describe("A name, alias or abbreviation (used when no id is given)"), corpus: z.string().optional(), all: allField, cwd: cwdField }
+    }, async ({ id, name, corpus, all, cwd }) => !id && !name ? missing : json(await readOp("entity", { query: "", ...id ? { id } : {}, ...name ? { name } : {}, ...corpus ? { corpus } : {}, ...all ? { all } : {}, ...cwd ? { cwd } : {} })));
+    server.registerTool("corpus_related", {
+      description: `The things the entity graph finds in a document or one passage of it, and the other documents that share them. document is "<library>:<path inside the library>" (as in a search result's related list) or the path alone; add ":<line>" or ":<first>-<last>" to name one passage. Made by rules at index time (no model).`,
+      inputSchema: { document: z.string().min(1).max(600), corpus: z.string().optional(), all: allField, cwd: cwdField }
+    }, async ({ document, corpus, all, cwd }) => json(await readOp("related", { query: "", document, ...corpus ? { corpus } : {}, ...all ? { all } : {}, ...cwd ? { cwd } : {} })));
+  }
   if (readOnly) return server;
   if (!allowed) server.registerTool("corpus_add", {
     description: "Add a document library: set up a library on a folder (directory) the user names, so corpus_search and corpus_answer can use its Markdown, text and HTML files and, once extracted, its Word (.docx), Excel (.xlsx), PDF and CSV files (a PDF scan without a text layer is not read: OCR is not available in this version). ALWAYS call it first with dry_run: true and show the user the counts (files, passages, what was skipped), and only add it for real after they agree. It only reads documents and writes the librarian's own config and index (secret-looking files, symlinks and ignored folders are skipped). The result's scopeNote says where the library will be searched from (by default only when the user works inside that directory): relay it to the user.",
@@ -327,4 +345,4 @@ function createLibrarianMCP(lib, opts = {}) {
 export {
   createLibrarianMCP
 };
-//# sourceMappingURL=chunk-FLKKBNKT.js.map
+//# sourceMappingURL=chunk-2WZZJQUJ.js.map

@@ -14,6 +14,7 @@ import {
   formatDoctor,
   formatDocuments,
   formatStatus,
+  graphHelp,
   libraryStatus,
   listDocuments,
   metaFieldsOf,
@@ -21,7 +22,7 @@ import {
   poolFor,
   refineBy,
   visionHelp
-} from "./chunk-SWESL2ZR.js";
+} from "./chunk-6H5CCLTC.js";
 import {
   LibraryBusyError,
   SetupError,
@@ -47,20 +48,28 @@ import {
   scopeNote,
   setCorpusScope,
   withLibraryLock
-} from "./chunk-OYUB77NQ.js";
+} from "./chunk-Y7HSAKQR.js";
 import {
   buildIndex,
   describePlan,
   embedIndex,
   formatAnswer,
+  formatEntityResult,
+  formatGraphSummary,
+  formatGraphView,
+  formatRelatedResult,
   formatSkippedLinks,
+  graphActive,
+  graphCorpus,
+  hasGraphBlock,
   loadConfig,
   openLibrary,
   parseMetaFlags,
   planJson,
+  resolveGraph,
   storeRoot,
   validateMetaFilter
-} from "./chunk-PKGPM4TZ.js";
+} from "./chunk-TZ5TRT6W.js";
 import "./chunk-GWO4SI2K.js";
 import "./chunk-7KO66BL4.js";
 import "./chunk-3SYJYB7Y.js";
@@ -84,12 +93,12 @@ if (cmd === "documents" && (args.includes("--help") || args.includes("-h"))) {
   process.exit(0);
 }
 if (cmd === "serve" || cmd === "key") {
-  const { runHttpCommand } = await import("./command-CCBURBBZ.js");
+  const { runHttpCommand } = await import("./command-JSU5SI5C.js");
   process.exit(await runHttpCommand(args));
 }
 if (cmd === void 0 || args.includes("--help") || args.includes("-h") || cmd === "help") {
   const hc = loadConfig();
-  console.log(HELP + embeddingHelp(hc) + metadataHelp(hc) + visionHelp(hc));
+  console.log(HELP + embeddingHelp(hc) + metadataHelp(hc) + visionHelp(hc) + graphHelp(hc));
   process.exit(0);
 }
 var flag = (n) => {
@@ -206,7 +215,9 @@ async function setupCommand() {
   }
 }
 if (await setupCommand()) process.exit(process.exitCode ?? 0);
-if (!["list", "index", "search", "ask", "eval", "doctor", "documents"].includes(cmd ?? "")) {
+var graphBlock = hasGraphBlock(lib.cfg);
+var graphOn = graphActive(lib.cfg);
+if (![...["list", "index", "search", "ask", "eval", "doctor", "documents"], ...graphBlock ? ["entity", "related"] : []].includes(cmd ?? "")) {
   console.error(`nexus-librarian: unknown command "${cmd}".
 
 ${HELP}`);
@@ -255,6 +266,11 @@ switch (cmd) {
             console.log(formatPageReadSummary(rx));
             if (rx.state !== "on") process.exitCode = Math.max(Number(process.exitCode ?? 0), 3);
           }
+          const gx = await graphCorpus(c, lib.cfg, storeRoot(lib.cfg), process.env, has("--force") ? { force: true } : {});
+          if (gx) {
+            console.log(formatGraphSummary(c.id, gx));
+            if (gx.state === "invalid" || gx.state === "failed") process.exitCode = Math.max(Number(process.exitCode ?? 0), 3);
+          }
           const e = await embedIndex(c, lib.cfg, storeRoot(lib.cfg), process.env, { ...has("--yes") ? { yes: true } : {}, ...has("--dry-run") ? { dryRun: true } : {}, ...has("--force") ? { force: true } : {}, onProgress: (p) => console.error(`  embedding [${p.done}/${p.total}] passages (${p.ms} ms)`) });
           for (const l of e.lines) console.log(l);
           if (e.exitCode) process.exitCode = Math.max(Number(process.exitCode ?? 0), e.exitCode);
@@ -278,12 +294,14 @@ switch (cmd) {
     const hits = found.hits;
     const better = lib.better(q, hits, plan);
     const pend = lib.pending(plan);
-    console.log(has("--json") ? JSON.stringify({ hits: refine ? hits.map((h) => ({ ...h, docKey: h.rel })) : hits, ...planJson(plan), ...pend.length ? { notExtracted: pend } : {}, ...better ? { better: { corpus: better.corpus, file: better.rel } } : {}, ...found.note ? { note: found.note } : {}, ...found.rerank ? { rerank: found.rerank } : {} }, null, 2) : `${hits.map((h) => `[${h.n}] ${h.cite ?? `${h.rel}${h.heading ? " \u203A " + h.heading : ""}:${h.start}-${h.end}`}  (${h.score}, ${h.via.join("+")}${h.rerankScore !== void 0 ? `, rerank ${h.rerankScore}` : ""})
+    const gv = graphOn ? lib.graph(hits, plan) : null;
+    console.log(has("--json") ? JSON.stringify({ hits: refine ? hits.map((h) => ({ ...h, docKey: h.rel })) : hits, ...planJson(plan), ...pend.length ? { notExtracted: pend } : {}, ...better ? { better: { corpus: better.corpus, file: better.rel } } : {}, ...found.note ? { note: found.note } : {}, ...found.rerank ? { rerank: found.rerank } : {}, ...gv ? { graph: gv.graph, related: gv.related, ...gv.note ? { graphNote: gv.note } : {} } : {} }, null, 2) : `${hits.map((h) => `[${h.n}] ${h.cite ?? `${h.rel}${h.heading ? " \u203A " + h.heading : ""}:${h.start}-${h.end}`}  (${h.score}, ${h.via.join("+")}${h.rerankScore !== void 0 ? `, rerank ${h.rerankScore}` : ""})
     ${h.text.replace(/\s+/g, " ").slice(0, 200)}`).join("\n") || "No matches."}
 
 ${describePlan(plan, "cli", better, pend).join("\n")}${found.note ? `
 ${found.note}` : ""}${found.rerank?.state === "ok" ? `
-Ordered by the reranker blended with the fused order (blend ${found.rerank.blend}; the first ${found.rerank.candidates} passages were reranked).` : ""}`);
+Ordered by the reranker blended with the fused order (blend ${found.rerank.blend}; the first ${found.rerank.candidates} passages were reranked).` : ""}${gv ? `
+${formatGraphView(gv).join("\n")}` : ""}`);
     break;
   }
   case "ask": {
@@ -291,10 +309,12 @@ Ordered by the reranker blended with the fused order (blend ${found.rerank.blend
     if (!q) usage();
     unknownCorpus();
     const r = await lib.ask(q, { ...corpus ? { corpus } : {}, k, ...all ? { all } : {} });
-    console.log(has("--json") ? JSON.stringify({ answer: r.answer, sources: r.answer.sources, hits: r.hits, ...planJson(r.plan), ...lib.pending(r.plan).length ? { notExtracted: lib.pending(r.plan) } : {}, ...r.better ? { better: { corpus: r.better.corpus, file: r.better.rel } } : {}, ...r.note ? { note: r.note } : {}, ...r.rerank ? { rerank: r.rerank } : {} }, null, 2) : `${formatAnswer(r.answer)}
+    const gv = graphOn ? lib.graph(r.hits, r.plan) : null;
+    console.log(has("--json") ? JSON.stringify({ answer: r.answer, sources: r.answer.sources, hits: r.hits, ...planJson(r.plan), ...lib.pending(r.plan).length ? { notExtracted: lib.pending(r.plan) } : {}, ...r.better ? { better: { corpus: r.better.corpus, file: r.better.rel } } : {}, ...r.note ? { note: r.note } : {}, ...r.rerank ? { rerank: r.rerank } : {}, ...gv ? { graph: gv.graph, related: gv.related, ...gv.note ? { graphNote: gv.note } : {} } : {} }, null, 2) : `${formatAnswer(r.answer)}
 
 ${describePlan(r.plan, "cli", r.better, lib.pending(r.plan)).join("\n")}${r.note ? `
-${r.note}` : ""}`);
+${r.note}` : ""}${gv ? `
+${formatGraphView(gv).join("\n")}` : ""}`);
     break;
   }
   case "eval": {
@@ -313,6 +333,32 @@ ${r.note}` : ""}`);
     const r = await doctorReportAsync(lib.cfg, { ...corpus ? { corpus } : {}, ...all ? { all } : {} });
     console.log(has("--json") ? JSON.stringify(r, null, 2) : formatDoctor(r));
     process.exitCode = doctorExitCode(r);
+    break;
+  }
+  case "entity":
+  case "related": {
+    const ref = positional.join(" ");
+    if (!ref) {
+      console.error(`usage: nexus-librarian ${cmd} ${cmd === "entity" ? "<id|name>" : "<document|passage>"} [--corpus ID] [--all] [--json]`);
+      process.exit(2);
+    }
+    if (!graphOn) {
+      const why = lib.cfg.corpora.map((c) => resolveGraph(lib.cfg, c)).find((r) => r.kind === "invalid" || r.kind === "off");
+      console.error(`nexus-librarian: the entity graph is not available${why && (why.kind === "invalid" || why.kind === "off") ? `: ${why.reason}` : ""}.`);
+      process.exit(3);
+    }
+    unknownCorpus();
+    const plan = lib.plan({ ...corpus ? { corpus } : {}, ...all ? { all } : {} });
+    const ids = plan.searched.map((e) => e.id);
+    if (cmd === "entity") {
+      let r = ref.includes(":") ? lib.entity(ref, corpus ? [corpus] : void 0) : lib.entity(ref, ids);
+      if (ref.includes(":") && !r.entity && !r.matches) r = lib.entity(ref, ids);
+      console.log(has("--json") ? JSON.stringify(r, null, 2) : formatEntityResult(ref, r));
+    } else {
+      let r = lib.related(ref, ids);
+      if (!r.found && !corpus) r = lib.related(ref);
+      console.log(has("--json") ? JSON.stringify(r, null, 2) : formatRelatedResult(ref, r));
+    }
     break;
   }
   case "documents": {

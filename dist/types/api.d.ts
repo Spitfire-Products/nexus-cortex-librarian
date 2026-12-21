@@ -1,6 +1,7 @@
 import { type LibrarianConfig } from './config.js';
 import { type DoctorReport } from './doctor.js';
 import type { RerankInfo } from './rerank.js';
+import type { EntityResult, GraphEdge, GraphNode, RelatedDoc, RelatedResult } from './graphTypes.js';
 import type { AnswerLeg } from './levelReport.js';
 import type { DocumentInfo, DocumentMeta, MetaFilter } from './metaTypes.js';
 /** The version of the shapes in this file. It changes only when a shape changes in a way that can break a caller (see the promise above). */
@@ -79,6 +80,12 @@ export interface SearchResult {
         corpus: string;
         file: string;
     };
+    /** present only when a searched library has a `graph` block that is not switched off: the small graph of the things named in the passages (nodes found in a passage have `hit: true`) */ graph?: {
+        nodes: GraphNode[];
+        edges: GraphEdge[];
+    };
+    /** present only with `graph`: the other documents that share the most things with the passages, best first (at most 8) */ related?: RelatedDoc[];
+    /** present only with `graph`, and only when a searched library has a block but no usable graph yet (not made, or made by other rules): what to do */ graphNote?: string;
 }
 /** One source of an answer: a numbered passage, the `[n]` in the answer text. */
 export interface AnswerSource {
@@ -131,6 +138,13 @@ export interface AnswerResult {
     note?: string;
     /** only when a top-level `rerank` block is configured (see `SearchResult.rerank`) */
     rerank?: RerankInfo;
+    /** only when a searched library has a `graph` block (see `SearchResult.graph`); the answer is written from the passages alone, the graph is never part of it */
+    graph?: {
+        nodes: GraphNode[];
+        edges: GraphEdge[];
+    };
+    /** only with `graph` (see `SearchResult.related`) */ related?: RelatedDoc[];
+    /** only with `graph` (see `SearchResult.graphNote`) */ graphNote?: string;
 }
 /** One library, as `list()` shows it. */
 export interface LibraryInfo {
@@ -213,8 +227,36 @@ export interface RefreshResult {
     metadata?: RefreshMetadata;
     /** present only when a `pdfCopy` block applies to the library: what the PDF-copy step did (`refresh` prints it as `<id>: pdf copies: N of M Word files rendered (...)`) */
     pdfCopy?: RefreshPdfCopy;
+    /** present only when a `graph` block applies to the library: what the entity-graph step did (`refresh` prints it as `<id>: entity graph made: N entities, M relations, K documents (...)`) */
+    graph?: RefreshGraph;
     /** present only when an enabled, refused or invalid `vision` block applies to the library: what the page-reading step did (`refresh` prints it as `<id>: page reading: N pages without a text layer in M files: ...`) */
     pageRead?: RefreshPageRead;
+}
+/** What the entity-graph step of a refresh did to one library. */
+export interface RefreshGraph {
+    /** `built` = made now; `unchanged` = nothing it is made from changed; `invalid` = the block cannot be used (`reason`); `failed` = it could not be made (`reason`) */ state: 'built' | 'unchanged' | 'invalid' | 'failed';
+    reason?: string;
+    entities: number;
+    relations: number;
+    documents: number;
+    mentions: number;
+    /** documents the rules read in this run, and documents whose earlier findings were kept */ reextracted: number;
+    reused: number;
+    /** true when a cap (`maxEntities`, `maxMentions`, `maxRelations`) cut something: `dropped` says what */ truncated: boolean;
+    dropped?: {
+        entities?: {
+            kept: number;
+            total: number;
+        };
+        mentions?: {
+            entities: number;
+        };
+        relations?: {
+            kept: number;
+            total: number;
+        };
+    };
+    /** patterns that were refused or ran out of time */ problems?: string[];
 }
 /** What the page-reading step of a refresh did to one library: scanned pages (PDF pages with no text layer) read from their pictures by a vision model. */
 export interface RefreshPageRead {
@@ -359,6 +401,14 @@ export interface Librarian {
     doctor(id?: string): Promise<DoctorResult>;
     /** The register of a library: one row per ORIGINAL document (a Word, PDF, Excel, CSV or text file) with its path, size, change time and, when a `metadata` block applies, its metadata. `documents(id)` = one library; without an id the libraries a search would read (every library on the allow-list; without one, the CLI's directory rule). Reads the stored index and the stored metadata, opens no document. */
     documents(corpusId?: string, opts?: DocumentsOptions): Promise<DocumentInfo[]>;
+    /** One thing the entity graph knows, by id (`<library>:<kind>:<name>`, as in a search result's `graph.nodes`) or by name (a name, an alias, an abbreviation): what it is connected to, the documents and passages that name it. Only when a `graph` block is configured and the graph is made (`refresh`); otherwise the empty result with a `note`. `corpus` limits the lookup to one visible library (an id that is not visible is `unknown_corpus`). A library outside the allow-list has no entity here. */
+    entity(ref: string, opts?: {
+        corpus?: string;
+    }): Promise<EntityResult>;
+    /** The things the graph finds in a document (`<library>:<path inside the library>` or the path) or one passage of it (`...:<line>` or `...:<first>-<last>`) and the other documents that share them. Same conditions as `entity`. */
+    related(target: string, opts?: {
+        corpus?: string;
+    }): Promise<RelatedResult>;
 }
 /** Create a Librarian. See `LibrarianOptions`. Nothing is read or indexed until a method is called. Instances are independent: each keeps its own copy of its allow-list, and instances with different lists in one process cannot see each other's libraries. */
 export declare function createLibrarian(opts?: LibrarianOptions): Librarian;

@@ -2,6 +2,7 @@ import { type CorpusConfig, type LibrarianConfig } from './config.js';
 import { type AnswerLeg, type LevelSummary } from './levelReport.js';
 import { type NeuralReport } from './neural.js';
 import { type RerankReport } from './rerank.js';
+import type { GraphReport } from './graphTypes.js';
 import { type SemanticState, type SgrepResolution } from './sgrep.js';
 import { type ExtractionCoverage } from './coverage.js';
 import { type MetaReport } from './metaPhase.js';
@@ -63,6 +64,8 @@ export interface DoctorCorpus {
     /** one line on how to reach the next level */ nextLevel: string;
     /** only when an `embedding` block applies (or is switched off): the neural leg (state, model, host, passages embedded, the probe that `doctor` ran) */
     neural?: NeuralReport;
+    /** only when a `graph` block applies: the entity graph (state, entities, relations, documents, when it was made, whether a cap cut it, whether the passages changed since, patterns that were refused) */
+    graph?: GraphReport;
     /** only when this library names its OWN sgrep path (a `semantic.sgrepPath` that differs from the top-level one): the binary in use for it and where it was found */
     sgrep?: SgrepResolution;
 }

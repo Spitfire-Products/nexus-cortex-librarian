@@ -6,15 +6,16 @@ import {
   metaFieldsOf,
   poolFor,
   refineBy
-} from "./chunk-SWESL2ZR.js";
+} from "./chunk-6H5CCLTC.js";
 import {
   SetupError,
   refreshCorpus
-} from "./chunk-OYUB77NQ.js";
+} from "./chunk-Y7HSAKQR.js";
 import {
   LibrarianError,
   applySgrepPath,
   configFiles,
+  graphActive,
   isInside,
   loadConfig,
   loadConfigFile,
@@ -28,7 +29,7 @@ import {
   storeRoot,
   unknownCorpusError,
   validateMetaFilter
-} from "./chunk-PKGPM4TZ.js";
+} from "./chunk-TZ5TRT6W.js";
 import {
   resolveMetadata
 } from "./chunk-GWO4SI2K.js";
@@ -217,7 +218,8 @@ function createLibrarian(opts = {}) {
       const found = await lib.searchAsync(q, engine(p, scope, meta));
       const better = p.lexical ? null : lib.better(q, found.hits, plan);
       const searched = plan.searched.map((e) => e.id);
-      return { query, hits: found.hits.map(toHit), searched, notSearched: plan.notSearched.map((e) => e.id), ...found.note ? { note: found.note } : {}, ...found.rerank ? { rerank: { ...found.rerank } } : {}, ...toNotExtracted(lib.pending(plan)), ...better ? { better: { corpus: better.corpus, file: better.rel } } : {} };
+      const gv = lib.graph(found.hits, plan);
+      return { query, hits: found.hits.map(toHit), searched, notSearched: plan.notSearched.map((e) => e.id), ...found.note ? { note: found.note } : {}, ...found.rerank ? { rerank: { ...found.rerank } } : {}, ...toNotExtracted(lib.pending(plan)), ...better ? { better: { corpus: better.corpus, file: better.rel } } : {}, ...gv ? { graph: gv.graph, related: gv.related, ...gv.note ? { graphNote: gv.note } : {} } : {} };
     }),
     answer: (query, o) => guard(async () => {
       const q = checkQuery(query);
@@ -228,9 +230,10 @@ function createLibrarian(opts = {}) {
       const scope = scopeOf(p);
       const meta = metaOf(scoped, lib.plan(scope).searched.map((e) => e.id), p);
       const r = await lib.ask(q, engine(p, scope, meta));
+      const gv = lib.graph(r.hits, r.plan);
       const searched = r.plan.searched.map((e) => e.id);
       const sources = r.answer.sources.map(toSource);
-      return { query, answer: { text: r.answer.text, mode: r.answer.mode, sources: r.answer.sources.map(toSource), ...r.answer.note ? { note: r.answer.note } : {} }, sources, hits: r.hits.map(toHit), searched, notSearched: r.plan.notSearched.map((e) => e.id), ...toNotExtracted(lib.pending(r.plan)), ...r.better ? { better: { corpus: r.better.corpus, file: r.better.rel } } : {}, ...r.note ? { note: r.note } : {}, ...r.rerank ? { rerank: { ...r.rerank } } : {} };
+      return { query, answer: { text: r.answer.text, mode: r.answer.mode, sources: r.answer.sources.map(toSource), ...r.answer.note ? { note: r.answer.note } : {} }, sources, hits: r.hits.map(toHit), searched, notSearched: r.plan.notSearched.map((e) => e.id), ...toNotExtracted(lib.pending(r.plan)), ...r.better ? { better: { corpus: r.better.corpus, file: r.better.rel } } : {}, ...r.note ? { note: r.note } : {}, ...r.rerank ? { rerank: { ...r.rerank } } : {}, ...gv ? { graph: gv.graph, related: gv.related, ...gv.note ? { graphNote: gv.note } : {} } : {} };
     }),
     open: (hit) => guardSync(() => {
       if (typeof hit !== "object" || hit === null) throw invalid("open() needs a hit returned by search().");
@@ -288,7 +291,8 @@ function createLibrarian(opts = {}) {
       const m = r.metadata;
       const pc = r.pdfCopy;
       const pr = r.pageRead;
-      return { id: r.id, files: r.files, extracted, unchanged: Math.max(0, r.reused - extracted), chunks: r.chunks, unreadable: noText + (r.skipped?.unreadable ?? 0), ms: r.ms, ...m ? { metadata: { documents: m.documents, read: m.read, withPlaceholders: m.withPlaceholders, withoutBlock: m.withoutBlock, unchanged: m.unchanged, opened: m.opened, ...m.problems?.length ? { problems: [...m.problems] } : {} } } : {}, ...pc ? { pdfCopy: { words: pc.words, rendered: pc.rendered, converted: pc.converted, unchanged: pc.unchanged, failed: pc.failed, gaveUp: pc.gaveUp, absent: pc.absent, pending: pc.pending, mapped: pc.mapped, passages: pc.passages, approx: pc.approx, converter: pc.converter.state, batches: pc.batches, ...pc.fonts ? { fonts: { state: pc.fonts.state, checked: pc.fonts.checked, unresolved: pc.fonts.unresolved.map((u) => ({ ...u })), ...pc.fonts.installable ? { installable: pc.fonts.installable.map((u) => ({ ...u })) } : {}, ...pc.fonts.needsAlias ? { needsAlias: pc.fonts.needsAlias.map((u) => ({ ...u })) } : {}, ...pc.fonts.noFreeEquivalent ? { noFreeEquivalent: pc.fonts.noFreeEquivalent.map((u) => ({ ...u })) } : {}, ...pc.fonts.notKnown ? { notKnown: pc.fonts.notKnown.map((u) => ({ ...u })) } : {}, ...pc.fonts.reason ? { reason: pc.fonts.reason } : {} } } : {}, ...pc.problems?.length ? { problems: [...pc.problems] } : {} } } : {}, ...pr ? { pageRead: { state: pr.state, ...pr.host ? { host: pr.host } : {}, ...pr.private !== void 0 ? { private: pr.private } : {}, ...pr.model ? { model: pr.model } : {}, ...pr.reason ? { reason: pr.reason } : {}, files: pr.files, pagesNoText: pr.pagesNoText, sent: pr.sent, accepted: pr.accepted, read: pr.read, cached: pr.cached, failed: pr.failed, gaveUp: pr.gaveUp, skipped: pr.skipped, deferred: pr.deferred, blank: pr.blank, unsure: pr.unsure, unreadable: pr.unreadable, rasteriser: pr.rasteriser, ...pr.stopped ? { stopped: pr.stopped } : {}, seconds: pr.seconds } } : {} };
+      const gx = r.graph;
+      return { id: r.id, files: r.files, extracted, unchanged: Math.max(0, r.reused - extracted), chunks: r.chunks, unreadable: noText + (r.skipped?.unreadable ?? 0), ms: r.ms, ...gx ? { graph: { state: gx.state, ...gx.reason ? { reason: gx.reason } : {}, entities: gx.entities, relations: gx.relations, documents: gx.documents, mentions: gx.mentions, reextracted: gx.reextracted, reused: gx.reused, truncated: gx.truncated, ...gx.dropped ? { dropped: structuredClone(gx.dropped) } : {}, ...gx.problems?.length ? { problems: [...gx.problems] } : {} } } : {}, ...m ? { metadata: { documents: m.documents, read: m.read, withPlaceholders: m.withPlaceholders, withoutBlock: m.withoutBlock, unchanged: m.unchanged, opened: m.opened, ...m.problems?.length ? { problems: [...m.problems] } : {} } } : {}, ...pc ? { pdfCopy: { words: pc.words, rendered: pc.rendered, converted: pc.converted, unchanged: pc.unchanged, failed: pc.failed, gaveUp: pc.gaveUp, absent: pc.absent, pending: pc.pending, mapped: pc.mapped, passages: pc.passages, approx: pc.approx, converter: pc.converter.state, batches: pc.batches, ...pc.fonts ? { fonts: { state: pc.fonts.state, checked: pc.fonts.checked, unresolved: pc.fonts.unresolved.map((u) => ({ ...u })), ...pc.fonts.installable ? { installable: pc.fonts.installable.map((u) => ({ ...u })) } : {}, ...pc.fonts.needsAlias ? { needsAlias: pc.fonts.needsAlias.map((u) => ({ ...u })) } : {}, ...pc.fonts.noFreeEquivalent ? { noFreeEquivalent: pc.fonts.noFreeEquivalent.map((u) => ({ ...u })) } : {}, ...pc.fonts.notKnown ? { notKnown: pc.fonts.notKnown.map((u) => ({ ...u })) } : {}, ...pc.fonts.reason ? { reason: pc.fonts.reason } : {} } } : {}, ...pc.problems?.length ? { problems: [...pc.problems] } : {} } } : {}, ...pr ? { pageRead: { state: pr.state, ...pr.host ? { host: pr.host } : {}, ...pr.private !== void 0 ? { private: pr.private } : {}, ...pr.model ? { model: pr.model } : {}, ...pr.reason ? { reason: pr.reason } : {}, files: pr.files, pagesNoText: pr.pagesNoText, sent: pr.sent, accepted: pr.accepted, read: pr.read, cached: pr.cached, failed: pr.failed, gaveUp: pr.gaveUp, skipped: pr.skipped, deferred: pr.deferred, blank: pr.blank, unsure: pr.unsure, unreadable: pr.unreadable, rasteriser: pr.rasteriser, ...pr.stopped ? { stopped: pr.stopped } : {}, seconds: pr.seconds } } : {} };
     }),
     doctor: (id) => guard(async () => {
       if (id !== void 0 && (typeof id !== "string" || id === "")) throw invalid("doctor() takes a library id (a non-empty string) or nothing.");
@@ -296,6 +300,28 @@ function createLibrarian(opts = {}) {
       if (id !== void 0 && !cfg.corpora.some((c) => c.id === id)) throw unknownCorpusError(id, cfg);
       const read = filesRead();
       return doctorReportAsync(cfg, { env, ...cwd ? { cwd } : {}, ...id !== void 0 ? { corpus: id } : {}, ...read ? { configRead: read } : {} });
+    }),
+    entity: (ref, o) => guard(() => {
+      if (typeof ref !== "string" || !ref.trim()) throw invalid("entity() needs an entity id or a name (a non-empty string).");
+      if (o !== void 0 && (typeof o !== "object" || o === null || Array.isArray(o))) throw invalid("options must be an object.");
+      const corpus = o?.corpus;
+      if (corpus !== void 0 && (typeof corpus !== "string" || corpus === "")) throw invalid("corpus must be a library id (a non-empty string).");
+      const cfg = current();
+      if (corpus !== void 0 && !cfg.corpora.some((c) => c.id === corpus)) throw unknownCorpusError(corpus, cfg);
+      const lib = openLibrary(cfg, env);
+      if (!graphActive(cfg, env)) return { nodes: [], edges: [], documents: [], note: 'No entity graph is configured: add a "graph" block to the configuration and run refresh.' };
+      return lib.entity(ref.trim(), corpus !== void 0 ? [corpus] : void 0);
+    }),
+    related: (target2, o) => guard(() => {
+      if (typeof target2 !== "string" || !target2.trim()) throw invalid("related() needs a document (a path, or <library>:<path>), optionally followed by :<line> or :<first>-<last>.");
+      if (o !== void 0 && (typeof o !== "object" || o === null || Array.isArray(o))) throw invalid("options must be an object.");
+      const corpus = o?.corpus;
+      if (corpus !== void 0 && (typeof corpus !== "string" || corpus === "")) throw invalid("corpus must be a library id (a non-empty string).");
+      const cfg = current();
+      if (corpus !== void 0 && !cfg.corpora.some((c) => c.id === corpus)) throw unknownCorpusError(corpus, cfg);
+      const lib = openLibrary(cfg, env);
+      if (!graphActive(cfg, env)) return { found: false, graph: { nodes: [], edges: [] }, related: [], note: 'No entity graph is configured: add a "graph" block to the configuration and run refresh.' };
+      return lib.related(target2.trim(), corpus !== void 0 ? [corpus] : void 0);
     }),
     documents: (corpusId, o) => guard(() => {
       if (corpusId !== void 0 && (typeof corpusId !== "string" || corpusId === "")) throw invalid("documents() takes a library id (a non-empty string) or nothing.");
@@ -325,4 +351,4 @@ export {
   CONTRACT_VERSION,
   createLibrarian
 };
-//# sourceMappingURL=chunk-RDRC3KI7.js.map
+//# sourceMappingURL=chunk-SLPW24X5.js.map

@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Spitfire-Commercial
+// Copyright (c) 2025-2026 Spitfire Products. See LICENSE and LICENSE-COMMERCIAL.md.
+/** Reading the graph: the small graph and the related documents of a search result, one entity, and the entities and related documents of a document or a passage. Only libraries that have a usable `graph` block are read, and only the
+ *  libraries of the configuration it is given: for a caller limited to an allow-list that configuration already holds nothing else (allow.ts), so no entity, mention, edge or document of another library can be reached from here, by id,
+ *  by name or by a path, and a library that is not visible behaves exactly like one that does not exist. Reads one file per library (`graph.json`); no index is built, no network is used. Every name that leaves is cut to one line of
+ *  plain text (control characters out), so what a document contains can never break the JSON or a terminal. */
+import type { CorpusConfig, LibrarianConfig } from './config.js';
+import { resolveGraph } from './graphConfig.js';
+import { identKey, oneLine, termKey } from './graphRules.js';
+import { loadGraphFile } from './graphStore.js';
+import { GRAPH_RULES_VERSION, type EntityResult, type GraphEdge, type GraphEntity, type GraphFile, type GraphNode, type GraphRelation, type GraphView, type RelatedDoc, type RelatedResult } from './graphTypes.js';
+import type { Chunk } from './chunk.js';
+import type { Hit } from './retrieve.js';
+import { buildIndex } from './store.js';
+import { chunkKeys } from './vectors.js';
+
+export const VIEW_HIT_NODES = 24; export const VIEW_NEIGHBOURS = 16; export const VIEW_EDGES = 60; export const VIEW_RELATED = 8; export const ENTITY_EDGES = 40; export const ENTITY_PASSAGES = 20; export const ENTITY_DOCUMENTS = 20;
+const KIND_PRIORITY: Record<string, number> = { references: 3, related_to: 2, part_of: 1 };
+
+/** The libraries among `corpora` that have a usable graph block (and the graph is not switched off). */
+export function graphLibraries(cfg: LibrarianConfig, env: NodeJS.ProcessEnv, corpora: readonly CorpusConfig[] = cfg.corpora): Array<{ c: CorpusConfig; key: string }> {
+  const out: Array<{ c: CorpusConfig; key: string }> = [];
+  for (const c of corpora) { const r = resolveGraph(cfg, c, env); if (r.kind === 'on') out.push({ c, key: r.s.key }); }
+  return out;
+}
+export const graphActive = (cfg: LibrarianConfig, env: NodeJS.ProcessEnv = process.env): boolean => graphLibraries(cfg, env).length > 0;
+
+// ---- the graph of one library, with the lookups a query needs ------------------------------------------------------------------------------------------------------------------------------
+
+interface Loaded { c: CorpusConfig; g: GraphFile; chunkEnts: Map<string, string[]>; adj: Map<string, GraphRelation[]>; byName: Map<string, string[]> }
+const loadedMemo = new WeakMap<GraphFile, Omit<Loaded, 'c' | 'g'>>();
+function prepare(c: CorpusConfig, g: GraphFile): Loaded {
+  let m = loadedMemo.get(g);
+  if (!m) {
+    const chunkEnts = new Map<string, string[]>(); const adj = new Map<string, GraphRelation[]>(); const byName = new Map<string, string[]>();
+    for (const [id, keys] of Object.entries(g.mentions)) for (const k of keys) { const l = chunkEnts.get(k); if (l) l.push(id); else chunkEnts.set(k, [id]); }
+    for (const r of g.relations) { for (const end of [r.src, r.dst]) { const l = adj.get(end); if (l) l.push(r); else adj.set(end, [r]); } }
+    const add = (n: string, id: string): void => { for (const k of new Set([termKey(n), identKey(n).toLowerCase()])) { if (!k) continue; const l = byName.get(k); if (l) { if (!l.includes(id)) l.push(id); } else byName.set(k, [id]); } };
+    for (const [id, e] of Object.entries(g.entities)) { add(e.name, id); for (const a of e.aliases ?? []) add(a, id); }
+    m = { chunkEnts, adj, byName }; loadedMemo.set(g, m);
+  }
+  return { c, g, ...m };
+}
+const text = (s: unknown, max = 160): string => (typeof s === 'string' ? oneLine(s, max) : '');
+const nodeOf = (L: Loaded, id: string, hit: boolean): GraphNode | null => { const e = L.g.entities[id]; return e ? { id, kind: text(e.kind, 40), name: text(e.name, 100), mentions: e.n, ...(hit ? { hit: true } : {}) } : null; };
+const docOf = (L: Loaded, di: number, shared?: number): RelatedDoc | null => {
+  const d = L.g.documents[di]; if (!d) return null;
+  return { id: `${L.c.id}:${text(d.rel, 300)}`, title: text(d.title, 120), kind: text(d.ext, 20), drivePath: text(d.rel, 300), ...(shared !== undefined ? { shared } : {}) };
+};
+const edgeOf = (r: GraphRelation): GraphEdge => ({ src: r.src, dst: r.dst, kind: text(r.kind, 30), weight: r.weight, ...(r.evidence ? { evidence: text(r.evidence, 160) } : {}) });
+const edgeRank = (a: GraphRelation, b: GraphRelation): number => (KIND_PRIORITY[b.kind] ?? 0) - (KIND_PRIORITY[a.kind] ?? 0) || b.weight - a.weight || (a.id < b.id ? -1 : 1);
+
+/** Why a library's graph is not (fully) usable, or undefined when it is current. */
+function stateNote(c: CorpusConfig, g: GraphFile | null, settingsKey: string): string | undefined {
+  if (!g) return `${c.id} has no entity graph yet: run nexus-librarian index ${c.id}.`;
+  if (g.rulesVersion !== GRAPH_RULES_VERSION || g.settingsKey !== settingsKey) return `the entity graph of ${c.id} was made with other rules or settings: run nexus-librarian index ${c.id} to make it again.`;
+  return undefined;
+}
+
+/** The nodes, edges and related documents for a set of passages (`keys`, content keys) of one library; `selfDocs` are never listed as related. */
+function viewFor(L: Loaded, keys: ReadonlySet<string>, selfDocs: ReadonlySet<number>): GraphView {
+  const hitIds = new Map<string, number>();
+  for (const k of keys) for (const id of L.chunkEnts.get(k) ?? []) hitIds.set(id, (hitIds.get(id) ?? 0) + 1);
+  const ranked = [...hitIds.keys()].filter((id) => L.g.entities[id]).sort((a, b) => { const ea = L.g.entities[a]!; const eb = L.g.entities[b]!; return Number(ea.kind === 'topic') - Number(eb.kind === 'topic') || (hitIds.get(b)! - hitIds.get(a)!) || eb.n - ea.n || (a < b ? -1 : 1); }).slice(0, VIEW_HIT_NODES);
+  const nodeIds = new Set(ranked); const hit = new Set(ranked);
+  const cand: GraphRelation[] = []; const seen = new Set<string>();
+  for (const id of ranked) for (const r of L.adj.get(id) ?? []) if (!seen.has(r.id)) { seen.add(r.id); cand.push(r); }
+  cand.sort(edgeRank); const edges: GraphRelation[] = []; let extra = 0;
+  for (const r of cand) {
+    if (edges.length >= VIEW_EDGES) break;
+    const need = [r.src, r.dst].filter((x) => !nodeIds.has(x) && L.g.entities[x]); if (need.length && extra + need.length > VIEW_NEIGHBOURS) continue;
+    if (![r.src, r.dst].every((x) => L.g.entities[x])) continue;
+    for (const x of need) { nodeIds.add(x); extra++; } edges.push(r);
+  }
+  const nodes = [...nodeIds].map((id) => nodeOf(L, id, hit.has(id))).filter((n): n is GraphNode => !!n);
+  // related documents: the other documents that mention the same things (headings do not count), most in common first
+  const shared = new Map<number, Set<string>>();
+  for (const id of ranked) {
+    const e = L.g.entities[id]!; if (e.kind === 'topic') continue;
+    for (const k of L.g.mentions[id] ?? []) { const di = L.g.chunks[k]?.[0]; if (di !== undefined && !selfDocs.has(di)) (shared.get(di) ?? shared.set(di, new Set()).get(di)!).add(id); }
+    if (e.doc !== undefined && !selfDocs.has(e.doc)) (shared.get(e.doc) ?? shared.set(e.doc, new Set()).get(e.doc)!).add(id);   // (a document the passages name by its number)
+  }
+  const related = [...shared.entries()].map(([di, s]) => ({ di, n: s.size })).sort((a, b) => b.n - a.n || (L.g.documents[a.di]!.rel < L.g.documents[b.di]!.rel ? -1 : 1)).slice(0, VIEW_RELATED).map((x) => docOf(L, x.di, x.n)).filter((d): d is RelatedDoc => !!d);
+  return { graph: { nodes, edges: edges.map(edgeOf) }, related };
+}
+
+/** `${file}|${start}|${end}` -> content key, for the passages of a library (computed once per list of passages). */
+const lookupMemo = new WeakMap<Chunk[], Map<string, string>>();
+function keyLookup(c: CorpusConfig, store: string, chunks: Chunk[]): Map<string, string> {
+  let m = lookupMemo.get(chunks); if (m) return m;
+  const keys = chunkKeys(c, store, chunks); m = new Map(); chunks.forEach((ch, i) => m!.set(`${ch.loc?.src ?? ch.file}|${ch.start}|${ch.end}`, keys[i]!)); lookupMemo.set(chunks, m); return m;
+}
+
+/** The graph and related documents for the passages a search returned. null = no searched library has a usable `graph` block (the result carries no graph fields at all). A searched library with a block but no usable graph adds a `note`. */
+export function graphForHits(cfg: LibrarianConfig, store: string, env: NodeJS.ProcessEnv, hits: readonly Hit[], searched: readonly string[]): GraphView | null {
+  const libs = graphLibraries(cfg, env, cfg.corpora.filter((c) => searched.includes(c.id))); if (!libs.length) return null;
+  const nodes: GraphNode[] = []; const edges: GraphEdge[] = []; const related: RelatedDoc[] = []; const notes: string[] = [];
+  for (const { c, key } of libs) {
+    const g = loadGraphFile(store, c.id); const n = stateNote(c, g, key); if (n) notes.push(n); if (!g) continue;
+    const mine = hits.filter((h) => h.corpus === c.id); if (!mine.length) continue;
+    let idx; try { idx = buildIndex(c, store); } catch { continue; }
+    const lookup = keyLookup(c, store, idx.chunks); const keys = new Set<string>(); const L = prepare(c, g); const selfDocs = new Set<number>();
+    for (const h of mine) { const k = lookup.get(`${h.file}|${h.start}|${h.end}`); if (k) keys.add(k); const di = g.documents.findIndex((d) => d.rel === h.rel); if (di >= 0) selfDocs.add(di); }
+    const v = viewFor(L, keys, selfDocs); nodes.push(...v.graph.nodes); edges.push(...v.graph.edges); related.push(...v.related);
+  }
+  const keepNodes = nodes.sort((a, b) => Number(!!b.hit) - Number(!!a.hit) || (b.mentions ?? 0) - (a.mentions ?? 0)).slice(0, VIEW_HIT_NODES + VIEW_NEIGHBOURS); const ids = new Set(keepNodes.map((x) => x.id));
+  return { graph: { nodes: keepNodes, edges: edges.filter((e) => ids.has(e.src) && ids.has(e.dst)).slice(0, VIEW_EDGES) }, related: related.sort((a, b) => (b.shared ?? 0) - (a.shared ?? 0) || (a.id < b.id ? -1 : 1)).slice(0, VIEW_RELATED), ...(notes.length ? { note: notes.join(' ') } : {}) };
+}
+
+// ---- one entity -----------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+const libOfId = (libs: ReadonlyArray<{ c: CorpusConfig }>, ref: string): CorpusConfig | undefined => libs.map((l) => l.c).filter((c) => ref.startsWith(c.id + ':')).sort((a, b) => b.id.length - a.id.length)[0];
+
+/** One entity of the libraries in `libs`, by id (`<library>:<kind>:<name>`) or by name (a name, an alias, an abbreviation). Several candidates: `matches`, no `entity`. Nothing found (or an id of a library not in `libs`): the empty result. */
+export function entityOf(cfg: LibrarianConfig, store: string, env: NodeJS.ProcessEnv, ref: string, only?: readonly string[]): EntityResult {
+  const none: EntityResult = { nodes: [], edges: [], documents: [] }; const q = String(ref ?? '').trim(); if (!q || q.length > 300) return none;
+  const libs = graphLibraries(cfg, env, cfg.corpora.filter((c) => !only || only.includes(c.id)));
+  const loaded: Array<{ L: Loaded; key: string }> = []; const notes: string[] = [];
+  for (const { c, key } of libs) { const g = loadGraphFile(store, c.id); const n = stateNote(c, g, key); if (n) notes.push(n); if (g) loaded.push({ L: prepare(c, g), key }); }
+  const pick = (L: Loaded, id: string): { L: Loaded; id: string } | undefined => (Object.prototype.hasOwnProperty.call(L.g.entities, id) ? { L, id } : undefined);
+  let found: Array<{ L: Loaded; id: string }> = [];
+  const lib = libOfId(libs, q);
+  if (lib) { const L = loaded.find((x) => x.L.c.id === lib.id)?.L; const p = L && pick(L, q); if (p) found = [p]; }
+  if (!found.length) { const k1 = termKey(q); const k2 = identKey(q).toLowerCase(); for (const { L } of loaded) { const ids = new Set([...(L.byName.get(k1) ?? []), ...(L.byName.get(k2) ?? [])]); for (const id of [...ids].sort()) found.push({ L, id }); } }
+  const note = notes.length ? notes.join(' ') : undefined;
+  if (!found.length) return { ...none, ...(note ? { note } : {}) };
+  if (found.length > 1) return { ...none, matches: found.slice(0, 10).map((f) => { const e = f.L.g.entities[f.id]!; return { id: f.id, kind: text(e.kind, 40), name: text(e.name, 100) }; }), ...(note ? { note } : {}) };
+  const { L, id } = found[0]!; const e = L.g.entities[id]!;
+  const rels = [...(L.adj.get(id) ?? [])].sort(edgeRank).slice(0, ENTITY_EDGES); const nbr = new Set<string>();
+  for (const r of rels) for (const x of [r.src, r.dst]) if (x !== id) nbr.add(x);
+  const nodes = [...nbr].map((x) => nodeOf(L, x, false)).filter((n): n is GraphNode => !!n);
+  const perDoc = new Map<number, number>(); const passages: NonNullable<EntityResult['passages']> = [];
+  for (const k of L.g.mentions[id] ?? []) { const info = L.g.chunks[k]; if (!info) continue; perDoc.set(info[0], (perDoc.get(info[0]) ?? 0) + 1); if (passages.length < ENTITY_PASSAGES) { const d = docOf(L, info[0]); if (d) passages.push({ documentId: d.id, heading: text(info[3], 200), lines: `${info[1]}-${info[2]}` }); } }
+  const documents = [...perDoc.entries()].sort((a, b) => b[1] - a[1] || (L.g.documents[a[0]]!.rel < L.g.documents[b[0]]!.rel ? -1 : 1)).slice(0, ENTITY_DOCUMENTS).map(([di, n]) => docOf(L, di, n)).filter((d): d is RelatedDoc => !!d);
+  const self: GraphEntity = e;
+  return { entity: { id, kind: text(self.kind, 40), name: text(self.name, 100), mentions: self.n, ...(self.aliases?.length ? { aliases: self.aliases.map((a) => text(a, 100)) } : {}), library: L.c.id }, nodes, edges: rels.map(edgeOf), documents, ...(passages.length ? { passages } : {}), ...(note ? { note } : {}) };
+}
+
+// ---- related to a document or a passage -------------------------------------------------------------------------------------------------------------------------------------------
+
+/** What `related` was given: a document (`<library>:<path inside the library>`, or the path alone), optionally followed by `:<line>` or `:<first>-<last>` to name one passage. */
+export function relatedOf(cfg: LibrarianConfig, store: string, env: NodeJS.ProcessEnv, target: string, only?: readonly string[]): RelatedResult {
+  const none: RelatedResult = { found: false, graph: { nodes: [], edges: [] }, related: [] }; const q = String(target ?? '').trim(); if (!q || q.length > 600) return none;
+  const libs = graphLibraries(cfg, env, cfg.corpora.filter((c) => !only || only.includes(c.id)));
+  const loaded: Array<{ L: Loaded; key: string }> = []; const notes: string[] = [];
+  for (const { c, key } of libs) { const g = loadGraphFile(store, c.id); const n = stateNote(c, g, key); if (n) notes.push(n); if (g) loaded.push({ L: prepare(c, g), key }); }
+  const note = notes.length ? notes.join(' ') : undefined;
+  const attempts: Array<{ lib?: CorpusConfig; rest: string; lines?: [number, number] }> = [];
+  const lib = libOfId(libs, q); const lineRx = /^(.*):(\d+)(?:-(\d+))?$/;
+  for (const base of [{ lib, rest: lib ? q.slice(lib.id.length + 1) : q }, ...(lib ? [{ lib: undefined, rest: q }] : [])]) {
+    const m = lineRx.exec(base.rest); if (m) attempts.push({ ...(base.lib ? { lib: base.lib } : {}), rest: m[1]!, lines: [Number(m[2]), Number(m[3] ?? m[2])] }); attempts.push({ ...(base.lib ? { lib: base.lib } : {}), rest: base.rest });
+  }
+  for (const a of attempts) {
+    for (const { L } of loaded) {
+      if (a.lib && L.c.id !== a.lib.id) continue;
+      const lc = a.rest.toLowerCase(); const di = L.g.documents.findIndex((d) => d.rel === a.rest); const at = di >= 0 ? di : L.g.documents.findIndex((d) => d.rel.toLowerCase() === lc);
+      if (at < 0) continue;
+      const keys = new Set<string>(); for (const [k, info] of Object.entries(L.g.chunks)) if (info[0] === at && (!a.lines || (info[1] <= a.lines[1] && info[2] >= a.lines[0]))) keys.add(k);
+      const v = viewFor(L, keys, new Set([at])); const d = docOf(L, at)!;
+      return { found: true, target: { library: L.c.id, documentId: d.id, ...(a.lines ? { passage: `${a.lines[0]}-${a.lines[1]}` } : {}) }, graph: v.graph, related: v.related, ...(note ? { note } : {}) };
+    }
+  }
+  return { ...none, ...(note ? { note } : {}) };
+}

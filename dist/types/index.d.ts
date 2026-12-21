@@ -16,9 +16,17 @@ export { resolveEmbedding, embeddingKilled, engineOf, embedTexts, embedQuery, l2
 export { readVectors, writeVectors, chunkKey, quantizeInt8, vectorCompat, VECTORS_BIN, VECTORS_META, type VectorMeta, type VectorSet } from './vectors.js';
 export { embedIndex, neuralHealth, resetNeuralHealth, neuralReport, probeNeural, type NeuralReport, type NeuralState, type NeuralOutcome, type EmbedIndexResult, type EmbedIndexOptions } from './neural.js';
 export { resolveRerank, rerankKilled, rerankHits, rerankScores, parseScores, blendOrder, arrangeWindow, rerankReport, probeRerank, formatRerank, RerankError, DEFAULT_RERANK_TOP_N, DEFAULT_RERANK_BLEND, DEFAULT_RERANK_MAX_CHARS, DEFAULT_RERANK_TIMEOUT_MS, RERANK_FUSED_KEEP, type RerankSettings, type ResolvedRerank, type RerankInfo, type Reranked, type RerankReport, type RerankState } from './rerank.js';
+export { resolveGraph, cleanGraphBlock, mergeGraphBlocks, graphKilled, hasGraphBlock, graphBlockOf, DEFAULT_PATTERNS as DEFAULT_GRAPH_PATTERNS, DEFAULT_MAX_ENTITIES, DEFAULT_MAX_MENTIONS, DEFAULT_MAX_RELATIONS, type GraphSettings, type GraphPatternSpec, type ResolvedGraph } from './graphConfig.js';
+export type { GraphConfig, GraphPatternConfig } from './config.js';
+export { staticProblem as graphPatternProblem, MAX_PATTERN_CHARS as GRAPH_MAX_PATTERN_CHARS, PATTERN_BUDGET_MS as GRAPH_PATTERN_BUDGET_MS } from './graphRegex.js';
+export { graphCorpus, mergeGraph, formatGraphSummary, type GraphSummary } from './graphBuild.js';
+export { graphReport, formatGraphReport, formatGraphView, formatEntityResult, formatRelatedResult } from './graphReport.js';
+export { graphForHits, entityOf, relatedOf, graphActive } from './graphQuery.js';
+export { readGraphFile, graphPath, graphDocsPath } from './graphStore.js';
+export { GRAPH_VERSION, GRAPH_RULES_VERSION, GRAPH_FILE, GRAPH_DOCS_FILE, type GraphNode, type GraphEdge, type RelatedDoc, type GraphView, type EntityResult, type RelatedResult, type GraphFile, type GraphReport, type GraphEntity, type GraphRelation } from './graphTypes.js';
 export { levelOf, formatLevel, type Level, type LevelInput } from './level.js';
 export { answerLegOf, levelDetails, summarizeLevels, formatLevelDetails, formatLevelSummary, type AnswerLeg, type LevelDetails, type LevelDetailInput, type LevelSummary, type LevelRow } from './levelReport.js';
-export { createLibrarian, CONTRACT_VERSION, type Librarian, type LibrarianOptions, type LibrarianSearchOptions, type DocumentsOptions, type RefreshMetadata, type LibrarianHit, type HitLocation, type HitOpen, type SearchResult, type AnswerResult, type AnswerBody, type AnswerSource, type NotExtracted, type LibraryInfo, type OpenTarget, type RefreshResult, type DoctorResult, type RefreshPageRead, type RefreshPdfCopy } from './api.js';
+export { createLibrarian, CONTRACT_VERSION, type Librarian, type LibrarianOptions, type LibrarianSearchOptions, type DocumentsOptions, type RefreshMetadata, type LibrarianHit, type HitLocation, type HitOpen, type SearchResult, type AnswerResult, type AnswerBody, type AnswerSource, type NotExtracted, type LibraryInfo, type OpenTarget, type RefreshResult, type DoctorResult, type RefreshPageRead, type RefreshPdfCopy, type RefreshGraph } from './api.js';
 export { LibrarianError, type LibrarianErrorCode } from './errors.js';
 export { restrictConfig, normalizeAllowList } from './allow.js';
 export { readHeaderBlock, readBlocks, readSidecar, interpretSources, normalizeDate, findDate, normalizeRevision, textToBlocks, isPlaceholder, acceptValue, comparable, metaFound, type HeaderRead, type SourceRead } from './metaRead.js';

@@ -11,6 +11,8 @@ import {
   forgetIndex,
   forgetMetaView,
   forgetPdfCopyView,
+  formatGraphSummary,
+  graphCorpus,
   indexPath,
   isInside,
   isUnderDir,
@@ -38,7 +40,7 @@ import {
   writePdfCopyFile,
   writePrivateBytes,
   writePrivateJson
-} from "./chunk-PKGPM4TZ.js";
+} from "./chunk-TZ5TRT6W.js";
 import {
   DEFAULT_EXCLUDES,
   LEGACY_SETUP_EXTENSIONS,
@@ -76,7 +78,7 @@ import {
 } from "./chunk-KMMJQDIJ.js";
 
 // src/version.ts
-var VERSION = "0.9.0";
+var VERSION = "0.10.0";
 
 // src/extractPhase.ts
 import fs from "node:fs";
@@ -3005,12 +3007,14 @@ async function addCorpus(o) {
   let extraction;
   let metadata = null;
   let pdfCopy = null;
+  let graph = null;
   try {
     await locked(store, id, { env }, async () => {
       if (scan.files.some((f) => isExtractExt(path9.extname(f)))) extraction = await extractCorpus(entry, store, o.onProgress ? { onProgress: o.onProgress } : {});
       idx = await buildIndexAsync(entry, store);
       metadata = await metaCorpus(entry, cfg, store);
       pdfCopy = await pdfCopyCorpus(entry, cfg, store, { env, ...o.onPdfCopyProgress ? { onProgress: o.onPdfCopyProgress } : {} });
+      graph = await graphCorpus(entry, cfg, store, env);
     });
   } catch (e) {
     if (e instanceof SetupError && e.code === "busy") throw e;
@@ -3028,7 +3032,7 @@ async function addCorpus(o) {
     resetCaches();
     throw e;
   }
-  return { ...base, dryRun: false, files: scan.files.length, chunks: idx.chunks.length, bytes: scan.bytes, ms: Date.now() - t0, ...extraction && extraction.total ? { extraction } : {}, ...metadata ? { metadata } : {}, ...pdfCopy ? { pdfCopy } : {} };
+  return { ...base, dryRun: false, files: scan.files.length, chunks: idx.chunks.length, bytes: scan.bytes, ms: Date.now() - t0, ...extraction && extraction.total ? { extraction } : {}, ...metadata ? { metadata } : {}, ...pdfCopy ? { pdfCopy } : {}, ...graph ? { graph } : {} };
 }
 async function removeCorpus(id, o = {}) {
   const env = o.env ?? process.env;
@@ -3107,7 +3111,8 @@ async function refreshCorpus(id, o = {}) {
         const ixBefore = ixAt();
         const pr = await pageReadCorpus(c, cfg, store, { env, ...o.force ? { force: true } : {}, ...o.onPageReadProgress ? { onProgress: o.onPageReadProgress } : {} });
         const chunksNow = ixAt() !== ixBefore ? (await buildIndexAsync(c, store)).chunks.length : idx.chunks.length;
-        return { ...ex.total ? { extraction: ex } : {}, ...mx ? { metadata: mx } : {}, ...pc ? { pdfCopy: pc } : {}, ...pr ? { pageRead: pr } : {}, id: c.id, ...c.root ? { root: c.root } : {}, files: idx.reused + idx.reparsed, chunks: chunksNow, reparsed: idx.reparsed, reused: idx.reused, removed: idx.removed, ms: Date.now() - t0, ...skipped ? { skipped } : {}, ...otherTypes ? { otherTypes } : {} };
+        const gx = await graphCorpus(c, cfg, store, env, o.force ? { force: true } : {});
+        return { ...gx ? { graph: gx } : {}, ...ex.total ? { extraction: ex } : {}, ...mx ? { metadata: mx } : {}, ...pc ? { pdfCopy: pc } : {}, ...pr ? { pageRead: pr } : {}, id: c.id, ...c.root ? { root: c.root } : {}, files: idx.reused + idx.reparsed, chunks: chunksNow, reparsed: idx.reparsed, reused: idx.reused, removed: idx.removed, ms: Date.now() - t0, ...skipped ? { skipped } : {}, ...otherTypes ? { otherTypes } : {} };
       }));
     } catch (e) {
       if (want) throw e;
@@ -3181,6 +3186,7 @@ function formatSetupSummary(s) {
   if (s.extraction) lines.push(`  ${formatExtractSummary(s.extraction)}`);
   if (s.metadata) lines.push(`  ${formatMetaSummary(s.metadata).split("\n").join("\n  ")}`);
   if (s.pdfCopy) lines.push(`  ${formatPdfCopySummary(s.pdfCopy).split("\n").join("\n  ")}`);
+  if (s.graph) lines.push(`  ${formatGraphSummary(s.id, s.graph).split("\n").join("\n  ")}`);
   const ot = formatOtherTypes(s.otherTypes, s.extensions);
   if (ot) lines.push(`  ${ot}`);
   if (s.files === 0 && !s.overCap) lines.push(`  NOTHING TO INDEX: this folder holds no ${s.extensions.join(" ")} files${Object.keys(s.otherTypes).length ? " (every file in it is of an unsupported type, listed above)" : ""}. ${s.dryRun ? "A real add would be refused" : "The library was registered empty because of --force"}${s.dryRun ? " (exit code 3); nothing is registered unless you use --force." : "."}`);
@@ -3209,7 +3215,8 @@ function formatRefresh(r) {
   ${formatExtractSummary(r.extraction)}` : ""}${r.metadata ? `
   ${formatMetaSummary(r.metadata).split("\n").join("\n  ")}` : ""}${r.pdfCopy ? `
   ${formatPdfCopySummary(r.pdfCopy).split("\n").join("\n  ")}` : ""}${r.pageRead ? `
-  ${formatPageReadSummary(r.pageRead).split("\n").join("\n  ")}` : ""}${ot ? `
+  ${formatPageReadSummary(r.pageRead).split("\n").join("\n  ")}` : ""}${r.graph ? `
+  ${formatGraphSummary(r.id, r.graph).split("\n").join("\n  ")}` : ""}${ot ? `
   ${ot}` : ""}`;
 }
 function formatScope(d) {
@@ -3308,4 +3315,4 @@ export {
   formatScope,
   formatScopeChange
 };
-//# sourceMappingURL=chunk-OYUB77NQ.js.map
+//# sourceMappingURL=chunk-Y7HSAKQR.js.map
