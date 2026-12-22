@@ -56,8 +56,8 @@ export class Bm25 {
     }
     this.avg = chunks.length ? total / chunks.length : 0;
   }
-  /** `allow` (metadata filter): only the passages it accepts are scored; the statistics of the whole library still weigh the words, so scores stay comparable with an unfiltered search. */
-  search(query: string, k = 10, allow?: (c: Chunk) => boolean): Scored[] {
+  /** `minMass` (0.12.0): the coverage floor of THIS call, default the one the index was built with; the second word pass of a search with a neural leg (retrieve.ts) lowers it. `allow` (metadata filter): only the passages it accepts are scored; the statistics of the whole library still weigh the words, so scores stay comparable with an unfiltered search. */
+  search(query: string, k = 10, allow?: (c: Chunk) => boolean, minMass: number = this.minMass): Scored[] {
     const q = [...new Set(tokenize(query, this.stem))]; const N = this.chunks.length; const out: Scored[] = [];
     if (!N || !q.length) return out;
     // The rarity MASS (what share of the question a passage covers) weighs a word by how rare it is in the library. In a library of 1 or 2 passages every word is in "all" of them, so a word the passage has weighs about a fifth of one it lacks (0.29 against 1.39 at N = 1) and a passage that holds 3 of the 4 words of a question fell under the coverage floor (0.8.0 and older: `hits: []`, while the same passage in a library of 6 documents was returned). For the mass only, a library counts as at least MASS_MIN_N passages, so the 1- and 2-passage libraries weigh words as a library of 3 does; the BM25 score below and every library of 3 passages or more are unchanged.
@@ -75,7 +75,7 @@ export class Bm25 {
       }
       // coverage floor: a question of 3+ terms must match at least 2 of them (one stray shared word is not an answer)
       // (and the matched terms must carry >= 35% of the query's rarity mass — a stray common word is not an answer)
-      if (s > 0 && (q.length < 2 || (matched >= (q.length < 3 ? 1 : 2) && idfHit / idfAll >= this.minMass))) out.push({ chunk: this.chunks[i]!, score: s, cover: idfAll > 0 ? Math.round((idfHit / idfAll) * 1000) / 1000 : 1 });
+      if (s > 0 && (q.length < 2 || (matched >= (q.length < 3 ? 1 : 2) && idfHit / idfAll >= minMass))) out.push({ chunk: this.chunks[i]!, score: s, cover: idfAll > 0 ? Math.round((idfHit / idfAll) * 1000) / 1000 : 1 });
     }
     return out.sort((a, b) => b.score - a.score).slice(0, k);
   }

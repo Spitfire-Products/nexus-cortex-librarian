@@ -29,8 +29,8 @@ function record(id: string, o: Omit<NeuralOutcome, 'at'>): NeuralOutcome {
 export function neuralHealth(): Record<string, NeuralOutcome> { return Object.fromEntries([...health].map(([k, v]) => [k, { ...v }])); }
 export function resetNeuralHealth(): void { health.clear(); }
 
-/** The passages the neural leg proposes for a question (best first, at least `semanticMin`) and how the call went. Never throws: every failure is an outcome. */
-export async function neuralHits(corpus: CorpusConfig, s: EmbeddingSettings, query: string, chunks: Chunk[], store: string, env: NodeJS.ProcessEnv, ctx: NeuralCtx, depth: number, allow?: (c: Chunk) => boolean): Promise<{ hits: Array<{ chunk: Chunk; score: number }>; outcome: NeuralOutcome }> {
+/** The passages the neural leg proposes for a question (best first) and how the call went. The best `depth` by similarity are candidates; those under `semanticMin` carry `fill`: retrieve.ts keeps them out of the list and out of the fusion and offers them to a reranker; they are returned only when at least one passage cleared the floor (a question the library has nothing on gets nothing). `outcome.hits` counts the passages that cleared the floor. Never throws: every failure is an outcome. */
+export async function neuralHits(corpus: CorpusConfig, s: EmbeddingSettings, query: string, chunks: Chunk[], store: string, env: NodeJS.ProcessEnv, ctx: NeuralCtx, depth: number, allow?: (c: Chunk) => boolean): Promise<{ hits: Array<{ chunk: Chunk; score: number; /** under `semanticMin`: a candidate that only fills the pool */ fill?: true }>; outcome: NeuralOutcome }> {
   const t0 = Date.now(); const done = (state: NeuralOutcomeState, hits: number, extra: Partial<NeuralOutcome> = {}): NeuralOutcome => record(corpus.id, { state, ms: Date.now() - t0, hits, ...extra });
   const rd = readVectors(store, corpus.id);
   if (rd.state === 'absent') return { hits: [], outcome: done('absent', 0, { message: 'no vectors are built for this library yet' }) };
@@ -45,8 +45,8 @@ export async function neuralHits(corpus: CorpusConfig, s: EmbeddingSettings, que
   // the weights, the tokenizer and the runtime are known once the model has loaded: rows made by another embedder are never searched, even when the model name is the same
   if (local) { const why2 = vectorCompat(set.meta, s, foundOf(s, ctx.local)); if (why2) return { hits: [], outcome: done('reindex', 0, { ...mark, message: why2, fix: reindexFix(corpus.id, why2) }) }; }
   if (qv.length !== set.dim) return { hits: [], outcome: done('reindex', 0, { ...mark, message: `wrong dimension: the ${local ? 'model' : 'endpoint'} returned ${qv.length} numbers and the stored vectors have ${set.dim}` }) };
-  const top = topK(set, qv, al, depth, s.semanticMin, allow ? (i) => allow(chunks[i]!) : undefined);
-  return { hits: top.map((t) => ({ chunk: chunks[t.index]!, score: Math.round(t.score * 1e4) / 1e4 })), outcome: done('ok', top.length, { missing: al.total - al.embedded, total: al.total }) };
+  const all = topK(set, qv, al, depth, -1, allow ? (i) => allow(chunks[i]!) : undefined); const cleared = all.filter((t) => t.score >= s.semanticMin).length; const top = cleared ? all : [];
+  return { hits: top.map((t) => ({ chunk: chunks[t.index]!, score: Math.round(t.score * 1e4) / 1e4, ...(t.score < s.semanticMin ? { fill: true as const } : {}) })), outcome: done('ok', cleared, { missing: al.total - al.embedded, total: al.total }) };
 }
 
 /** What the built-in embedder has loaded in this process: the hashes and the runtime (undefined until the model has loaded: nothing is hashed just to answer a question). */

@@ -149,7 +149,7 @@ function checkCorpus(cfg: LibrarianConfig, c: CorpusConfig, store: string, env: 
   }
   let otherTypes: Record<string, number> | undefined; if (c.root && !c.builtin) { try { const t = scanDirectory(c.root, { extensions: c.extensions ?? LEGACY_SETUP_EXTENSIONS, exclude: c.exclude ?? [], enforceCaps: true, ...(c.extract ? { extract: c.extract } : {}) }).otherTypes; if (Object.keys(t).length) otherTypes = t; } catch { /* folder gone */ } }
   let extraction: ExtractionCoverage | undefined; try { extraction = extractionCoverage(c, store); } catch { /* none */ }
-  const rk = cfg.rerank ? rerankReport(cfg, [c], env) : undefined;
+  const rk = cfg.rerank ? rerankReport(cfg, [c], env, local) : undefined;
   const gr = graphReport(cfg, c, store, env, idx.chunks);
   const d = derive(cfg, c, engine, folders, neural, env, extractedText, rk ? (rk.state === 'configured' ? 'on' : 'not-working') : undefined, graphLegOf(gr)); const metadata = metaReport(cfg, c, store, idx.reused + idx.reparsed + idx.pending); const pdfCopy = pdfCopyReport(cfg, c, store, env, true); const vision = pageReadReport(cfg, c, store, env, true);   // (every document: the ones not extracted yet count too)
   const own = ((): SgrepHint | undefined => { const h = sgrepHintOf(c); return h && h.path !== cfg.semantic?.sgrepPath ? h : undefined; })();   // an sgrep path of its own, not the top-level one
@@ -173,7 +173,7 @@ function assemble(cfg: LibrarianConfig, corpora: DoctorCorpus[], o: DoctorOption
   });
   const top: SgrepHint | undefined = cfg.semantic?.sgrepPath ? { path: cfg.semantic.sgrepPath, from: cfg.semantic.sgrepFrom === 'option' ? 'option' : 'config' } : undefined; const sg = sgrepResolve(env, top);
   const levelSummary = summarizeLevels(corpora);
-  const rerank = probedRerank ?? (cfg.rerank ? rerankReport(cfg, cfg.corpora.filter((c) => checkedIds.has(c.id)), env) : undefined);
+  const rerank = probedRerank ?? (cfg.rerank ? rerankReport(cfg, cfg.corpora.filter((c) => checkedIds.has(c.id)), env, o.local) : undefined);
   return { sgrep: { binary: sg.binary, timeoutMs: sgrepTimeoutMs(env), ...(top ? { ...(sg.source ? { source: sg.source } : {}), ...(sg.configured ? { configured: sg.configured } : {}) } : {}) }, probe: PROBE_QUERY, corpora, libraries, ok: corpora.every((c) => c.status !== 'degraded'), selected, ...(levelSummary ? { levelSummary } : {}), ...(rerank ? { rerank } : {}), configRead: cfg.allowedCorpora ? [] : o.configRead ? o.configRead : configFiles(env, o.cwd ?? process.cwd()).filter((f) => { try { return fs.statSync(f).isFile(); } catch { return false; } }) };
 }
 
@@ -192,7 +192,7 @@ export async function doctorReportAsync(cfg0: LibrarianConfig, o: DoctorOptions 
   if (!neuralToo && !visionToo && !rerankToo) return r;
   const env = o.env ?? process.env; const corpora: DoctorCorpus[] = [];
   // reranking: ONE tiny request for the install (two short passages and the probe question), only when a valid block is configured and not switched off
-  const rerank = rerankToo ? await probeRerank(cfg, cfg.corpora.filter((c) => r.corpora.some((x) => x.id === c.id)), env, r.rerank!, PROBE_QUERY, { ...(o.fetchFn ? { fetchFn: o.fetchFn } : {}) }) : r.rerank;
+  const rerank = rerankToo ? await probeRerank(cfg, cfg.corpora.filter((c) => r.corpora.some((x) => x.id === c.id)), env, r.rerank!, PROBE_QUERY, { ...(o.fetchFn ? { fetchFn: o.fetchFn } : {}), ...(o.local ? { local: o.local } : {}) }) : r.rerank;
   const rerankLeg: 'on' | 'not-working' | undefined = rerank ? (rerank.state === 'ok' ? 'on' : 'not-working') : undefined;
   for (const dc0 of r.corpora) {
     const c = cfg.corpora.find((x) => x.id === dc0.id); let dc = dc0;

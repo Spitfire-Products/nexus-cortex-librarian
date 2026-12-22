@@ -1,0 +1,242 @@
+{
+ "about": "INVENTED shop procedures and policies and 40 re-worded questions, each with the ONE passage a person wants first (gold = file name without .md, then #, then the section heading). No real company, person or document. Shapes: P = plain re-wording, D = a common word of the question is also in a wrong document (literal-word decoy), C = colloquial re-wording of a formal title with no shared word. headerBlockDocs: the documents whose first passage is a header block (number, revision, owner, dates).",
+ "shapes": {
+  "P": "plain re-wording",
+  "D": "literal-word decoy",
+  "C": "colloquial re-wording"
+ },
+ "headerBlockDocs": [
+  "torque-wheel-hub",
+  "torque-gearbox-cover",
+  "clean-coolant-tank",
+  "clean-paint-booth",
+  "leave-annual",
+  "leave-parental",
+  "cal-micrometers",
+  "cal-torque-wrench",
+  "loto-lathe",
+  "forklift-daily-check",
+  "fire-drill",
+  "ncr",
+  "corrective-action",
+  "supplier-approval",
+  "expense-claims",
+  "visitors",
+  "shift-handover",
+  "compressor-maintenance",
+  "crane-inspection",
+  "hazardous-storage",
+  "scrap-disposal",
+  "document-control",
+  "customer-returns",
+  "customer-onboarding",
+  "invoicing",
+  "preventive-maintenance",
+  "tube-laser-setup",
+  "holiday-cover",
+  "customer-complaints",
+  "noise-exposure"
+ ],
+ "questions": [
+  {
+   "tag": "P",
+   "q": "How tight should I do up the bolts on the gearbox lid?",
+   "gold": "torque-gearbox-cover#Values"
+  },
+  {
+   "tag": "P",
+   "q": "What order do I tighten the eight bolts on the trailer wheel hub?",
+   "gold": "torque-wheel-hub#Sequence"
+  },
+  {
+   "tag": "P",
+   "q": "How often must the sump of a machine coolant system be emptied and scrubbed?",
+   "gold": "clean-coolant-tank#Frequency"
+  },
+  {
+   "tag": "P",
+   "q": "At what filter pressure drop do I swap the spray booth filters?",
+   "gold": "clean-paint-booth#When to change"
+  },
+  {
+   "tag": "P",
+   "q": "How many days off do I get each year, and what about days I did not use?",
+   "gold": "leave-annual#Carry over"
+  },
+  {
+   "tag": "P",
+   "q": "Can my partner stay at home when our baby arrives?",
+   "gold": "leave-parental#Entitlement"
+  },
+  {
+   "tag": "P",
+   "q": "I am ill and will not make my shift. Who do I tell and when?",
+   "gold": "leave-sick#Reporting"
+  },
+  {
+   "tag": "P",
+   "q": "How much time am I given if my mother passes away?",
+   "gold": "leave-bereavement#Close family"
+  },
+  {
+   "tag": "P",
+   "q": "Can I take half a year away from work without pay and still have my job?",
+   "gold": "leave-unpaid#Sabbatical"
+  },
+  {
+   "tag": "P",
+   "q": "How close to the true value must a hand micrometer read?",
+   "gold": "cal-micrometers#Method"
+  },
+  {
+   "tag": "P",
+   "q": "How long can a click wrench go before it must be retested?",
+   "gold": "cal-torque-wrench#Interval"
+  },
+  {
+   "tag": "P",
+   "q": "What do I fit on the isolator before swapping lathe jaws?",
+   "gold": "loto-lathe#Isolation"
+  },
+  {
+   "tag": "P",
+   "q": "What must I put under the ram before reaching into the die area?",
+   "gold": "loto-press#Mechanical stop"
+  },
+  {
+   "tag": "P",
+   "q": "A ladder has a bent rail, what should I do with it?",
+   "gold": "ladder-inspection#Before use"
+  },
+  {
+   "tag": "P",
+   "q": "When is a new dimensional report on a part required?",
+   "gold": "first-article-inspection#When"
+  },
+  {
+   "tag": "P",
+   "q": "How much extra am I paid for working on a Sunday?",
+   "gold": "overtime#Rates"
+  },
+  {
+   "tag": "P",
+   "q": "What should I test at the start of the day before lifting with the overhead hoist?",
+   "gold": "crane-inspection#Daily"
+  },
+  {
+   "tag": "P",
+   "q": "How long does a welder certificate stay valid?",
+   "gold": "welding-qualification#Validity"
+  },
+  {
+   "tag": "P",
+   "q": "What grade of tape pull test result is acceptable on painted panels?",
+   "gold": "paint-adhesion-test#Result"
+  },
+  {
+   "tag": "P",
+   "q": "Can an operator change a CNC program on the machine?",
+   "gold": "cnc-program-release#Changes"
+  },
+  {
+   "tag": "P",
+   "q": "Who has to stay outside while someone works in a tank?",
+   "gold": "confined-space#Attendant"
+  },
+  {
+   "tag": "P",
+   "q": "How quickly must a major audit finding be fixed?",
+   "gold": "internal-audit#Findings"
+  },
+  {
+   "tag": "D",
+   "q": "What do we do when a part is bad?",
+   "gold": "ncr#Raising"
+  },
+  {
+   "tag": "D",
+   "q": "How do I enter a new customer?",
+   "gold": "customer-onboarding#Creating the record"
+  },
+  {
+   "tag": "D",
+   "q": "Making a bill for the customer",
+   "gold": "invoicing#Raising an invoice"
+  },
+  {
+   "tag": "D",
+   "q": "How many days ahead must I ask for time off?",
+   "gold": "leave-annual#Booking"
+  },
+  {
+   "tag": "D",
+   "q": "I broke a tool, who do I tell?",
+   "gold": "tool-crib-checkout#Losses"
+  },
+  {
+   "tag": "D",
+   "q": "How often should the safety valve be tested?",
+   "gold": "compressor-maintenance#Safety valve"
+  },
+  {
+   "tag": "D",
+   "q": "How do I get rid of the oily rags?",
+   "gold": "scrap-disposal#Oily waste"
+  },
+  {
+   "tag": "D",
+   "q": "What goes with a delivery of finished parts?",
+   "gold": "shipping-packing#Paperwork"
+  },
+  {
+   "tag": "C",
+   "q": "What do we do about unhappy customers?",
+   "gold": "customer-complaints#Receiving"
+  },
+  {
+   "tag": "C",
+   "q": "Keeping our machines from breaking down",
+   "gold": "preventive-maintenance#Plan"
+  },
+  {
+   "tag": "C",
+   "q": "Who covers my work when I am out?",
+   "gold": "holiday-cover#Delegation"
+  },
+  {
+   "tag": "C",
+   "q": "Who is allowed to change a controlled paper?",
+   "gold": "document-control#Changes"
+  },
+  {
+   "tag": "C",
+   "q": "Getting a tube ready for the cutting machine",
+   "gold": "tube-laser-setup#Loading"
+  },
+  {
+   "tag": "C",
+   "q": "Making sure a new vendor is any good",
+   "gold": "supplier-approval#New suppliers"
+  },
+  {
+   "tag": "C",
+   "q": "Having guests walk around the works",
+   "gold": "visitors#Escort"
+  },
+  {
+   "tag": "C",
+   "q": "Getting my trip money back",
+   "gold": "expense-claims#Submitting"
+  },
+  {
+   "tag": "C",
+   "q": "What to do if the building is on fire",
+   "gold": "fire-drill#Alarm"
+  },
+  {
+   "tag": "C",
+   "q": "Stopping people from going deaf on the shop floor",
+   "gold": "noise-exposure#Zones"
+  }
+ ]
+}

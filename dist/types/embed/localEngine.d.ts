@@ -1,4 +1,5 @@
 import { type BackendFactory, type LocalBackend, type LocalProblem } from './localBackend.js';
+import { RerankEngines, type RerankParams } from './rerankEngine.js';
 import { WordPiece } from './wordpiece.js';
 export type Pooling = 'cls' | 'mean';
 /** Everything a worker needs to start: plain data, no functions. `backendModule` (tests only) names a module whose default export is a BackendFactory, used instead of the real runtime. */
@@ -56,7 +57,23 @@ export type WorkerRequest = {
 } & EmbedParams) | {
     id: number;
     op: 'close';
-};
+}
+/** 0.12.0, the reranker (one more session in the same worker; `target` names its model folder and settings): load it, or score the passages against the question */
+ | {
+    id: number;
+    op: 'rerank-load';
+    target: EngineInit;
+} | ({
+    id: number;
+    op: 'rerank';
+    target: EngineInit;
+    query: string;
+    texts: string[];
+} & RerankParams);
+/** True for the two requests that belong to the reranker (its loaded state is kept apart from the embedder's). */
+export declare const isRerankRequest: (r: WorkerRequest) => r is Extract<WorkerRequest, {
+    op: "rerank-load" | "rerank";
+}>;
 export type WorkerReply = {
     id: number;
     ok: true;
@@ -72,4 +89,4 @@ export type WorkerReply = {
     };
 };
 /** Answer one request with an engine: the same code runs in the worker thread and inline. Never throws: a failure is a reply. */
-export declare function serve(engine: LocalEngine, m: WorkerRequest): Promise<WorkerReply>;
+export declare function serve(engine: LocalEngine, m: WorkerRequest, rerankers?: RerankEngines): Promise<WorkerReply>;

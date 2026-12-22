@@ -18,6 +18,15 @@ export interface Answer {
     }>;
     note?: string;
 }
+/** True when a passage is mostly a HEADER BLOCK: a document number, a revision, an owner, dates, an approver (`Document no. SOP-101 | Revision B | Owner: Quality office | Issued 2025-01-15 | ...`), with little or no prose.
+ *  The title line is not counted. At least three short fields (up to six words, set apart by `|` or by line breaks) that name a label (`Owner: ...`, `Revision`, `Approved`, `Issued`, ...) or hold a digit, and these fields are at
+ *  least 60 % of the words of the text. A short list of plain items ("Wear gloves", "Check the guard") is not a header block: its lines name no label and hold no digit. */
+export declare function isHeaderBlock(text: string): boolean;
+/** The extractive answer: the best sentences of the best passages, each with its [n]. The passages are taken IN THE ORDER THEY ARE GIVEN, which is the order of the result: the order after reranking when a reranker ran, the fused order
+ *  otherwise (0.12.0; before, the same, but a header block could lead). So the first line comes from the first passage that can speak, and
+ *   - a passage that is mostly a header block (`isHeaderBlock`) is skipped as a source of sentences when a LATER passage of the same document has prose (it stays in `sources`, with its number); when no later passage of its document has prose it speaks as before;
+ *   - at most three passages speak, and one whose fused score is under half of the best fused score among the first three is left out (the first passage that speaks is never left out; without a reranker the first passage has the best score, as before);
+ *  inside a passage the sentences are chosen as before (the most words of the question, up to two, in text order; with no shared word the first sentence). */
 export declare function extractiveAnswer(query: string, hits: Hit[], searched?: string[]): Answer;
 export interface AnswerSettings {
     temperature?: number;

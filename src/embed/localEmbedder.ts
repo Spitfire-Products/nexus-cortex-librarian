@@ -16,6 +16,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { LocalEmbedError, type BackendFactory } from './localBackend.js';
 import { LocalEngine, serve, type EngineInit, type LoadedInfo, type Pooling, type WorkerReply, type WorkerRequest } from './localEngine.js';
+import { RerankEngines } from './rerankEngine.js';
 
 /** A question that finds the model not loaded yet waits at most this long. */
 export const COLD_QUERY_WAIT_MS = 3000;
@@ -49,10 +50,10 @@ function within(p: Promise<unknown>, ms: number): Promise<void> {
 }
 
 class InlineTransport implements Transport {
-  readonly thread = 'inline' as const; private readonly engine: LocalEngine;
-  constructor(init: EngineInit, factory?: BackendFactory) { this.engine = new LocalEngine(init, factory); }
-  send(req: WorkerRequest): Promise<WorkerReply> { return serve(this.engine, req); }
-  async close(waitMs: number = CLOSE_WAIT_MS): Promise<void> { await within(this.engine.close(), waitMs); }
+  readonly thread = 'inline' as const; private readonly engine: LocalEngine; private readonly rerankers: RerankEngines;
+  constructor(init: EngineInit, factory?: BackendFactory) { this.engine = new LocalEngine(init, factory); this.rerankers = new RerankEngines(factory); }
+  send(req: WorkerRequest): Promise<WorkerReply> { return serve(this.engine, req, this.rerankers); }
+  async close(waitMs: number = CLOSE_WAIT_MS): Promise<void> { await within(this.engine.close().then(() => this.rerankers.closeAll()), waitMs); }
 }
 
 class WorkerTransport implements Transport {
@@ -87,33 +88,42 @@ class WorkerTransport implements Transport {
   }
 }
 
-interface Job { req: WorkerRequest; priority: 'query' | 'index'; resolve(v: WorkerReply & { ok: true }): void; reject(e: LocalEmbedError): void; timer: NodeJS.Timeout; state: 'queued' | 'sent' | 'abandoned' }
+/** What the host knows about one model in the worker: the embedder's, or one reranker's (0.12.0). */
+interface Track { kind: 'embedding' | 'reranking'; info: LoadedInfo | null; failure: { error: LocalEmbedError; at: number } | null; loadStart: number | null }
+const newTrack = (kind: Track['kind']): Track => ({ kind, info: null, failure: null, loadStart: null });
+/** The key one reranker is known by inside a worker (the fields its engine is keyed by in rerankEngine.ts). */
+const rerankKey = (i: EngineInit): string => JSON.stringify([i.modelDir, i.modelFile, i.threads, i.runtimeDir ?? '', i.runtimeFrom ?? '', i.backendModule ?? '']);
+interface Job { req: WorkerRequest; priority: 'query' | 'index'; track: Track; resolve(v: WorkerReply & { ok: true }): void; reject(e: LocalEmbedError): void; timer: NodeJS.Timeout; state: 'queued' | 'sent' | 'abandoned' }
 /** An environment problem is remembered for a minute; a failure of one request (a run, a timeout) is not. */
 const REMEMBERED: ReadonlySet<string> = new Set(['runtime', 'model-dir', 'model-file', 'tokenizer', 'tokenizer-unsupported', 'load']);
 
+/** The state of one model of the worker, as `state()` gives it for the embedder. */
 export interface EmbedderState { loaded: boolean; loading: boolean; thread: 'worker' | 'inline'; info: LoadedInfo | null; /** ms since the load began, while it is running */ loadingMs?: number; failure?: { kind: string; message: string; fix?: string; at: string } }
 
 export class LocalEmbedder {
   private transport: Transport | null = null; private queue: Job[] = []; private current: Job | null = null; private seq = 0; private closed = false; private closing: Promise<void> | null = null;
   /** who named this embedder through `LocalOpts.owner` (a `createLibrarian` instance); the last one to close releases it */ readonly owners = new Set<object>(); /** set by `getLocalEmbedder`: takes this embedder out of its registry */ onClosed: (() => void) | null = null;
-  private info: LoadedInfo | null = null; private failure: { error: LocalEmbedError; at: number } | null = null; private loadStart: number | null = null; private threadKind: 'worker' | 'inline';
+  private readonly own: Track = newTrack('embedding'); private readonly rr = new Map<string, Track>(); private threadKind: 'worker' | 'inline';
   constructor(readonly init: EngineInit, private readonly make: (onExit: () => void) => Transport, thread: 'worker' | 'inline') { this.threadKind = thread; }
 
-  get loadedInfo(): LoadedInfo | null { return this.info; }
-  state(): EmbedderState {
-    const f = this.failure;
-    return { loaded: !!this.info, loading: this.loadStart !== null && !this.info, thread: this.threadKind, info: this.info, ...(this.loadStart !== null && !this.info ? { loadingMs: Date.now() - this.loadStart } : {}), ...(f ? { failure: { kind: f.error.kind, message: f.error.message, ...(f.error.fix ? { fix: f.error.fix } : {}), at: new Date(f.at).toISOString() } } : {}) };
+  get loadedInfo(): LoadedInfo | null { return this.own.info; }
+  private stateOf(t: Track): EmbedderState {
+    const f = t.failure;
+    return { loaded: !!t.info, loading: t.loadStart !== null && !t.info, thread: this.threadKind, info: t.info, ...(t.loadStart !== null && !t.info ? { loadingMs: Date.now() - t.loadStart } : {}), ...(f ? { failure: { kind: f.error.kind, message: f.error.message, ...(f.error.fix ? { fix: f.error.fix } : {}), at: new Date(f.at).toISOString() } } : {}) };
   }
+  state(): EmbedderState { return this.stateOf(this.own); }
+  /** The state of one reranker in this worker (nothing loaded, nothing failed, until it is used). */
+  rerankState(target: EngineInit): EmbedderState { return this.stateOf(this.rr.get(rerankKey(target)) ?? newTrack('reranking')); }
 
-  private enqueue(req: DistributiveOmit<WorkerRequest, 'id'>, priority: 'query' | 'index', timeoutMs: number, what: 'load' | 'question' | 'batch'): Promise<WorkerReply & { ok: true }> {
-    if (this.closed) return Promise.reject(new LocalEmbedError('stopped', 'the embedder was closed'));
+  private enqueue(req: DistributiveOmit<WorkerRequest, 'id'>, priority: 'query' | 'index', timeoutMs: number, what: 'load' | 'question' | 'batch', track: Track = this.own): Promise<WorkerReply & { ok: true }> {
+    if (this.closed) return Promise.reject(new LocalEmbedError('stopped', track.kind === 'reranking' ? 'the reranker was closed' : 'the embedder was closed'));
     return new Promise((resolve, reject) => {
-      const id = ++this.seq; const warm = !!this.info;
+      const id = ++this.seq; const warm = !!track.info;
       const wait = what === 'question' && !warm ? Math.min(timeoutMs, COLD_QUERY_WAIT_MS) : timeoutMs;
-      const job: Job = { req: { ...req, id } as WorkerRequest, priority, resolve, reject, state: 'queued', timer: setTimeout(() => {
+      const job: Job = { req: { ...req, id } as WorkerRequest, priority, track, resolve, reject, state: 'queued', timer: setTimeout(() => {
         if (job.state === 'queued') this.queue = this.queue.filter((j) => j !== job); else job.state = 'abandoned';
-        const loading = !this.info && this.loadStart !== null;
-        reject(new LocalEmbedError('timeout', loading ? `the embedding model is still loading (${Math.round((Date.now() - this.loadStart!) / 100) / 10} s so far); it keeps loading and the next question will find it ready` : `the local embedder did not answer within ${Math.round(wait / 100) / 10} s`));
+        const loading = !track.info && track.loadStart !== null;
+        reject(new LocalEmbedError('timeout', loading ? `the ${track.kind} model is still loading (${Math.round((Date.now() - track.loadStart!) / 100) / 10} s so far); it keeps loading and the next question will find it ready` : `the local ${track.kind === 'reranking' ? 'reranker' : 'embedder'} did not answer within ${Math.round(wait / 100) / 10} s`));
       }, wait) };
       // a question goes ahead of every queued indexing job (and behind the other questions); an indexing job goes to the back
       if (priority === 'query') { const at = this.queue.findIndex((j) => j.priority === 'index'); if (at < 0) this.queue.push(job); else this.queue.splice(at, 0, job); } else this.queue.push(job);
@@ -124,42 +134,56 @@ export class LocalEmbedder {
   private pump(): void {
     if (this.current || this.closed) return; const job = this.queue.shift(); if (!job) return;
     this.current = job; job.state = 'sent';
-    const tr = this.transport ??= this.make(() => { this.transport = null; this.info = null; this.loadStart = null; });
-    if (!this.info && this.loadStart === null) this.loadStart = Date.now();
+    const tr = this.transport ??= this.make(() => { this.transport = null; for (const t of [this.own, ...this.rr.values()]) { t.info = null; t.loadStart = null; } });
+    const t = job.track; if (!t.info && t.loadStart === null) t.loadStart = Date.now();
     void tr.send(job.req).then((r) => {
       if (this.closed) return;   // close() already rejected this job and dropped the transport
       this.current = null; clearTimeout(job.timer);
-      if (r.ok && r.info) { this.info = r.info; this.failure = null; }
+      if (r.ok && r.info) { t.info = r.info; t.failure = null; }
       if (!r.ok) {
-        if (!this.info) this.loadStart = null;
+        if (!t.info) t.loadStart = null;
         const le = new LocalEmbedError(r.error.kind, r.error.message, r.error.fix);
-        if (REMEMBERED.has(le.kind)) this.failure = { error: le, at: Date.now() };
+        if (REMEMBERED.has(le.kind)) t.failure = { error: le, at: Date.now() };
         if (job.state !== 'abandoned') job.reject(le);
       } else if (job.state !== 'abandoned') job.resolve(r);
       this.pump();
     });
   }
 
-  private remembered(): LocalEmbedError | null { const f = this.failure; return f && Date.now() - f.at < LOAD_FAILURE_MS ? f.error : null; }
+  private remembered(t: Track = this.own): LocalEmbedError | null { const f = t.failure; return f && Date.now() - f.at < LOAD_FAILURE_MS ? f.error : null; }
 
   /** Load the model now (a host calls this at start-up). `retry` forgets a remembered failure first. Resolves with what the engine knows about itself. */
   async prepare(o: { timeoutMs?: number; retry?: boolean } = {}): Promise<LoadedInfo> {
-    if (o.retry) this.failure = null; if (this.info) return this.info; const bad = this.remembered(); if (bad) throw bad;
+    if (o.retry) this.own.failure = null; if (this.own.info) return this.own.info; const bad = this.remembered(); if (bad) throw bad;
     const r = await this.enqueue({ op: 'load' }, 'query', o.timeoutMs ?? DEFAULT_LOAD_TIMEOUT_MS, 'load'); return r.result as LoadedInfo;
   }
 
   /** One vector per text, in order, normalised (not yet stored as int8). A question (`priority: 'query'`) goes ahead of queued indexing batches. */
   async embed(texts: string[], o: JobOptions): Promise<Float32Array[]> {
-    const bad = this.remembered(); if (bad && !this.info) throw bad;
-    const first = !this.info && o.priority === 'index';   // the first indexing batch pays for the load
+    const bad = this.remembered(); if (bad && !this.own.info) throw bad;
+    const first = !this.own.info && o.priority === 'index';   // the first indexing batch pays for the load
     const r = await this.enqueue({ op: 'embed', texts, pooling: o.pooling, maxTokens: o.maxTokens, batch: o.batch }, o.priority, first ? Math.max(o.timeoutMs, DEFAULT_LOAD_TIMEOUT_MS) : o.timeoutMs, o.priority === 'query' ? 'question' : 'batch');
     return r.result as Float32Array[];
   }
 
+  private rerankTrack(target: EngineInit): Track { const k = rerankKey(target); let t = this.rr.get(k); if (!t) { t = newTrack('reranking'); this.rr.set(k, t); } return t; }
+
+  /** 0.12.0: load a reranker (one more session in this worker) now; `retry` forgets a remembered failure first. */
+  async prepareRerank(target: EngineInit, o: { timeoutMs?: number; retry?: boolean } = {}): Promise<LoadedInfo> {
+    const t = this.rerankTrack(target); if (o.retry) t.failure = null; if (t.info) return t.info; const bad = this.remembered(t); if (bad) throw bad;
+    const r = await this.enqueue({ op: 'rerank-load', target }, 'query', o.timeoutMs ?? DEFAULT_LOAD_TIMEOUT_MS, 'load', t); return r.result as LoadedInfo;
+  }
+
+  /** 0.12.0: one score per passage, in order (raw logits of a cross-encoder). A rerank is a QUESTION: it goes ahead of queued indexing batches, and one that finds the model not loaded waits at most COLD_QUERY_WAIT_MS. */
+  async rerank(target: EngineInit, query: string, texts: string[], o: { maxTokens: number; batch: number; timeoutMs: number }): Promise<number[]> {
+    const t = this.rerankTrack(target); const bad = this.remembered(t); if (bad && !t.info) throw bad;
+    const r = await this.enqueue({ op: 'rerank', target, query, texts, maxTokens: o.maxTokens, batch: o.batch }, 'query', o.timeoutMs, 'question', t); return r.result as number[];
+  }
+
   get isClosed(): boolean { return this.closed; }
 
-  /** True while the model is being created (a native call that cannot be cancelled: stopping the thread inside it makes the runtime abort the whole process). */
-  get loading(): boolean { return this.loadStart !== null && !this.info; }
+  /** True while a model is being created (a native call that cannot be cancelled: stopping the thread inside it makes the runtime abort the whole process): the embedder's or a reranker's. */
+  get loading(): boolean { return [this.own, ...this.rr.values()].some((t) => t.loadStart !== null && !t.info); }
 
   /** Release the model and stop the worker. Work waiting in the queue and the request under way are rejected as `stopped`; the worker is asked to release the model first and is stopped after at most `CLOSE_WAIT_MS`
    *  even if it does not answer. A load that is still running is the one thing that cannot be cut off safely (the runtime aborts the process when its thread is stopped inside the native call that creates the session):
@@ -171,7 +195,7 @@ export class LocalEmbedder {
     const stopped = (): LocalEmbedError => new LocalEmbedError('stopped', 'the embedder was closed');
     for (const j of this.queue.splice(0)) { clearTimeout(j.timer); j.reject(stopped()); }
     const cur = this.current; this.current = null; if (cur) { clearTimeout(cur.timer); const was = cur.state; cur.state = 'abandoned'; if (was === 'sent') cur.reject(stopped()); }
-    const tr = this.transport; this.transport = null; this.info = null; this.loadStart = null;
+    const tr = this.transport; this.transport = null; this.own.info = null; this.own.loadStart = null; this.rr.clear();
     return (this.closing = tr ? tr.close(waitMs).catch(() => undefined) : Promise.resolve());
   }
 }
@@ -181,17 +205,20 @@ export class LocalEmbedder {
 const registry = new Map<string, LocalEmbedder>(); const byFactory = new WeakMap<BackendFactory, Map<string, LocalEmbedder>>();
 /** Every embedder not yet closed, whatever store it is in (a `backend` factory has its own store, which cannot be walked): so `closeLocalEmbedders()` reaches all of them. */
 const live = new Set<LocalEmbedder>();
+/** the `workerFile` option each host was made with ('' = the default one): a reranker only joins a host that runs the same way */
+const workerOf = new WeakMap<LocalEmbedder, string>();
 
 /** The embedder for a model file (the same one for every library and every `createLibrarian` instance of this process that names it; the folder the runtime lookup starts from is the first caller's).
  *  A closed embedder is never returned: after `close()` the next call makes a new one. */
+const initOf = (t: LocalTarget, o: LocalOpts): EngineInit => ({ modelDir: t.modelDir, modelFile: t.modelFile, threads: t.threads, ...(t.runtimeDir ? { runtimeDir: t.runtimeDir } : {}), cwd: o.cwd ?? process.cwd(), ...(o.runtimeFrom ? { runtimeFrom: o.runtimeFrom } : {}), ...(o.backendModule ? { backendModule: o.backendModule } : {}) });
 export function getLocalEmbedder(t: LocalTarget, o: LocalOpts = {}): LocalEmbedder {
-  const init: EngineInit = { modelDir: t.modelDir, modelFile: t.modelFile, threads: t.threads, ...(t.runtimeDir ? { runtimeDir: t.runtimeDir } : {}), cwd: o.cwd ?? process.cwd(), ...(o.runtimeFrom ? { runtimeFrom: o.runtimeFrom } : {}), ...(o.backendModule ? { backendModule: o.backendModule } : {}) };
+  const init = initOf(t, o);
   const key = JSON.stringify([init.modelDir, init.modelFile, init.threads, init.runtimeDir ?? '', init.runtimeFrom ?? '', init.backendModule ?? '', o.workerFile === undefined ? '' : String(o.workerFile)]);
   const store = o.backend ? (byFactory.get(o.backend) ?? byFactory.set(o.backend, new Map()).get(o.backend)!) : registry;
   const hit = store.get(key); if (hit && !hit.isClosed) { if (o.owner) hit.owners.add(o.owner); return hit; }
   const file = o.backend ? null : o.workerFile === undefined ? defaultEmbedWorkerFile() : o.workerFile;
   const make = (onExit: () => void): Transport => (file ? new WorkerTransport(file, init, onExit) : new InlineTransport(init, o.backend));
-  const em = new LocalEmbedder(init, make, file ? 'worker' : 'inline'); store.set(key, em); live.add(em);
+  const em = new LocalEmbedder(init, make, file ? 'worker' : 'inline'); store.set(key, em); live.add(em); workerOf.set(em, o.workerFile === undefined ? '' : String(o.workerFile));
   em.onClosed = () => { live.delete(em); if (store.get(key) === em) store.delete(key); };
   if (o.owner) em.owners.add(o.owner);
   return em;
@@ -205,3 +232,31 @@ export async function releaseLocalEmbedders(owner: object): Promise<void> {
 
 /** Stop every embedder this process started, those made with a `backend` factory included, and forget them. A command-line run, a script and a host that shuts down call it at the end (an idle worker does not hold a process open, but the model is released cleanly). `loadWaitMs`: see `LocalEmbedder.close`. */
 export async function closeLocalEmbedders(o: { loadWaitMs?: number } = {}): Promise<void> { const all = [...live]; registry.clear(); await Promise.all(all.map((e) => e.close(o))); }
+
+// ---- the reranker (0.12.0): one more session in the embedder's worker ---------------------------------------------------------------------------------------------------------------------------
+
+/** The built-in reranker for a model file: a handle on one session in a worker thread, behind the embedder's queue (a rerank has question priority). It joins the worker of an embedder that is already running in this process
+ *  the same way (same `backend` store, same worker file option), so the process keeps ONE worker thread; with no embedder running it makes a worker of its own. Closing the host (`closeLocalEmbedders`, `Librarian.close()`,
+ *  the command line's ending) releases the reranker too. */
+export class LocalReranker {
+  constructor(readonly host: LocalEmbedder, readonly init: EngineInit) {}
+  /** load the model now; resolves with the hashes and the load time */
+  prepare(o: { timeoutMs?: number; retry?: boolean } = {}): Promise<LoadedInfo> { return this.host.prepareRerank(this.init, o); }
+  /** one raw logit per passage, in order */
+  score(query: string, texts: string[], o: { maxTokens: number; batch: number; timeoutMs: number }): Promise<number[]> { return this.host.rerank(this.init, query, texts, o); }
+  state(): EmbedderState { return this.host.rerankState(this.init); }
+  get loadedInfo(): LoadedInfo | null { return this.host.rerankState(this.init).info; }
+}
+
+/** The reranker for a model file in this process (see `LocalReranker`). Looked up on every call: a closed host is never reused, the next call finds or makes another. */
+export function getLocalReranker(t: LocalTarget, o: LocalOpts = {}): LocalReranker {
+  const host = findHost(o); if (host) { if (o.owner) host.owners.add(o.owner); }
+  return new LocalReranker(host ?? getLocalEmbedder(t, o), initOf(t, o));
+}
+/** The reranker handle for a model file when a worker for these options is already running in this process; null when none is (nothing is started: `status` uses this to report what is loaded). */
+export function peekLocalReranker(t: LocalTarget, o: LocalOpts = {}): LocalReranker | null { const host = findHost(o); return host ? new LocalReranker(host, initOf(t, o)) : null; }
+function findHost(o: LocalOpts): LocalEmbedder | undefined {
+  const store = o.backend ? byFactory.get(o.backend) : registry; const wk = o.workerFile === undefined ? '' : String(o.workerFile);
+  for (const e of store?.values() ?? []) if (!e.isClosed && workerOf.get(e) === wk) return e;
+  return undefined;
+}

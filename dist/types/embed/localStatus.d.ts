@@ -57,8 +57,10 @@ export declare function localFacts(s: EmbeddingSettings, meta: VectorMeta | unde
     cwd?: string;
     local?: LocalOpts;
 }): LocalFacts;
-/** The first thing missing on this machine (the model folder, a file, the runtime), as one sentence and its one-line fix; null when nothing is missing. */
-export declare function localProblem(f: LocalFacts): {
+/** The fields of the facts of the embedder or the reranker that say what is missing on this machine. */
+export type ProblemFacts = Pick<LocalFacts, 'modelDir' | 'modelDirFound' | 'modelFile' | 'modelFileFound' | 'tokenizerFound' | 'runtime' | 'runtimeDir'>;
+/** The first thing missing on this machine (the model folder, a file, the runtime), as one sentence and its one-line fix; null when nothing is missing. `block` names the settings block the fix points at (`embedding`, or `rerank` for the reranker). */
+export declare function localProblem(f: ProblemFacts, block?: 'embedding' | 'rerank'): {
     reason: string;
     fix: string;
     kind: LocalEmbedError['kind'];

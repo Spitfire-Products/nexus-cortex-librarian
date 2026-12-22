@@ -75,10 +75,12 @@ export interface EmbeddingConfig {
     maxTokens?: number; /** `cls` (default) or `mean` */
     pooling?: 'cls' | 'mean'; /** a label for the weights, recorded in the vector file */
     precision?: string;
+    /** 0.12.0, any provider: how many passages the neural leg takes as candidates for the fusion, 1 to 200 (default 24). The best `depth` by similarity are candidates; the list a search returns is admitted as in 0.11.1 (a word match, or a neural score at `semanticMin` or above), and the candidates under `semanticMin` are offered to a reranker only */ depth?: number;
+    /** 0.12.0, any provider: when the word leg finds nothing for a question and the neural leg answered, the words are searched once more with this share (0 to 1, default 0.2) of the question's rarity mass required instead of the library's own floor (`minMass`, default 0.5); a passage only that pass finds is offered to a reranker, never to the list */ wordsFloor?: number;
 }
-/** Optional reranking of the fused top passages by a reranker model at a `cohere-compatible` (`POST {baseUrl}/rerank` with `{ model, query, documents, top_n }`) or `tei` (`{ query, texts }`) endpoint. `apiKeyEnv` is the NAME of an environment variable: the key itself is never in a configuration file. `private` (default true): the endpoint host must be this machine or a private network; `false` lets a library that is not `sensitive` use an https endpoint elsewhere. Defaults: topN 24, blend 0.5, maxChars 2000, timeoutMs 6000. Top level only. */
+/** Optional reranking of the fused top passages by a reranker model at a `cohere-compatible` (`POST {baseUrl}/rerank` with `{ model, query, documents, top_n }`) or `tei` (`{ query, texts }`) endpoint. `apiKeyEnv` is the NAME of an environment variable: the key itself is never in a configuration file. `private` (default true): the endpoint host must be this machine or a private network; `false` lets a library that is not `sensitive` use an https endpoint elsewhere. Defaults: topN 24, blend 0.5, maxChars 2000, timeoutMs 6000 (provider `local`: topN 12, timeoutMs 2500). Top level only. */
 export interface RerankConfig {
-    provider?: 'cohere-compatible' | 'tei';
+    provider?: 'cohere-compatible' | 'tei' | 'local';
     baseUrl?: string;
     model?: string;
     apiKeyEnv?: string;
@@ -87,6 +89,11 @@ export interface RerankConfig {
     maxChars?: number;
     timeoutMs?: number;
     private?: boolean;
+    /** 0.12.0, provider `local` only (the cross-encoder that runs inside this process; `model` is then required, a name recorded in the reports): the absolute folder holding the weights file and tokenizer.json (required) */ modelDir?: string; /** the weights file inside modelDir (default model_int8.onnx) */
+    modelFile?: string; /** an absolute folder whose node_modules holds onnxruntime-node (else the same lookup as the embedder's) */
+    runtimeDir?: string;
+    /** CPU threads of the model run (default 2) */ threads?: number; /** the longest (question, passage) pair, in tokens, 16 to 512 (default 256); the passage is cut, the question is not */
+    maxTokens?: number;
 }
 /** One pattern of the `graph` block: things the text names by a regular expression (a document number, a part number ...). `regex` is JavaScript syntax; with a capture group the first group is the name, else the whole match. `flags`: some of i, m, s, u. Refused patterns are reported by `doctor`; see graphRegex.ts for the guards. */
 export interface GraphPatternConfig {

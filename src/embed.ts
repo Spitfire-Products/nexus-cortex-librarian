@@ -15,6 +15,9 @@ export const DEFAULT_QUERY_TIMEOUT_MS = 4000;
 export const DEFAULT_INDEX_TIMEOUT_MS = 30000;
 export const DEFAULT_BATCH = 32;
 export const DEFAULT_SEMANTIC_MIN = 0.30;
+/** 0.12.0: the neural leg takes this many candidates (a reranker or the fusion needs a pool of about this size), and a word search that found nothing is repeated with this share of the question's rarity mass required. Measured on the invented shop library (README: "0.12.0"). */
+export const DEFAULT_NEURAL_DEPTH = 24;
+export const DEFAULT_WORDS_FLOOR = 0.2;
 /** The built-in embedder's defaults, from the measurements on a 4-core machine: 2 threads, batches of 8 (larger batches only cost memory), 512 tokens (the model's limit). A question may wait behind a running batch, so its limit is longer than an endpoint's. */
 export const DEFAULT_LOCAL_THREADS = 2;
 export const DEFAULT_LOCAL_BATCH = 8;
@@ -35,7 +38,7 @@ export interface EmbeddingSettings {
   /** empty for the built-in embedder */ baseUrl: string; /** host[:port] of baseUrl: all that is ever stored or printed of it (a URL may carry a path or a token) */ host: string; /** loopback or private network: passages may go there without --yes (the built-in embedder: always, nothing leaves the process) */ private: boolean;
   model: string; apiKeyEnv?: string; dimensions?: number; queryPrefix: string; documentPrefix: string; batch: number;
   /** the time one embedding call may take: the configured timeoutMs, else 4 s for a query and 30 s for an indexing batch */ queryTimeoutMs: number; indexTimeoutMs: number;
-  quantize: 'int8' | 'float32'; semanticMin: number; engine: SemanticEngine;
+  quantize: 'int8' | 'float32'; semanticMin: number; engine: SemanticEngine; /** how many neural candidates are taken (0.12.0) */ depth: number; /** the coverage floor of the second word pass (0.12.0) */ wordsFloor: number;
 }
 /** none = no embedding block applies (nothing to report, ever); off = a block exists but is not used (reason; `killed` = the package kill switch, worth a note); invalid = the block cannot be used (reason; `refusal` = a sensitive library and an endpoint outside this machine / private network). */
 export type ResolvedEmbedding =
@@ -83,6 +86,8 @@ export function resolveEmbedding(cfg: LibrarianConfig, corpus: CorpusConfig, env
   if (b.timeoutMs !== undefined && !isNum(b.timeoutMs, 100, 600000)) return bad('timeoutMs must be between 100 and 600000');
   if (b.quantize !== undefined && b.quantize !== 'int8' && b.quantize !== 'float32') return bad('quantize must be "int8" or "float32"');
   if (b.semanticMin !== undefined && !isNum(b.semanticMin, -1, 1)) return bad('semanticMin must be a number between -1 and 1');
+  if (b.depth !== undefined && !isInt(b.depth, 1, 200)) return bad('depth must be a whole number between 1 and 200');
+  if (b.wordsFloor !== undefined && !isNum(b.wordsFloor, 0, 1)) return bad('wordsFloor must be a number between 0 and 1');
   for (const k of ['queryPrefix', 'documentPrefix'] as const) if (b[k] !== undefined && (typeof b[k] !== 'string' || (b[k] as string).length > 200)) return bad(`${k} must be a text of at most 200 characters`);
   let ls: LocalSettings | undefined;
   if (local) {
@@ -103,7 +108,7 @@ export function resolveEmbedding(cfg: LibrarianConfig, corpus: CorpusConfig, env
     provider: local ? 'local' : 'openai-compatible', ...(ls ? { local: ls } : {}),
     baseUrl: local ? '' : b.baseUrl!.replace(/\/+$/, ''), host: local ? LOCAL_HOST : url!.host, private: isPrivate, model: b.model.trim(), ...(b.apiKeyEnv ? { apiKeyEnv: b.apiKeyEnv } : {}), ...(b.dimensions ? { dimensions: b.dimensions } : {}),
     queryPrefix: b.queryPrefix ?? '', documentPrefix: b.documentPrefix ?? '', batch: b.batch ?? (local ? DEFAULT_LOCAL_BATCH : DEFAULT_BATCH),
-    queryTimeoutMs: b.timeoutMs ?? (local ? DEFAULT_LOCAL_QUERY_TIMEOUT_MS : DEFAULT_QUERY_TIMEOUT_MS), indexTimeoutMs: b.timeoutMs ?? (local ? DEFAULT_LOCAL_INDEX_TIMEOUT_MS : DEFAULT_INDEX_TIMEOUT_MS), quantize: b.quantize ?? 'int8', semanticMin: b.semanticMin ?? DEFAULT_SEMANTIC_MIN, engine,
+    queryTimeoutMs: b.timeoutMs ?? (local ? DEFAULT_LOCAL_QUERY_TIMEOUT_MS : DEFAULT_QUERY_TIMEOUT_MS), indexTimeoutMs: b.timeoutMs ?? (local ? DEFAULT_LOCAL_INDEX_TIMEOUT_MS : DEFAULT_INDEX_TIMEOUT_MS), quantize: b.quantize ?? 'int8', semanticMin: b.semanticMin ?? DEFAULT_SEMANTIC_MIN, engine, depth: b.depth ?? DEFAULT_NEURAL_DEPTH, wordsFloor: b.wordsFloor ?? DEFAULT_WORDS_FLOOR,
   };
   return { kind: 'on', s };
 }

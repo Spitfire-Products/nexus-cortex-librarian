@@ -4,21 +4,37 @@
  *  (`{ query, texts }`) endpoint, and the arithmetic that puts the reranker's opinion next to the fused order. Nothing here runs unless a block is configured, and only on the asynchronous search path
  *  (`Library.searchAsync` / `ask`): the synchronous search is never touched. The API key is read from the environment variable NAMED by `apiKeyEnv` at call time, sent in the Authorization header and nowhere
  *  else (never logged, never stored, never in an error message or a result). Package-level kill switch: LIBRARIAN_NO_RERANK=1. A reranker that fails in any way leaves the fused order as it is, and says so. */
+import path from 'node:path';
 import { isPrivateEndpoint } from './answer.js';
 import type { CorpusConfig, LibrarianConfig, RerankConfig } from './config.js';
+import { LocalEmbedError } from './embed/localBackend.js';
+import { getLocalReranker, type LocalOpts } from './embed/localEmbedder.js';
+import { loadRerankFacts, localRerankFacts, type LocalRerankFacts, type LocalRerankSettings } from './embed/rerankStatus.js';
 import type { Hit } from './retrieve.js';
 
 export const DEFAULT_RERANK_TOP_N = 24;
 export const DEFAULT_RERANK_BLEND = 0.5;
 export const DEFAULT_RERANK_MAX_CHARS = 2000;
 export const DEFAULT_RERANK_TIMEOUT_MS = 6000;
+/** The built-in reranker (`provider: "local"`, 0.12.0): the weights file a cross-encoder export is usually called, 2 threads and pairs of at most 256 tokens (measured: 0.6 s for 12 passages of about 200 tokens), the best 12 passages, and a time limit
+ *  that is a second more than a rerank takes on a loaded machine. Pairs go through the model 8 at a time (a larger batch only costs memory). */
+export const DEFAULT_LOCAL_RERANK_MODEL_FILE = 'model_int8.onnx';
+export const DEFAULT_LOCAL_RERANK_THREADS = 2;
+export const DEFAULT_LOCAL_RERANK_MAX_TOKENS = 256;
+export const DEFAULT_LOCAL_RERANK_TOP_N = 12;
+export const DEFAULT_LOCAL_RERANK_TIMEOUT_MS = 2500;
+export const LOCAL_RERANK_BATCH = 8;
+/** The host name shown for a reranker that runs inside this process. */
+export const LOCAL_RERANK_HOST = 'in-process';
 /** How many of the best passages of the FUSED order are always kept in the answer window, whatever the reranker thinks (a table scores near zero with a reranker); at most half of the window. */
 export const RERANK_FUSED_KEEP = 3;
+/** The most candidates under the embedding floor (not admitted by the search) that a reranker may let into one result, however many it likes (0.12.0). */
+export const RERANK_MAX_ADMITTED = 2;
 const MAX_REPLY_BYTES = 1_000_000;
 const MAX_QUERY_CHARS = 2000;
 
 export interface RerankSettings {
-  provider: 'cohere-compatible' | 'tei'; baseUrl: string; /** host[:port] of baseUrl: all that is ever stored or printed of it (a URL may carry a path or a token) */ host: string; /** loopback or private network */ private: boolean;
+  provider: 'cohere-compatible' | 'tei' | 'local'; /** only with provider "local" */ local?: LocalRerankSettings; /** empty for the built-in reranker */ baseUrl: string; /** host[:port] of baseUrl: all that is ever stored or printed of it (a URL may carry a path or a token) */ host: string; /** loopback or private network */ private: boolean;
   model?: string; apiKeyEnv?: string; topN: number; blend: number; maxChars: number; timeoutMs: number;
 }
 /** none = no `rerank` block (nothing to report, ever); off = a block exists but is not used (reason; `killed` = the package kill switch, worth a note); invalid = the block cannot be used (reason; `refusal` = the privacy rule). */
@@ -34,6 +50,29 @@ export function rerankKilled(env: NodeJS.ProcessEnv = process.env): boolean { re
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 const isInt = (v: unknown, lo: number, hi: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= hi;
 const isNum = (v: unknown, lo: number, hi: number): v is number => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
+/** The mistakes both kinds of provider share (the settings that say how many passages, how much weight, how long), as a sentence; null when there is none. */
+function commonProblem(b: RerankConfig): string | null {
+  if (b.topN !== undefined && !isInt(b.topN, 2, 50)) return 'topN must be a whole number between 2 and 50';
+  if (b.blend !== undefined && !isNum(b.blend, 0, 1)) return 'blend must be a number between 0 (the fused order) and 1 (the reranker order)';
+  if (b.maxChars !== undefined && !isInt(b.maxChars, 100, 20000)) return 'maxChars must be a whole number between 100 and 20000';
+  if (b.timeoutMs !== undefined && !isNum(b.timeoutMs, 100, 600000)) return 'timeoutMs must be between 100 and 600000';
+  return null;
+}
+/** The built-in reranker: nothing leaves the process, so no privacy rule applies (a `sensitive` library may use it, as with the embedder). `model` is a required NAME, recorded in the reports. */
+function resolveLocal(b: RerankConfig): ResolvedRerank {
+  const bad = (reason: string): ResolvedRerank => ({ kind: 'invalid', reason });
+  if (typeof b.model !== 'string' || !b.model.trim()) return bad('model is required for the "local" provider (a name for the model, shown in the reports, for example "ms-marco-MiniLM-L-12-v2")');
+  if (b.model.length > 200) return bad('model must be a text of at most 200 characters');
+  if (typeof b.modelDir !== 'string' || !b.modelDir.trim()) return bad('modelDir is required for the "local" provider (the absolute folder that holds the model file and tokenizer.json)');
+  if (!path.isAbsolute(b.modelDir)) return bad('modelDir must be an absolute path');
+  if (b.runtimeDir !== undefined && (typeof b.runtimeDir !== 'string' || !path.isAbsolute(b.runtimeDir))) return bad('runtimeDir must be an absolute path (a folder whose node_modules holds onnxruntime-node)');
+  if (b.modelFile !== undefined && (typeof b.modelFile !== 'string' || !b.modelFile.trim() || b.modelFile !== path.basename(b.modelFile) || b.modelFile.includes('\\'))) return bad('modelFile must be a file name inside modelDir, without a folder');
+  if (b.threads !== undefined && !isInt(b.threads, 1, 64)) return bad('threads must be a whole number between 1 and 64');
+  if (b.maxTokens !== undefined && !isInt(b.maxTokens, 16, 512)) return bad('maxTokens must be a whole number between 16 and 512');
+  const common = commonProblem(b); if (common) return bad(common);
+  const local: LocalRerankSettings = { modelDir: path.resolve(b.modelDir), modelFile: b.modelFile ?? DEFAULT_LOCAL_RERANK_MODEL_FILE, ...(b.runtimeDir ? { runtimeDir: path.resolve(b.runtimeDir) } : {}), threads: b.threads ?? DEFAULT_LOCAL_RERANK_THREADS, maxTokens: b.maxTokens ?? DEFAULT_LOCAL_RERANK_MAX_TOKENS };
+  return { kind: 'on', s: { provider: 'local', local, baseUrl: '', host: LOCAL_RERANK_HOST, private: true, model: b.model.trim(), topN: b.topN ?? DEFAULT_LOCAL_RERANK_TOP_N, blend: b.blend ?? DEFAULT_RERANK_BLEND, maxChars: b.maxChars ?? DEFAULT_RERANK_MAX_CHARS, timeoutMs: b.timeoutMs ?? DEFAULT_LOCAL_RERANK_TIMEOUT_MS } };
+}
 
 /** The settings for a search that reads `searched`. Privacy: an endpoint on this machine or a private network is used as it is; any other endpoint needs `"private": false` AND https, and is never used when a library that
  *  is read is marked `sensitive` (nothing lifts that). The sentences name no host: a search result may reach a caller who must not learn where the reranker is (`doctor` shows the host). */
@@ -42,7 +81,8 @@ export function resolveRerank(cfg: LibrarianConfig, searched: readonly Pick<Corp
   if (!b) return { kind: 'none' };
   if (rerankKilled(env)) return { kind: 'off', reason: 'switched off with LIBRARIAN_NO_RERANK=1', killed: true };
   const bad = (reason: string): ResolvedRerank => ({ kind: 'invalid', reason });
-  if (b.provider !== undefined && b.provider !== 'cohere-compatible' && b.provider !== 'tei') return bad('provider must be "cohere-compatible" or "tei"');
+  if (b.provider !== undefined && b.provider !== 'cohere-compatible' && b.provider !== 'tei' && b.provider !== 'local') return bad('provider must be "cohere-compatible", "tei" or "local"');
+  if (b.provider === 'local') return resolveLocal(b);
   const provider = b.provider ?? 'cohere-compatible';
   if (typeof b.baseUrl !== 'string' || !b.baseUrl) return bad('baseUrl is required (for example http://127.0.0.1:8080)');
   let url: URL; try { url = new URL(b.baseUrl); } catch { return bad('baseUrl is not a valid URL'); }
@@ -72,9 +112,9 @@ export function resolveRerank(cfg: LibrarianConfig, searched: readonly Pick<Corp
 // ---- the client ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 /** timeout = the endpoint did not answer in time; error = anything else (refused, HTTP error, a reply that is not a list of scores for these passages). The message never contains the key. */
-export class RerankError extends Error { constructor(readonly state: 'timeout' | 'error', message: string, readonly status?: number) { super(message); this.name = 'RerankError'; } }
+export class RerankError extends Error { constructor(readonly state: 'timeout' | 'error', message: string, readonly status?: number, /** the one thing to do about it (the built-in reranker: an install line, the files to copy) */ readonly fix?: string) { super(message); this.name = 'RerankError'; } }
 
-export interface RerankCall { env: NodeJS.ProcessEnv; fetchFn?: typeof fetch }
+export interface RerankCall { env: NodeJS.ProcessEnv; fetchFn?: typeof fetch; /** the built-in reranker: how the worker is run (tests, hosts: where its worker file is, a stand-in runtime) */ local?: LocalOpts }
 
 const redact = (msg: string, key: string | undefined): string => { let m = msg; if (key && key.length >= 4) m = m.split(key).join('***'); return m.replace(/Bearer\s+\S+/gi, 'Bearer ***').slice(0, 160); };
 const isAbort = (e: unknown): boolean => { const n = (e as { name?: string } | null)?.name; return n === 'TimeoutError' || n === 'AbortError'; };
@@ -108,6 +148,7 @@ export function parseScores(json: unknown, want: number): number[] {
 
 /** POST {baseUrl}/rerank; returns one score per document, in order. One call, no retry (a search waits for it); redirects are never followed. Throws RerankError. */
 export async function rerankScores(s: RerankSettings, query: string, docs: string[], o: RerankCall): Promise<number[]> {
+  if (s.provider === 'local') return localScores(s, query, docs, o);
   const fetchFn = o.fetchFn ?? fetch; const key = s.apiKeyEnv ? o.env[s.apiKeyEnv] : undefined; const q = query.slice(0, MAX_QUERY_CHARS);
   const body = JSON.stringify(s.provider === 'tei' ? { query: q, texts: docs, truncate: true } : { model: s.model, query: q, documents: docs, top_n: docs.length });
   const timeoutMsg = `the endpoint did not answer within ${secs(s.timeoutMs)}`;
@@ -128,6 +169,16 @@ export async function rerankScores(s: RerankSettings, query: string, docs: strin
   })();
   work.catch(() => undefined);
   try { return await Promise.race([work, dead]); } finally { if (timer) clearTimeout(timer); }
+}
+
+/** One raw logit per passage from the cross-encoder that runs in this process (a worker thread, behind the embedder's queue). A timeout, a missing file or runtime, a failed run: a RerankError with the one-line fix. */
+async function localScores(s: RerankSettings, query: string, docs: string[], o: RerankCall): Promise<number[]> {
+  const l = s.local!; const rr = getLocalReranker({ modelDir: l.modelDir, modelFile: l.modelFile, threads: l.threads, ...(l.runtimeDir ? { runtimeDir: l.runtimeDir } : {}) }, { ...(o.local ?? {}) });
+  try { return await rr.score(query.slice(0, MAX_QUERY_CHARS), docs, { maxTokens: l.maxTokens, batch: LOCAL_RERANK_BATCH, timeoutMs: s.timeoutMs }); }
+  catch (e) {
+    if (e instanceof LocalEmbedError) throw new RerankError(e.kind === 'timeout' ? 'timeout' : 'error', e.message.slice(0, 300), undefined, e.fix?.replace('embedding.runtimeDir', 'rerank.runtimeDir'));
+    throw new RerankError('error', String((e as Error)?.message ?? e).slice(0, 160));
+  }
 }
 
 // ---- the arithmetic ------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -157,65 +208,114 @@ export function arrangeWindow(order: readonly number[], pool: number, k: number)
 
 /** How a search's reranking went (present on a result only when a `rerank` block is configured). `order`: `blend` = the passages are in blend order (the first `candidates` were reranked), `fused` = the fused order, untouched.
  *  The reason names no host and no model. */
-export interface RerankInfo { state: 'ok' | 'failed' | 'off' | 'skipped'; order: 'blend' | 'fused'; /** why, for a state that is not ok */ reason?: string; /** ok only */ blend?: number; /** ok only: how many passages were sent */ candidates?: number }
+export interface RerankInfo { state: 'ok' | 'failed' | 'off' | 'skipped'; order: 'blend' | 'fused'; /** why, for a state that is not ok */ reason?: string; /** 0.12.0, the built-in reranker only, a state that is not ok: the one thing to do about it */ fix?: string; /** ok only */ blend?: number; /** ok only: how many passages were sent */ candidates?: number }
 export interface Reranked { hits: Hit[]; info: RerankInfo; /** only when the reranker is configured and did not answer (or is switched off): the sentence for the result's `note` */ note?: string }
 
 const textOf = (h: Hit, maxChars: number): string => (h.heading ? `${h.heading}\n${h.text}` : h.text).slice(0, maxChars);
 const cut = (pool: Hit[], k: number): Hit[] => pool.slice(0, k).map((h, i) => ({ ...h, n: i + 1 }));
-const fusedKept = (reason: string, state: RerankInfo['state'], hits: Hit[], k: number, note?: string): Reranked => ({ hits: cut(hits, k), info: { state, order: 'fused', reason }, ...(note ? { note } : {}) });
+const fusedKept = (reason: string, state: RerankInfo['state'], hits: Hit[], k: number, note?: string, fix?: string): Reranked => ({ hits: cut(hits, k), info: { state, order: 'fused', reason, ...(fix ? { fix } : {}) }, ...(note ? { note } : {}) });
 
-/** Rerank the fused top of `pool` (all passages, best first, already deduplicated) and return at most `k`. Never throws: every failure keeps the fused order and is reported in `info` and `note`. */
-export async function rerankHits(resolved: ResolvedRerank, query: string, pool: Hit[], k: number, o: RerankCall & { lexical?: boolean }): Promise<Reranked> {
+/** Rerank the fused top of `pool` (all passages, best first, already deduplicated) and return at most `k`. Never throws: every failure keeps the fused order and is reported in `info` and `note`.
+ *  `o.extra` (0.12.0): candidates the admission rule of the search did NOT let into `pool` (a neural score under `semanticMin`, a passage only the second word pass found), best first. They join the window behind the pool as
+ *  candidates only, and after the blend one is shown ONLY when the reranker's own score puts it above the median of the pool passages in the window (above the best of them when the window holds one or two), and at most RERANK_MAX_ADMITTED (the two it scores highest); the others are dropped. A shown one
+ *  carries `admittedBy: 'rerank'`. Whenever the reranker is not used or does not answer, the result is `pool` alone, as the search admitted it. */
+export async function rerankHits(resolved: ResolvedRerank, query: string, pool: Hit[], k: number, o: RerankCall & { lexical?: boolean; extra?: Hit[] }): Promise<Reranked> {
   if (resolved.kind === 'none') return { hits: cut(pool, k), info: { state: 'skipped', order: 'fused' } };
   if (resolved.kind === 'off') return fusedKept(resolved.reason, 'off', pool, k, `rerank: off (${resolved.reason}); the fused order is kept.`);
   if (resolved.kind === 'invalid') return fusedKept(resolved.reason, 'failed', pool, k, `rerank: failed (${resolved.refusal ? 'refused: ' : 'settings: '}${resolved.reason}); the fused order is kept.`);
   const s = resolved.s;
   if (o.lexical) return fusedKept('words-only search', 'skipped', pool, k);
-  const head = pool.slice(0, s.topN);
-  if (head.length < 2) return fusedKept('fewer than two passages', 'skipped', pool, k);
+  const extra = pool.length ? (o.extra ?? []) : [];   // nothing admitted = nothing to rerank, and no candidate is let in on its own
+  const head = [...pool, ...extra].slice(0, s.topN); const admitted = Math.min(pool.length, head.length);
+  if (head.length < 2 || admitted < 1) return fusedKept('fewer than two passages', 'skipped', pool, k);
   try {
     const scores = await rerankScores(s, query, head.map((h) => textOf(h, s.maxChars)), o);
-    const order = blendOrder(scores, s.blend); const picked = arrangeWindow(order, pool.length, k);
-    const hits = picked.map((i, pos): Hit => ({ ...pool[i]!, n: pos + 1, ...(i < head.length ? { rerankScore: Math.round(scores[i]! * 1e5) / 1e5 } : {}) }));
+    // a candidate the search did not admit stays only when the reranker's own score puts it above the MEDIAN of the passages of the list that are in the window (above the best of them when the window holds one or two),
+    // and only the RERANK_MAX_ADMITTED the reranker scores highest stay
+    const own = scores.slice(0, admitted).sort((a, b) => a - b); const mid = Math.floor(own.length / 2);
+    const bar = own.length <= 2 ? own[own.length - 1]! : own.length % 2 ? own[mid]! : (own[mid - 1]! + own[mid]!) / 2;
+    const passing = Array.from({ length: head.length - admitted }, (_, j) => admitted + j).filter((i) => scores[i]! > bar).sort((a, b) => scores[b]! - scores[a]! || a - b).slice(0, RERANK_MAX_ADMITTED);
+    const dropped = new Set<number>(); for (let i = admitted; i < head.length; i++) if (!passing.includes(i)) dropped.add(i);
+    const keep = head.map((_, i) => i).filter((i) => !dropped.has(i)); const remap = new Map(keep.map((from, to) => [from, to]));
+    const items = [...keep.map((i) => head[i]!), ...pool.slice(head.length)];
+    const order = blendOrder(scores, s.blend).filter((i) => !dropped.has(i)).map((i) => remap.get(i)!); const picked = arrangeWindow(order, items.length, k);
+    const hits = picked.map((i, pos): Hit => ({ ...items[i]!, n: pos + 1, ...(i < keep.length ? { rerankScore: Math.round(scores[keep[i]!]! * 1e5) / 1e5 } : {}), ...(i < keep.length && keep[i]! >= admitted ? { admittedBy: 'rerank' as const } : {}) }));
     return { hits, info: { state: 'ok', order: 'blend', blend: s.blend, candidates: head.length } };
   } catch (e) {
-    const reason = e instanceof RerankError ? e.message : 'the reranker failed';
-    return fusedKept(reason, 'failed', pool, k, `rerank: failed (${reason}); the fused order is kept.`);
+    const reason = e instanceof RerankError ? e.message : 'the reranker failed'; const fix = e instanceof RerankError ? e.fix : undefined;
+    return fusedKept(reason, 'failed', pool, k, `rerank: failed (${reason}); the fused order is kept.${fix ? ` fix: ${fix}` : ''}`, fix);
   }
 }
 
 // ---- the report side (status, doctor) ------------------------------------------------------------------------------------------------------------------------------------------------------
 
-/** off = switched off (reason); invalid = the block cannot be used (reason); configured = settings are valid (the endpoint is not probed: `status`); ok | timeout | error = the endpoint answered a probe or not (`doctor`). */
+/** off = switched off (reason); invalid = the block cannot be used (reason); configured = settings are valid (the endpoint is not probed: `status`); ok | timeout | error = the endpoint answered a probe or not (`doctor`). The built-in reranker is also `error` (with `fix`) when a file or the runtime is missing, which `status` can see without loading anything. */
 export type RerankState = 'off' | 'invalid' | 'configured' | 'ok' | 'timeout' | 'error';
 export interface RerankReport {
-  state: RerankState; reason?: string; provider?: 'cohere-compatible' | 'tei'; host?: string; private?: boolean; model?: string; topN?: number; blend?: number; maxChars?: number; timeoutMs?: number;
+  state: RerankState; reason?: string; provider?: 'cohere-compatible' | 'tei' | 'local'; host?: string; private?: boolean; model?: string; topN?: number; blend?: number; maxChars?: number; timeoutMs?: number;
   /** a key variable is named and is (not) set in the environment: its value is never shown */ keySet?: boolean; probe?: { state: 'ok' | 'timeout' | 'error'; ms: number; message?: string };
+  /** only with the built-in reranker (`provider: "local"`): the one thing to do about a state that is not ready or ok */ fix?: string; /** the files and runtime found, the hashes and the load time of what is loaded */ local?: LocalRerankFacts;
 }
 
-/** The state of reranking from the configuration alone (no network); undefined when no `rerank` block exists. `libraries` are the libraries the report covers (a sensitive one forbids a public endpoint). */
-export function rerankReport(cfg: LibrarianConfig, libraries: readonly Pick<CorpusConfig, 'sensitive'>[], env: NodeJS.ProcessEnv = process.env): RerankReport | undefined {
+/** The state of reranking from the configuration alone (no network, no model load); undefined when no `rerank` block exists. `libraries` are the libraries the report covers (a sensitive one forbids a public endpoint). `local`: how the built-in reranker is run (tests, hosts). */
+export function rerankReport(cfg: LibrarianConfig, libraries: readonly Pick<CorpusConfig, 'sensitive'>[], env: NodeJS.ProcessEnv = process.env, local?: LocalOpts): RerankReport | undefined {
   const r = resolveRerank(cfg, libraries, env); if (r.kind === 'none') return undefined;
   const b = cfg.rerank!; const safeHost = ((): string | undefined => { try { return new URL(b.baseUrl ?? '').host || undefined; } catch { return undefined; } })();
-  const named = { ...(b.provider === 'tei' || b.provider === 'cohere-compatible' ? { provider: b.provider } : {}), ...(safeHost ? { host: safeHost } : {}) };
+  const named = { ...(b.provider === 'tei' || b.provider === 'cohere-compatible' || b.provider === 'local' ? { provider: b.provider } : {}), ...(b.provider === 'local' ? { host: LOCAL_RERANK_HOST } : safeHost ? { host: safeHost } : {}) };
   if (r.kind === 'off') return { state: 'off', reason: r.reason, ...named };
   if (r.kind === 'invalid') return { state: 'invalid', reason: r.reason, ...named };
-  const s = r.s;
-  return { state: 'configured', provider: s.provider, host: s.host, private: s.private, ...(s.model ? { model: s.model } : {}), topN: s.topN, blend: s.blend, maxChars: s.maxChars, timeoutMs: s.timeoutMs, ...(s.apiKeyEnv ? { keySet: !!env[s.apiKeyEnv] } : {}) };
+  const s = r.s; const base = { provider: s.provider, host: s.host, private: s.private, ...(s.model ? { model: s.model } : {}), topN: s.topN, blend: s.blend, maxChars: s.maxChars, timeoutMs: s.timeoutMs };
+  if (s.provider === 'local') {
+    const facts = localRerankFacts(s.local!, { ...(local ? { local } : {}) });
+    return facts.problem ? { state: 'error', reason: facts.problem.reason, fix: facts.problem.fix, ...base, local: facts } : { state: 'configured', ...base, local: facts };
+  }
+  return { state: 'configured', ...base, ...(s.apiKeyEnv ? { keySet: !!env[s.apiKeyEnv] } : {}) };
 }
 
-/** The fixed probe: two tiny passages and the doctor's neutral question. Only a report that is `configured` is probed; any other report is returned as it is. */
-export async function probeRerank(cfg: LibrarianConfig, libraries: readonly Pick<CorpusConfig, 'sensitive'>[], env: NodeJS.ProcessEnv, report: RerankReport, probeQuery: string, o: { fetchFn?: typeof fetch } = {}): Promise<RerankReport> {
+/** The fixed probe: two tiny passages and the doctor's neutral question. Only a report that is `configured` is probed; any other report is returned as it is. The built-in reranker is LOADED here (the one slow step, paid by `doctor` so it shows what a first question would wait for). */
+export async function probeRerank(cfg: LibrarianConfig, libraries: readonly Pick<CorpusConfig, 'sensitive'>[], env: NodeJS.ProcessEnv, report: RerankReport, probeQuery: string, o: { fetchFn?: typeof fetch; local?: LocalOpts } = {}): Promise<RerankReport> {
   if (report.state !== 'configured') return report;
   const r = resolveRerank(cfg, libraries, env); if (r.kind !== 'on') return report;
   const t0 = Date.now();
+  if (r.s.provider === 'local') {
+    try {
+      const facts = await loadRerankFacts(r.s.local!, { ...(o.local ? { local: o.local } : {}), timeoutMs: Math.max(r.s.timeoutMs, 60_000) }); const t1 = Date.now();
+      await rerankScores(r.s, probeQuery, ['an overview of the main topics', 'a list of unrelated items'], { env, ...(o.local ? { local: o.local } : {}) });
+      return { ...report, state: 'ok', local: facts, probe: { state: 'ok', ms: Date.now() - t1 } };
+    } catch (e) {
+      const facts = localRerankFacts(r.s.local!, { ...(o.local ? { local: o.local } : {}) }); const ee = e instanceof RerankError ? e : e instanceof LocalEmbedError ? new RerankError(e.kind === 'timeout' ? 'timeout' : 'error', e.message.slice(0, 300), undefined, e.fix?.replace('embedding.runtimeDir', 'rerank.runtimeDir')) : new RerankError('error', 'the reranker failed');
+      return { ...report, state: ee.state, local: facts, ...(ee.fix ? { fix: ee.fix } : {}), probe: { state: ee.state, ms: Date.now() - t0, message: ee.message } };
+    }
+  }
   try { await rerankScores(r.s, probeQuery, ['an overview of the main topics', 'a list of unrelated items'], { env, ...(o.fetchFn ? { fetchFn: o.fetchFn } : {}) }); return { ...report, state: 'ok', probe: { state: 'ok', ms: Date.now() - t0 } }; }
   catch (e) { const ee = e as RerankError; const timeout = ee instanceof RerankError && ee.state === 'timeout'; return { ...report, state: timeout ? 'timeout' : 'error', probe: { state: timeout ? 'timeout' : 'error', ms: Date.now() - t0, message: ee instanceof RerankError ? ee.message : 'the endpoint failed' } }; }
+}
+
+const mb = (b: number): string => `${Math.round(b / 104857.6) / 10} MB`;
+const hash12 = (h: string | undefined): string => (h ? h.slice(0, 12) : 'not computed');
+/** The lines about the built-in reranker: what it is, the model folder and runtime found (and where it looked), what is loaded (hashes, load time, thread, resident memory) and, for a problem, the one-line fix. Passages never leave the process. */
+function formatLocalRerank(r: RerankReport): string[] {
+  const l = r.local; if (!l) return [];
+  const ms = r.probe ? `${String(r.probe.ms).padStart(6)} ms  ` : ''; const what = `built-in cross-encoder ${r.model ?? ''} (in this process: passages stay inside it)`;
+  const detail = `${l.modelFile} ${l.modelFileFound ? mb(l.modelBytes ?? 0) : 'NOT FOUND'}; ${l.threads} threads, top ${r.topN} passages of up to ${l.maxTokens} tokens, blend ${r.blend}`;
+  const out: string[] = [];
+  switch (r.state) {
+    case 'timeout': case 'error': out.push(`rerank ${r.state}  ${ms}${r.probe?.message ?? r.reason ?? 'the reranker did not work'} (${what}): results keep the fused order.`); break;
+    default: out.push(`rerank ${r.state}  ${ms}${what}: ${detail}${r.state === 'configured' ? '; the model was not loaded (nexus-librarian doctor loads it)' : ''}`);
+  }
+  if (r.fix) out.push(`  fix: ${r.fix}`);
+  out.push(`    model folder ${l.modelDir}: ${l.modelFile} ${l.modelFileFound ? mb(l.modelBytes ?? 0) : 'NOT FOUND'}, tokenizer.json ${l.tokenizerFound ? 'found' : 'NOT FOUND'}`);
+  out.push(l.runtime.found ? `    runtime onnxruntime-node ${l.runtime.version}${l.runtime.path ? ` at ${l.runtime.path}` : ''} (${l.runtime.via})` : `    runtime NOT FOUND; looked in: ${l.runtime.looked.join('; ')}`);
+  if (l.loaded) out.push(`    loaded in ${l.loaded.loadMs} ms (hashing ${l.loaded.hashMs} ms), running in ${l.loaded.thread === 'worker' ? 'a worker thread' : 'the calling thread'}; weights ${hash12(l.found?.modelSha256)}, tokenizer ${hash12(l.found?.tokenizerSha256)}; resident memory of the process ${l.loaded.rssMb} MB`);
+  else if (l.loading) out.push(`    the model is loading (${Math.round(l.loading.ms / 100) / 10} s so far)`);
+  else out.push('    not loaded in this process (the weights and tokenizer are hashed when the model loads)');
+  return out;
 }
 
 /** The lines `doctor` and `status` print for the reranking of the install (nothing when no block exists). */
 export function formatRerank(r: RerankReport | undefined): string[] {
   if (!r) return [];
+  if (r.provider === 'local' && r.local) return formatLocalRerank(r);
   const where = r.host ? `${r.model ? `${r.model} at ` : ''}${r.host}${r.private === false ? ' (NOT a private network: the passages of every search are sent there)' : ''}` : '';
   const ms = r.probe ? `${String(r.probe.ms).padStart(6)} ms  ` : '';
   switch (r.state) {

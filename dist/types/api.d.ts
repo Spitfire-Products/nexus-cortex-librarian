@@ -53,7 +53,8 @@ export interface LibrarianHit {
     /** the passage text, at most about 1200 characters */ text: string;
     /** fused ranking score (higher is better, rounded to 5 decimals); comparable within one result, not across questions or libraries of different sizes */ score: number;
     /** a stable key of the DOCUMENT the passage is in: the path of the original file relative to the library's folder (never the path of an extracted text copy). Two hits with the same `corpus` and `docKey` are from one document: use it to dedupe. */ docKey: string;
-    /** which search legs found it: `bm25` = the question's words, `semantic` = meaning (sgrep or neural embeddings) */ via: Array<'bm25' | 'semantic'>;
+    /** which search legs found it: `bm25` = the question's words, `semantic` = meaning (sgrep or neural embeddings) */ via: Array<'bm25' | 'semantic'>; /** 0.12.0, only with a reranker that answered: `rerank` marks a passage the search itself would not have returned (a neural score under `semanticMin`, or found only by the second word pass) that the reranker ranked above a passage the search did return. Absent on every other hit. */
+    admittedBy?: 'rerank';
     /** share, 0 to 1, of the question's rarity mass the passage's own words cover (0 = found by meaning only) */ cover: number;
     /** only a passage of an extracted document: where it sits in the original */ loc?: HitLocation;
     /** the citation to show, ALWAYS present: for a passage of an extracted document `Quality Manual.pdf, p.7`, `Parts.xlsx › Parts!A12:F18`, or `Control of Documents.docx, p.3 (PDF copy)` (the page is a page of the PDF copy of the Word file); for a text passage `Notes.md › Section heading`, or `Notes.md, lines 12-20` when it has no heading */ cite: string;

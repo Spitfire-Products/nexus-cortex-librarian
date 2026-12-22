@@ -27,7 +27,7 @@ function bm25For(chunks: Chunk[], corpus: CorpusConfig): Bm25 {
   const b = new Bm25(chunks, 1.2, 0.75, corpus.minMass, corpus.stem === true); m.set(k, b); perf.bm25Builds++; return b;
 }
 
-export interface Hit { n: number; corpus: string; file: string; rel: string; heading: string; start: number; end: number; text: string; score: number; via: Array<'bm25' | 'semantic'>; /** share (0..1) of the question's rarity mass the passage's own words cover (0 = found by meaning only) */ cover: number; /** only a passage of an extracted document (docx, xlsx, pdf, csv): page / sheet range / heading path in the original; `file` is then the original and start/end are lines of its extracted text */ loc?: ChunkLoc; /** only with `loc`: the citation to show, e.g. `Quality Manual.pdf, p.7` */ cite?: string; /** only with `loc`: where to open the original (file, page or sheet and range, one sentence for a person) */ open?: OpenAt; /** only set by the programmatic API's dedupe by file-name stem: the relative paths of the sibling files (X.docx / X.pdf) that were folded into this hit */ alsoIn?: string[]; /** only when a `metadata` block applies to the library and the document was read by `index` / `refresh`: its document metadata */ meta?: DocumentMeta; /** only when a `rerank` block is configured and the passage was one of the fused top passages the reranker scored: the reranker's own score (its scale is the endpoint's: 0 to 1 or a logit; only the order of the scores means something). `score` stays the fused score. */ rerankScore?: number; }
+export interface Hit { n: number; corpus: string; file: string; rel: string; heading: string; start: number; end: number; text: string; score: number; via: Array<'bm25' | 'semantic'>; /** share (0..1) of the question's rarity mass the passage's own words cover (0 = found by meaning only) */ cover: number; /** only a passage of an extracted document (docx, xlsx, pdf, csv): page / sheet range / heading path in the original; `file` is then the original and start/end are lines of its extracted text */ loc?: ChunkLoc; /** only with `loc`: the citation to show, e.g. `Quality Manual.pdf, p.7` */ cite?: string; /** only with `loc`: where to open the original (file, page or sheet and range, one sentence for a person) */ open?: OpenAt; /** only set by the programmatic API's dedupe by file-name stem: the relative paths of the sibling files (X.docx / X.pdf) that were folded into this hit */ alsoIn?: string[]; /** only when a `metadata` block applies to the library and the document was read by `index` / `refresh`: its document metadata */ meta?: DocumentMeta; /** only a passage that a reranker let into the list although the 0.11.1 admission rule would not (a neural score under `semanticMin`, or found only by the second word pass): `rerank`. Absent everywhere else. */ admittedBy?: 'rerank'; /** only when a `rerank` block is configured and the passage was one of the fused top passages the reranker scored: the reranker's own score (its scale is the endpoint's: 0 to 1 or a logit; only the order of the scores means something). `score` stays the fused score. */ rerankScore?: number; }
 
 /** The metadata of a library for one search (library.ts builds it, only for a library with a `metadata` block): the stored reading of each document by the path of the original file, and, with a filter, the test a document must pass: the search then looks ONLY at passages of documents that pass (before the cut to k, so a filter never leaves the result short). */
 export interface SearchMeta { docs: Map<string, DocumentMeta>; test?: (m: DocumentMeta | undefined) => boolean }
@@ -35,6 +35,8 @@ const origOf = (c: Chunk): string => c.loc?.src ?? c.file;
 const allowOf = (mo: SearchMeta | undefined): ((c: Chunk) => boolean) | undefined => { const t = mo?.test; return t ? (c) => t(mo.docs.get(origOf(c))) : undefined; };
 const metaOf = (mo: SearchMeta | undefined, c: Chunk): { meta?: DocumentMeta } => { const m = mo?.docs.get(origOf(c)); return m ? { meta: structuredClone(m) } : {}; };
 const RRF_K = 60;
+/** Where the passages that only the second word pass found stand among a reranker's candidates: behind every neural filler (their score is this over the rank term; a filler's is at least 0.0119). */
+const SECOND_PASS_SCORE = 0.01;
 
 export function search(corpus: CorpusConfig, query: string, k: number, storeDir: string, env: NodeJS.ProcessEnv = process.env, mo?: SearchMeta): Hit[] {
   const idx = buildIndex(corpus, storeDir); if (!idx.chunks.length) return []; const allow = allowOf(mo);
@@ -92,7 +94,7 @@ const locFields = (corpus: CorpusConfig, storeDir: string, roots: string[], loc:
 
 // ---- the neural-aware search (async) -------------------------------------------------------------------------------------------------------------------------------------------------------------
 
-export interface AsyncSearch { hits: Hit[]; /** only when an `embedding` block applies and the neural leg did not (fully) answer, or was switched off: what happened and what answered instead */ note?: string }
+export interface AsyncSearch { hits: Hit[]; /** 0.12.0, only with a neural leg that answered: candidates that the admission rule of 0.11.1 does not let into `hits` (a neural score under `semanticMin`, or a passage only the second word pass found), best first. They are for a reranker's window and nowhere else: `hits` never holds one. */ extra?: Hit[]; /** only when an `embedding` block applies and the neural leg did not (fully) answer, or was switched off: what happened and what answered instead */ note?: string }
 
 /** The search for a caller that can await. When no embedding block applies to the library it IS the synchronous `search` above, untouched (same function, same result, same order). With a block, the neural leg is
  *  added: the question is embedded (one call), the stored vectors are scanned flat, and the hits are fused with BM25 by the same reciprocal-rank fusion. `semantic.engine` decides what the neural leg does to sgrep:
@@ -106,14 +108,18 @@ export async function searchAsync(corpus: CorpusConfig, cfg: LibrarianConfig, qu
   const s = r.s; const idx = buildIndex(corpus, storeDir); if (!idx.chunks.length) return { hits: [] }; const allow = allowOf(mo);
   const LEX = Number(env['LIBRARIAN_LEX_DEPTH'] ?? 12), SEM = Number(env['LIBRARIAN_SEM_DEPTH'] ?? 8);
   const lex = bm25For(idx.chunks, corpus).search(stripAnswerInstruction(query), LEX, allow);
-  const score = new Map<string, { chunk: Chunk; s: number; via: Set<'bm25' | 'semantic'>; sem: number; nsem: number; cover: number }>();
+  const score = new Map<string, { chunk: Chunk; s: number; via: Set<'bm25' | 'semantic'>; sem: number; nsem: number; cover: number; neu: boolean }>();
   const LEXW = corpus.lexWeight ?? Number(env['LIBRARIAN_LEX_W'] ?? 2);
-  const add = (c: Chunk, rank: number, via: 'bm25' | 'semantic', o: { sem?: number; nsem?: number; cover?: number } = {}): void => {
-    const e = score.get(c.id) ?? { chunk: c, s: 0, via: new Set(), sem: 0, nsem: 0, cover: 0 }; e.sem = Math.max(e.sem, o.sem ?? 0); e.nsem = Math.max(e.nsem, o.nsem ?? 0); e.cover = Math.max(e.cover, o.cover ?? 0); e.s += (via === 'bm25' ? LEXW : 1) / (RRF_K + rank); e.via.add(via); score.set(c.id, e);
+  const add = (c: Chunk, rank: number, via: 'bm25' | 'semantic', o: { sem?: number; nsem?: number; cover?: number; neu?: boolean; w?: number } = {}): void => {
+    const e = score.get(c.id) ?? { chunk: c, s: 0, via: new Set(), sem: 0, nsem: 0, cover: 0, neu: false }; e.sem = Math.max(e.sem, o.sem ?? 0); e.nsem = Math.max(e.nsem, o.nsem ?? 0); e.cover = Math.max(e.cover, o.cover ?? 0); e.neu = e.neu || o.neu === true; e.s += (o.w ?? (via === 'bm25' ? LEXW : 1)) / (RRF_K + rank); e.via.add(via); score.set(c.id, e);
   };
   lex.forEach((h, i) => add(h.chunk, i + 1, 'bm25', { cover: h.cover }));
-  const neural = engine === 'sgrep' ? null : await neuralHits(corpus, s, query, idx.chunks, storeDir, env, ctx, SEM, allow);
-  if (neural?.outcome.state === 'ok') neural.hits.forEach((h, i) => add(h.chunk, i + 1, 'semantic', { nsem: h.score }));
+  // 0.12.0: the neural leg takes `depth` candidates (LIBRARIAN_SEM_DEPTH still overrides it); the sgrep leg below keeps SEM
+  const neural = engine === 'sgrep' ? null : await neuralHits(corpus, s, query, idx.chunks, storeDir, env, ctx, env['LIBRARIAN_SEM_DEPTH'] !== undefined ? SEM : s.depth, allow);
+  // only the candidates at or above `semanticMin` take part in the fusion, as in 0.11.1 (their ranks are the same as before, deeper ones now count too); the ones under it are `fillers`, kept apart for a reranker's window
+  if (neural?.outcome.state === 'ok') neural.hits.filter((h) => !h.fill).forEach((h, i) => add(h.chunk, i + 1, 'semantic', { nsem: h.score }));
+  // 0.12.0: a re-worded question shares too few words with the passage for the coverage floor, so the word leg returned nothing. When the neural leg answered, the words are searched once more with a lower floor; what they find is a CANDIDATE for a reranker's window (`extra`), never a hit and never a rank in the fusion
+  const second = !lex.length && neural?.outcome.state === 'ok' && neural.hits.length ? bm25For(idx.chunks, corpus).search(stripAnswerInstruction(query), LEX, allow, s.wordsFloor) : [];
   const useSgrep = s.engine === 'both' || (s.engine === 'auto' && neural?.outcome.state !== 'ok');
   if (useSgrep) {
     const byFile = new Map<string, Chunk[]>(); for (const c of idx.chunks) (byFile.get(c.file) ?? byFile.set(c.file, []).get(c.file)!).push(c);
@@ -134,12 +140,19 @@ export async function searchAsync(corpus: CorpusConfig, cfg: LibrarianConfig, qu
   };
   const roots = corpus.paths;
   const semOnlyMin = corpus.semanticOnlyMin ?? Number(env['LIBRARIAN_SEM_ONLY_MIN'] ?? 0.50);
-  const hits = [...score.values()].filter((e) => e.via.has('bm25') || e.sem >= semOnlyMin || e.nsem >= s.semanticMin).map((e) => ({ ...e, s: e.s * wt(e.chunk) })).sort((a, b) => b.s - a.s).slice(0, k).map((e, i): Hit => ({
+  const admitted = [...score.values()].filter((e) => e.via.has('bm25') || e.sem >= semOnlyMin || e.nsem >= s.semanticMin).map((e) => ({ ...e, s: e.s * wt(e.chunk) })).sort((a, b) => b.s - a.s);
+  const toHit = (e: (typeof admitted)[number], i: number): Hit => ({
     n: i + 1, corpus: corpus.id, file: e.chunk.loc?.src ?? e.chunk.file, rel: relTo(roots, e.chunk.loc?.src ?? e.chunk.file), heading: e.chunk.heading, start: e.chunk.start, end: e.chunk.end,
     text: e.chunk.text, score: Math.round(e.s * 1e5) / 1e5, via: [...e.via], cover: e.cover,
     ...(e.chunk.loc ? locFields(corpus, storeDir, roots, e.chunk.loc) : {}),
     ...metaOf(mo, e.chunk),
-  }));
+  });
+  const hits = admitted.slice(0, k).map(toHit);
+  // the candidates for a reranker's window: neural fillers by similarity, then the passages only the second word pass found; none that the rule above admitted (even beyond k)
+  const taken = new Set(admitted.map((e) => e.chunk.id)); const extraE: typeof admitted = [];
+  neural?.hits.forEach((h, i) => { if (h.fill && !taken.has(h.chunk.id)) { taken.add(h.chunk.id); extraE.push({ chunk: h.chunk, s: 1 / (RRF_K + i + 1) * wt(h.chunk), via: new Set<'bm25' | 'semantic'>(['semantic']), sem: 0, nsem: h.score, cover: 0, neu: true }); } });
+  second.forEach((h, i) => { if (!taken.has(h.chunk.id)) { taken.add(h.chunk.id); extraE.push({ chunk: h.chunk, s: SECOND_PASS_SCORE / (RRF_K + i + 1) * wt(h.chunk), via: new Set<'bm25' | 'semantic'>(['bm25']), sem: 0, nsem: 0, cover: h.cover, neu: false }); } });
+  const extra = extraE.sort((a, b) => b.s - a.s).map(toHit);
   const note = neural ? neuralNote(corpus.id, neural.outcome, fallbackLabel(engine, env, sgrepHintOf(corpus))) : null;
-  return { hits, ...(note ? { note } : {}) };
+  return { hits, ...(extra.length ? { extra } : {}), ...(note ? { note } : {}) };
 }

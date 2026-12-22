@@ -30,11 +30,12 @@ export interface NeuralOutcome {
 /** The recorded outcome of the last neural call per library (a copy). Per process and per worker thread. */
 export declare function neuralHealth(): Record<string, NeuralOutcome>;
 export declare function resetNeuralHealth(): void;
-/** The passages the neural leg proposes for a question (best first, at least `semanticMin`) and how the call went. Never throws: every failure is an outcome. */
+/** The passages the neural leg proposes for a question (best first) and how the call went. The best `depth` by similarity are candidates; those under `semanticMin` carry `fill`: retrieve.ts keeps them out of the list and out of the fusion and offers them to a reranker; they are returned only when at least one passage cleared the floor (a question the library has nothing on gets nothing). `outcome.hits` counts the passages that cleared the floor. Never throws: every failure is an outcome. */
 export declare function neuralHits(corpus: CorpusConfig, s: EmbeddingSettings, query: string, chunks: Chunk[], store: string, env: NodeJS.ProcessEnv, ctx: NeuralCtx, depth: number, allow?: (c: Chunk) => boolean): Promise<{
     hits: Array<{
         chunk: Chunk;
-        score: number;
+        score: number; /** under `semanticMin`: a candidate that only fills the pool */
+        fill?: true;
     }>;
     outcome: NeuralOutcome;
 }>;

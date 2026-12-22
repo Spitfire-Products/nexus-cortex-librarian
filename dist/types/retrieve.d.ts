@@ -19,7 +19,8 @@ export interface Hit {
     cite?: string; /** only with `loc`: where to open the original (file, page or sheet and range, one sentence for a person) */
     open?: OpenAt; /** only set by the programmatic API's dedupe by file-name stem: the relative paths of the sibling files (X.docx / X.pdf) that were folded into this hit */
     alsoIn?: string[]; /** only when a `metadata` block applies to the library and the document was read by `index` / `refresh`: its document metadata */
-    meta?: DocumentMeta; /** only when a `rerank` block is configured and the passage was one of the fused top passages the reranker scored: the reranker's own score (its scale is the endpoint's: 0 to 1 or a logit; only the order of the scores means something). `score` stays the fused score. */
+    meta?: DocumentMeta; /** only a passage that a reranker let into the list although the 0.11.1 admission rule would not (a neural score under `semanticMin`, or found only by the second word pass): `rerank`. Absent everywhere else. */
+    admittedBy?: 'rerank'; /** only when a `rerank` block is configured and the passage was one of the fused top passages the reranker scored: the reranker's own score (its scale is the endpoint's: 0 to 1 or a logit; only the order of the scores means something). `score` stays the fused score. */
     rerankScore?: number;
 }
 /** The metadata of a library for one search (library.ts builds it, only for a library with a `metadata` block): the stored reading of each document by the path of the original file, and, with a filter, the test a document must pass: the search then looks ONLY at passages of documents that pass (before the cut to k, so a filter never leaves the result short). */
@@ -37,7 +38,8 @@ export declare function rankSemantic<T extends {
 }>(hits: T[], floor: number, keep: number): T[];
 export declare const relTo: (roots: string[], f: string) => string;
 export interface AsyncSearch {
-    hits: Hit[]; /** only when an `embedding` block applies and the neural leg did not (fully) answer, or was switched off: what happened and what answered instead */
+    hits: Hit[]; /** 0.12.0, only with a neural leg that answered: candidates that the admission rule of 0.11.1 does not let into `hits` (a neural score under `semanticMin`, or a passage only the second word pass found), best first. They are for a reranker's window and nowhere else: `hits` never holds one. */
+    extra?: Hit[]; /** only when an `embedding` block applies and the neural leg did not (fully) answer, or was switched off: what happened and what answered instead */
     note?: string;
 }
 /** The search for a caller that can await. When no embedding block applies to the library it IS the synchronous `search` above, untouched (same function, same result, same order). With a block, the neural leg is

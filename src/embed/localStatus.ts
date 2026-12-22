@@ -33,10 +33,12 @@ export function localFacts(s: EmbeddingSettings, meta: VectorMeta | undefined, o
   };
 }
 
-/** The first thing missing on this machine (the model folder, a file, the runtime), as one sentence and its one-line fix; null when nothing is missing. */
-export function localProblem(f: LocalFacts): { reason: string; fix: string; kind: LocalEmbedError['kind'] } | null {
+/** The fields of the facts of the embedder or the reranker that say what is missing on this machine. */
+export type ProblemFacts = Pick<LocalFacts, 'modelDir' | 'modelDirFound' | 'modelFile' | 'modelFileFound' | 'tokenizerFound' | 'runtime' | 'runtimeDir'>;
+/** The first thing missing on this machine (the model folder, a file, the runtime), as one sentence and its one-line fix; null when nothing is missing. `block` names the settings block the fix points at (`embedding`, or `rerank` for the reranker). */
+export function localProblem(f: ProblemFacts, block: 'embedding' | 'rerank' = 'embedding'): { reason: string; fix: string; kind: LocalEmbedError['kind'] } | null {
   const mf: ModelFacts = { modelDir: f.modelDir, dirExists: f.modelDirFound, model: { path: `${f.modelDir}/${f.modelFile}`, exists: f.modelFileFound }, tokenizer: { path: `${f.modelDir}/tokenizer.json`, exists: f.tokenizerFound } };
   const bad = modelProblem(mf); if (bad) return { reason: bad.message, fix: bad.fix ?? '', kind: bad.kind };
-  if (!f.runtime.found) return { reason: `the ONNX runtime (${RUNTIME_PACKAGE}) was not found; looked in: ${f.runtime.looked.join('; ')}`, fix: `run ${runtimeInstallLine(f.runtimeDir)}${f.runtimeDir ? '' : ' in the folder of your application, or set embedding.runtimeDir'}`, kind: 'runtime' };
+  if (!f.runtime.found) return { reason: `the ONNX runtime (${RUNTIME_PACKAGE}) was not found; looked in: ${f.runtime.looked.join('; ')}`, fix: `run ${runtimeInstallLine(f.runtimeDir)}${f.runtimeDir ? '' : ` in the folder of your application, or set ${block}.runtimeDir`}`, kind: 'runtime' };
   return null;
 }

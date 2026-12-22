@@ -10,6 +10,7 @@ import { l2normalize } from './vecmath.js';
 import { LocalEmbedError, type BackendFactory, type LocalBackend, type LocalProblem } from './localBackend.js';
 import { modelFacts, modelProblem, sha256File, TOKENIZER_FILE } from './localFiles.js';
 import { createOrtBackend } from './localRuntime.js';
+import { RerankEngines, type RerankParams } from './rerankEngine.js';
 import { TokenizerError, WordPiece } from './wordpiece.js';
 
 export type Pooling = 'cls' | 'mean';
@@ -78,13 +79,19 @@ export class LocalEngine {
 
 // ---- the protocol shared by the worker thread and the inline path ---------------------------------------------------------------------------------------------------------------------------------
 
-export type WorkerRequest = { id: number; op: 'load' } | ({ id: number; op: 'embed'; texts: string[] } & EmbedParams) | { id: number; op: 'close' };
+export type WorkerRequest = { id: number; op: 'load' } | ({ id: number; op: 'embed'; texts: string[] } & EmbedParams) | { id: number; op: 'close' }
+  /** 0.12.0, the reranker (one more session in the same worker; `target` names its model folder and settings): load it, or score the passages against the question */
+  | { id: number; op: 'rerank-load'; target: EngineInit } | ({ id: number; op: 'rerank'; target: EngineInit; query: string; texts: string[] } & RerankParams);
+/** True for the two requests that belong to the reranker (its loaded state is kept apart from the embedder's). */
+export const isRerankRequest = (r: WorkerRequest): r is Extract<WorkerRequest, { op: 'rerank-load' | 'rerank' }> => r.op === 'rerank-load' || r.op === 'rerank';
 export type WorkerReply = { id: number; ok: true; result: unknown; info: LoadedInfo | null } | { id: number; ok: false; error: { kind: LocalProblem; message: string; fix?: string } };
 
 /** Answer one request with an engine: the same code runs in the worker thread and inline. Never throws: a failure is a reply. */
-export async function serve(engine: LocalEngine, m: WorkerRequest): Promise<WorkerReply> {
+export async function serve(engine: LocalEngine, m: WorkerRequest, rerankers: RerankEngines = new RerankEngines()): Promise<WorkerReply> {
   try {
-    if (m.op === 'close') { await engine.close(); return { id: m.id, ok: true, result: null, info: null }; }
+    if (m.op === 'close') { await engine.close(); await rerankers.closeAll(); return { id: m.id, ok: true, result: null, info: null }; }
+    if (m.op === 'rerank-load') { const info = await rerankers.for(m.target).load(); return { id: m.id, ok: true, result: info, info }; }
+    if (m.op === 'rerank') { const re = rerankers.for(m.target); const scores = await re.score(m.query, m.texts, { maxTokens: m.maxTokens, batch: m.batch }); return { id: m.id, ok: true, result: scores, info: re.loaded }; }
     if (m.op === 'load') { const info = await engine.load(); return { id: m.id, ok: true, result: info, info }; }
     const vectors = await engine.embed(m.texts, { pooling: m.pooling, maxTokens: m.maxTokens, batch: m.batch });
     return { id: m.id, ok: true, result: vectors, info: engine.loaded };

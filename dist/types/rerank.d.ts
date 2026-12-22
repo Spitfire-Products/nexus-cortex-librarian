@@ -1,13 +1,28 @@
 import type { CorpusConfig, LibrarianConfig } from './config.js';
+import { type LocalOpts } from './embed/localEmbedder.js';
+import { type LocalRerankFacts, type LocalRerankSettings } from './embed/rerankStatus.js';
 import type { Hit } from './retrieve.js';
 export declare const DEFAULT_RERANK_TOP_N = 24;
 export declare const DEFAULT_RERANK_BLEND = 0.5;
 export declare const DEFAULT_RERANK_MAX_CHARS = 2000;
 export declare const DEFAULT_RERANK_TIMEOUT_MS = 6000;
+/** The built-in reranker (`provider: "local"`, 0.12.0): the weights file a cross-encoder export is usually called, 2 threads and pairs of at most 256 tokens (measured: 0.6 s for 12 passages of about 200 tokens), the best 12 passages, and a time limit
+ *  that is a second more than a rerank takes on a loaded machine. Pairs go through the model 8 at a time (a larger batch only costs memory). */
+export declare const DEFAULT_LOCAL_RERANK_MODEL_FILE = "model_int8.onnx";
+export declare const DEFAULT_LOCAL_RERANK_THREADS = 2;
+export declare const DEFAULT_LOCAL_RERANK_MAX_TOKENS = 256;
+export declare const DEFAULT_LOCAL_RERANK_TOP_N = 12;
+export declare const DEFAULT_LOCAL_RERANK_TIMEOUT_MS = 2500;
+export declare const LOCAL_RERANK_BATCH = 8;
+/** The host name shown for a reranker that runs inside this process. */
+export declare const LOCAL_RERANK_HOST = "in-process";
 /** How many of the best passages of the FUSED order are always kept in the answer window, whatever the reranker thinks (a table scores near zero with a reranker); at most half of the window. */
 export declare const RERANK_FUSED_KEEP = 3;
+/** The most candidates under the embedding floor (not admitted by the search) that a reranker may let into one result, however many it likes (0.12.0). */
+export declare const RERANK_MAX_ADMITTED = 2;
 export interface RerankSettings {
-    provider: 'cohere-compatible' | 'tei';
+    provider: 'cohere-compatible' | 'tei' | 'local'; /** only with provider "local" */
+    local?: LocalRerankSettings; /** empty for the built-in reranker */
     baseUrl: string; /** host[:port] of baseUrl: all that is ever stored or printed of it (a URL may carry a path or a token) */
     host: string; /** loopback or private network */
     private: boolean;
@@ -42,11 +57,13 @@ export declare function resolveRerank(cfg: LibrarianConfig, searched: readonly P
 export declare class RerankError extends Error {
     readonly state: 'timeout' | 'error';
     readonly status?: number | undefined;
-    constructor(state: 'timeout' | 'error', message: string, status?: number | undefined);
+    readonly fix?: string | undefined;
+    constructor(state: 'timeout' | 'error', message: string, status?: number | undefined, /** the one thing to do about it (the built-in reranker: an install line, the files to copy) */ fix?: string | undefined);
 }
 export interface RerankCall {
     env: NodeJS.ProcessEnv;
-    fetchFn?: typeof fetch;
+    fetchFn?: typeof fetch; /** the built-in reranker: how the worker is run (tests, hosts: where its worker file is, a stand-in runtime) */
+    local?: LocalOpts;
 }
 /** One score per document, in the order the documents were sent. Accepts the cohere shape `{ results: [{ index, relevance_score }] }`, the TEI shape `[{ index, score }]` and `{ results: [{ index, score }] }`.
  *  Every document must be scored exactly once with a finite number: anything else is an error (a half-trusted reply would order passages by chance). */
@@ -66,7 +83,8 @@ export declare function arrangeWindow(order: readonly number[], pool: number, k:
 export interface RerankInfo {
     state: 'ok' | 'failed' | 'off' | 'skipped';
     order: 'blend' | 'fused'; /** why, for a state that is not ok */
-    reason?: string; /** ok only */
+    reason?: string; /** 0.12.0, the built-in reranker only, a state that is not ok: the one thing to do about it */
+    fix?: string; /** ok only */
     blend?: number; /** ok only: how many passages were sent */
     candidates?: number;
 }
@@ -75,16 +93,20 @@ export interface Reranked {
     info: RerankInfo; /** only when the reranker is configured and did not answer (or is switched off): the sentence for the result's `note` */
     note?: string;
 }
-/** Rerank the fused top of `pool` (all passages, best first, already deduplicated) and return at most `k`. Never throws: every failure keeps the fused order and is reported in `info` and `note`. */
+/** Rerank the fused top of `pool` (all passages, best first, already deduplicated) and return at most `k`. Never throws: every failure keeps the fused order and is reported in `info` and `note`.
+ *  `o.extra` (0.12.0): candidates the admission rule of the search did NOT let into `pool` (a neural score under `semanticMin`, a passage only the second word pass found), best first. They join the window behind the pool as
+ *  candidates only, and after the blend one is shown ONLY when the reranker's own score puts it above the median of the pool passages in the window (above the best of them when the window holds one or two), and at most RERANK_MAX_ADMITTED (the two it scores highest); the others are dropped. A shown one
+ *  carries `admittedBy: 'rerank'`. Whenever the reranker is not used or does not answer, the result is `pool` alone, as the search admitted it. */
 export declare function rerankHits(resolved: ResolvedRerank, query: string, pool: Hit[], k: number, o: RerankCall & {
     lexical?: boolean;
+    extra?: Hit[];
 }): Promise<Reranked>;
-/** off = switched off (reason); invalid = the block cannot be used (reason); configured = settings are valid (the endpoint is not probed: `status`); ok | timeout | error = the endpoint answered a probe or not (`doctor`). */
+/** off = switched off (reason); invalid = the block cannot be used (reason); configured = settings are valid (the endpoint is not probed: `status`); ok | timeout | error = the endpoint answered a probe or not (`doctor`). The built-in reranker is also `error` (with `fix`) when a file or the runtime is missing, which `status` can see without loading anything. */
 export type RerankState = 'off' | 'invalid' | 'configured' | 'ok' | 'timeout' | 'error';
 export interface RerankReport {
     state: RerankState;
     reason?: string;
-    provider?: 'cohere-compatible' | 'tei';
+    provider?: 'cohere-compatible' | 'tei' | 'local';
     host?: string;
     private?: boolean;
     model?: string;
@@ -98,12 +120,15 @@ export interface RerankReport {
         ms: number;
         message?: string;
     };
+    /** only with the built-in reranker (`provider: "local"`): the one thing to do about a state that is not ready or ok */ fix?: string; /** the files and runtime found, the hashes and the load time of what is loaded */
+    local?: LocalRerankFacts;
 }
-/** The state of reranking from the configuration alone (no network); undefined when no `rerank` block exists. `libraries` are the libraries the report covers (a sensitive one forbids a public endpoint). */
-export declare function rerankReport(cfg: LibrarianConfig, libraries: readonly Pick<CorpusConfig, 'sensitive'>[], env?: NodeJS.ProcessEnv): RerankReport | undefined;
-/** The fixed probe: two tiny passages and the doctor's neutral question. Only a report that is `configured` is probed; any other report is returned as it is. */
+/** The state of reranking from the configuration alone (no network, no model load); undefined when no `rerank` block exists. `libraries` are the libraries the report covers (a sensitive one forbids a public endpoint). `local`: how the built-in reranker is run (tests, hosts). */
+export declare function rerankReport(cfg: LibrarianConfig, libraries: readonly Pick<CorpusConfig, 'sensitive'>[], env?: NodeJS.ProcessEnv, local?: LocalOpts): RerankReport | undefined;
+/** The fixed probe: two tiny passages and the doctor's neutral question. Only a report that is `configured` is probed; any other report is returned as it is. The built-in reranker is LOADED here (the one slow step, paid by `doctor` so it shows what a first question would wait for). */
 export declare function probeRerank(cfg: LibrarianConfig, libraries: readonly Pick<CorpusConfig, 'sensitive'>[], env: NodeJS.ProcessEnv, report: RerankReport, probeQuery: string, o?: {
     fetchFn?: typeof fetch;
+    local?: LocalOpts;
 }): Promise<RerankReport>;
 /** The lines `doctor` and `status` print for the reranking of the install (nothing when no block exists). */
 export declare function formatRerank(r: RerankReport | undefined): string[];

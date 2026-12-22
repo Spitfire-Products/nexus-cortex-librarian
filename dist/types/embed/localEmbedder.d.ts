@@ -40,6 +40,7 @@ export interface Transport {
     close(waitMs?: number): Promise<void>;
     readonly thread: 'worker' | 'inline';
 }
+/** The state of one model of the worker, as `state()` gives it for the embedder. */
 export interface EmbedderState {
     loaded: boolean;
     loading: boolean;
@@ -64,13 +65,15 @@ export declare class LocalEmbedder {
     private closing;
     /** who named this embedder through `LocalOpts.owner` (a `createLibrarian` instance); the last one to close releases it */ readonly owners: Set<object>; /** set by `getLocalEmbedder`: takes this embedder out of its registry */
     onClosed: (() => void) | null;
-    private info;
-    private failure;
-    private loadStart;
+    private readonly own;
+    private readonly rr;
     private threadKind;
     constructor(init: EngineInit, make: (onExit: () => void) => Transport, thread: 'worker' | 'inline');
     get loadedInfo(): LoadedInfo | null;
+    private stateOf;
     state(): EmbedderState;
+    /** The state of one reranker in this worker (nothing loaded, nothing failed, until it is used). */
+    rerankState(target: EngineInit): EmbedderState;
     private enqueue;
     private pump;
     private remembered;
@@ -81,8 +84,20 @@ export declare class LocalEmbedder {
     }): Promise<LoadedInfo>;
     /** One vector per text, in order, normalised (not yet stored as int8). A question (`priority: 'query'`) goes ahead of queued indexing batches. */
     embed(texts: string[], o: JobOptions): Promise<Float32Array[]>;
+    private rerankTrack;
+    /** 0.12.0: load a reranker (one more session in this worker) now; `retry` forgets a remembered failure first. */
+    prepareRerank(target: EngineInit, o?: {
+        timeoutMs?: number;
+        retry?: boolean;
+    }): Promise<LoadedInfo>;
+    /** 0.12.0: one score per passage, in order (raw logits of a cross-encoder). A rerank is a QUESTION: it goes ahead of queued indexing batches, and one that finds the model not loaded waits at most COLD_QUERY_WAIT_MS. */
+    rerank(target: EngineInit, query: string, texts: string[], o: {
+        maxTokens: number;
+        batch: number;
+        timeoutMs: number;
+    }): Promise<number[]>;
     get isClosed(): boolean;
-    /** True while the model is being created (a native call that cannot be cancelled: stopping the thread inside it makes the runtime abort the whole process). */
+    /** True while a model is being created (a native call that cannot be cancelled: stopping the thread inside it makes the runtime abort the whole process): the embedder's or a reranker's. */
     get loading(): boolean;
     /** Release the model and stop the worker. Work waiting in the queue and the request under way are rejected as `stopped`; the worker is asked to release the model first and is stopped after at most `CLOSE_WAIT_MS`
      *  even if it does not answer. A load that is still running is the one thing that cannot be cut off safely (the runtime aborts the process when its thread is stopped inside the native call that creates the session):
@@ -91,8 +106,6 @@ export declare class LocalEmbedder {
         loadWaitMs?: number;
     }): Promise<void>;
 }
-/** The embedder for a model file (the same one for every library and every `createLibrarian` instance of this process that names it; the folder the runtime lookup starts from is the first caller's).
- *  A closed embedder is never returned: after `close()` the next call makes a new one. */
 export declare function getLocalEmbedder(t: LocalTarget, o?: LocalOpts): LocalEmbedder;
 /** An owner (a `createLibrarian` instance) lets go: every embedder it used and that no other owner uses is closed. Resolves when they are released. */
 export declare function releaseLocalEmbedders(owner: object): Promise<void>;
@@ -100,3 +113,28 @@ export declare function releaseLocalEmbedders(owner: object): Promise<void>;
 export declare function closeLocalEmbedders(o?: {
     loadWaitMs?: number;
 }): Promise<void>;
+/** The built-in reranker for a model file: a handle on one session in a worker thread, behind the embedder's queue (a rerank has question priority). It joins the worker of an embedder that is already running in this process
+ *  the same way (same `backend` store, same worker file option), so the process keeps ONE worker thread; with no embedder running it makes a worker of its own. Closing the host (`closeLocalEmbedders`, `Librarian.close()`,
+ *  the command line's ending) releases the reranker too. */
+export declare class LocalReranker {
+    readonly host: LocalEmbedder;
+    readonly init: EngineInit;
+    constructor(host: LocalEmbedder, init: EngineInit);
+    /** load the model now; resolves with the hashes and the load time */
+    prepare(o?: {
+        timeoutMs?: number;
+        retry?: boolean;
+    }): Promise<LoadedInfo>;
+    /** one raw logit per passage, in order */
+    score(query: string, texts: string[], o: {
+        maxTokens: number;
+        batch: number;
+        timeoutMs: number;
+    }): Promise<number[]>;
+    state(): EmbedderState;
+    get loadedInfo(): LoadedInfo | null;
+}
+/** The reranker for a model file in this process (see `LocalReranker`). Looked up on every call: a closed host is never reused, the next call finds or makes another. */
+export declare function getLocalReranker(t: LocalTarget, o?: LocalOpts): LocalReranker;
+/** The reranker handle for a model file when a worker for these options is already running in this process; null when none is (nothing is started: `status` uses this to report what is loaded). */
+export declare function peekLocalReranker(t: LocalTarget, o?: LocalOpts): LocalReranker | null;

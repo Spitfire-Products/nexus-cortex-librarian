@@ -4,6 +4,9 @@ export declare const DEFAULT_QUERY_TIMEOUT_MS = 4000;
 export declare const DEFAULT_INDEX_TIMEOUT_MS = 30000;
 export declare const DEFAULT_BATCH = 32;
 export declare const DEFAULT_SEMANTIC_MIN = 0.3;
+/** 0.12.0: the neural leg takes this many candidates (a reranker or the fusion needs a pool of about this size), and a word search that found nothing is repeated with this share of the question's rarity mass required. Measured on the invented shop library (README: "0.12.0"). */
+export declare const DEFAULT_NEURAL_DEPTH = 24;
+export declare const DEFAULT_WORDS_FLOOR = 0.2;
 /** The built-in embedder's defaults, from the measurements on a 4-core machine: 2 threads, batches of 8 (larger batches only cost memory), 512 tokens (the model's limit). A question may wait behind a running batch, so its limit is longer than an endpoint's. */
 export declare const DEFAULT_LOCAL_THREADS = 2;
 export declare const DEFAULT_LOCAL_BATCH = 8;
@@ -38,7 +41,9 @@ export interface EmbeddingSettings {
     indexTimeoutMs: number;
     quantize: 'int8' | 'float32';
     semanticMin: number;
-    engine: SemanticEngine;
+    engine: SemanticEngine; /** how many neural candidates are taken (0.12.0) */
+    depth: number; /** the coverage floor of the second word pass (0.12.0) */
+    wordsFloor: number;
 }
 /** none = no embedding block applies (nothing to report, ever); off = a block exists but is not used (reason; `killed` = the package kill switch, worth a note); invalid = the block cannot be used (reason; `refusal` = a sensitive library and an endpoint outside this machine / private network). */
 export type ResolvedEmbedding = {

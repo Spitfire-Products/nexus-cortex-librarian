@@ -18,6 +18,6 @@ export declare class Bm25 {
     private df;
     private avg;
     constructor(chunks: Chunk[], k1?: number, b?: number, minMass?: number, stem?: boolean);
-    /** `allow` (metadata filter): only the passages it accepts are scored; the statistics of the whole library still weigh the words, so scores stay comparable with an unfiltered search. */
-    search(query: string, k?: number, allow?: (c: Chunk) => boolean): Scored[];
+    /** `minMass` (0.12.0): the coverage floor of THIS call, default the one the index was built with; the second word pass of a search with a neural leg (retrieve.ts) lowers it. `allow` (metadata filter): only the passages it accepts are scored; the statistics of the whole library still weigh the words, so scores stay comparable with an unfiltered search. */
+    search(query: string, k?: number, allow?: (c: Chunk) => boolean, minMass?: number): Scored[];
 }

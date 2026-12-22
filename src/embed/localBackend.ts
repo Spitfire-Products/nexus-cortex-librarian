@@ -8,10 +8,15 @@ export interface BackendInput { ids: BigInt64Array; mask: BigInt64Array; typeIds
 /** The hidden states of the last layer, [batch, length, dim] flattened. */
 export interface BackendOutput { data: Float32Array; dim: number }
 
+/** What a cross-encoder gives for a batch of pairs: `width` numbers per pair (one relevance logit, or two for a two-class head), [batch, width] flattened. */
+export interface BackendScores { data: Float32Array; width: number }
+
 export interface LocalBackend {
   /** one forward pass; it may block the thread it runs in for the whole call (the real runtime does), so the embedder runs it in a worker thread */
   run(input: BackendInput): Promise<BackendOutput>;
-  /** what the runtime calls itself, `onnxruntime-node@1.31.1`: recorded in the vector file */
+  /** 0.12.0, the reranker: one forward pass of a cross-encoder over a batch of (question, passage) pairs (token type ids included in the input); a backend without it can embed but not rerank */
+  runScores?(input: BackendInput): Promise<BackendScores>;
+  /** what the runtime calls itself, `onnxruntime-node@1.31.1`: recorded in the vector file (and shown for the reranker) */
   readonly runtime: string;
   close(): Promise<void> | void;
 }

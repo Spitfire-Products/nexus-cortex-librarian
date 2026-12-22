@@ -133,7 +133,7 @@ export function openLibrary(cfg: LibrarianConfig = loadConfig(), env: NodeJS.Pro
   };
   // The same search with the neural leg. It mirrors `search` above (the per-library result comes from retrieve.ts searchAsync, which IS the synchronous search when no embedding block applies); one question is embedded once, however many libraries are read.
   const searchAsync = async (query: string, opts: SearchOptions = {}): Promise<{ hits: Hit[]; note?: string; rerank?: RerankInfo }> => {
-    const k = Math.max(1, Math.min(opts.k ?? 6, 20)); const merged: Hit[] = []; const notes: string[] = []; const ctx: NeuralCtx = { queries: new Map(), ...(lo.local ? { local: lo.local } : {}) };
+    const k = Math.max(1, Math.min(opts.k ?? 6, 20)); const merged: Hit[] = []; const extras: Hit[] = []; const notes: string[] = []; const ctx: NeuralCtx = { queries: new Map(), ...(lo.local ? { local: lo.local } : {}) };
     const picked = pick(opts);
     // a top-level `rerank` block (and only then): the fused top passages are reranked, so the candidate list must be at least that long. Without a block `rr` is `none` and nothing below differs from before.
     const rr = cfg.rerank ? resolveRerank(cfg, picked, env) : ({ kind: 'none' } as const);
@@ -141,14 +141,14 @@ export function openLibrary(cfg: LibrarianConfig = loadConfig(), env: NodeJS.Pro
     const none: string[] = []; const unread: string[] = [];
     for (const c of picked) {
       const mo = metaFor(c, opts.meta); if (mo === 'left-out') { none.push(c.id); continue; } if (opts.meta && mo && mo.docs.size === 0) unread.push(c.id);
-      const r = await searchCorpusAsync(opts.lexical ? { ...c, semantic: false } : c, cfg, query, take, store, env, ctx, mo); merged.push(...r.hits); if (r.note) notes.push(r.note);
+      const r = await searchCorpusAsync(opts.lexical ? { ...c, semantic: false } : c, cfg, query, take, store, env, ctx, mo); merged.push(...r.hits); if (r.extra) extras.push(...r.extra); if (r.note) notes.push(r.note);
     }
     if (none.length) notes.push(`Not searched because the metadata filter cannot apply (no metadata block): ${none.join(', ')}.`);
     if (unread.length) notes.push(`No document of ${unread.join(', ')} has its metadata read yet, so the metadata filter matched nothing there: run nexus-librarian index.`);
     const ranked = merged.sort((a, b) => b.score - a.score); const sorted = opts.refine ? opts.refine(ranked) : ranked;
     const kept = opts.perFile ? sorted.filter((h, i) => sorted.slice(0, i).filter((x) => x.file === h.file).length < opts.perFile!) : sorted;
     if (rr.kind === 'none') return { hits: kept.slice(0, k).map((h, i) => ({ ...h, n: i + 1 })), ...(notes.length ? { note: notes.join(' ') } : {}) };
-    const rk = await rerankHits(rr, query, kept, k, { env, ...(opts.lexical ? { lexical: true } : {}), ...(lo.rerankFetch ? { fetchFn: lo.rerankFetch } : {}) }); if (rk.note) notes.push(rk.note);
+    const rk = await rerankHits(rr, query, kept, k, { env, ...(opts.lexical ? { lexical: true } : {}), ...(extras.length ? { extra: extras.sort((a, b) => b.score - a.score) } : {}), ...(lo.rerankFetch ? { fetchFn: lo.rerankFetch } : {}), ...(lo.local ? { local: lo.local } : {}) }); if (rk.note) notes.push(rk.note);
     return { hits: rk.hits, ...(notes.length ? { note: notes.join(' ') } : {}), rerank: rk.info };
   };
   return {

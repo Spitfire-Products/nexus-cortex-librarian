@@ -2,7 +2,7 @@ import {
   CONTRACT_VERSION,
   createLibrarian,
   embeddingStatusOf
-} from "./chunk-FPRTIOON.js";
+} from "./chunk-GYBF362D.js";
 import {
   evaluate,
   evaluateAsync,
@@ -34,10 +34,10 @@ import {
   sortDocuments,
   summarizeLevels,
   verifyAdopt
-} from "./chunk-O6ZTJQ4X.js";
+} from "./chunk-VAQ3KHOV.js";
 import {
   createLibrarianMCP
-} from "./chunk-AZALLBBA.js";
+} from "./chunk-RZGMADLB.js";
 import {
   BATCH_MAX,
   DEFAULT_LOCK_WAIT_SEC,
@@ -120,9 +120,9 @@ import {
   tokenize as tokenize2,
   validateRoot,
   withLibraryLock
-} from "./chunk-B6CKDZCG.js";
+} from "./chunk-USCTSULS.js";
 import "./chunk-OLXVLXZK.js";
-import "./chunk-IMRB3M7S.js";
+import "./chunk-U4BYIW3A.js";
 import {
   BUILTIN_CORPUS_ID,
   Bm25,
@@ -132,10 +132,16 @@ import {
   DEFAULT_INDEX_TIMEOUT_MS,
   DEFAULT_LOCAL_BATCH,
   DEFAULT_LOCAL_MAX_TOKENS,
+  DEFAULT_LOCAL_RERANK_MAX_TOKENS,
+  DEFAULT_LOCAL_RERANK_MODEL_FILE,
+  DEFAULT_LOCAL_RERANK_THREADS,
+  DEFAULT_LOCAL_RERANK_TIMEOUT_MS,
+  DEFAULT_LOCAL_RERANK_TOP_N,
   DEFAULT_LOCAL_THREADS,
   DEFAULT_MAX_ENTITIES,
   DEFAULT_MAX_MENTIONS,
   DEFAULT_MAX_RELATIONS,
+  DEFAULT_NEURAL_DEPTH,
   DEFAULT_PATTERNS,
   DEFAULT_QUERY_TIMEOUT_MS,
   DEFAULT_RERANK_BLEND,
@@ -145,6 +151,7 @@ import {
   DEFAULT_SEMANTIC_MIN,
   DEFAULT_SGREP_TIMEOUT_MS,
   DEFAULT_VISION_PROMPT,
+  DEFAULT_WORDS_FLOOR,
   EmbedError,
   GRAPH_DOCS_FILE,
   GRAPH_FILE,
@@ -153,12 +160,14 @@ import {
   LOCAL_HOST,
   LibrarianError,
   LocalEmbedder,
+  LocalReranker,
   MAX_PATTERN_CHARS,
   PAGE_READ_FORMAT_VERSION,
   PATTERN_BUDGET_MS,
   PDF_COPY_DEFAULT_TIMEOUT_SEC,
   PDF_COPY_WORD_EXTENSIONS,
   RERANK_FUSED_KEEP,
+  RERANK_MAX_ADMITTED,
   RerankError,
   VECTORS_BIN,
   VECTORS_META,
@@ -197,6 +206,7 @@ import {
   formatRerank,
   formatSgrep,
   getLocalEmbedder,
+  getLocalReranker,
   graphActive,
   graphBlockOf,
   graphCorpus,
@@ -206,11 +216,13 @@ import {
   graphPath,
   graphReport,
   hasGraphBlock,
+  isHeaderBlock,
   isInside,
   isPrivateHost,
   listFiles,
   loadConfig,
   loadConfigFile,
+  localRerankFacts,
   mergeConfigs,
   mergeGraph,
   mergeGraphBlocks,
@@ -227,6 +239,7 @@ import {
   pdfCopyDir,
   pdfCopyPathFor,
   pdfCopyView,
+  peekLocalReranker,
   planJson,
   planSearch,
   poolFor,
@@ -265,7 +278,7 @@ import {
   validateMetaFilter,
   vectorCompat,
   writeVectors
-} from "./chunk-WYNREHPJ.js";
+} from "./chunk-3NH5G7X3.js";
 import "./chunk-RRHMZRWC.js";
 import {
   DEFAULT_CLASS_MAP,
@@ -305,6 +318,7 @@ import {
 import {
   DEFAULT_MODEL_FILE,
   LocalEmbedError,
+  MAX_QUESTION_TOKENS,
   RUNTIME_PACKAGE,
   RUNTIME_RANGE,
   TokenizerError,
@@ -313,8 +327,9 @@ import {
   locateRuntime,
   modelFacts,
   runtimeInstallLine,
+  scorePairs,
   sha256File
-} from "./chunk-QQR6TL6P.js";
+} from "./chunk-WDWIPNK7.js";
 import "./chunk-5N6NSZWG.js";
 import "./chunk-7KO66BL4.js";
 import "./chunk-B3UDNYKL.js";
@@ -339,12 +354,18 @@ export {
   DEFAULT_INDEX_TIMEOUT_MS,
   DEFAULT_LOCAL_BATCH,
   DEFAULT_LOCAL_MAX_TOKENS,
+  DEFAULT_LOCAL_RERANK_MAX_TOKENS,
+  DEFAULT_LOCAL_RERANK_MODEL_FILE,
+  DEFAULT_LOCAL_RERANK_THREADS,
+  DEFAULT_LOCAL_RERANK_TIMEOUT_MS,
+  DEFAULT_LOCAL_RERANK_TOP_N,
   DEFAULT_LOCAL_THREADS,
   DEFAULT_LOCK_WAIT_SEC,
   DEFAULT_MAX_ENTITIES,
   DEFAULT_MAX_MENTIONS,
   DEFAULT_MAX_RELATIONS,
   DEFAULT_MODEL_FILE,
+  DEFAULT_NEURAL_DEPTH,
   DEFAULT_QUERY_TIMEOUT_MS,
   DEFAULT_RERANK_BLEND,
   DEFAULT_RERANK_MAX_CHARS,
@@ -355,6 +376,7 @@ export {
   DEFAULT_SOURCES,
   DEFAULT_STATUS_MAP,
   DEFAULT_VISION_PROMPT,
+  DEFAULT_WORDS_FLOOR,
   EmbedError,
   GRAPH_DOCS_FILE,
   GRAPH_FILE,
@@ -369,9 +391,11 @@ export {
   LibraryBusyError,
   LocalEmbedError,
   LocalEmbedder,
+  LocalReranker,
   MAX_CANDIDATE_BYTES,
   MAX_CANDIDATE_FILES,
   MAX_FILE_BYTES,
+  MAX_QUESTION_TOKENS,
   METRIC_COMPATIBLE,
   NO_FREE_EQUIVALENT,
   NO_RASTERISER,
@@ -386,6 +410,7 @@ export {
   READER_VERSION,
   REFUSED_PATHS,
   RERANK_FUSED_KEEP,
+  RERANK_MAX_ADMITTED,
   RUNTIME_PACKAGE,
   RUNTIME_RANGE,
   RenderError,
@@ -485,6 +510,7 @@ export {
   formatStatus,
   formatVisionReport,
   getLocalEmbedder,
+  getLocalReranker,
   graphActive,
   graphBlockOf,
   graphCorpus,
@@ -498,6 +524,7 @@ export {
   installPlaces,
   interpretSources,
   isConnectionLevel,
+  isHeaderBlock,
   isInside,
   isPlaceholder,
   isPrivateHost,
@@ -513,6 +540,7 @@ export {
   loadCases,
   loadConfig,
   loadConfigFile,
+  localRerankFacts,
   locateRuntime,
   lockPath,
   lockWaitSec,
@@ -556,6 +584,7 @@ export {
   pdfFontNames,
   pdfNoTextPages,
   pdftoppmVersion,
+  peekLocalReranker,
   planJson,
   planSearch,
   pngSize,
@@ -598,6 +627,7 @@ export {
   sampleKeys,
   scanDirectory,
   scopeNote,
+  scorePairs,
   search,
   searchAsync,
   semanticHealth,

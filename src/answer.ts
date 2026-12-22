@@ -17,15 +17,36 @@ export function isPrivateEndpoint(baseUrl: string | undefined): boolean {
 export interface Answer { text: string; mode: 'extractive' | 'model'; sources: Array<{ n: number; rel: string; heading: string; start: number; end: number; /** only for an extracted document: page / sheet range / heading path, and the citation to show */ loc?: ChunkLoc; cite?: string; open?: Hit['open'] }>; note?: string; }
 const sources = (hits: Hit[]): Answer['sources'] => hits.map((h) => ({ n: h.n, rel: h.rel, heading: h.heading, start: h.start, end: h.end, ...(h.loc ? { loc: h.loc } : {}), ...(h.cite ? { cite: h.cite } : {}), ...(h.open ? { open: h.open } : {}) }));
 
+/** The sentences of a passage that can lead an answer: whole sentences of more than 20 characters (the same cut `extractiveAnswer` always used). */
+const sentencesOf = (text: string): string[] => text.replace(/\s+/g, ' ').split(/(?<=[.!?])\s+/).filter((s) => s.length > 20);
+
+/** True when a passage is mostly a HEADER BLOCK: a document number, a revision, an owner, dates, an approver (`Document no. SOP-101 | Revision B | Owner: Quality office | Issued 2025-01-15 | ...`), with little or no prose.
+ *  The title line is not counted. At least three short fields (up to six words, set apart by `|` or by line breaks) that name a label (`Owner: ...`, `Revision`, `Approved`, `Issued`, ...) or hold a digit, and these fields are at
+ *  least 60 % of the words of the text. A short list of plain items ("Wear gloves", "Check the guard") is not a header block: its lines name no label and hold no digit. */
+export function isHeaderBlock(text: string): boolean {
+  const body = text.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n'); const fields = body.split(/\s*\|\s*|\s*\n+\s*/).map((f) => f.trim()).filter(Boolean);
+  const wordsOf = (f: string): number => f.split(/\s+/).filter(Boolean).length; const total = fields.reduce((n, f) => n + wordsOf(f), 0); if (fields.length < 3 || total === 0) return false;
+  const LABEL = /^(?:[A-Za-z][A-Za-z .\/-]{0,24}:\s*\S|(?:document|doc|revision|rev|owner|issued|approved|approver|author|version|page|date|status|effective|supersedes|next review|classification)\b)/i;
+  const head = fields.filter((f) => wordsOf(f) <= 6 && !/[.!?]$/.test(f) && (LABEL.test(f) || /\d/.test(f))); return head.length >= 3 && head.reduce((n, f) => n + wordsOf(f), 0) >= total * 0.6;
+}
+
+/** The extractive answer: the best sentences of the best passages, each with its [n]. The passages are taken IN THE ORDER THEY ARE GIVEN, which is the order of the result: the order after reranking when a reranker ran, the fused order
+ *  otherwise (0.12.0; before, the same, but a header block could lead). So the first line comes from the first passage that can speak, and
+ *   - a passage that is mostly a header block (`isHeaderBlock`) is skipped as a source of sentences when a LATER passage of the same document has prose (it stays in `sources`, with its number); when no later passage of its document has prose it speaks as before;
+ *   - at most three passages speak, and one whose fused score is under half of the best fused score among the first three is left out (the first passage that speaks is never left out; without a reranker the first passage has the best score, as before);
+ *  inside a passage the sentences are chosen as before (the most words of the question, up to two, in text order; with no shared word the first sentence). */
 export function extractiveAnswer(query: string, hits: Hit[], searched?: string[]): Answer {
   // Say WHERE it looked: "nothing matched" must never read like "the library has nothing on this" (a field report: one phrasing declined while another returned passages).
   if (!hits.length) return { text: searched?.length ? `No passage in ${searched.join(', ')} matches that question. The search matches the question's own words and close meanings, so try other words; a passages-only search uses the same engine.` : 'No passage in the library matches that question.', mode: 'extractive', sources: [] };
   const q = new Set(tokenize(query)); const lines: string[] = [];
   // only passages comparable to the best one speak in the answer (found on a customer SOP corpus: a weak 3rd hit put an unrelated sentence in the answer)
-  const top = hits[0]!.score;
-  for (const h of hits.slice(0, 3).filter((x, i) => i === 0 || x.score >= top * 0.5)) {
-    const sentences = h.text.replace(/\s+/g, ' ').split(/(?<=[.!?])\s+/).filter((s) => s.length > 20);
-    const ranked = sentences.map((s, i) => ({ s, i, hit: tokenize(s).filter((t) => q.has(t)).length })).sort((a, b) => b.hit - a.hit || a.i - b.i);
+  const top = Math.max(...hits.slice(0, 3).map((h) => h.score)); let used = 0;   // `used` = the places of the answer (three) taken so far, by a passage that spoke or was left out for its score
+  for (let i = 0; i < hits.length && used < 3; i++) {
+    const h = hits[i]!;
+    if (isHeaderBlock(h.text) && hits.slice(i + 1).some((x) => x.file === h.file && !isHeaderBlock(x.text) && sentencesOf(x.text).length > 0)) continue;   // a header block gives way to prose of its own document; it takes no place
+    const first = used === 0; used++; if (!first && h.score < top * 0.5) continue;
+    const sentences = sentencesOf(h.text);
+    const ranked = sentences.map((s, k) => ({ s, i: k, hit: tokenize(s).filter((t) => q.has(t)).length })).sort((a, b) => b.hit - a.hit || a.i - b.i);
     const take = ranked.filter((r) => r.hit > 0).slice(0, 2).sort((a, b) => a.i - b.i).map((r) => r.s);
     const body = (take.length ? take : sentences.slice(0, 1)).join(' ').slice(0, 420);
     if (body) lines.push(`${body} [${h.n}]`);
