@@ -68,7 +68,7 @@ export interface EmbeddingConfig {
     timeoutMs?: number;
     quantize?: 'int8' | 'float32';
     semanticMin?: number;
-    /** provider `local` only: the absolute folder holding the model file and tokenizer.json (required) */ modelDir?: string; /** the weights file inside modelDir (default model_optimized.onnx) */
+    /** provider `local` only: the folder holding the model file and tokenizer.json (required): absolute, or, in a configuration file, relative to that file's folder (0.12.1; `~/` is the home directory) */ modelDir?: string; /** the weights file inside modelDir (default model_optimized.onnx) */
     modelFile?: string; /** an absolute folder whose node_modules holds onnxruntime-node */
     runtimeDir?: string;
     /** CPU threads of the model run (default 2) */ threads?: number; /** the longest text, in tokens, 8 to 512 (default 512) */
@@ -89,7 +89,7 @@ export interface RerankConfig {
     maxChars?: number;
     timeoutMs?: number;
     private?: boolean;
-    /** 0.12.0, provider `local` only (the cross-encoder that runs inside this process; `model` is then required, a name recorded in the reports): the absolute folder holding the weights file and tokenizer.json (required) */ modelDir?: string; /** the weights file inside modelDir (default model_int8.onnx) */
+    /** 0.12.0, provider `local` only (the cross-encoder that runs inside this process; `model` is then required, a name recorded in the reports): the folder holding the weights file and tokenizer.json (required): absolute, or, in a configuration file, relative to that file's folder (0.12.1; `~/` is the home directory) */ modelDir?: string; /** the weights file inside modelDir (default model_int8.onnx) */
     modelFile?: string; /** an absolute folder whose node_modules holds onnxruntime-node (else the same lookup as the embedder's) */
     runtimeDir?: string;
     /** CPU threads of the model run (default 2) */ threads?: number; /** the longest (question, passage) pair, in tokens, 16 to 512 (default 256); the passage is cut, the question is not */

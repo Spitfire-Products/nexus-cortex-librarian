@@ -30,6 +30,8 @@ export const LOCAL_RERANK_HOST = 'in-process';
 export const RERANK_FUSED_KEEP = 3;
 /** The most candidates under the embedding floor (not admitted by the search) that a reranker may let into one result, however many it likes (0.12.0). */
 export const RERANK_MAX_ADMITTED = 2;
+/** The fewest passages the search DID admit that the reranker's window must hold before any candidate under the floor may be let in (0.12.1). With one or two the bar is a single score and can be very low: in a thin list a passage the reranker scored far below zero came in. */
+export const RERANK_MIN_LISTED_TO_ADMIT = 3;
 const MAX_REPLY_BYTES = 1_000_000;
 const MAX_QUERY_CHARS = 2000;
 
@@ -174,7 +176,7 @@ export async function rerankScores(s: RerankSettings, query: string, docs: strin
 /** One raw logit per passage from the cross-encoder that runs in this process (a worker thread, behind the embedder's queue). A timeout, a missing file or runtime, a failed run: a RerankError with the one-line fix. */
 async function localScores(s: RerankSettings, query: string, docs: string[], o: RerankCall): Promise<number[]> {
   const l = s.local!; const rr = getLocalReranker({ modelDir: l.modelDir, modelFile: l.modelFile, threads: l.threads, ...(l.runtimeDir ? { runtimeDir: l.runtimeDir } : {}) }, { ...(o.local ?? {}) });
-  try { return await rr.score(query.slice(0, MAX_QUERY_CHARS), docs, { maxTokens: l.maxTokens, batch: LOCAL_RERANK_BATCH, timeoutMs: s.timeoutMs }); }
+  try { return await rr.score(query.slice(0, MAX_QUERY_CHARS), docs, { maxTokens: l.maxTokens, batch: LOCAL_RERANK_BATCH, timeoutMs: s.timeoutMs, ...(o.local?.coldWaitMs !== undefined ? { coldWaitMs: o.local.coldWaitMs } : {}) }); }
   catch (e) {
     if (e instanceof LocalEmbedError) throw new RerankError(e.kind === 'timeout' ? 'timeout' : 'error', e.message.slice(0, 300), undefined, e.fix?.replace('embedding.runtimeDir', 'rerank.runtimeDir'));
     throw new RerankError('error', String((e as Error)?.message ?? e).slice(0, 160));
@@ -217,7 +219,7 @@ const fusedKept = (reason: string, state: RerankInfo['state'], hits: Hit[], k: n
 
 /** Rerank the fused top of `pool` (all passages, best first, already deduplicated) and return at most `k`. Never throws: every failure keeps the fused order and is reported in `info` and `note`.
  *  `o.extra` (0.12.0): candidates the admission rule of the search did NOT let into `pool` (a neural score under `semanticMin`, a passage only the second word pass found), best first. They join the window behind the pool as
- *  candidates only, and after the blend one is shown ONLY when the reranker's own score puts it above the median of the pool passages in the window (above the best of them when the window holds one or two), and at most RERANK_MAX_ADMITTED (the two it scores highest); the others are dropped. A shown one
+ *  candidates only, and after the blend one is shown ONLY when the window holds at least RERANK_MIN_LISTED_TO_ADMIT pool passages (0.12.1) and the reranker's own score puts it above their median, and at most RERANK_MAX_ADMITTED (the two it scores highest); the others are dropped. A shown one
  *  carries `admittedBy: 'rerank'`. Whenever the reranker is not used or does not answer, the result is `pool` alone, as the search admitted it. */
 export async function rerankHits(resolved: ResolvedRerank, query: string, pool: Hit[], k: number, o: RerankCall & { lexical?: boolean; extra?: Hit[] }): Promise<Reranked> {
   if (resolved.kind === 'none') return { hits: cut(pool, k), info: { state: 'skipped', order: 'fused' } };
@@ -230,10 +232,10 @@ export async function rerankHits(resolved: ResolvedRerank, query: string, pool: 
   if (head.length < 2 || admitted < 1) return fusedKept('fewer than two passages', 'skipped', pool, k);
   try {
     const scores = await rerankScores(s, query, head.map((h) => textOf(h, s.maxChars)), o);
-    // a candidate the search did not admit stays only when the reranker's own score puts it above the MEDIAN of the passages of the list that are in the window (above the best of them when the window holds one or two),
+    // a candidate the search did not admit stays only when at least RERANK_MIN_LISTED_TO_ADMIT passages of the list are in the window and the reranker's own score puts it above their MEDIAN,
     // and only the RERANK_MAX_ADMITTED the reranker scores highest stay
     const own = scores.slice(0, admitted).sort((a, b) => a - b); const mid = Math.floor(own.length / 2);
-    const bar = own.length <= 2 ? own[own.length - 1]! : own.length % 2 ? own[mid]! : (own[mid - 1]! + own[mid]!) / 2;
+    const bar = own.length < RERANK_MIN_LISTED_TO_ADMIT ? Number.POSITIVE_INFINITY : own.length % 2 ? own[mid]! : (own[mid - 1]! + own[mid]!) / 2;
     const passing = Array.from({ length: head.length - admitted }, (_, j) => admitted + j).filter((i) => scores[i]! > bar).sort((a, b) => scores[b]! - scores[a]! || a - b).slice(0, RERANK_MAX_ADMITTED);
     const dropped = new Set<number>(); for (let i = admitted; i < head.length; i++) if (!passing.includes(i)) dropped.add(i);
     const keep = head.map((_, i) => i).filter((i) => !dropped.has(i)); const remap = new Map(keep.map((from, to) => [from, to]));

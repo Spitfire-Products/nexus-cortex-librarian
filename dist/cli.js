@@ -21,7 +21,7 @@ import {
   metadataHelp,
   verifyAdopt,
   visionHelp
-} from "./chunk-VAQ3KHOV.js";
+} from "./chunk-WYWSKGDS.js";
 import {
   LibraryBusyError,
   SetupError,
@@ -47,12 +47,13 @@ import {
   scopeNote,
   setCorpusScope,
   withLibraryLock
-} from "./chunk-USCTSULS.js";
+} from "./chunk-CQ4YECZO.js";
 import "./chunk-OLXVLXZK.js";
 import {
   DEFAULT_LOAD_TIMEOUT_MS,
   buildIndex,
   closeLocalEmbedders,
+  coldWaitFromEnv,
   describePlan,
   embedIndex,
   formatAnswer,
@@ -73,7 +74,7 @@ import {
   resolveGraph,
   storeRoot,
   validateMetaFilter
-} from "./chunk-3NH5G7X3.js";
+} from "./chunk-DPHEFOHY.js";
 import "./chunk-RRHMZRWC.js";
 import "./chunk-GWO4SI2K.js";
 import "./chunk-WDWIPNK7.js";
@@ -97,7 +98,7 @@ if (cmd === "documents" && (args.includes("--help") || args.includes("-h"))) {
   process.exit(0);
 }
 if (cmd === "serve" || cmd === "key") {
-  const { runHttpCommand } = await import("./command-QXIFQJXA.js");
+  const { runHttpCommand } = await import("./command-33QT5BYM.js");
   process.exit(await runHttpCommand(args));
 }
 if (cmd === void 0 || args.includes("--help") || args.includes("-h") || cmd === "help") {
@@ -112,7 +113,8 @@ var flag = (n) => {
 var has = (n) => args.includes(n);
 var VALUE_FLAGS = ["--corpus", "-k", "--per-file", "--per-document", "--dedupe", "--id", "--title", "--ext", "--exclude", "--meta", "--sort"];
 var positional = args.slice(1).filter((a, i, all2) => !a.startsWith("-") && !VALUE_FLAGS.includes(all2[i - 1] ?? ""));
-var lib = openLibrary();
+var local = { coldWaitMs: coldWaitFromEnv() };
+var lib = openLibrary(void 0, void 0, { local });
 var k = Number(flag("-k") ?? 6);
 var perFile = flag("--per-file") ? Number(flag("--per-file")) : void 0;
 if (cmd === "documents" && (positional.length > 1 || flag("--corpus") !== void 0 && positional[0] !== void 0 && positional[0] !== flag("--corpus"))) {
@@ -369,7 +371,7 @@ ${formatGraphView(gv).join("\n")}` : ""}`);
         console.error(`No corpus "${corpus}". Known: ${lib.cfg.corpora.map((c) => c.id).join(", ")}.`);
         process.exit(3);
       }
-      const r = await doctorReportAsync(lib.cfg, { ...corpus ? { corpus } : {}, ...all ? { all } : {} });
+      const r = await doctorReportAsync(lib.cfg, { ...corpus ? { corpus } : {}, ...all ? { all } : {}, local });
       console.log(has("--json") ? JSON.stringify(r, null, 2) : formatDoctor(r));
       process.exitCode = doctorExitCode(r);
       break;

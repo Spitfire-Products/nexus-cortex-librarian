@@ -11,7 +11,7 @@ import { Bm25 } from '../../src/bm25.js';
 import { DEFAULT_NEURAL_DEPTH, DEFAULT_WORDS_FLOOR } from '../../src/embed.js';
 import { embedIndex, resetNeuralHealth } from '../../src/neural.js';
 import { searchAsync, type Hit } from '../../src/retrieve.js';
-import { rerankHits, RERANK_MAX_ADMITTED, resolveRerank } from '../../src/rerank.js';
+import { rerankHits, RERANK_MAX_ADMITTED, RERANK_MIN_LISTED_TO_ADMIT, resolveRerank } from '../../src/rerank.js';
 import { openLibrary } from '../../src/library.js';
 import { closeLocalEmbedders } from '../../src/embed/localEmbedder.js';
 import { fakeFactory, wordsOf, writeModelDir } from './fakeLocal.js';
@@ -122,10 +122,17 @@ describe('a reranker lets a candidate under the floor in only above the median o
   it('a candidate that beats the weakest list passage but not the median (the old rule let it in) is dropped; the result is the pool in the order of the same blend without it', async () => {
     const r = await run([0.9, 0.5, 0.2, 0.3, 0.1]); const base = await rerankHits(rr(), 'q', POOL, 10, { env: {}, fetchFn: fetchWith([0.9, 0.5, 0.2]) }); expect(r.hits.map((h) => h.rel)).toEqual(base.hits.map((h) => h.rel)); expect(r.hits.some((h) => h.admittedBy)).toBe(false);
   });
-  it('with ONE or TWO list passages in the window the bar is the best of them', async () => {
-    const two = [POOL[0]!, POOL[1]!]; const a = await run([0.9, 0.5, 0.7, 0.6], two); expect(a.hits.some((h) => h.admittedBy)).toBe(false);   // 0.7 is above b but not above a
-    const b = await run([0.9, 0.5, 0.95, 0.6], two); expect(b.hits.filter((h) => h.admittedBy).map((h) => h.rel)).toEqual(['x.md']);
-    const one = [POOL[0]!]; const c = await run([0.5, 0.4, 0.9, 0.3], one, EXTRA3); expect(c.hits.filter((h) => h.admittedBy).map((h) => h.rel)).toEqual(['y.md']);
+  it('with fewer than RERANK_MIN_LISTED_TO_ADMIT (3) list passages in the window NO candidate is let in, however high the reranker scores it', async () => {
+    expect(RERANK_MIN_LISTED_TO_ADMIT).toBe(3);
+    const none = await run([0.99, 0.98], []); expect(none.hits).toEqual([]);
+    for (const listed of [1, 2]) {
+      const pool = POOL.slice(0, listed); const scores = [...pool.map(() => -9.7), -9.2, 8]; const r = await run(scores, pool);
+      expect(r.hits.map((h) => h.rel), `${listed} listed`).toEqual(pool.map((h) => h.rel)); expect(r.hits.some((h) => h.admittedBy)).toBe(false); expect(r.info).toMatchObject({ state: 'ok', candidates: listed + 2 });
+    }
+    const three = await run([0.9, 0.5, 0.2, 0.95, 0.1]); expect(three.hits.filter((h) => h.admittedBy).map((h) => h.rel)).toEqual(['x.md']);
+  });
+  it('it is the listed passages IN the window that are counted: three listed but a window of two admits nothing', async () => {
+    const two = resolveRerank({ corpora: [], rerank: { provider: 'tei', baseUrl: 'http://127.0.0.1:9', blend: 1, topN: 2 } }, [], {}); const r = await rerankHits(two, 'q', POOL, 10, { env: {}, fetchFn: fetchWith([0.9, 0.5]), extra: EXTRA }); expect(r.hits.map((h) => h.rel)).toEqual(['a.md', 'b.md', 'c.md']); expect(r.hits.some((h) => h.admittedBy)).toBe(false);
   });
   it('at most RERANK_MAX_ADMITTED (2) candidates come in: the two the reranker scores highest', async () => {
     expect(RERANK_MAX_ADMITTED).toBe(2); const r = await rerankHits(rr(), 'q', POOL, 10, { env: {}, fetchFn: fetchWith([0.3, 0.2, 0.1, 0.8, 0.9, 0.7]), extra: EXTRA3 });
@@ -145,16 +152,16 @@ describe('a reranker lets a candidate under the floor in only above the median o
   it('the window is topN: the pool first, candidates only in the places left', async () => {
     const small = resolveRerank({ corpora: [], rerank: { provider: 'tei', baseUrl: 'http://127.0.0.1:9', blend: 1, topN: 4 } }, [], {}); const r = await rerankHits(small, 'q', POOL, 10, { env: {}, fetchFn: fetchWith([0.9, 0.5, 0.2, 0.7]), extra: EXTRA }); expect(r.info).toMatchObject({ candidates: 4 }); expect(r.hits.map((h) => h.rel)).toEqual(['a.md', 'x.md', 'b.md', 'c.md']);
   });
-  it('through the library: a passage found only by the second word pass, with a neural score under the floor, comes in only when the reranker scores it above the passage the search returned', async () => {
+  it('through the library: a passage found only by the second word pass, with a neural score under the floor, comes in only when the reranker scores it above the median of the three passages the search returned', async () => {
     const WORDS = wordsOf(...OWN, 'rota cover employee head week leave the and are checked by duty officer before each shift record result on sheet note part giraffe walrus pelican heron staff supervisor fortnight evacuate');
     const mk = async (direction: 1 | -1) => {
-      const f = library({ embedding: { semanticMin: 0.5, depth: 1 } }); w(path.join(f.docs, 'near.md'), NEAR_DOC); await build(f);
+      const f = library({ embedding: { semanticMin: 0.5, depth: 3 } }); for (const name of ['near.md', 'near2.md', 'near3.md']) w(path.join(f.docs, name), NEAR_DOC); await build(f);
       const modelDir = writeModelDir(path.join(scratch, `rm-${Math.random().toString(36).slice(2)}`), WORDS, {}, 'model.onnx');
       const cfg = { ...f.cfg(), rerank: { provider: 'local' as const, model: 'stand-in', modelDir, modelFile: 'model.onnx', threads: 1, topN: 12, blend: 1 } };
       return openLibrary(cfg, f.env, { local: { backend: fakeFactory({ score: (_q, p) => direction * p.length }), workerFile: null, cwd: scratch } });
     };
     const up = await (await mk(1)).searchAsync(SYN_Q, { k: 6 }); const down = await (await mk(-1)).searchAsync(SYN_Q, { k: 6 });
     expect(up.rerank?.state).toBe('ok'); expect(up.hits.map((h) => h.rel)).toContain('n07.md'); expect(up.hits.find((h) => h.rel === 'n07.md')).toMatchObject({ via: ['bm25'], admittedBy: 'rerank' }); expect(up.hits.find((h) => h.rel === 'near.md')!.admittedBy).toBeUndefined();
-    expect(down.hits.map((h) => h.rel)).toEqual(['near.md']); expect(down.hits.some((h) => h.admittedBy)).toBe(false);
+    expect(down.hits.map((h) => h.rel).sort()).toEqual(['near.md', 'near2.md', 'near3.md']); expect(down.hits.some((h) => h.admittedBy)).toBe(false);
   });
 });

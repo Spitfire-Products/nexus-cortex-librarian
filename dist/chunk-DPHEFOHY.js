@@ -653,6 +653,10 @@ function pathFromFile2(p, file, env) {
   if (p === "~" || p.startsWith("~/")) return path2.join(env.CORTEX_HOME || env.HOME || os2.homedir(), p.slice(1));
   return path2.resolve(path2.dirname(file), p);
 }
+function cleanModelDir(block, file, env) {
+  const d = block.modelDir;
+  return typeof d === "string" && d.trim() && !path2.isAbsolute(d) ? { ...block, modelDir: pathFromFile2(d.trim(), file, env) } : block;
+}
 function cleanSemantic(sc, file, env) {
   if (!sc || typeof sc !== "object" || Array.isArray(sc)) return sc;
   const o = sc;
@@ -713,17 +717,18 @@ function mergeFiles(files, env) {
       const corpusVision = cleanVisionBlock(corpus.vision);
       const corpusGraph = corpus.graph === false ? false : cleanGraphBlock(corpus.graph);
       const corpusEmbedding = corpus.embedding === false ? false : cleanEmbeddingBlock(corpus.embedding);
+      const corpusEmbeddingAt = corpusEmbedding ? cleanModelDir(corpusEmbedding, f, env) : corpusEmbedding;
       const sem = cleanSemantic(corpus.semantic, f, env);
-      byId.set(corpus.id, { ...prose, ...rest, ...sem !== corpus.semantic ? { semantic: sem } : {}, ...extract ? { extract } : {}, ...corpusEmbedding !== void 0 ? { embedding: corpusEmbedding } : {}, ...corpusMeta !== void 0 ? { metadata: corpusMeta } : {}, ...corpusPdf !== void 0 ? { pdfCopy: corpusPdf } : {}, ...corpusVision !== void 0 ? { vision: corpusVision } : {}, ...corpusGraph !== void 0 ? { graph: corpusGraph } : {}, ...corpus.sensitive === true ? { sensitive: true } : {}, paths: corpus.paths.map((p) => path2.resolve(path2.dirname(f), p)), ...typeof corpus.root === "string" && corpus.root ? { root: path2.resolve(path2.dirname(f), corpus.root) } : {} });
+      byId.set(corpus.id, { ...prose, ...rest, ...sem !== corpus.semantic ? { semantic: sem } : {}, ...extract ? { extract } : {}, ...corpusEmbeddingAt !== void 0 ? { embedding: corpusEmbeddingAt } : {}, ...corpusMeta !== void 0 ? { metadata: corpusMeta } : {}, ...corpusPdf !== void 0 ? { pdfCopy: corpusPdf } : {}, ...corpusVision !== void 0 ? { vision: corpusVision } : {}, ...corpusGraph !== void 0 ? { graph: corpusGraph } : {}, ...corpus.sensitive === true ? { sensitive: true } : {}, paths: corpus.paths.map((p) => path2.resolve(path2.dirname(f), p)), ...typeof corpus.root === "string" && corpus.root ? { root: path2.resolve(path2.dirname(f), corpus.root) } : {} });
     }
     if (c.answer) answer2 = { ...answer2, ...c.answer };
     {
       const e = cleanEmbeddingBlock(c.embedding);
-      if (e) embedding = { ...embedding, ...e };
+      if (e) embedding = { ...embedding, ...cleanModelDir(e, f, env) };
     }
     {
       const r = cleanRerankBlock(c.rerank);
-      if (r) rerank = { ...rerank, ...r };
+      if (r) rerank = { ...rerank, ...cleanModelDir(r, f, env) };
     }
     {
       const g = cleanGraphBlock(c.graph);
@@ -1371,14 +1376,56 @@ function isPrivateEndpoint(baseUrl) {
   return /^f[cd][0-9a-f]{2}:/.test(h) || /^fe80:/.test(h);
 }
 var sources = (hits) => hits.map((h) => ({ n: h.n, rel: h.rel, heading: h.heading, start: h.start, end: h.end, ...h.loc ? { loc: h.loc } : {}, ...h.cite ? { cite: h.cite } : {}, ...h.open ? { open: h.open } : {} }));
-var sentencesOf = (text2) => text2.replace(/\s+/g, " ").split(/(?<=[.!?])\s+/).filter((s) => s.length > 20);
+var SENTENCE_BREAK = /(?<=[.!?])(?<!\b(?:No|no|Rev|Fig|Sec)\.(?=\s+(?:[(\[]|[^\s|]*\d)))\s+/;
+var LABEL = /^(?:[A-Za-z][A-Za-z .\/-]{0,24}:\s*\S|(?:document|doc|revision|rev|owner|issued|approved|approver|author|version|page|date|status|effective|supersedes|next review|classification)\b)/i;
+var CONTROL = /^(?:document|doc|revision|rev|owner|issued|approved|approver|author|version|page|date|status|effective|supersedes|next review|classification)\b/i;
+var DOCUMENT_NUMBER = /^(?:document|doc)\b\.?\s*(?:no\b|number\b|#)/i;
+var wordsOf = (f) => f.split(/\s+/).filter(Boolean).length;
+var fieldsOf = (line) => line.split("|").map((f) => f.trim()).filter(Boolean);
+var isHeaderField = (f) => wordsOf(f) <= 6 && (!/[.!?]$/.test(f) || /\b(?:no|rev)\.$/i.test(f)) && (LABEL.test(f) || /\d/.test(f));
+function headerLines(lines) {
+  const head = lines.map((l) => /^#{1,6}\s/.test(l));
+  const field = lines.map((l, i) => !head[i] && fieldsOf(l).length > 0 && fieldsOf(l).every(isHeaderField));
+  for (let i = 0; i < lines.length; i++) {
+    if (!field[i]) continue;
+    const run = [i];
+    let j = i + 1;
+    for (; j < lines.length && (field[j] || !lines[j]); j++) if (field[j]) run.push(j);
+    const fields = run.flatMap((k) => fieldsOf(lines[k]));
+    if (fields.some((f) => DOCUMENT_NUMBER.test(f)) || fields.filter((f) => CONTROL.test(f)).length >= 2) {
+      for (const k of run) head[k] = true;
+      let p = i - 1;
+      while (p >= 0 && !lines[p]) p--;
+      if (p >= 0 && wordsOf(lines[p]) <= 8 && !/[.!?:]$/.test(lines[p])) head[p] = true;
+    }
+    i = j - 1;
+  }
+  return head;
+}
+function sentencesOf(text2) {
+  const flat = text2.replace(/\s+/g, " ");
+  const lines = text2.split("\n").map((l) => l.replace(/\s+/g, " ").trim());
+  const head = headerLines(lines);
+  const prose = [];
+  let at = 0;
+  lines.forEach((l, i) => {
+    if (!l) return;
+    const start = flat.indexOf(l, at);
+    at = start + l.length;
+    if (!head[i]) prose.push([start, at]);
+  });
+  let from = 0;
+  return flat.split(SENTENCE_BREAK).filter((s) => s.length > 20).map((s) => {
+    const start = flat.indexOf(s, from);
+    from = start + s.length;
+    return { s, header: !prose.some(([a, b]) => a < from && b > start) };
+  });
+}
 function isHeaderBlock(text2) {
   const body = text2.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
   const fields = body.split(/\s*\|\s*|\s*\n+\s*/).map((f) => f.trim()).filter(Boolean);
-  const wordsOf = (f) => f.split(/\s+/).filter(Boolean).length;
   const total = fields.reduce((n3, f) => n3 + wordsOf(f), 0);
   if (fields.length < 3 || total === 0) return false;
-  const LABEL = /^(?:[A-Za-z][A-Za-z .\/-]{0,24}:\s*\S|(?:document|doc|revision|rev|owner|issued|approved|approver|author|version|page|date|status|effective|supersedes|next review|classification)\b)/i;
   const head = fields.filter((f) => wordsOf(f) <= 6 && !/[.!?]$/.test(f) && (LABEL.test(f) || /\d/.test(f)));
   return head.length >= 3 && head.reduce((n3, f) => n3 + wordsOf(f), 0) >= total * 0.6;
 }
@@ -1388,13 +1435,17 @@ function extractiveAnswer(query, hits, searched) {
   const lines = [];
   const top = Math.max(...hits.slice(0, 3).map((h) => h.score));
   let used = 0;
+  const cuts = hits.map((h) => sentencesOf(h.text));
+  const proseOf = cuts.map((c) => c.filter((x) => !x.header).map((x) => x.s));
+  const anyProse = proseOf.some((p) => p.length > 0);
   for (let i = 0; i < hits.length && used < 3; i++) {
     const h = hits[i];
-    if (isHeaderBlock(h.text) && hits.slice(i + 1).some((x) => x.file === h.file && !isHeaderBlock(x.text) && sentencesOf(x.text).length > 0)) continue;
+    if (isHeaderBlock(h.text) && hits.some((x, j) => j > i && x.file === h.file && !isHeaderBlock(x.text) && proseOf[j].length > 0)) continue;
+    if (anyProse && cuts[i].length > 0 && proseOf[i].length === 0) continue;
     const first = used === 0;
     used++;
     if (!first && h.score < top * 0.5) continue;
-    const sentences = sentencesOf(h.text);
+    const sentences = anyProse ? proseOf[i] : cuts[i].map((x) => x.s);
     const ranked = sentences.map((s, k) => ({ s, i: k, hit: tokenize(s).filter((t) => q.has(t)).length })).sort((a, b) => b.hit - a.hit || a.i - b.i);
     const take = ranked.filter((r) => r.hit > 0).slice(0, 2).sort((a, b) => a.i - b.i).map((r) => r.s);
     const body = (take.length ? take : sentences.slice(0, 1)).join(" ").slice(0, 420);
@@ -1512,9 +1563,15 @@ import path6 from "node:path";
 import { fileURLToPath as fileURLToPath2, pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
 var COLD_QUERY_WAIT_MS = 3e3;
+var LOAD_WAIT_ENV = "LIBRARIAN_LOAD_WAIT_SEC";
 var LOAD_FAILURE_MS = 6e4;
 var DEFAULT_LOAD_TIMEOUT_MS = 6e4;
 var CLOSE_WAIT_MS = 2e3;
+var MAX_LOAD_WAIT_SEC = 3600;
+function coldWaitFromEnv(env = process.env) {
+  const sec = Number(env[LOAD_WAIT_ENV] ?? "");
+  return Number.isFinite(sec) && sec > 0 ? Math.round(Math.min(sec, MAX_LOAD_WAIT_SEC) * 1e3) : DEFAULT_LOAD_TIMEOUT_MS;
+}
 function defaultEmbedWorkerFile(fromUrl = import.meta.url) {
   try {
     const f = path6.join(path6.dirname(fileURLToPath2(fromUrl)), "embedWorker.js");
@@ -1660,17 +1717,20 @@ var LocalEmbedder = class {
   rerankState(target) {
     return this.stateOf(this.rr.get(rerankKey(target)) ?? newTrack("reranking"));
   }
-  enqueue(req, priority, timeoutMs, what, track = this.own) {
+  enqueue(req, priority, timeoutMs, what, track = this.own, coldWaitMs) {
     if (this.closed) return Promise.reject(new LocalEmbedError("stopped", track.kind === "reranking" ? "the reranker was closed" : "the embedder was closed"));
     return new Promise((resolve, reject) => {
       const id = ++this.seq;
       const warm = !!track.info;
-      const wait = what === "question" && !warm ? Math.min(timeoutMs, COLD_QUERY_WAIT_MS) : timeoutMs;
+      const short2 = Math.min(timeoutMs, COLD_QUERY_WAIT_MS);
+      const wait = what !== "question" || warm ? timeoutMs : coldWaitMs === void 0 ? short2 : track.loadStart === null ? coldWaitMs : Math.max(short2, coldWaitMs - (Date.now() - track.loadStart));
       const job = { req: { ...req, id }, priority, track, resolve, reject, state: "queued", timer: setTimeout(() => {
         if (job.state === "queued") this.queue = this.queue.filter((j) => j !== job);
         else job.state = "abandoned";
         const loading = !track.info && track.loadStart !== null;
-        reject(new LocalEmbedError("timeout", loading ? `the ${track.kind} model is still loading (${Math.round((Date.now() - track.loadStart) / 100) / 10} s so far); it keeps loading and the next question will find it ready` : `the local ${track.kind === "reranking" ? "reranker" : "embedder"} did not answer within ${Math.round(wait / 100) / 10} s`));
+        const soFar = loading ? Math.round((Date.now() - track.loadStart) / 100) / 10 : 0;
+        const stillLoading = coldWaitMs === void 0 ? `the ${track.kind} model is still loading (${soFar} s so far); it keeps loading and the next question will find it ready` : `the ${track.kind} model had not finished loading after ${soFar} s, the longest this run waits for it (${LOAD_WAIT_ENV} changes the limit)`;
+        reject(new LocalEmbedError("timeout", loading ? stillLoading : `the local ${track.kind === "reranking" ? "reranker" : "embedder"} did not answer within ${Math.round(wait / 100) / 10} s`));
       }, wait) };
       if (priority === "query") {
         const at = this.queue.findIndex((j) => j.priority === "index");
@@ -1730,7 +1790,7 @@ var LocalEmbedder = class {
     const bad2 = this.remembered();
     if (bad2 && !this.own.info) throw bad2;
     const first = !this.own.info && o.priority === "index";
-    const r = await this.enqueue({ op: "embed", texts, pooling: o.pooling, maxTokens: o.maxTokens, batch: o.batch }, o.priority, first ? Math.max(o.timeoutMs, DEFAULT_LOAD_TIMEOUT_MS) : o.timeoutMs, o.priority === "query" ? "question" : "batch");
+    const r = await this.enqueue({ op: "embed", texts, pooling: o.pooling, maxTokens: o.maxTokens, batch: o.batch }, o.priority, first ? Math.max(o.timeoutMs, DEFAULT_LOAD_TIMEOUT_MS) : o.timeoutMs, o.priority === "query" ? "question" : "batch", this.own, o.coldWaitMs);
     return r.result;
   }
   rerankTrack(target) {
@@ -1752,12 +1812,12 @@ var LocalEmbedder = class {
     const r = await this.enqueue({ op: "rerank-load", target }, "query", o.timeoutMs ?? DEFAULT_LOAD_TIMEOUT_MS, "load", t);
     return r.result;
   }
-  /** 0.12.0: one score per passage, in order (raw logits of a cross-encoder). A rerank is a QUESTION: it goes ahead of queued indexing batches, and one that finds the model not loaded waits at most COLD_QUERY_WAIT_MS. */
+  /** 0.12.0: one score per passage, in order (raw logits of a cross-encoder). A rerank is a QUESTION: it goes ahead of queued indexing batches, and one that finds the model not loaded waits at most COLD_QUERY_WAIT_MS (or `coldWaitMs`, see LocalOpts). */
   async rerank(target, query, texts, o) {
     const t = this.rerankTrack(target);
     const bad2 = this.remembered(t);
     if (bad2 && !t.info) throw bad2;
-    const r = await this.enqueue({ op: "rerank", target, query, texts, maxTokens: o.maxTokens, batch: o.batch }, "query", o.timeoutMs, "question", t);
+    const r = await this.enqueue({ op: "rerank", target, query, texts, maxTokens: o.maxTokens, batch: o.batch }, "query", o.timeoutMs, "question", t, o.coldWaitMs);
     return r.result;
   }
   get isClosed() {
@@ -2043,7 +2103,7 @@ async function embedLocal(s, texts, o) {
   const em = getLocalEmbedder(l, o.local);
   let out;
   try {
-    out = await em.embed(texts, { priority: o.priority ?? "index", pooling: l.pooling, maxTokens: l.maxTokens, batch: s.batch, timeoutMs: o.timeoutMs });
+    out = await em.embed(texts, { priority: o.priority ?? "index", pooling: l.pooling, maxTokens: l.maxTokens, batch: s.batch, timeoutMs: o.timeoutMs, ...o.local?.coldWaitMs !== void 0 ? { coldWaitMs: o.local.coldWaitMs } : {} });
   } catch (e) {
     throw toEmbedError(e);
   }
@@ -3017,6 +3077,7 @@ var LOCAL_RERANK_BATCH = 8;
 var LOCAL_RERANK_HOST = "in-process";
 var RERANK_FUSED_KEEP = 3;
 var RERANK_MAX_ADMITTED = 2;
+var RERANK_MIN_LISTED_TO_ADMIT = 3;
 var MAX_REPLY_BYTES = 1e6;
 var MAX_QUERY_CHARS = 2e3;
 function rerankKilled(env = process.env) {
@@ -3205,7 +3266,7 @@ async function localScores(s, query, docs, o) {
   const l = s.local;
   const rr = getLocalReranker({ modelDir: l.modelDir, modelFile: l.modelFile, threads: l.threads, ...l.runtimeDir ? { runtimeDir: l.runtimeDir } : {} }, { ...o.local ?? {} });
   try {
-    return await rr.score(query.slice(0, MAX_QUERY_CHARS), docs, { maxTokens: l.maxTokens, batch: LOCAL_RERANK_BATCH, timeoutMs: s.timeoutMs });
+    return await rr.score(query.slice(0, MAX_QUERY_CHARS), docs, { maxTokens: l.maxTokens, batch: LOCAL_RERANK_BATCH, timeoutMs: s.timeoutMs, ...o.local?.coldWaitMs !== void 0 ? { coldWaitMs: o.local.coldWaitMs } : {} });
   } catch (e) {
     if (e instanceof LocalEmbedError) throw new RerankError(e.kind === "timeout" ? "timeout" : "error", e.message.slice(0, 300), void 0, e.fix?.replace("embedding.runtimeDir", "rerank.runtimeDir"));
     throw new RerankError("error", String(e?.message ?? e).slice(0, 160));
@@ -3253,7 +3314,7 @@ async function rerankHits(resolved, query, pool, k, o) {
     const scores = await rerankScores(s, query, head.map((h) => textOf(h, s.maxChars)), o);
     const own = scores.slice(0, admitted).sort((a, b) => a - b);
     const mid = Math.floor(own.length / 2);
-    const bar = own.length <= 2 ? own[own.length - 1] : own.length % 2 ? own[mid] : (own[mid - 1] + own[mid]) / 2;
+    const bar = own.length < RERANK_MIN_LISTED_TO_ADMIT ? Number.POSITIVE_INFINITY : own.length % 2 ? own[mid] : (own[mid - 1] + own[mid]) / 2;
     const passing = Array.from({ length: head.length - admitted }, (_, j) => admitted + j).filter((i) => scores[i] > bar).sort((a, b) => scores[b] - scores[a] || a - b).slice(0, RERANK_MAX_ADMITTED);
     const dropped = /* @__PURE__ */ new Set();
     for (let i = admitted; i < head.length; i++) if (!passing.includes(i)) dropped.add(i);
@@ -3429,7 +3490,7 @@ import path14 from "node:path";
 
 // src/graphRules.ts
 import crypto4 from "node:crypto";
-var CONTROL = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb]/g;
+var CONTROL2 = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb]/g;
 var CLOSE_OF = { "(": ")", "[": "]", "{": "}" };
 var OPEN_OF = { ")": "(", "]": "[", "}": "{" };
 function closerOf(t, i) {
@@ -3494,7 +3555,7 @@ function trimEnds(s) {
   return t;
 }
 function cleanName(s) {
-  let t = trimEnds(s.normalize("NFKC").replace(CONTROL, " ").replace(/\s+/g, " "));
+  let t = trimEnds(s.normalize("NFKC").replace(CONTROL2, " ").replace(/\s+/g, " "));
   if (t.length > 80) t = t.slice(0, 80);
   for (let guard = 0; guard < 20; guard++) {
     t = trimEnds(t);
@@ -3505,7 +3566,7 @@ function cleanName(s) {
   return t;
 }
 function oneLine(s, max = 160) {
-  const t = s.replace(CONTROL, " ").replace(/\s+/g, " ").trim();
+  const t = s.replace(CONTROL2, " ").replace(/\s+/g, " ").trim();
   return t.length > max ? t.slice(0, max - 1).trimEnd() + "\u2026" : t;
 }
 function slug(s) {
@@ -5241,8 +5302,10 @@ export {
   settingsLabel,
   answer,
   COLD_QUERY_WAIT_MS,
+  LOAD_WAIT_ENV,
   DEFAULT_LOAD_TIMEOUT_MS,
   CLOSE_WAIT_MS,
+  coldWaitFromEnv,
   defaultEmbedWorkerFile,
   LocalEmbedder,
   getLocalEmbedder,
@@ -5309,6 +5372,7 @@ export {
   DEFAULT_LOCAL_RERANK_TIMEOUT_MS,
   RERANK_FUSED_KEEP,
   RERANK_MAX_ADMITTED,
+  RERANK_MIN_LISTED_TO_ADMIT,
   rerankKilled,
   resolveRerank,
   RerankError,
@@ -5350,4 +5414,4 @@ export {
   formatEntityResult,
   formatRelatedResult
 };
-//# sourceMappingURL=chunk-3NH5G7X3.js.map
+//# sourceMappingURL=chunk-DPHEFOHY.js.map

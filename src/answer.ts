@@ -17,22 +17,58 @@ export function isPrivateEndpoint(baseUrl: string | undefined): boolean {
 export interface Answer { text: string; mode: 'extractive' | 'model'; sources: Array<{ n: number; rel: string; heading: string; start: number; end: number; /** only for an extracted document: page / sheet range / heading path, and the citation to show */ loc?: ChunkLoc; cite?: string; open?: Hit['open'] }>; note?: string; }
 const sources = (hits: Hit[]): Answer['sources'] => hits.map((h) => ({ n: h.n, rel: h.rel, heading: h.heading, start: h.start, end: h.end, ...(h.loc ? { loc: h.loc } : {}), ...(h.cite ? { cite: h.cite } : {}), ...(h.open ? { open: h.open } : {}) }));
 
-/** The sentences of a passage that can lead an answer: whole sentences of more than 20 characters (the same cut `extractiveAnswer` always used). */
-const sentencesOf = (text: string): string[] => text.replace(/\s+/g, ' ').split(/(?<=[.!?])\s+/).filter((s) => s.length > 20);
+/** Where a passage is cut into sentences: at the white space after `.`, `!` or `?`, but not after an abbreviation that is followed by its number or by a bracket (`No. 4`, `no. SOP-101`, `Rev. 3`, `Fig. (a)`, `Sec. 2`) (0.12.1). */
+const SENTENCE_BREAK = /(?<=[.!?])(?<!\b(?:No|no|Rev|Fig|Sec)\.(?=\s+(?:[(\[]|[^\s|]*\d)))\s+/;
+
+/** A field of a header line that names its label (`Owner: ...`, `Revision`, `Approved`, `Issued`, ...). */
+const LABEL = /^(?:[A-Za-z][A-Za-z .\/-]{0,24}:\s*\S|(?:document|doc|revision|rev|owner|issued|approved|approver|author|version|page|date|status|effective|supersedes|next review|classification)\b)/i;
+/** The labels of document control: what tells a header from a list of specifications (`Torque: 165 Nm`). */
+const CONTROL = /^(?:document|doc|revision|rev|owner|issued|approved|approver|author|version|page|date|status|effective|supersedes|next review|classification)\b/i;
+const DOCUMENT_NUMBER = /^(?:document|doc)\b\.?\s*(?:no\b|number\b|#)/i;
+const wordsOf = (f: string): number => f.split(/\s+/).filter(Boolean).length;
+const fieldsOf = (line: string): string[] => line.split('|').map((f) => f.trim()).filter(Boolean);
+const isHeaderField = (f: string): boolean => wordsOf(f) <= 6 && (!/[.!?]$/.test(f) || /\b(?:no|rev)\.$/i.test(f)) && (LABEL.test(f) || /\d/.test(f));
+
+/** Which lines of a passage are header material and not prose (0.12.1): a markdown heading; a run of lines made of short header fields that holds the document's number or at least two document control fields (owner, revision,
+ *  issued ...); and the short line without end punctuation just before such a run (its title). Blank lines do not end a run. */
+function headerLines(lines: readonly string[]): boolean[] {
+  const head = lines.map((l) => /^#{1,6}\s/.test(l)); const field = lines.map((l, i) => !head[i] && fieldsOf(l).length > 0 && fieldsOf(l).every(isHeaderField));
+  for (let i = 0; i < lines.length; i++) {
+    if (!field[i]) continue;
+    const run = [i]; let j = i + 1; for (; j < lines.length && (field[j] || !lines[j]); j++) if (field[j]) run.push(j);
+    const fields = run.flatMap((k) => fieldsOf(lines[k]!));
+    if (fields.some((f) => DOCUMENT_NUMBER.test(f)) || fields.filter((f) => CONTROL.test(f)).length >= 2) {
+      for (const k of run) head[k] = true;
+      let p = i - 1; while (p >= 0 && !lines[p]) p--;
+      if (p >= 0 && wordsOf(lines[p]!) <= 8 && !/[.!?:]$/.test(lines[p]!)) head[p] = true;
+    }
+    i = j - 1;
+  }
+  return head;
+}
+
+/** The sentences of a passage that can lead an answer: whole sentences of more than 20 characters. `header` marks a header-only fragment: no part of it comes from a line of prose (`headerLines`). */
+function sentencesOf(text: string): Array<{ s: string; header: boolean }> {
+  const flat = text.replace(/\s+/g, ' '); const lines = text.split('\n').map((l) => l.replace(/\s+/g, ' ').trim()); const head = headerLines(lines);
+  const prose: Array<[number, number]> = []; let at = 0;   // where the lines of prose sit in the flattened text
+  lines.forEach((l, i) => { if (!l) return; const start = flat.indexOf(l, at); at = start + l.length; if (!head[i]) prose.push([start, at]); });
+  let from = 0;
+  return flat.split(SENTENCE_BREAK).filter((s) => s.length > 20).map((s) => { const start = flat.indexOf(s, from); from = start + s.length; return { s, header: !prose.some(([a, b]) => a < from && b > start) }; });
+}
 
 /** True when a passage is mostly a HEADER BLOCK: a document number, a revision, an owner, dates, an approver (`Document no. SOP-101 | Revision B | Owner: Quality office | Issued 2025-01-15 | ...`), with little or no prose.
  *  The title line is not counted. At least three short fields (up to six words, set apart by `|` or by line breaks) that name a label (`Owner: ...`, `Revision`, `Approved`, `Issued`, ...) or hold a digit, and these fields are at
  *  least 60 % of the words of the text. A short list of plain items ("Wear gloves", "Check the guard") is not a header block: its lines name no label and hold no digit. */
 export function isHeaderBlock(text: string): boolean {
   const body = text.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n'); const fields = body.split(/\s*\|\s*|\s*\n+\s*/).map((f) => f.trim()).filter(Boolean);
-  const wordsOf = (f: string): number => f.split(/\s+/).filter(Boolean).length; const total = fields.reduce((n, f) => n + wordsOf(f), 0); if (fields.length < 3 || total === 0) return false;
-  const LABEL = /^(?:[A-Za-z][A-Za-z .\/-]{0,24}:\s*\S|(?:document|doc|revision|rev|owner|issued|approved|approver|author|version|page|date|status|effective|supersedes|next review|classification)\b)/i;
+  const total = fields.reduce((n, f) => n + wordsOf(f), 0); if (fields.length < 3 || total === 0) return false;
   const head = fields.filter((f) => wordsOf(f) <= 6 && !/[.!?]$/.test(f) && (LABEL.test(f) || /\d/.test(f))); return head.length >= 3 && head.reduce((n, f) => n + wordsOf(f), 0) >= total * 0.6;
 }
 
 /** The extractive answer: the best sentences of the best passages, each with its [n]. The passages are taken IN THE ORDER THEY ARE GIVEN, which is the order of the result: the order after reranking when a reranker ran, the fused order
  *  otherwise (0.12.0; before, the same, but a header block could lead). So the first line comes from the first passage that can speak, and
  *   - a passage that is mostly a header block (`isHeaderBlock`) is skipped as a source of sentences when a LATER passage of the same document has prose (it stays in `sources`, with its number); when no later passage of its document has prose it speaks as before;
+ *   - a header-only fragment (a title with its document number, a heading alone: `sentencesOf`) is never taken while ANY of the passages has a sentence of prose, whatever their order; a passage with nothing else takes no place. When header material is all there is, it speaks (0.12.1);
  *   - at most three passages speak, and one whose fused score is under half of the best fused score among the first three is left out (the first passage that speaks is never left out; without a reranker the first passage has the best score, as before);
  *  inside a passage the sentences are chosen as before (the most words of the question, up to two, in text order; with no shared word the first sentence). */
 export function extractiveAnswer(query: string, hits: Hit[], searched?: string[]): Answer {
@@ -41,11 +77,13 @@ export function extractiveAnswer(query: string, hits: Hit[], searched?: string[]
   const q = new Set(tokenize(query)); const lines: string[] = [];
   // only passages comparable to the best one speak in the answer (found on a customer SOP corpus: a weak 3rd hit put an unrelated sentence in the answer)
   const top = Math.max(...hits.slice(0, 3).map((h) => h.score)); let used = 0;   // `used` = the places of the answer (three) taken so far, by a passage that spoke or was left out for its score
+  const cuts = hits.map((h) => sentencesOf(h.text)); const proseOf = cuts.map((c) => c.filter((x) => !x.header).map((x) => x.s)); const anyProse = proseOf.some((p) => p.length > 0);
   for (let i = 0; i < hits.length && used < 3; i++) {
     const h = hits[i]!;
-    if (isHeaderBlock(h.text) && hits.slice(i + 1).some((x) => x.file === h.file && !isHeaderBlock(x.text) && sentencesOf(x.text).length > 0)) continue;   // a header block gives way to prose of its own document; it takes no place
+    if (isHeaderBlock(h.text) && hits.some((x, j) => j > i && x.file === h.file && !isHeaderBlock(x.text) && proseOf[j]!.length > 0)) continue;   // a header block gives way to prose of its own document; it takes no place
+    if (anyProse && cuts[i]!.length > 0 && proseOf[i]!.length === 0) continue;   // header fragments only, and there is prose to be had: it takes no place either
     const first = used === 0; used++; if (!first && h.score < top * 0.5) continue;
-    const sentences = sentencesOf(h.text);
+    const sentences = anyProse ? proseOf[i]! : cuts[i]!.map((x) => x.s);
     const ranked = sentences.map((s, k) => ({ s, i: k, hit: tokenize(s).filter((t) => q.has(t)).length })).sort((a, b) => b.hit - a.hit || a.i - b.i);
     const take = ranked.filter((r) => r.hit > 0).slice(0, 2).sort((a, b) => a.i - b.i).map((r) => r.s);
     const body = (take.length ? take : sentences.slice(0, 1)).join(' ').slice(0, 420);

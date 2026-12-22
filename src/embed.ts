@@ -162,7 +162,7 @@ export async function embedTexts(s: EmbeddingSettings, texts: string[], o: Embed
 async function embedLocal(s: EmbeddingSettings, texts: string[], o: EmbedCall): Promise<Float32Array[]> {
   const l = s.local!; const em = getLocalEmbedder(l, o.local);
   let out: Float32Array[];
-  try { out = await em.embed(texts, { priority: o.priority ?? 'index', pooling: l.pooling, maxTokens: l.maxTokens, batch: s.batch, timeoutMs: o.timeoutMs }); }
+  try { out = await em.embed(texts, { priority: o.priority ?? 'index', pooling: l.pooling, maxTokens: l.maxTokens, batch: s.batch, timeoutMs: o.timeoutMs, ...(o.local?.coldWaitMs !== undefined ? { coldWaitMs: o.local.coldWaitMs } : {}) }); }
   catch (e) { throw toEmbedError(e); }
   const dim = out[0]?.length ?? 0; if (s.dimensions && dim !== s.dimensions) throw new EmbedError('error', `wrong dimension: ${s.dimensions} were asked for, the model returned ${dim}`);
   return out;

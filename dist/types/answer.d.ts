@@ -25,6 +25,7 @@ export declare function isHeaderBlock(text: string): boolean;
 /** The extractive answer: the best sentences of the best passages, each with its [n]. The passages are taken IN THE ORDER THEY ARE GIVEN, which is the order of the result: the order after reranking when a reranker ran, the fused order
  *  otherwise (0.12.0; before, the same, but a header block could lead). So the first line comes from the first passage that can speak, and
  *   - a passage that is mostly a header block (`isHeaderBlock`) is skipped as a source of sentences when a LATER passage of the same document has prose (it stays in `sources`, with its number); when no later passage of its document has prose it speaks as before;
+ *   - a header-only fragment (a title with its document number, a heading alone: `sentencesOf`) is never taken while ANY of the passages has a sentence of prose, whatever their order; a passage with nothing else takes no place. When header material is all there is, it speaks (0.12.1);
  *   - at most three passages speak, and one whose fused score is under half of the best fused score among the first three is left out (the first passage that speaks is never left out; without a reranker the first passage has the best score, as before);
  *  inside a passage the sentences are chosen as before (the most words of the question, up to two, in text order; with no shared word the first sentence). */
 export declare function extractiveAnswer(query: string, hits: Hit[], searched?: string[]): Answer;

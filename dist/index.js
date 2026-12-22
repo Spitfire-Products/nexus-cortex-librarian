@@ -2,7 +2,7 @@ import {
   CONTRACT_VERSION,
   createLibrarian,
   embeddingStatusOf
-} from "./chunk-GYBF362D.js";
+} from "./chunk-NTIE4SU2.js";
 import {
   evaluate,
   evaluateAsync,
@@ -34,10 +34,10 @@ import {
   sortDocuments,
   summarizeLevels,
   verifyAdopt
-} from "./chunk-VAQ3KHOV.js";
+} from "./chunk-WYWSKGDS.js";
 import {
   createLibrarianMCP
-} from "./chunk-RZGMADLB.js";
+} from "./chunk-YLXU4JFA.js";
 import {
   BATCH_MAX,
   DEFAULT_LOCK_WAIT_SEC,
@@ -120,9 +120,9 @@ import {
   tokenize as tokenize2,
   validateRoot,
   withLibraryLock
-} from "./chunk-USCTSULS.js";
+} from "./chunk-CQ4YECZO.js";
 import "./chunk-OLXVLXZK.js";
-import "./chunk-U4BYIW3A.js";
+import "./chunk-LDJPTF4A.js";
 import {
   BUILTIN_CORPUS_ID,
   Bm25,
@@ -157,6 +157,7 @@ import {
   GRAPH_FILE,
   GRAPH_RULES_VERSION,
   GRAPH_VERSION,
+  LOAD_WAIT_ENV,
   LOCAL_HOST,
   LibrarianError,
   LocalEmbedder,
@@ -168,6 +169,7 @@ import {
   PDF_COPY_WORD_EXTENSIONS,
   RERANK_FUSED_KEEP,
   RERANK_MAX_ADMITTED,
+  RERANK_MIN_LISTED_TO_ADMIT,
   RerankError,
   VECTORS_BIN,
   VECTORS_META,
@@ -186,6 +188,7 @@ import {
   cleanPdfCopyBlock,
   cleanVisionBlock,
   closeLocalEmbedders,
+  coldWaitFromEnv,
   compileMetaFilter,
   configFiles,
   defaultEmbedWorkerFile,
@@ -278,7 +281,7 @@ import {
   validateMetaFilter,
   vectorCompat,
   writeVectors
-} from "./chunk-3NH5G7X3.js";
+} from "./chunk-DPHEFOHY.js";
 import "./chunk-RRHMZRWC.js";
 import {
   DEFAULT_CLASS_MAP,
@@ -385,6 +388,7 @@ export {
   GRAPH_RULES_VERSION,
   GRAPH_VERSION,
   HEARTBEAT_MS,
+  LOAD_WAIT_ENV,
   LOCAL_HOST,
   LOCK_FILE,
   LibrarianError,
@@ -411,6 +415,7 @@ export {
   REFUSED_PATHS,
   RERANK_FUSED_KEEP,
   RERANK_MAX_ADMITTED,
+  RERANK_MIN_LISTED_TO_ADMIT,
   RUNTIME_PACKAGE,
   RUNTIME_RANGE,
   RenderError,
@@ -445,6 +450,7 @@ export {
   cleanPdfCopyBlock,
   cleanVisionBlock,
   closeLocalEmbedders,
+  coldWaitFromEnv,
   comparable,
   compareRevision,
   compileGitignore,

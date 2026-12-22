@@ -2,12 +2,16 @@ import { type BackendFactory } from './localBackend.js';
 import { type EngineInit, type LoadedInfo, type Pooling, type WorkerReply, type WorkerRequest } from './localEngine.js';
 /** A question that finds the model not loaded yet waits at most this long. */
 export declare const COLD_QUERY_WAIT_MS = 3000;
+/** The environment variable with which a command-line run says how many seconds its question waits for a model to load (default DEFAULT_LOAD_TIMEOUT_MS). */
+export declare const LOAD_WAIT_ENV = "LIBRARIAN_LOAD_WAIT_SEC";
 /** How long a failed load is remembered (a question does not retry the load before that). */
 export declare const LOAD_FAILURE_MS = 60000;
 /** Default time `prepare()` and the first indexing batch may take to load the model. */
 export declare const DEFAULT_LOAD_TIMEOUT_MS = 60000;
 /** How long `close()` waits for the worker to release the model before it stops the worker anyway. */
 export declare const CLOSE_WAIT_MS = 2000;
+/** The wait of a one-shot process for a model load, in ms: LIBRARIAN_LOAD_WAIT_SEC when it is a number above zero (at most an hour), else DEFAULT_LOAD_TIMEOUT_MS. */
+export declare function coldWaitFromEnv(env?: NodeJS.ProcessEnv): number;
 /** How the embedder is run: tests and hosts only. `backend` (a function, so inline only) replaces the real runtime; `backendModule` does the same inside a worker; `workerFile: null` forces the inline path;
  *  `runtimeFrom` is the file the "where the librarian is installed" lookup starts from. */
 export interface LocalOpts {
@@ -17,6 +21,7 @@ export interface LocalOpts {
     runtimeFrom?: string;
     cwd?: string;
     /** Who uses the embedder (a `createLibrarian` instance passes itself): `close()` of the last owner releases it. Not part of the key that picks the embedder. */ owner?: object;
+    /** 0.12.1, for a process that asks and then ends (the command line sets it): a question that finds a model not loaded waits this long for the load (counted from when the load began) instead of COLD_QUERY_WAIT_MS, and a timeout says so instead of promising anything about a later question. Not part of the key that picks the embedder. */ coldWaitMs?: number;
 }
 /** What the embedder needs from the settings of a library. */
 export interface LocalTarget {
@@ -30,7 +35,8 @@ export interface JobOptions {
     pooling: Pooling;
     maxTokens: number;
     batch: number;
-    timeoutMs: number;
+    timeoutMs: number; /** a question only: see LocalOpts.coldWaitMs */
+    coldWaitMs?: number;
 }
 /** The dist/embedWorker.js next to this code (this code sits in dist/index.js or a dist/chunk-*.js, the same folder); null in a source checkout. */
 export declare function defaultEmbedWorkerFile(fromUrl?: string): string | null;
@@ -90,11 +96,12 @@ export declare class LocalEmbedder {
         timeoutMs?: number;
         retry?: boolean;
     }): Promise<LoadedInfo>;
-    /** 0.12.0: one score per passage, in order (raw logits of a cross-encoder). A rerank is a QUESTION: it goes ahead of queued indexing batches, and one that finds the model not loaded waits at most COLD_QUERY_WAIT_MS. */
+    /** 0.12.0: one score per passage, in order (raw logits of a cross-encoder). A rerank is a QUESTION: it goes ahead of queued indexing batches, and one that finds the model not loaded waits at most COLD_QUERY_WAIT_MS (or `coldWaitMs`, see LocalOpts). */
     rerank(target: EngineInit, query: string, texts: string[], o: {
         maxTokens: number;
         batch: number;
         timeoutMs: number;
+        coldWaitMs?: number;
     }): Promise<number[]>;
     get isClosed(): boolean;
     /** True while a model is being created (a native call that cannot be cancelled: stopping the thread inside it makes the runtime abort the whole process): the embedder's or a reranker's. */
@@ -130,6 +137,7 @@ export declare class LocalReranker {
         maxTokens: number;
         batch: number;
         timeoutMs: number;
+        coldWaitMs?: number;
     }): Promise<number[]>;
     state(): EmbedderState;
     get loadedInfo(): LoadedInfo | null;

@@ -19,7 +19,7 @@ import { extractCorpus, formatExtractSummary } from './extractPhase.js';
 import { doctorExitCode, doctorReportAsync, formatDoctor } from './doctor.js';
 import { embedIndex } from './neural.js';
 import { verifyAdopt } from './embed/adopt.js';
-import { closeLocalEmbedders, DEFAULT_LOAD_TIMEOUT_MS } from './embed/localEmbedder.js';
+import { closeLocalEmbedders, coldWaitFromEnv, DEFAULT_LOAD_TIMEOUT_MS } from './embed/localEmbedder.js';
 import { formatGraphSummary, graphCorpus } from './graphBuild.js';
 import { hasGraphBlock, resolveGraph } from './graphConfig.js';
 import { graphActive } from './graphQuery.js';
@@ -44,7 +44,9 @@ const flag = (n: string): string | undefined => { const i = args.indexOf(n); ret
 const has = (n: string): boolean => args.includes(n);
 const VALUE_FLAGS = ['--corpus', '-k', '--per-file', '--per-document', '--dedupe', '--id', '--title', '--ext', '--exclude', '--meta', '--sort'];
 const positional = args.slice(1).filter((a, i, all) => !a.startsWith('-') && !VALUE_FLAGS.includes(all[i - 1] ?? ''));
-const lib = openLibrary(); const k = Number(flag('-k') ?? 6); const perFile = flag('--per-file') ? Number(flag('--per-file')) : undefined;
+// One command, then this process ends: there is no next question to find a model ready, so a question WAITS for a built-in model to load (LIBRARIAN_LOAD_WAIT_SEC, default 60 s). `serve` left above and keeps the short wait.
+const local = { coldWaitMs: coldWaitFromEnv() };
+const lib = openLibrary(undefined, undefined, { local }); const k = Number(flag('-k') ?? 6); const perFile = flag('--per-file') ? Number(flag('--per-file')) : undefined;
 // `documents <id>`: the library may be given as the first word after the verb (the same as --corpus <id>); both, or two words, is a mistake
 if (cmd === 'documents' && (positional.length > 1 || (flag('--corpus') !== undefined && positional[0] !== undefined && positional[0] !== flag('--corpus')))) { console.error('nexus-librarian: documents takes ONE library: documents <id>, or documents --corpus <id> (nexus-librarian documents --help)'); process.exit(2); }
 const corpus = flag('--corpus') ?? (cmd === 'documents' ? positional[0] : undefined);
@@ -60,7 +62,7 @@ const metaFilter = (ids: readonly string[]): MetaFilter | undefined => {
 };
 /** The end of every command: release the built-in embedder if one was started (its worker thread and the model), let stdout and stderr drain, then leave with the exit code. Nothing is waited for beyond that, so a run never hangs at its end (0.11.1). */
 async function finish(): Promise<never> {
-  // a model that is still being created (a question gave up waiting for it after 3 s) cannot be cut off safely, so the run waits for it, at most DEFAULT_LOAD_TIMEOUT_MS: the answer is already printed
+  // a model that is still being created (a question gave up waiting for it at its load limit) cannot be cut off safely, so the run waits for it, at most DEFAULT_LOAD_TIMEOUT_MS: the answer is already printed
   try { await closeLocalEmbedders({ loadWaitMs: DEFAULT_LOAD_TIMEOUT_MS }); } catch { /* nothing left to release */ }
   await Promise.all([process.stdout, process.stderr].map((st) => new Promise<void>((resolve) => { try { st.write('', () => resolve()); } catch { resolve(); } })));
   return process.exit(process.exitCode ?? 0);
@@ -146,7 +148,7 @@ switch (cmd) {
     console.log(`cases=${r.cases} positives=${r.positives} hit@1=${r.hitAt1}/${r.positives} hit@${k}=${r.hitAtK}/${r.positives} negatives-that-fired=${r.negFire}/${r.negatives}`); for (const m of r.misses) console.log('MISS', m.query.slice(0, 70), '| want', m.expected.join('|'), '| got', m.got.join(', ')); break; }
   case 'doctor': {
     if (corpus && !lib.cfg.corpora.some((c) => c.id === corpus)) { console.error(`No corpus "${corpus}". Known: ${lib.cfg.corpora.map((c) => c.id).join(', ')}.`); process.exit(3); }
-    const r = await doctorReportAsync(lib.cfg, { ...(corpus ? { corpus } : {}), ...(all ? { all } : {}) });
+    const r = await doctorReportAsync(lib.cfg, { ...(corpus ? { corpus } : {}), ...(all ? { all } : {}), local });
     console.log(has('--json') ? JSON.stringify(r, null, 2) : formatDoctor(r)); process.exitCode = doctorExitCode(r); break;
   }
   case 'entity': case 'related': {   // only with a `graph` block (see `graphBlock` above): what the graph of the libraries searched knows, from graph.json alone

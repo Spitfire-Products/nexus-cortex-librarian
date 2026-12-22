@@ -20,6 +20,8 @@ export declare const LOCAL_RERANK_HOST = "in-process";
 export declare const RERANK_FUSED_KEEP = 3;
 /** The most candidates under the embedding floor (not admitted by the search) that a reranker may let into one result, however many it likes (0.12.0). */
 export declare const RERANK_MAX_ADMITTED = 2;
+/** The fewest passages the search DID admit that the reranker's window must hold before any candidate under the floor may be let in (0.12.1). With one or two the bar is a single score and can be very low: in a thin list a passage the reranker scored far below zero came in. */
+export declare const RERANK_MIN_LISTED_TO_ADMIT = 3;
 export interface RerankSettings {
     provider: 'cohere-compatible' | 'tei' | 'local'; /** only with provider "local" */
     local?: LocalRerankSettings; /** empty for the built-in reranker */
@@ -95,7 +97,7 @@ export interface Reranked {
 }
 /** Rerank the fused top of `pool` (all passages, best first, already deduplicated) and return at most `k`. Never throws: every failure keeps the fused order and is reported in `info` and `note`.
  *  `o.extra` (0.12.0): candidates the admission rule of the search did NOT let into `pool` (a neural score under `semanticMin`, a passage only the second word pass found), best first. They join the window behind the pool as
- *  candidates only, and after the blend one is shown ONLY when the reranker's own score puts it above the median of the pool passages in the window (above the best of them when the window holds one or two), and at most RERANK_MAX_ADMITTED (the two it scores highest); the others are dropped. A shown one
+ *  candidates only, and after the blend one is shown ONLY when the window holds at least RERANK_MIN_LISTED_TO_ADMIT pool passages (0.12.1) and the reranker's own score puts it above their median, and at most RERANK_MAX_ADMITTED (the two it scores highest); the others are dropped. A shown one
  *  carries `admittedBy: 'rerank'`. Whenever the reranker is not used or does not answer, the result is `pool` alone, as the search admitted it. */
 export declare function rerankHits(resolved: ResolvedRerank, query: string, pool: Hit[], k: number, o: RerankCall & {
     lexical?: boolean;

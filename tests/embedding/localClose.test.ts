@@ -129,8 +129,9 @@ describe.each(targets)('the command line leaves by itself with the built-in embe
   }, 90000);
   it('a question that gives up waiting for a model that is still loading answers with words, and the run still ends (when the load has finished) with exit code 0', async () => {
     const { f, rt } = setup(); const cli = cliOf(); expect((await run(cli, f, ['index', 'handbook'])).status).toBe(0); slowStub(rt);
-    const s = await run(cli, f, ['search', PARAPHRASE, '--json'], { STUB_CREATE_DELAY_MS: '4500' }); expect(s.signal, s.stderr).toBeNull(); expect(s.status).toBe(0);
-    const j = JSON.parse(s.stdout) as { note?: string }; expect(j.note).toMatch(/still loading/); expect(s.ms).toBeGreaterThanOrEqual(3000); expect(s.ms).toBeLessThan(15000);
+    // 0.12.1: a command waits up to LIBRARIAN_LOAD_WAIT_SEC (default 60) for the load, so giving up needs a limit shorter than the load
+    const s = await run(cli, f, ['search', PARAPHRASE, '--json'], { STUB_CREATE_DELAY_MS: '4500', LIBRARIAN_LOAD_WAIT_SEC: '1' }); expect(s.signal, s.stderr).toBeNull(); expect(s.status).toBe(0);
+    const j = JSON.parse(s.stdout) as { note?: string }; expect(j.note).toMatch(/had not finished loading/); expect(s.ms).toBeGreaterThanOrEqual(4500); expect(s.ms).toBeLessThan(15000);
   }, 90000);
   it('a library without the built-in embedder is unchanged: it ends at once', async () => {
     const f = makeFx(scratch, 'http://127.0.0.1:1/v1', { embedding: null }); const r = await run(cliOf(), f, ['search', LEXICAL, '--json']); expect(r.status).toBe(0); expect(r.signal).toBeNull(); expect(r.ms).toBeLessThan(5000); expect(JSON.parse(r.stdout)).toHaveProperty('hits');

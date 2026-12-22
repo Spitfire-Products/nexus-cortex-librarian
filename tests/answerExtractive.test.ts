@@ -66,13 +66,57 @@ describe('a header block gives way to prose of its own document', () => {
     expect(t[0]).toMatch(/^Tighten the hub bolts.* \[2\]$/); expect(a.text).not.toContain('Document no.'); expect(a.sources.map((s) => s.n)).toEqual([1, 2, 3]); expect(t).toHaveLength(2);
     expect(legacy(Q, hits).split('\n\n')[0]).toMatch(/Document no\. \[1\]$/);   // before, the header block spoke first (its first "sentence" ends at "Document no.")
   });
-  it('a header block speaks when no later passage of its document has prose, and when the prose is of ANOTHER document', () => {
-    const alone = [hit(1, 'hub', HEADER, 0.032, 'T'), hit(2, 'gear', OTHER, 0.03)]; expect(extractiveAnswer(Q, alone).text).toContain('Document no.'); expect(extractiveAnswer(Q, alone).text).toBe(legacy(Q, alone));
-    const justHeaders = [hit(1, 'hub', HEADER, 0.032, 'T'), hit(2, 'hub', HEADER.replace('101', '102'), 0.031, 'T')]; expect(extractiveAnswer(Q, justHeaders).text).toContain('Document no.');
+  it('a header block speaks only when header material is all there is', () => {
+    const only = [hit(1, 'hub', HEADER, 0.032, 'T')]; expect(extractiveAnswer(Q, only).text).toContain('Document no. SOP-101 | Revision A');
+    const justHeaders = [hit(1, 'hub', HEADER, 0.032, 'T'), hit(2, 'gear', HEADER.replace('101', '102'), 0.031, 'T')]; expect(extractiveAnswer(Q, justHeaders).text.split('\n\n').map((l) => /\[(\d)\]$/.exec(l)![1])).toEqual(['1', '2']);
   });
   it('a skipped header block takes no place: three prose passages still speak after it', () => {
     const hits = [hit(1, 'hub', HEADER, 0.032, 'T'), hit(2, 'hub', VALUES, 0.031), hit(3, 'g', OTHER, 0.03), hit(4, 'h', 'The torque wrench is calibrated every twelve months by the quality office.', 0.029)];
     expect(extractiveAnswer(Q, hits).text.split('\n\n').map((l) => /\[(\d)\]$/.exec(l)![1])).toEqual(['2', '3', '4']);
+  });
+});
+
+describe('a header-only fragment is never taken while any passage has a sentence of prose (0.12.1)', () => {
+  const Q = 'how do I clean the glue pot';
+  const PROSE = 'Scrape the warm pot with the wooden paddle. Rinse the glue pot with hot water and leave it upside down to dry.';
+  const FRAGMENTS = {
+    'the title with the number on the next line': '# Glue pot cleaning\n\nDocument no.\nWS-12',
+    'a header with pipes': '# Glue pot cleaning\n\nDocument no. WS-12 | Revision B | Owner: Workshop lead',
+    'a header on separate lines under a plain title': 'Glue pot cleaning\nDoc no: WS-12\nRevision: B\nOwner: Workshop lead',
+    'owner and issue date without a number': '## Glue pot cleaning\nOwner: Workshop lead | Issued 2025-02-01',
+    'a heading alone': '# Cleaning the glue pot at the end of the day',
+  };
+  for (const [name, fragment] of Object.entries(FRAGMENTS)) {
+    it(`${name}: not taken, wherever it ranks, in the same document or another`, () => {
+      for (const file of ['glue', 'other']) for (const fragmentFirst of [true, false]) {
+        const a = hit(1, file, fragment, 0.032); const b = hit(2, 'glue', PROSE, 0.031); const hits = fragmentFirst ? [a, b] : [hit(1, 'glue', PROSE, 0.032), hit(2, file, fragment, 0.031)];
+        const r = extractiveAnswer(Q, hits); expect(r.text, `${file} ${fragmentFirst}`).toBe(`Scrape the warm pot with the wooden paddle. Rinse the glue pot with hot water and leave it upside down to dry. [${fragmentFirst ? 2 : 1}]`); expect(r.sources).toHaveLength(2);
+      }
+    });
+    it(`${name}: alone, it is still shown`, () => { expect(extractiveAnswer(Q, [hit(1, 'glue', fragment, 0.032)]).text).toMatch(/[Gg]lue pot.* \[1\]$/); });
+  }
+  it('a fragment takes no place, so three passages of prose still speak; a weak first passage of prose is not left out', () => {
+    const f = FRAGMENTS['a header with pipes']; const hits = [hit(1, 'x', f, 0.04), hit(2, 'glue', PROSE, 0.012), hit(3, 'b', 'The glue brush is washed in the same water as the pot.', 0.03), hit(4, 'c', 'Clean the bench before the glue has time to set hard.', 0.03)];
+    expect(extractiveAnswer(Q, hits).text.split('\n\n').map((l) => /\[(\d)\]$/.exec(l)![1])).toEqual(['2', '3', '4']);
+  });
+  it('a list of specifications and a table of numbers are not header material', () => {
+    for (const spec of ['## Pot settings\nTemperature: 60 degrees\nCapacity: 2 litres of glue', '| Glue | Temperature |\n|---|---|\n| Hide glue 192 | 60 degrees |']) {
+      const r = extractiveAnswer('pot temperature glue', [hit(1, 's', spec, 0.032), hit(2, 'glue', PROSE, 0.031)]); expect(r.text).toMatch(/60 degrees.* \[1\]/);
+    }
+  });
+  it('inside one passage the heading and its number are passed over and the prose after them is taken', () => {
+    const r = extractiveAnswer(Q, [hit(1, 'glue', 'Document no. WS-12, issued by the workshop.\nScrape the warm pot with the wooden paddle.', 0.032)]); expect(r.text).toContain('Scrape the warm pot');
+  });
+});
+
+describe('the cut into sentences does not end at an abbreviation that goes on with a number or a bracket', () => {
+  const lead = (text: string): string => extractiveAnswer('gauge', [hit(1, 'a', text, 0.03)]).text;
+  it('No., no., Rev., Fig. and Sec.', () => {
+    for (const s of ['Fit the gauge to bench No. 4 before you begin.', 'The gauge is listed as item no. GA-77 in the crib book.', 'The gauge drawing was changed at Rev. 3 of the sheet.', 'Set the gauge as shown in Fig. (b) of the card.', 'The gauge limits are given in Sec. 2.4 of the manual.']) expect(lead(`${s} Then stop.`), s).toBe(`${s} [1]`);
+  });
+  it('and still ends at them when words follow', () => {
+    expect(lead('The gauge was refused and the answer was no. Return the gauge to the crib today.')).toBe('The gauge was refused and the answer was no. Return the gauge to the crib today. [1]');
+    expect(lead('The first gauge answer on the card is a plain no. Nothing else about pins is written there.')).toBe('The first gauge answer on the card is a plain no. [1]');
   });
 });
 
