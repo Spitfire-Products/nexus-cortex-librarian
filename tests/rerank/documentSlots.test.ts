@@ -12,7 +12,7 @@ import { doctorReportAsync, formatDoctor } from '../../src/doctor.js';
 import { embedIndex, resetNeuralHealth } from '../../src/neural.js';
 import { openLibrary, type Library } from '../../src/library.js';
 import { refineBy } from '../../src/perDocument.js';
-import { rerankHits, resolveRerank } from '../../src/rerank.js';
+import { formatRerank, rerankHits, rerankReport, resolveRerank } from '../../src/rerank.js';
 import type { Hit } from '../../src/retrieve.js';
 import { formatStatus, libraryStatus } from '../../src/status.js';
 import { resetCaches } from '../../src/store.js';
@@ -95,10 +95,11 @@ describe('document slots: the first part of the window is one passage per docume
 describe('the setting `rerank.documentSlots`', () => {
   const resolved = (rerank: Record<string, unknown>, corpora: Array<Record<string, unknown>> = []) => resolveRerank({ corpora: [], rerank: { provider: 'tei', baseUrl: 'http://127.0.0.1:9', ...rerank } }, corpora as never, {});
   const slots = (r: ReturnType<typeof resolved>): number | undefined => (r.kind === 'on' ? r.s.documentSlots : undefined);
-  it('the default is "half" of topN, rounded down; a number is from 0 to topN; anything else is reported and nothing is sent', () => {
-    expect(slots(resolved({}))).toBe(12); expect(slots(resolved({ topN: 9 }))).toBe(4); expect(slots(resolved({ topN: 9, documentSlots: 'half' }))).toBe(4);
+  it('the default is 4, never more than half of topN; "half" is half of topN; a number is from 0 to topN; anything else is reported and nothing is sent', () => {
+    expect(slots(resolved({}))).toBe(4); expect(slots(resolved({ topN: 9 }))).toBe(4); expect(slots(resolved({ topN: 7 }))).toBe(3); expect(slots(resolved({ topN: 2 }))).toBe(1);
+    expect(slots(resolved({ documentSlots: 'half' }))).toBe(12); expect(slots(resolved({ topN: 9, documentSlots: 'half' }))).toBe(4);
     expect(slots(resolved({ documentSlots: 0 }))).toBe(0); expect(slots(resolved({ documentSlots: 24 }))).toBe(24);
-    expect(slots(resolveRerank({ corpora: [], rerank: { provider: 'local', model: 'm', modelDir: path.join(scratch, 'm') } }, [], {}))).toBe(6);
+    expect(slots(resolveRerank({ corpora: [], rerank: { provider: 'local', model: 'm', modelDir: path.join(scratch, 'm') } }, [], {}))).toBe(4);
     for (const documentSlots of [-1, 1.5, 25, 'quarter', true]) expect(resolved({ documentSlots }), String(documentSlots)).toEqual({ kind: 'invalid', reason: 'documentSlots must be "half" or a whole number from 0 to topN (24 here)' });
   });
   it('a library may set its own; of the libraries a search reads the largest counts; a bad value names the library', () => {
@@ -107,6 +108,28 @@ describe('the setting `rerank.documentSlots`', () => {
     expect(slots(resolved({ documentSlots: 2 }, [{ id: 'a', rerank: { documentSlots: 0 } }, { id: 'b' }]))).toBe(2);
     expect(slots(resolved({}, [{ id: 'a', rerank: { documentSlots: 'half' } }, { id: 'b', rerank: { documentSlots: 20 } }]))).toBe(20);
     expect(resolved({}, [{ id: 'a', rerank: { documentSlots: 99 } }])).toEqual({ kind: 'invalid', reason: 'library "a": documentSlots must be "half" or a whole number from 0 to topN (24 here)' });
+  });
+  it('null, an object or a list in the top-level block of a configuration file is refused as on a library, with the same sentence (0.13.3 read it as unset)', async () => {
+    for (const documentSlots of [null, {}, [], [3], { n: 3 }]) {
+      const block = await world(MANY, { topN: 4, documentSlots }).lib().searchAsync(Q, { k: 10, ...one });
+      const library = await world(MANY, { topN: 4 }, { rerank: { documentSlots } }).lib().searchAsync(Q, { k: 10, ...one });
+      const say = 'documentSlots must be "half" or a whole number from 0 to topN (4 here)';
+      expect(block.rerank, JSON.stringify(documentSlots)).toEqual({ state: 'failed', order: 'fused', reason: say });
+      expect(library.rerank, JSON.stringify(documentSlots)).toEqual({ state: 'failed', order: 'fused', reason: `library "handbook": ${say}` });
+    }
+    expect(server.requests).toBe(0);
+  });
+  it('status names the value in force and where it comes from when a library sets a smaller one', () => {
+    const line = (rerank: Record<string, unknown>, corpora: Array<Record<string, unknown>>): string => {
+      const env = {} as NodeJS.ProcessEnv;
+      return formatRerank(rerankReport({ corpora: [], rerank: { provider: 'tei', baseUrl: 'http://127.0.0.1:9', ...rerank } }, corpora as never, env)).join('\n');
+    };
+    const lib = (id: string, documentSlots?: number) => ({ id, ...(documentSlots === undefined ? {} : { rerank: { documentSlots } }) });
+    expect(line({}, [lib('m1'), lib('m3', 0)])).toContain('document slots 4 (the default; library m3: 0, and the largest counts)');
+    expect(line({ documentSlots: 7 }, [lib('m1'), lib('m3', 0)])).toContain('document slots 7 (set by the rerank block; library m3: 0, and the largest counts)');
+    expect(line({}, [lib('m1', 20), lib('m3', 0)])).toContain('document slots 20 (set by library m1: 20; library m3: 0, and the largest counts)');
+    expect(line({ documentSlots: 12 }, [lib('m1', 1), lib('m3', 3)])).toContain('document slots 3 (set by library m3: 3; library m1: 1, and the largest counts)');   // (every library has its own: the block counts for none)
+    expect(line({}, [lib('m1', 4), lib('m3', 4)])).toContain('document slots 4 (set by library m1: 4, library m3: 4)');
   });
   it('from the configuration file, per library, through a search', async () => {
     const w = world(MANY, { topN: 4, documentSlots: 0 }, { rerank: { documentSlots: 3 } }); const r = await w.lib().searchAsync(Q, { k: 10, ...one });

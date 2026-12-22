@@ -107,7 +107,7 @@ export interface RerankConfig {
     accountIdEnv?: string;
     /** 0.13.1, any provider: what `blend` mixes. `rank` (default) = the position in the fused order with the position in the reranker's; `similarity` = the passage's meaning similarity from the neural leg (0 when it has none) with the reranker's score, both as they come */ blendBy?: 'rank' | 'similarity';
     /** 0.13.1, any provider: how many of the first passages of the fused order are always in the result (default 3, never more than half of `k`; 0 = none), 0 to 20 */ keepFused?: number;
-    /** 0.13.3, any provider, used only by a search that asks for one result per document (`perDocument` / `dedupe`): how many places of the reranker's window hold the best passage of one document each, 0 to `topN`, or `"half"` (default: half of `topN`, rounded down); 0 = the best `topN` passages of the fused order. A library may set its own (`CorpusConfig.rerank`) */ documentSlots?: number | 'half';
+    /** 0.13.3, any provider, used only by a search that asks for one result per document (`perDocument` / `dedupe`): how many of the first documents are sure of a passage in the reranker's window (their best one), 0 to `topN`, or `"half"` (half of `topN`, rounded down); default 4, never more than half of `topN`; 0 = the best `topN` passages of the fused order. A library may set its own (`CorpusConfig.rerank`) */ documentSlots?: number | 'half';
 }
 /** One pattern of the `graph` block: things the text names by a regular expression (a document number, a part number ...). `regex` is JavaScript syntax; with a capture group the first group is the name, else the whole match. `flags`: some of i, m, s, u. Refused patterns are reported by `doctor`; see graphRegex.ts for the guards. */
 export interface GraphPatternConfig {
@@ -146,7 +146,7 @@ export interface LibrarianConfig {
 export declare const DEFAULT_EXTENSIONS: string[];
 /** The known keys of an `embedding` block, primitive values only (a nested object or array is dropped); validation (types, ranges, the URL) happens where the block is used, so a mistake is REPORTED (doctor, search note) rather than silently replaced by a default. */
 export declare function cleanEmbeddingBlock(raw: unknown): EmbeddingConfig | undefined;
-/** The known keys of a `rerank` block, primitive values only; validation happens where the block is used (rerank.ts), so a mistake is REPORTED rather than silently replaced by a default. */
+/** The known keys of a `rerank` block, primitive values only (`documentSlots`: any value, so that null or a list is refused as it is on a library; 0.13.4); validation happens where the block is used (rerank.ts), so a mistake is REPORTED rather than silently replaced by a default. */
 export declare function cleanRerankBlock(raw: unknown): RerankConfig | undefined;
 /** The configuration files in precedence order (later wins by corpus id). Two locations that resolve to ONE real file (a project folder that is the home folder, a symlink,
  *  $LIBRARIAN_CONFIG pointing at the user file) are listed once, at the LAST position (where the file would have won anyway); a path that does not exist compares by its absolute path. */

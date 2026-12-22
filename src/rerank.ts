@@ -21,8 +21,9 @@ export const DEFAULT_RERANK_TIMEOUT_MS = 6000;
 export const WORKERS_AI_BASE_URL = 'https://api.cloudflare.com/client/v4/accounts/{accountId}/ai/run';
 /** 0.13.1: the most `keepFused` may be. */
 export const MAX_KEEP_FUSED = 20;
-/** 0.13.3: the default of `documentSlots`: how many places of the window of a one-result-per-document search hold the best passage of one document each. `"half"` = half of `topN`, rounded down; a number is used as it is (never more than `topN`). */
-export const DEFAULT_RERANK_DOCUMENT_SLOTS: number | 'half' = 'half';
+/** The default of `documentSlots`: how many of the first documents of a one-result-per-document search are sure of a passage in the reranker's window. Never more than half of `topN`, rounded down (0.13.4; 0.13.3's default was
+ *  half of `topN`, which is what `"half"` still means, and it cost a long document the places of its later passages). */
+export const DEFAULT_RERANK_DOCUMENT_SLOTS = 4;
 /** The built-in reranker (`provider: "local"`, 0.12.0): the weights file a cross-encoder export is usually called, 2 threads and pairs of at most 256 tokens (measured: 0.6 s for 12 passages of about 200 tokens), the best 12 passages, and a time limit
  *  that is a second more than a rerank takes on a loaded machine. Pairs go through the model 8 at a time (a larger batch only costs memory). */
 export const DEFAULT_LOCAL_RERANK_MODEL_FILE = 'model_int8.onnx';
@@ -33,6 +34,8 @@ export const DEFAULT_LOCAL_RERANK_TIMEOUT_MS = 2500;
 export const LOCAL_RERANK_BATCH = 8;
 /** The host name shown for a reranker that runs inside this process. */
 export const LOCAL_RERANK_HOST = 'in-process';
+/** 0.13.4: the places of the reranker's window a one-result-per-document search keeps for candidates under the embedding floor, however long the list is (never more than `documentSlots`). */
+export const RERANK_RESERVED_CANDIDATES = 4;
 /** How many of the best passages of the FUSED order are always kept in the answer window, whatever the reranker thinks (a table scores near zero with a reranker); at most half of the window. */
 export const RERANK_FUSED_KEEP = 3;
 /** The most candidates under the embedding floor (not admitted by the search) that a reranker may let into one result, however many it likes (0.12.0). */
@@ -73,12 +76,13 @@ function commonProblem(b: RerankConfig): string | null {
 const orderSettings = (b: RerankConfig): Pick<RerankSettings, 'blendBy' | 'keepFused'> => ({ ...(b.blendBy === 'similarity' ? { blendBy: 'similarity' as const } : {}), ...(b.keepFused !== undefined && b.keepFused !== RERANK_FUSED_KEEP ? { keepFused: b.keepFused } : {}) });
 type Searched = Pick<CorpusConfig, 'sensitive' | 'rerank'> & { id?: string };
 const slotsOf = (v: number | 'half', topN: number): number => (v === 'half' ? Math.floor(topN / 2) : Math.min(v, topN));
+const defaultSlots = (topN: number): number => Math.min(DEFAULT_RERANK_DOCUMENT_SLOTS, Math.floor(topN / 2));
 /** 0.13.3: `documentSlots` of a search: each library it reads says its own value or takes the block's (else the default), and the LARGEST counts, because the reranker is asked once for all of them. A value that cannot be used is a sentence. */
 function documentSlotsOf(b: RerankConfig, searched: readonly Searched[], topN: number): { slots: number; own?: Record<string, number> } | { problem: string } {
   const bad = (v: unknown): boolean => v !== undefined && v !== 'half' && !isInt(v, 0, topN); const say = `documentSlots must be "half" or a whole number from 0 to topN (${topN} here)`;
   if (bad(b.documentSlots)) return { problem: say };
   const wrong = searched.find((c) => bad(c.rerank?.documentSlots)); if (wrong) return { problem: `library "${wrong.id ?? ''}": ${say}` };
-  const block = slotsOf(b.documentSlots ?? DEFAULT_RERANK_DOCUMENT_SLOTS, topN);
+  const block = b.documentSlots === undefined ? defaultSlots(topN) : slotsOf(b.documentSlots, topN);
   const own = Object.fromEntries(searched.flatMap((c) => (c.rerank?.documentSlots === undefined ? [] : [[c.id ?? '', slotsOf(c.rerank.documentSlots, topN)] as const])));
   const each = searched.map((c) => (c.rerank?.documentSlots === undefined ? block : slotsOf(c.rerank.documentSlots, topN)));
   return { slots: each.length ? Math.max(...each) : block, ...(Object.keys(own).length ? { own } : {}) };
@@ -270,7 +274,7 @@ export function arrangeWindow(order: readonly number[], pool: number, k: number,
 
 /** How a search's reranking went (present on a result only when a `rerank` block is configured). `order`: `blend` = the passages are in blend order (the first `candidates` were reranked), `fused` = the fused order, untouched.
  *  The reason names no host and no model. */
-export interface RerankInfo { state: 'ok' | 'failed' | 'off' | 'skipped'; order: 'blend' | 'fused'; /** why, for a state that is not ok */ reason?: string; /** 0.12.0, the built-in reranker only, a state that is not ok: the one thing to do about it */ fix?: string; /** ok only */ blend?: number; /** ok only: how many passages were sent */ candidates?: number; /** 0.13.1, ok only, when the order is the blend of meaning similarity and reranker score (`blendBy: "similarity"`) */ blendBy?: 'similarity'; /** 0.13.2, ok only, when the search asked for the per-document step (`perDocument` / `dedupe`): that step ran AFTER the reranker, on the reranked order (without the field it ran on the fused order) */ perDocumentAfter?: true; /** 0.13.3, ok only, with the per-document step: how many places of the window went to the best passage of a document each (`documentSlots`); absent when none did */ documentSlots?: number }
+export interface RerankInfo { state: 'ok' | 'failed' | 'off' | 'skipped'; order: 'blend' | 'fused'; /** why, for a state that is not ok */ reason?: string; /** 0.12.0, the built-in reranker only, a state that is not ok: the one thing to do about it */ fix?: string; /** ok only */ blend?: number; /** ok only: how many passages were sent */ candidates?: number; /** 0.13.1, ok only, when the order is the blend of meaning similarity and reranker score (`blendBy: "similarity"`) */ blendBy?: 'similarity'; /** 0.13.2, ok only, when the search asked for the per-document step (`perDocument` / `dedupe`): that step ran AFTER the reranker, on the reranked order (without the field it ran on the fused order) */ perDocumentAfter?: true; /** 0.13.3, ok only, with the per-document step: how many of the first `documentSlots` documents of the list have their best passage in the window; absent when none */ documentSlots?: number }
 export interface Reranked { hits: Hit[]; info: RerankInfo; /** only when the reranker is configured and did not answer (or is switched off): the sentence for the result's `note` */ note?: string }
 
 const textOf = (h: Hit, maxChars: number): string => (h.heading ? `${h.heading}\n${h.text}` : h.text).slice(0, maxChars);
@@ -289,24 +293,38 @@ function reduceReranked(reduce: (hits: Hit[]) => Hit[], ordered: Hit[], window: 
   return kept.filter((_, i) => take.has(i));
 }
 
-/** 0.13.3: the reranker's window of a search with the per-document step. `all` = the passages of the list (`listed` of them, fused order) followed by the meaning-only candidates; `owed` = how many of those candidates 0.13.1
- *  would have sent (its window held the list AFTER the step, so there was room). Picked, in this order: (a) the best passage of each of the first `slots` documents (what the step keeps says which passages are one document);
- *  (b) the owed candidates, at most `slots` of them; (c) the next passages of `all`, until there are `topN`. Returns the positions in `all`, ascending (the order they are sent in) and how many (a) took. `slots` 0 = the
- *  first `topN` of `all`. */
+/** The reranker's window of a search with the per-document step. `all` = the passages of the list (`listed` of them, fused order) followed by the candidates the search did not admit (meaning only, under the floor);
+ *  `owed` = how many of those candidates 0.13.1 would have sent (its window held the list AFTER the step, so there was room). Returns the positions in `all`, ascending (the order they are sent in) and how many of
+ *  the first `slots` documents have their best passage in the window.
+ *  (1) The candidates get the places the list leaves, and at least min(`slots`, RERANK_RESERVED_CANDIDATES) of the owed ones get one even when it leaves fewer (0.13.4); that reserve never leaves the list fewer than
+ *  RERANK_MIN_LISTED_TO_ADMIT places (none of them could be let in then).
+ *  (2) The list fills the other places in fused order.
+ *  (3) Then each of the first `slots` documents of the list that has no passage there gets one: its best passage takes the place of the LOWEST-ranked passage of the document with the most passages in the window.
+ *  A candidate never counts as a document here (0.13.4: in 0.13.3 it did, and candidates could fill most of the window). `slots` 0 = the first `topN` of `all`. */
 function documentWindow(all: Hit[], listed: number, owed: number, reduce: (hits: Hit[]) => Hit[], topN: number, slots: number): { picked: number[]; covered: number } {
-  const picked = new Set<number>(); let covered = 0;
+  const left = Math.max(0, topN - listed);
+  const reserve = Math.max(0, Math.min(owed, slots, RERANK_RESERVED_CANDIDATES, topN - RERANK_MIN_LISTED_TO_ADMIT));
+  const held = Math.max(Math.min(left, all.length - listed), reserve);
+  const picked = new Set<number>(); for (let i = 0; i < Math.min(listed, topN - held); i++) picked.add(i);
+  for (let i = listed; i < listed + held; i++) picked.add(i);
+  let covered = 0;
   if (slots > 0) {
-    const eligible = all.slice(0, listed + owed); const passage = (h: Hit): string => `${h.corpus}\u0000${h.rel}\u0000${h.start}\u0000${h.end}`;
-    const at = new Map<string, number>(); eligible.forEach((h, i) => { if (!at.has(passage(h))) at.set(passage(h), i); });
-    const documents = new Set<string>();
-    for (const h of reduce(eligible)) {
-      if (covered >= Math.min(slots, topN)) break;
-      const document = `${h.corpus}\u0000${h.rel}`; const i = at.get(passage(h)); if (i === undefined || documents.has(document)) continue;
-      documents.add(document); picked.add(i); covered++;
+    const list = all.slice(0, listed); const kept = reduce(list);   // (best first; what the step keeps says which files are one document)
+    const file = (h: Hit, rel = h.rel): string => `${h.corpus}\u0000${rel}`; const passage = (h: Hit): string => `${file(h)}\u0000${h.start}\u0000${h.end}`;
+    const sameAs = new Map<string, string>(); for (const h of kept) for (const rel of h.alsoIn ?? []) sameAs.set(file(h, rel), file(h));
+    const documentOf = (h: Hit): string => sameAs.get(file(h)) ?? file(h);
+    const at = new Map<string, number>(); list.forEach((h, i) => { if (!at.has(passage(h))) at.set(passage(h), i); });
+    const best = new Map<string, number>(); for (const h of kept) { if (best.size >= slots) break; const i = at.get(passage(h)); if (i !== undefined && !best.has(documentOf(h))) best.set(documentOf(h), i); }
+    for (const [document, i] of best) {
+      const places = new Map<string, number[]>(); for (const j of [...picked].sort((a, b) => a - b)) if (j < listed) { const d = documentOf(all[j]!); places.set(d, [...(places.get(d) ?? []), j]); }
+      if (!places.has(document)) {
+        const most = [...places.values()].sort((a, b) => b.length - a.length || b[b.length - 1]! - a[a.length - 1]!)[0];
+        if (!most || most.length < 2) break;   // (every document in the window has one passage there: nothing to give up without losing another)
+        picked.delete(most[most.length - 1]!); picked.add(i);
+      }
+      covered++;
     }
-    for (let i = listed, held = 0; i < listed + owed && held < slots && picked.size < topN; i++) if (!picked.has(i)) { picked.add(i); held++; }
   }
-  for (let i = 0; i < all.length && picked.size < topN; i++) picked.add(i);
   return { picked: [...picked].sort((a, b) => a - b), covered };
 }
 
@@ -315,7 +333,7 @@ function documentWindow(all: Hit[], listed: number, owed: number, reduce: (hits:
  *  candidates only, and after the blend one is shown ONLY when the window holds at least RERANK_MIN_LISTED_TO_ADMIT pool passages (0.12.1) and the reranker's own score puts it above their median, and at most RERANK_MAX_ADMITTED (the two it scores highest); the others are dropped. A shown one
  *  carries `admittedBy: 'rerank'`. Whenever the reranker is not used or does not answer, the result is `pool` alone, as the search admitted it.
  *  `o.perDocument` (0.13.2): the per-document step of the search. `candidates` = the passages before that step (best first; `pool` is what the step made of them). The window is then cut from `candidates` (0.13.3:
- *  `documentWindow`, with `documentSlots` places for one passage of a document each), and the step runs on the reranked order (`reduceReranked`). A passage of `candidates` that is not sent follows the reranked ones in
+ *  `documentWindow`, which makes sure the first `documentSlots` documents have a passage in it), and the step runs on the reranked order (`reduceReranked`). A passage of `candidates` that is not sent follows the reranked ones in
  *  fused order. Every path on which the reranker is not used or does not answer still returns `pool`. */
 export async function rerankHits(resolved: ResolvedRerank, query: string, pool: Hit[], k: number, o: RerankCall & { lexical?: boolean; extra?: Hit[]; perDocument?: { candidates: Hit[]; reduce: (hits: Hit[]) => Hit[] } }): Promise<Reranked> {
   if (resolved.kind === 'none') return { hits: cut(pool, k), info: { state: 'skipped', order: 'fused' } };
@@ -327,7 +345,7 @@ export async function rerankHits(resolved: ResolvedRerank, query: string, pool: 
   const extra = list.length ? (o.extra ?? []) : [];   // nothing admitted = nothing to rerank, and no candidate is let in on its own
   const all = [...list, ...extra];
   const window = o.perDocument
-    ? documentWindow(all, list.length, Math.min(extra.length, Math.max(0, s.topN - pool.length)), o.perDocument.reduce, s.topN, s.documentSlots ?? slotsOf(DEFAULT_RERANK_DOCUMENT_SLOTS, s.topN))
+    ? documentWindow(all, list.length, Math.min(extra.length, Math.max(0, s.topN - pool.length)), o.perDocument.reduce, s.topN, s.documentSlots ?? defaultSlots(s.topN))
     : { picked: all.slice(0, s.topN).map((_, i) => i), covered: 0 };
   const head = window.picked.map((i) => all[i]!); const admitted = window.picked.filter((i) => i < list.length).length;   // (the list's passages come first in the window, the candidates behind them)
   if (head.length < 2 || admitted < 1) return fusedKept('fewer than two passages', 'skipped', pool, k);
@@ -363,7 +381,7 @@ export async function rerankHits(resolved: ResolvedRerank, query: string, pool: 
 /** off = switched off (reason); invalid = the block cannot be used (reason); configured = settings are valid (the endpoint is not probed: `status`); ok | timeout | error = the endpoint answered a probe or not (`doctor`). The built-in reranker is also `error` (with `fix`) when a file or the runtime is missing, which `status` can see without loading anything. */
 export type RerankState = 'off' | 'invalid' | 'configured' | 'ok' | 'timeout' | 'error';
 export interface RerankReport {
-  state: RerankState; reason?: string; provider?: 'cohere-compatible' | 'tei' | 'local' | 'workers-ai'; /** 0.13.1, only when set to "similarity" */ blendBy?: 'similarity'; /** 0.13.1, only when not the default */ keepFused?: number; /** 0.13.3, only when `documentSlots` is set (in the block or by a library): the places a one-result-per-document search over these libraries gives to one passage of a document each */ documentSlots?: number; /** 0.13.3, only when a library sets its own: those values, by library id */ libraryDocumentSlots?: Record<string, number>; host?: string; private?: boolean; model?: string; topN?: number; blend?: number; maxChars?: number; timeoutMs?: number;
+  state: RerankState; reason?: string; provider?: 'cohere-compatible' | 'tei' | 'local' | 'workers-ai'; /** 0.13.1, only when set to "similarity" */ blendBy?: 'similarity'; /** 0.13.1, only when not the default */ keepFused?: number; /** 0.13.3, only when `documentSlots` is set (in the block or by a library): the places a one-result-per-document search over these libraries gives to one passage of a document each */ documentSlots?: number; /** 0.13.3, only when a library sets its own: those values, by library id */ libraryDocumentSlots?: Record<string, number>; /** 0.13.4, only when libraries set their own and the value in force is none of them: where it comes from */ documentSlotsFrom?: 'block' | 'default'; host?: string; private?: boolean; model?: string; topN?: number; blend?: number; maxChars?: number; timeoutMs?: number;
   /** a key variable is named and is (not) set in the environment: its value is never shown */ keySet?: boolean; probe?: { state: 'ok' | 'timeout' | 'error'; ms: number; message?: string };
   /** only with the built-in reranker (`provider: "local"`): the one thing to do about a state that is not ready or ok */ fix?: string; /** the files and runtime found, the hashes and the load time of what is loaded */ local?: LocalRerankFacts;
 }
@@ -376,7 +394,8 @@ export function rerankReport(cfg: LibrarianConfig, libraries: readonly Searched[
   if (r.kind === 'off') return { state: 'off', reason: r.reason, ...named };
   if (r.kind === 'invalid') return { state: 'invalid', reason: r.reason, ...named };
   const s = r.s; const ds = documentSlotsOf(b, libraries, s.topN); const own = 'own' in ds ? ds.own : undefined; const slotsSet = b.documentSlots !== undefined || own !== undefined;   // (unset = the lines and the JSON of 0.13.2, as for blendBy and keepFused)
-  const base = { provider: s.provider, host: s.host, private: s.private, ...(s.model ? { model: s.model } : {}), topN: s.topN, ...(slotsSet && s.documentSlots !== undefined ? { documentSlots: s.documentSlots } : {}), ...(own ? { libraryDocumentSlots: own } : {}), blend: s.blend, maxChars: s.maxChars, timeoutMs: s.timeoutMs, ...(s.blendBy ? { blendBy: s.blendBy } : {}), ...(s.keepFused !== undefined ? { keepFused: s.keepFused } : {}) };
+  const fromBlock = own !== undefined && s.documentSlots !== undefined && !Object.values(own).includes(s.documentSlots) ? (b.documentSlots !== undefined ? 'block' as const : 'default' as const) : undefined;
+  const base = { provider: s.provider, host: s.host, private: s.private, ...(s.model ? { model: s.model } : {}), topN: s.topN, ...(slotsSet && s.documentSlots !== undefined ? { documentSlots: s.documentSlots } : {}), ...(own ? { libraryDocumentSlots: own } : {}), ...(fromBlock ? { documentSlotsFrom: fromBlock } : {}), blend: s.blend, maxChars: s.maxChars, timeoutMs: s.timeoutMs, ...(s.blendBy ? { blendBy: s.blendBy } : {}), ...(s.keepFused !== undefined ? { keepFused: s.keepFused } : {}) };
   if (s.provider === 'local') {
     const facts = localRerankFacts(s.local!, { ...(local ? { local } : {}) });
     return facts.problem ? { state: 'error', reason: facts.problem.reason, fix: facts.problem.fix, ...base, local: facts } : { state: 'configured', ...base, local: facts };
@@ -403,8 +422,15 @@ export async function probeRerank(cfg: LibrarianConfig, libraries: readonly Sear
   catch (e) { const ee = e as RerankError; const timeout = ee instanceof RerankError && ee.state === 'timeout'; return { ...report, state: timeout ? 'timeout' : 'error', probe: { state: timeout ? 'timeout' : 'error', ms: Date.now() - t0, message: ee instanceof RerankError ? ee.message : 'the endpoint failed' } }; }
 }
 
-/** 0.13.3: the document slots on the settings line, with the libraries that set their own. */
-const slotsLabel = (r: RerankReport): string => (r.documentSlots === undefined ? '' : `, document slots ${r.documentSlots}${r.libraryDocumentSlots ? ` (set by ${Object.entries(r.libraryDocumentSlots).map(([id, n]) => `library ${id}: ${n}`).join(', ')})` : ''}`);
+/** 0.13.3: the document slots on the settings line. When libraries set their own: where the value in force (the largest) comes from, then the libraries that say a smaller one (0.13.4). */
+function slotsLabel(r: RerankReport): string {
+  if (r.documentSlots === undefined) return '';
+  const own = Object.entries(r.libraryDocumentSlots ?? {}); if (!own.length) return `, document slots ${r.documentSlots}`;
+  const say = (list: typeof own): string => list.map(([id, n]) => `library ${id}: ${n}`).join(', ');
+  const by = own.filter(([, n]) => n === r.documentSlots); const smaller = own.filter(([, n]) => n !== r.documentSlots);
+  const from = by.length ? `set by ${say(by)}` : r.documentSlotsFrom === 'block' ? 'set by the rerank block' : 'the default';
+  return `, document slots ${r.documentSlots} (${from}${smaller.length ? `; ${say(smaller)}, and the largest counts` : ''})`;
+}
 /** ` of similarity and score, keeps 0 of the fused order`: only what is not the default is said. */
 const orderLabel = (r: RerankReport): string => `${r.blendBy === 'similarity' ? ' of meaning similarity and reranker score' : ''}${r.keepFused !== undefined ? `, first ${r.keepFused} of the fused order always kept` : ''}`;
 const mb = (b: number): string => `${Math.round(b / 104857.6) / 10} MB`;

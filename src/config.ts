@@ -46,7 +46,7 @@ export interface RerankConfig { provider?: 'cohere-compatible' | 'tei' | 'local'
   /** 0.13.1, provider `workers-ai`: the account in the default address (needed unless `baseUrl` is given), or */ accountId?: string; /** the NAME of an environment variable that holds it */ accountIdEnv?: string;
   /** 0.13.1, any provider: what `blend` mixes. `rank` (default) = the position in the fused order with the position in the reranker's; `similarity` = the passage's meaning similarity from the neural leg (0 when it has none) with the reranker's score, both as they come */ blendBy?: 'rank' | 'similarity';
   /** 0.13.1, any provider: how many of the first passages of the fused order are always in the result (default 3, never more than half of `k`; 0 = none), 0 to 20 */ keepFused?: number;
-  /** 0.13.3, any provider, used only by a search that asks for one result per document (`perDocument` / `dedupe`): how many places of the reranker's window hold the best passage of one document each, 0 to `topN`, or `"half"` (default: half of `topN`, rounded down); 0 = the best `topN` passages of the fused order. A library may set its own (`CorpusConfig.rerank`) */ documentSlots?: number | 'half'; }
+  /** 0.13.3, any provider, used only by a search that asks for one result per document (`perDocument` / `dedupe`): how many of the first documents are sure of a passage in the reranker's window (their best one), 0 to `topN`, or `"half"` (half of `topN`, rounded down); default 4, never more than half of `topN`; 0 = the best `topN` passages of the fused order. A library may set its own (`CorpusConfig.rerank`) */ documentSlots?: number | 'half'; }
 /** One pattern of the `graph` block: things the text names by a regular expression (a document number, a part number ...). `regex` is JavaScript syntax; with a capture group the first group is the name, else the whole match. `flags`: some of i, m, s, u. Refused patterns are reported by `doctor`; see graphRegex.ts for the guards. */
 export interface GraphPatternConfig { kind?: string; regex?: string; flags?: string }
 /** Optional entity graph made by RULES from the passages of a library at `index` / `refresh` time (no model, no network). `mode` is `rules` (the only one). `patterns`: your own identifier patterns, added to the built-in ones (standards numbers, document numbers, labelled part numbers); `defaultPatterns: false` leaves the built-in ones out. `kinds`: keep only these kinds of entity. `topics: false`: no heading nodes. `mergeCopies: false`: files that differ only by their extension (`Manual.docx`, `Manual.pdf`) stay two documents (default true: one document, which lists its copies). Caps: `maxEntities` (default 5000) and `maxRelations` (default 20000): entities or relations beyond them are dropped, and that is said (`truncated`); `maxMentions` (default 100) only shortens the list of passages an entity names (its true count stays). */
@@ -69,11 +69,11 @@ export function cleanEmbeddingBlock(raw: unknown): EmbeddingConfig | undefined {
 }
 
 const RERANK_KEYS = ['provider', 'baseUrl', 'model', 'apiKeyEnv', 'topN', 'blend', 'maxChars', 'timeoutMs', 'private', 'modelDir', 'modelFile', 'runtimeDir', 'threads', 'maxTokens', 'accountId', 'accountIdEnv', 'blendBy', 'keepFused', 'documentSlots'] as const;
-/** The known keys of a `rerank` block, primitive values only; validation happens where the block is used (rerank.ts), so a mistake is REPORTED rather than silently replaced by a default. */
+/** The known keys of a `rerank` block, primitive values only (`documentSlots`: any value, so that null or a list is refused as it is on a library; 0.13.4); validation happens where the block is used (rerank.ts), so a mistake is REPORTED rather than silently replaced by a default. */
 export function cleanRerankBlock(raw: unknown): RerankConfig | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
   const out: Record<string, unknown> = {};
-  for (const k of RERANK_KEYS) { const v = (raw as Record<string, unknown>)[k]; if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') out[k] = v; }
+  for (const k of RERANK_KEYS) { const v = (raw as Record<string, unknown>)[k]; if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean' || (k === 'documentSlots' && v !== undefined)) out[k] = v; }
   return out as RerankConfig;
 }
 

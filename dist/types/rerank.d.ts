@@ -10,8 +10,9 @@ export declare const DEFAULT_RERANK_TIMEOUT_MS = 6000;
 export declare const WORKERS_AI_BASE_URL = "https://api.cloudflare.com/client/v4/accounts/{accountId}/ai/run";
 /** 0.13.1: the most `keepFused` may be. */
 export declare const MAX_KEEP_FUSED = 20;
-/** 0.13.3: the default of `documentSlots`: how many places of the window of a one-result-per-document search hold the best passage of one document each. `"half"` = half of `topN`, rounded down; a number is used as it is (never more than `topN`). */
-export declare const DEFAULT_RERANK_DOCUMENT_SLOTS: number | 'half';
+/** The default of `documentSlots`: how many of the first documents of a one-result-per-document search are sure of a passage in the reranker's window. Never more than half of `topN`, rounded down (0.13.4; 0.13.3's default was
+ *  half of `topN`, which is what `"half"` still means, and it cost a long document the places of its later passages). */
+export declare const DEFAULT_RERANK_DOCUMENT_SLOTS = 4;
 /** The built-in reranker (`provider: "local"`, 0.12.0): the weights file a cross-encoder export is usually called, 2 threads and pairs of at most 256 tokens (measured: 0.6 s for 12 passages of about 200 tokens), the best 12 passages, and a time limit
  *  that is a second more than a rerank takes on a loaded machine. Pairs go through the model 8 at a time (a larger batch only costs memory). */
 export declare const DEFAULT_LOCAL_RERANK_MODEL_FILE = "model_int8.onnx";
@@ -22,6 +23,8 @@ export declare const DEFAULT_LOCAL_RERANK_TIMEOUT_MS = 2500;
 export declare const LOCAL_RERANK_BATCH = 8;
 /** The host name shown for a reranker that runs inside this process. */
 export declare const LOCAL_RERANK_HOST = "in-process";
+/** 0.13.4: the places of the reranker's window a one-result-per-document search keeps for candidates under the embedding floor, however long the list is (never more than `documentSlots`). */
+export declare const RERANK_RESERVED_CANDIDATES = 4;
 /** How many of the best passages of the FUSED order are always kept in the answer window, whatever the reranker thinks (a table scores near zero with a reranker); at most half of the window. */
 export declare const RERANK_FUSED_KEEP = 3;
 /** The most candidates under the embedding floor (not admitted by the search) that a reranker may let into one result, however many it likes (0.12.0). */
@@ -107,7 +110,7 @@ export interface RerankInfo {
     blend?: number; /** ok only: how many passages were sent */
     candidates?: number; /** 0.13.1, ok only, when the order is the blend of meaning similarity and reranker score (`blendBy: "similarity"`) */
     blendBy?: 'similarity'; /** 0.13.2, ok only, when the search asked for the per-document step (`perDocument` / `dedupe`): that step ran AFTER the reranker, on the reranked order (without the field it ran on the fused order) */
-    perDocumentAfter?: true; /** 0.13.3, ok only, with the per-document step: how many places of the window went to the best passage of a document each (`documentSlots`); absent when none did */
+    perDocumentAfter?: true; /** 0.13.3, ok only, with the per-document step: how many of the first `documentSlots` documents of the list have their best passage in the window; absent when none */
     documentSlots?: number;
 }
 export interface Reranked {
@@ -120,7 +123,7 @@ export interface Reranked {
  *  candidates only, and after the blend one is shown ONLY when the window holds at least RERANK_MIN_LISTED_TO_ADMIT pool passages (0.12.1) and the reranker's own score puts it above their median, and at most RERANK_MAX_ADMITTED (the two it scores highest); the others are dropped. A shown one
  *  carries `admittedBy: 'rerank'`. Whenever the reranker is not used or does not answer, the result is `pool` alone, as the search admitted it.
  *  `o.perDocument` (0.13.2): the per-document step of the search. `candidates` = the passages before that step (best first; `pool` is what the step made of them). The window is then cut from `candidates` (0.13.3:
- *  `documentWindow`, with `documentSlots` places for one passage of a document each), and the step runs on the reranked order (`reduceReranked`). A passage of `candidates` that is not sent follows the reranked ones in
+ *  `documentWindow`, which makes sure the first `documentSlots` documents have a passage in it), and the step runs on the reranked order (`reduceReranked`). A passage of `candidates` that is not sent follows the reranked ones in
  *  fused order. Every path on which the reranker is not used or does not answer still returns `pool`. */
 export declare function rerankHits(resolved: ResolvedRerank, query: string, pool: Hit[], k: number, o: RerankCall & {
     lexical?: boolean;
@@ -139,7 +142,8 @@ export interface RerankReport {
     blendBy?: 'similarity'; /** 0.13.1, only when not the default */
     keepFused?: number; /** 0.13.3, only when `documentSlots` is set (in the block or by a library): the places a one-result-per-document search over these libraries gives to one passage of a document each */
     documentSlots?: number; /** 0.13.3, only when a library sets its own: those values, by library id */
-    libraryDocumentSlots?: Record<string, number>;
+    libraryDocumentSlots?: Record<string, number>; /** 0.13.4, only when libraries set their own and the value in force is none of them: where it comes from */
+    documentSlotsFrom?: 'block' | 'default';
     host?: string;
     private?: boolean;
     model?: string;
