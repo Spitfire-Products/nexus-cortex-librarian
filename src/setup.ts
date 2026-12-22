@@ -214,7 +214,7 @@ async function countChunks(files: string[]): Promise<number> {
   for (const f of files) {
     if (isExtractExt(path.extname(f))) continue;   // document files are read by the extraction phase, never as text
     let raw = ''; try { raw = fs.readFileSync(f, 'utf8'); } catch { continue; }
-    n += chunkText(f, raw, path.extname(f).toLowerCase()).length;
+    n += chunkText(f, raw, path.extname(f).toLowerCase(), undefined, { hygiene: true }).length;
     if (Date.now() - t >= 20) { await new Promise<void>((r) => setImmediate(r)); t = Date.now(); }
   }
   return n;

@@ -793,6 +793,178 @@ function storeRoot(cfg, env = process.env) {
   return cfg.storeDir ?? path2.join(env.CORTEX_HOME || env.HOME || os2.homedir(), ".cortex", "librarian");
 }
 
+// src/mdHygiene.ts
+var MD_HYGIENE_VERSION = 1;
+var isMarkdownExt = (ext) => ext === ".md" || ext === ".mdx" || ext === ".markdown";
+var FRONT_MATTER_MAX_LINES = 100;
+var RULE_LINE = /^---[ \t]*$/;
+var KEY_LINE = /^[\p{L}_][\p{L}\p{N}_ .\-()/]{0,63}:(?:[ \t]|$)/u;
+var MORE_LINE = /^(?:[ \t]*$|[ \t]+\S|-(?:[ \t]|$))/;
+function frontMatterLines(lines) {
+  if (!RULE_LINE.test((lines[0] ?? "").replace(/^\uFEFF/, "")) || !KEY_LINE.test(lines[1] ?? "")) return 0;
+  for (let i = 2; i < Math.min(lines.length, FRONT_MATTER_MAX_LINES); i++) {
+    const l = lines[i];
+    if (RULE_LINE.test(l)) return i + 1;
+    if (!KEY_LINE.test(l) && !MORE_LINE.test(l)) return 0;
+  }
+  return 0;
+}
+var FENCE_OPEN = /^[ \t]*(?:(?:>|[-*+]|\d{1,9}[.)])[ \t]*)*(`{3,}(?=[^`]*$)|~{3,})/;
+var INDENTED = /^(?: {4}| {0,3}\t)/;
+var LIST_ITEM = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/;
+var PARAGRAPH_END = /\n(?=[ \t]*(?:\n|$)|[ \t]*(?:`{3}|~{3})|#{1,6}[ \t])/g;
+var BLANK = /^[ \t]*(?:(?:>|[-*+]|\d{1,9}[.)])[ \t]+)*$/;
+var ANCHOR = /<a(?=\s)[^<>]*?(?:\/>|>[ \t]*\n?[ \t]*<\/a[ \t]*>)/iy;
+function noiseRanges(text2) {
+  const out = [];
+  const special = /\\[^\n]|`+|<!--|<a(?=\s)|\n/gi;
+  let lineStart = 0;
+  let blankUpTo = 0;
+  let atLineStart = true;
+  let previousBlank = true;
+  let inCode = false;
+  let inList = false;
+  let noCommentEnd = false;
+  const unpaired = /* @__PURE__ */ new Map();
+  let ends = -1;
+  const paragraphEnd = (from) => {
+    if (from > ends) {
+      PARAGRAPH_END.lastIndex = from;
+      const m = PARAGRAPH_END.exec(text2);
+      ends = m ? m.index : text2.length;
+    }
+    return ends;
+  };
+  let pos = 0;
+  while (pos < text2.length) {
+    if (atLineStart) {
+      atLineStart = false;
+      lineStart = pos;
+      blankUpTo = pos;
+      let eol = text2.indexOf("\n", pos);
+      if (eol < 0) eol = text2.length;
+      const line = text2.slice(pos, eol);
+      const blank = line.trim() === "";
+      const indented = INDENTED.test(line);
+      inCode = !blank && indented && !inList && (previousBlank || inCode);
+      previousBlank = blank;
+      if (!blank && !indented) inList = LIST_ITEM.test(line);
+      const fence = inCode ? null : FENCE_OPEN.exec(line);
+      if (fence) {
+        const close = new RegExp(`\\n[ \\t]*(?:>[ \\t]*)*${fence[1][0]}{${fence[1].length},}[ \\t]*(?=\\n|$)`, "g");
+        close.lastIndex = eol;
+        const m2 = close.exec(text2);
+        pos = m2 ? m2.index + m2[0].length + 1 : text2.length;
+        atLineStart = true;
+        previousBlank = false;
+        continue;
+      }
+      if (inCode || blank) {
+        pos = eol + 1;
+        atLineStart = true;
+        continue;
+      }
+    }
+    special.lastIndex = pos;
+    const m = special.exec(text2);
+    if (!m) break;
+    const at = m.index;
+    const tok = m[0];
+    pos = at + tok.length;
+    if (tok === "\n") {
+      atLineStart = true;
+      continue;
+    }
+    if (tok[0] === "\\") continue;
+    if (tok[0] === "`") {
+      const n3 = tok.length;
+      if (pos < (unpaired.get(n3) ?? 0)) continue;
+      const end = paragraphEnd(pos);
+      const run = new RegExp(`(?<!\`)\`{${n3}}(?!\`)`, "g");
+      run.lastIndex = pos;
+      const c = run.exec(text2.slice(0, end));
+      if (!c) {
+        unpaired.set(n3, end);
+        continue;
+      }
+      const nl2 = text2.slice(pos, c.index).lastIndexOf("\n");
+      if (nl2 >= 0) {
+        lineStart = pos + nl2 + 1;
+        blankUpTo = lineStart;
+      }
+      pos = c.index + n3;
+      blankUpTo = Math.min(blankUpTo, lineStart);
+      continue;
+    }
+    let stop = -1;
+    if (tok === "<!--") {
+      if (noCommentEnd) continue;
+      const close = text2.indexOf("-->", at + 2);
+      if (close < 0) {
+        noCommentEnd = true;
+        continue;
+      }
+      if (!BLANK.test(text2.slice(blankUpTo, at)) && close >= paragraphEnd(at)) continue;
+      stop = close + 3;
+    } else {
+      ANCHOR.lastIndex = at;
+      const a = ANCHOR.exec(text2);
+      if (!a || !/\s(?:id|name)\s*=/i.test(a[0]) || /\shref\s*=/i.test(a[0])) continue;
+      stop = at + a[0].length;
+    }
+    out.push([at, stop]);
+    const startsLine = BLANK.test(text2.slice(blankUpTo, at));
+    const nl = text2.slice(at, stop).lastIndexOf("\n");
+    if (nl >= 0) {
+      lineStart = at + nl + 1;
+      blankUpTo = startsLine ? stop : lineStart;
+    } else if (startsLine) blankUpTo = stop;
+    pos = stop;
+  }
+  return out;
+}
+function markdownLines(lines) {
+  const front = frontMatterLines(lines);
+  const body = front ? lines.slice(front) : lines.slice();
+  const head = new Array(front).fill(null);
+  const text2 = body.join("\n");
+  if (!/<!--|<a\s/i.test(text2)) return [...head, ...body];
+  const ranges = noiseRanges(text2);
+  const out = head;
+  let from = 0;
+  let r = 0;
+  for (const line of body) {
+    const to = from + line.length;
+    while (r < ranges.length && ranges[r][1] <= from) r++;
+    const pieces = [];
+    let cursor = from;
+    let touched = false;
+    for (let i = r; i < ranges.length; i++) {
+      const [a, b] = ranges[i];
+      if (a > to || a === to && b > a) break;
+      touched = true;
+      if (a > cursor) addPiece(pieces, text2.slice(cursor, a));
+      cursor = Math.max(cursor, Math.min(b, to));
+    }
+    if (!touched) out.push(line);
+    else {
+      if (cursor < to) addPiece(pieces, text2.slice(cursor, to));
+      const kept = pieces.join("");
+      if (!kept.trim()) out.push(null);
+      else out.push((/^\s/.test(line) ? kept : kept.trimStart()).trimEnd());
+    }
+    from = to + 1;
+  }
+  return out;
+}
+function addPiece(pieces, next) {
+  const last = pieces[pieces.length - 1];
+  const piece = last !== void 0 && (last.endsWith(" ") || last.endsWith("	")) ? next.replace(/^[ \t]+/, "") : next;
+  if (piece) pieces.push(piece);
+}
+var LEFTOVER = /<!--|-->|<a\s/i;
+var showsMarkdownNoise = (chunks) => chunks.some((c) => c.start === 1 && c.text.startsWith("---") || LEFTOVER.test(c.text) || LEFTOVER.test(c.heading));
+
 // src/chunk.ts
 var MARKER_LINE = /^<!-- (?:p:(?:\d+|-)(?: ocr)?|sheet:.* range:[A-Za-z]+\d+(?::[A-Za-z]+\d+)?|truncated:.*) -->$/;
 var MAX = 1200;
@@ -803,9 +975,10 @@ function stripHtml(src) {
 }
 function chunkText(file, raw, ext = ".md", maxChars = MAX, opts = {}) {
   const src = ext === ".html" || ext === ".htm" ? stripHtml(raw) : raw;
-  const lines = src.split(/\r?\n/);
+  const written = src.split(/\r?\n/);
   const out = [];
   const trail = [];
+  const lines = opts.hygiene === true && opts.src === void 0 && isMarkdownExt(ext) ? markdownLines(written) : written;
   let buf = [];
   let start = 1;
   let heading = "";
@@ -814,8 +987,8 @@ function chunkText(file, raw, ext = ".md", maxChars = MAX, opts = {}) {
     const base = start;
     buf = [];
     start = endLine + 1;
-    const text2 = sec.join("\n").trim();
-    if (text2.length < 20) return;
+    const text2 = sec.filter((l) => l !== null).join("\n").trim();
+    if (text2.length < 20 && !(written.slice(base - 1, endLine).join("\n").trim().length >= 20 && sec.some((l) => !!l?.trim() && !MD_HEADING.test(l)))) return;
     const paras = [];
     let run = [];
     const close = () => {
@@ -830,6 +1003,7 @@ function chunkText(file, raw, ext = ".md", maxChars = MAX, opts = {}) {
       run = [];
     };
     sec.forEach((l, i) => {
+      if (l === null) return;
       if (l === "") close();
       else run.push(i);
     });
@@ -857,7 +1031,7 @@ function chunkText(file, raw, ext = ".md", maxChars = MAX, opts = {}) {
     push();
   };
   lines.forEach((line, i) => {
-    const m = (ext === ".adoc" ? ADOC_HEADING : MD_HEADING).exec(line);
+    const m = line === null ? null : (ext === ".adoc" ? ADOC_HEADING : MD_HEADING).exec(line);
     if (m) {
       flush(i);
       const depth = m[1].length;
@@ -1123,7 +1297,9 @@ function* buildSteps(corpus, storeDir) {
       }
       continue;
     }
-    if (current && old.chunkv === CHUNK_RULE_VERSION) {
+    const ext = path3.extname(f).toLowerCase();
+    const md = isMarkdownExt(ext);
+    if (current && old.chunkv === CHUNK_RULE_VERSION && !(md && old.mdv !== MD_HYGIENE_VERSION && showsMarkdownNoise(old.chunks))) {
       files[f] = old;
       reused++;
       continue;
@@ -1134,7 +1310,8 @@ function* buildSteps(corpus, storeDir) {
     } catch {
       continue;
     }
-    files[f] = { mtimeMs: st.mtimeMs, size: st.size, chunks: chunkText(f, raw, path3.extname(f).toLowerCase()), chunkv: CHUNK_RULE_VERSION };
+    const cut2 = chunkText(f, raw, ext, void 0, { hygiene: true });
+    files[f] = { mtimeMs: st.mtimeMs, size: st.size, chunks: cut2, chunkv: CHUNK_RULE_VERSION, ...md && showsMarkdownNoise(cut2) ? { mdv: MD_HYGIENE_VERSION } : {} };
     reparsed++;
     yield;
   }
@@ -2824,6 +3001,14 @@ function bm25For(chunks, corpus) {
   perf.bm25Builds++;
   return b;
 }
+function inFrontMatter(h, first) {
+  if (!first || first.loc || h.end >= first.start || !isMarkdownExt(path11.extname(h.file).toLowerCase())) return false;
+  try {
+    return h.end <= frontMatterLines(fs8.readFileSync(h.file, "utf8").split(/\r?\n/));
+  } catch {
+    return false;
+  }
+}
 var origOf = (c) => c.loc?.src ?? c.file;
 var allowOf = (mo) => {
   const t = mo?.test;
@@ -2864,7 +3049,7 @@ function search(corpus, query, k, storeDir, env = process.env, mo) {
       const cs = byFile.get(h.file);
       return !!cs && allow(cs.find((c) => h.start <= c.end && h.end >= c.start) ?? cs[0]);
     }) : semHits;
-    rankSemantic(semUse, floor, SEM).forEach((h, i) => {
+    rankSemantic(semUse.filter((h) => !inFrontMatter(h, byFile.get(h.file)?.[0])), floor, SEM).forEach((h, i) => {
       const cs = byFile.get(h.file);
       if (!cs) return;
       const best = cs.find((c) => h.start <= c.end && h.end >= c.start) ?? cs[0];
@@ -2968,7 +3153,7 @@ async function searchAsync(corpus, cfg, query, k, storeDir, env = process.env, c
       const cs = byFile.get(h.file);
       return !!cs && allow(cs.find((c) => h.start <= c.end && h.end >= c.start) ?? cs[0]);
     }) : semHits;
-    rankSemantic(semUse, floor, SEM).forEach((h, i) => {
+    rankSemantic(semUse.filter((h) => !inFrontMatter(h, byFile.get(h.file)?.[0])), floor, SEM).forEach((h, i) => {
       const cs = byFile.get(h.file);
       if (!cs) return;
       const best = cs.find((c) => h.start <= c.end && h.end >= c.start) ?? cs[0];
@@ -5424,4 +5609,4 @@ export {
   formatEntityResult,
   formatRelatedResult
 };
-//# sourceMappingURL=chunk-UGT7ZDEM.js.map
+//# sourceMappingURL=chunk-YKGAAAC4.js.map

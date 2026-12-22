@@ -3,12 +3,14 @@ import {
   formatMetaReport,
   formatOtherTypes,
   formatPdfCopyReport,
+  formatUnread,
   formatVisionReport,
   metaReport,
+  metaUnread,
   pageReadReport,
   pdfCopyReport,
   probeVisionReport
-} from "./chunk-MHZ4NTDH.js";
+} from "./chunk-LTQ4ECBO.js";
 import {
   DEFAULT_LOAD_TIMEOUT_MS,
   LibrarianError,
@@ -61,7 +63,7 @@ import {
   sgrepTimeoutMs,
   storeRoot,
   toEmbedError
-} from "./chunk-UGT7ZDEM.js";
+} from "./chunk-YKGAAAC4.js";
 import {
   DEFAULT_FIELD_NAMES,
   LEGACY_SETUP_EXTENSIONS,
@@ -320,8 +322,9 @@ function libraryStatus(cwd = process.cwd(), o = {}, cfg) {
     const graphLeg = graph ? graph.state === "off" || graph.state === "invalid" ? "not-working" : "on" : void 0;
     const detail = levelDetails(c, x, { id: x.id, level: lv, semanticOff: x.semantic === false, engine: engineOf(c, x), sgrep: sg.binary ? "installed" : "absent", hasEmbeddingBlock: hasBlock, ...rerankLeg ? { rerank: rerankLeg } : {}, ...graphLeg ? { graph: graphLeg } : {}, ...neural ? { neural: { state: neural.state, ...neural.reason ? { reason: neural.reason } : {}, ...neural.fix ? { fix: neural.fix } : {} } } : {} }, env);
     const pdfCopy = o.light ? void 0 : pdfCopyReport(c, x, store, env, false);
+    const metadataUnread = o.light ? 0 : metaUnread(c, x, store);
     const vision = pageReadReport(c, x, store, env, false, !o.light);
-    return { id: x.id, title: x.title ?? x.id, ...x.root ? { root: x.root } : {}, ...x.builtin ? { builtin: true } : {}, inScope: here.has(x.id), everywhere: !x.builtin && (x.everywhere === true || !x.root), files: idx?.files ?? null, passages: idx?.passages ?? null, lastIndexed: idx?.lastIndexed ?? null, ...otherTypes ? { otherTypes } : {}, ...extraction ? { extraction } : {}, ...pdfCopy ? { pdfCopy } : {}, ...vision ? { vision } : {}, level: lv.level, levelNote: lv.note, answerLeg: detail.answerLeg, notConfigured: detail.notConfigured, nextLevel: detail.nextLevel, ...neural ? { neural } : {}, ...graph ? { graph } : {}, ...graphLeftover ? { graphLeftover } : {}, ...hint ? { sgrep: sg } : {} };
+    return { id: x.id, title: x.title ?? x.id, ...x.root ? { root: x.root } : {}, ...x.builtin ? { builtin: true } : {}, inScope: here.has(x.id), everywhere: !x.builtin && (x.everywhere === true || !x.root), files: idx?.files ?? null, passages: idx?.passages ?? null, lastIndexed: idx?.lastIndexed ?? null, ...otherTypes ? { otherTypes } : {}, ...extraction ? { extraction } : {}, ...pdfCopy ? { pdfCopy } : {}, ...metadataUnread ? { metadataUnread } : {}, ...vision ? { vision } : {}, level: lv.level, levelNote: lv.note, answerLeg: detail.answerLeg, notConfigured: detail.notConfigured, nextLevel: detail.nextLevel, ...neural ? { neural } : {}, ...graph ? { graph } : {}, ...graphLeftover ? { graphLeftover } : {}, ...hint ? { sgrep: sg } : {} };
   });
   const levelSummary = summarizeLevels(libraries);
   return { cwd, registered: libraries.length, searchedHere: libraries.filter((l) => l.inScope).length, libraries, ...levelSummary ? { levelSummary } : {}, ...rerank ? { rerank } : {} };
@@ -337,6 +340,7 @@ function formatStatus(r) {
     const ot = formatOtherTypes(l.otherTypes);
     lines.push(`  ${l.id.padEnd(idW)}  in scope here: ${l.inScope ? "yes" : "no "}  everywhere: ${l.builtin ? "no " : l.everywhere ? "yes" : "no "}  ${idx}  (${where})`);
     if (l.extraction) lines.push(...formatCoverage(l.extraction, "    "));
+    if (l.metadataUnread) lines.push(`    ${formatUnread(l.id, l.metadataUnread)}`);
     if (l.pdfCopy) for (const t of formatPdfCopyReport(l.id, l.pdfCopy, { converter: false })) lines.push(`    ${t}`);
     if (l.vision) for (const t of formatVisionReport(l.id, l.vision)) lines.push(`    ${t}`);
     if (ot) lines.push(`    ${ot}`);
@@ -1025,4 +1029,4 @@ export {
   documentsCsv,
   formatDocuments
 };
-//# sourceMappingURL=chunk-AG43RNUR.js.map
+//# sourceMappingURL=chunk-6CO7YDII.js.map

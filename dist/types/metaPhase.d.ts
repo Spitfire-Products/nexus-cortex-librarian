@@ -17,8 +17,14 @@ export interface MetaReport {
     read: number;
     withPlaceholders: number;
     withoutBlock: number; /** the settings changed since the last `index` (or `index` has not run with a block yet): run `nexus-librarian index <id>` */
-    outOfDate?: true;
+    outOfDate?: true; /** only when not zero: files a search finds that are new or changed since the metadata was last read (a search never reads metadata): run `nexus-librarian index <id>` */
+    unread?: number; /** only when the last `index` saw sidecar keys that are no declared field: their names */
+    undeclaredKeys?: string[];
     problems?: string[];
 }
+/** For `status`: how many files of a library a search finds without current metadata; 0 for a library without a `metadata` block. */
+export declare function metaUnread(cfg: LibrarianConfig, corpus: CorpusConfig, store: string): number;
+/** The sentence of `doctor` and `status` for such files. */
+export declare const formatUnread: (id: string, n: number) => string;
 export declare function metaReport(cfg: LibrarianConfig, corpus: CorpusConfig, store: string, documents: number): MetaReport | undefined;
 export declare function formatMetaReport(id: string, r: MetaReport): string;

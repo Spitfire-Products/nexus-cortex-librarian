@@ -14,7 +14,7 @@ export const metaSrcPath = (storeDir: string, corpusId: string): string => path.
 
 /** One document in `meta.json`. `key` = the content key the reading was made for (the SHA-256 of a Word / PDF file as the extraction recorded it; `mtime:size` for a text file), `sig` = the key plus the settings and the sidecar data it was read with. */
 export interface MetaDocEntry { key: string; sig: string; /** a label or a sidecar field was seen (the reading may still hold no value: an empty template) */ found: boolean; meta: DocumentMeta }
-export interface MetaFile { version: 1; corpus: string; builtAt: number; /** the signature of the settings the readings were made with */ cfg: string; docs: Record<string, MetaDocEntry> }
+export interface MetaFile { version: 1; corpus: string; builtAt: number; /** the signature of the settings the readings were made with */ cfg: string; docs: Record<string, MetaDocEntry>; /** only when a sidecar holds keys that are no declared field: their names (they are not read) */ undeclared?: string[] }
 export interface MetaSrcEntry { key: string; src: MetaSourceBlocks }
 export interface MetaSrcFile { version: 1; reader: number; corpus: string; docs: Record<string, MetaSrcEntry> }
 

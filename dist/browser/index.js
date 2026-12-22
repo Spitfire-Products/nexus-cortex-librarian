@@ -252,6 +252,175 @@ function locForRange(locs, start, end) {
   return out;
 }
 
+// src/mdHygiene.ts
+var isMarkdownExt = (ext) => ext === ".md" || ext === ".mdx" || ext === ".markdown";
+var FRONT_MATTER_MAX_LINES = 100;
+var RULE_LINE = /^---[ \t]*$/;
+var KEY_LINE = /^[\p{L}_][\p{L}\p{N}_ .\-()/]{0,63}:(?:[ \t]|$)/u;
+var MORE_LINE = /^(?:[ \t]*$|[ \t]+\S|-(?:[ \t]|$))/;
+function frontMatterLines(lines) {
+  if (!RULE_LINE.test((lines[0] ?? "").replace(/^\uFEFF/, "")) || !KEY_LINE.test(lines[1] ?? "")) return 0;
+  for (let i = 2; i < Math.min(lines.length, FRONT_MATTER_MAX_LINES); i++) {
+    const l = lines[i];
+    if (RULE_LINE.test(l)) return i + 1;
+    if (!KEY_LINE.test(l) && !MORE_LINE.test(l)) return 0;
+  }
+  return 0;
+}
+var FENCE_OPEN = /^[ \t]*(?:(?:>|[-*+]|\d{1,9}[.)])[ \t]*)*(`{3,}(?=[^`]*$)|~{3,})/;
+var INDENTED = /^(?: {4}| {0,3}\t)/;
+var LIST_ITEM = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/;
+var PARAGRAPH_END = /\n(?=[ \t]*(?:\n|$)|[ \t]*(?:`{3}|~{3})|#{1,6}[ \t])/g;
+var BLANK = /^[ \t]*(?:(?:>|[-*+]|\d{1,9}[.)])[ \t]+)*$/;
+var ANCHOR = /<a(?=\s)[^<>]*?(?:\/>|>[ \t]*\n?[ \t]*<\/a[ \t]*>)/iy;
+function noiseRanges(text) {
+  const out = [];
+  const special = /\\[^\n]|`+|<!--|<a(?=\s)|\n/gi;
+  let lineStart = 0;
+  let blankUpTo = 0;
+  let atLineStart = true;
+  let previousBlank = true;
+  let inCode = false;
+  let inList = false;
+  let noCommentEnd = false;
+  const unpaired = /* @__PURE__ */ new Map();
+  let ends = -1;
+  const paragraphEnd = (from) => {
+    if (from > ends) {
+      PARAGRAPH_END.lastIndex = from;
+      const m = PARAGRAPH_END.exec(text);
+      ends = m ? m.index : text.length;
+    }
+    return ends;
+  };
+  let pos = 0;
+  while (pos < text.length) {
+    if (atLineStart) {
+      atLineStart = false;
+      lineStart = pos;
+      blankUpTo = pos;
+      let eol = text.indexOf("\n", pos);
+      if (eol < 0) eol = text.length;
+      const line = text.slice(pos, eol);
+      const blank = line.trim() === "";
+      const indented = INDENTED.test(line);
+      inCode = !blank && indented && !inList && (previousBlank || inCode);
+      previousBlank = blank;
+      if (!blank && !indented) inList = LIST_ITEM.test(line);
+      const fence = inCode ? null : FENCE_OPEN.exec(line);
+      if (fence) {
+        const close = new RegExp(`\\n[ \\t]*(?:>[ \\t]*)*${fence[1][0]}{${fence[1].length},}[ \\t]*(?=\\n|$)`, "g");
+        close.lastIndex = eol;
+        const m2 = close.exec(text);
+        pos = m2 ? m2.index + m2[0].length + 1 : text.length;
+        atLineStart = true;
+        previousBlank = false;
+        continue;
+      }
+      if (inCode || blank) {
+        pos = eol + 1;
+        atLineStart = true;
+        continue;
+      }
+    }
+    special.lastIndex = pos;
+    const m = special.exec(text);
+    if (!m) break;
+    const at = m.index;
+    const tok = m[0];
+    pos = at + tok.length;
+    if (tok === "\n") {
+      atLineStart = true;
+      continue;
+    }
+    if (tok[0] === "\\") continue;
+    if (tok[0] === "`") {
+      const n = tok.length;
+      if (pos < (unpaired.get(n) ?? 0)) continue;
+      const end = paragraphEnd(pos);
+      const run = new RegExp(`(?<!\`)\`{${n}}(?!\`)`, "g");
+      run.lastIndex = pos;
+      const c = run.exec(text.slice(0, end));
+      if (!c) {
+        unpaired.set(n, end);
+        continue;
+      }
+      const nl2 = text.slice(pos, c.index).lastIndexOf("\n");
+      if (nl2 >= 0) {
+        lineStart = pos + nl2 + 1;
+        blankUpTo = lineStart;
+      }
+      pos = c.index + n;
+      blankUpTo = Math.min(blankUpTo, lineStart);
+      continue;
+    }
+    let stop = -1;
+    if (tok === "<!--") {
+      if (noCommentEnd) continue;
+      const close = text.indexOf("-->", at + 2);
+      if (close < 0) {
+        noCommentEnd = true;
+        continue;
+      }
+      if (!BLANK.test(text.slice(blankUpTo, at)) && close >= paragraphEnd(at)) continue;
+      stop = close + 3;
+    } else {
+      ANCHOR.lastIndex = at;
+      const a = ANCHOR.exec(text);
+      if (!a || !/\s(?:id|name)\s*=/i.test(a[0]) || /\shref\s*=/i.test(a[0])) continue;
+      stop = at + a[0].length;
+    }
+    out.push([at, stop]);
+    const startsLine = BLANK.test(text.slice(blankUpTo, at));
+    const nl = text.slice(at, stop).lastIndexOf("\n");
+    if (nl >= 0) {
+      lineStart = at + nl + 1;
+      blankUpTo = startsLine ? stop : lineStart;
+    } else if (startsLine) blankUpTo = stop;
+    pos = stop;
+  }
+  return out;
+}
+function markdownLines(lines) {
+  const front = frontMatterLines(lines);
+  const body = front ? lines.slice(front) : lines.slice();
+  const head = new Array(front).fill(null);
+  const text = body.join("\n");
+  if (!/<!--|<a\s/i.test(text)) return [...head, ...body];
+  const ranges = noiseRanges(text);
+  const out = head;
+  let from = 0;
+  let r = 0;
+  for (const line of body) {
+    const to = from + line.length;
+    while (r < ranges.length && ranges[r][1] <= from) r++;
+    const pieces = [];
+    let cursor = from;
+    let touched = false;
+    for (let i = r; i < ranges.length; i++) {
+      const [a, b] = ranges[i];
+      if (a > to || a === to && b > a) break;
+      touched = true;
+      if (a > cursor) addPiece(pieces, text.slice(cursor, a));
+      cursor = Math.max(cursor, Math.min(b, to));
+    }
+    if (!touched) out.push(line);
+    else {
+      if (cursor < to) addPiece(pieces, text.slice(cursor, to));
+      const kept = pieces.join("");
+      if (!kept.trim()) out.push(null);
+      else out.push((/^\s/.test(line) ? kept : kept.trimStart()).trimEnd());
+    }
+    from = to + 1;
+  }
+  return out;
+}
+function addPiece(pieces, next) {
+  const last = pieces[pieces.length - 1];
+  const piece = last !== void 0 && (last.endsWith(" ") || last.endsWith("	")) ? next.replace(/^[ \t]+/, "") : next;
+  if (piece) pieces.push(piece);
+}
+
 // src/chunk.ts
 var MARKER_LINE = /^<!-- (?:p:(?:\d+|-)(?: ocr)?|sheet:.* range:[A-Za-z]+\d+(?::[A-Za-z]+\d+)?|truncated:.*) -->$/;
 var MAX = 1200;
@@ -262,9 +431,10 @@ function stripHtml(src) {
 }
 function chunkText(file, raw, ext = ".md", maxChars = MAX, opts = {}) {
   const src = ext === ".html" || ext === ".htm" ? stripHtml(raw) : raw;
-  const lines = src.split(/\r?\n/);
+  const written = src.split(/\r?\n/);
   const out = [];
   const trail = [];
+  const lines = opts.hygiene === true && opts.src === void 0 && isMarkdownExt(ext) ? markdownLines(written) : written;
   let buf = [];
   let start = 1;
   let heading = "";
@@ -273,8 +443,8 @@ function chunkText(file, raw, ext = ".md", maxChars = MAX, opts = {}) {
     const base = start;
     buf = [];
     start = endLine + 1;
-    const text = sec.join("\n").trim();
-    if (text.length < 20) return;
+    const text = sec.filter((l) => l !== null).join("\n").trim();
+    if (text.length < 20 && !(written.slice(base - 1, endLine).join("\n").trim().length >= 20 && sec.some((l) => !!l?.trim() && !MD_HEADING2.test(l)))) return;
     const paras = [];
     let run = [];
     const close = () => {
@@ -289,6 +459,7 @@ function chunkText(file, raw, ext = ".md", maxChars = MAX, opts = {}) {
       run = [];
     };
     sec.forEach((l, i) => {
+      if (l === null) return;
       if (l === "") close();
       else run.push(i);
     });
@@ -316,7 +487,7 @@ function chunkText(file, raw, ext = ".md", maxChars = MAX, opts = {}) {
     push();
   };
   lines.forEach((line, i) => {
-    const m = (ext === ".adoc" ? ADOC_HEADING : MD_HEADING2).exec(line);
+    const m = line === null ? null : (ext === ".adoc" ? ADOC_HEADING : MD_HEADING2).exec(line);
     if (m) {
       flush(i);
       const depth = m[1].length;

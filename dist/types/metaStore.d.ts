@@ -14,7 +14,8 @@ export interface MetaFile {
     corpus: string;
     builtAt: number; /** the signature of the settings the readings were made with */
     cfg: string;
-    docs: Record<string, MetaDocEntry>;
+    docs: Record<string, MetaDocEntry>; /** only when a sidecar holds keys that are no declared field: their names (they are not read) */
+    undeclared?: string[];
 }
 export interface MetaSrcEntry {
     key: string;

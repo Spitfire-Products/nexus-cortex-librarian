@@ -23,6 +23,7 @@ export interface Chunk {
 }
 /** `src` set = `raw` is the normalized Markdown of an extracted document: each chunk is stamped with its running location from the page / sheet markers and the marker lines are dropped from its text. */
 export interface ChunkOptions {
-    src?: string;
+    src?: string; /** the index build sets it: for a Markdown file (never with `src`) front matter, HTML comments and empty anchors are not passage text; line numbers stay those of the file (mdHygiene.ts) */
+    hygiene?: boolean;
 }
 export declare function chunkText(file: string, raw: string, ext?: string, maxChars?: number, opts?: ChunkOptions): Chunk[];

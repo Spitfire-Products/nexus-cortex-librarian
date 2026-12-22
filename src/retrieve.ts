@@ -7,6 +7,7 @@ import { Bm25, stripAnswerInstruction } from './bm25.js';
 import { formatCite, openAt, type OpenAt } from './cite.js';
 import { pdfCopyPathFor } from './pdfCopyStore.js';
 import type { Chunk, ChunkLoc } from './chunk.js';
+import { frontMatterLines, isMarkdownExt } from './mdHygiene.js';
 import { sgrepHintOf, type CorpusConfig, type LibrarianConfig } from './config.js';
 import { engineOf, resolveEmbedding } from './embed.js';
 import { fallbackLabel, neuralHits, neuralNote, type NeuralCtx } from './neural.js';
@@ -28,6 +29,12 @@ function bm25For(chunks: Chunk[], corpus: CorpusConfig): Bm25 {
 }
 
 export interface Hit { n: number; corpus: string; file: string; rel: string; heading: string; start: number; end: number; text: string; score: number; via: Array<'bm25' | 'semantic'>; /** share (0..1) of the question's rarity mass the passage's own words cover (0 = found by meaning only) */ cover: number; /** only a passage of an extracted document (docx, xlsx, pdf, csv): page / sheet range / heading path in the original; `file` is then the original and start/end are lines of its extracted text */ loc?: ChunkLoc; /** only with `loc`: the citation to show, e.g. `Quality Manual.pdf, p.7` */ cite?: string; /** only with `loc`: where to open the original (file, page or sheet and range, one sentence for a person) */ open?: OpenAt; /** only set by the programmatic API's dedupe by file-name stem: the relative paths of the sibling files (X.docx / X.pdf) that were folded into this hit */ alsoIn?: string[]; /** only when a `metadata` block applies to the library and the document was read by `index` / `refresh`: its document metadata */ meta?: DocumentMeta; /** only a passage that a reranker let into the list although the 0.11.1 admission rule would not (a neural score under `semanticMin`, or found only by the second word pass): `rerank`. Absent everywhere else. */ admittedBy?: 'rerank'; /** only when a `rerank` block is configured and the passage was one of the fused top passages the reranker scored: the reranker's own score (its scale is the endpoint's: 0 to 1 or a logit; only the order of the scores means something). `score` stays the fused score. */ rerankScore?: number; }
+
+/** sgrep reads the files as they are on disk, front matter included: a match that lies wholly in the front matter of a Markdown file is no match (it would otherwise stand for the file's first passage). The file is read only for a match that ends before the first passage begins. */
+function inFrontMatter(h: { file: string; end: number }, first: Chunk | undefined): boolean {
+  if (!first || first.loc || h.end >= first.start || !isMarkdownExt(path.extname(h.file).toLowerCase())) return false;
+  try { return h.end <= frontMatterLines(fs.readFileSync(h.file, 'utf8').split(/\r?\n/)); } catch { return false; }
+}
 
 /** The metadata of a library for one search (library.ts builds it, only for a library with a `metadata` block): the stored reading of each document by the path of the original file, and, with a filter, the test a document must pass: the search then looks ONLY at passages of documents that pass (before the cut to k, so a filter never leaves the result short). */
 export interface SearchMeta { docs: Map<string, DocumentMeta>; test?: (m: DocumentMeta | undefined) => boolean }
@@ -60,7 +67,7 @@ export function search(corpus: CorpusConfig, query: string, k: number, storeDir:
     const mirror = path.join(path.dirname(indexPath(storeDir, corpus.id)), 'mirror'); const semRoots = fs.existsSync(mirror) ? [...corpus.paths, mirror] : corpus.paths;
     const semHits = semRoots.flatMap((root) => sgrepSearch(query, root, ASK, path.join(storeDir, '.sgrep-cache'), env, sgrepHintOf(corpus)));
     const semUse = allow ? semHits.filter((h) => { const cs = byFile.get(h.file); return !!cs && allow(cs.find((c) => h.start <= c.end && h.end >= c.start) ?? cs[0]!); }) : semHits;
-    rankSemantic(semUse, floor, SEM).forEach((h, i) => {
+    rankSemantic(semUse.filter((h) => !inFrontMatter(h, byFile.get(h.file)?.[0])), floor, SEM).forEach((h, i) => {
       const cs = byFile.get(h.file); if (!cs) return;
       const best = cs.find((c) => h.start <= c.end && h.end >= c.start) ?? cs[0]!; add(best, i + 1, 'semantic', h.score);
     });
@@ -127,7 +134,7 @@ export async function searchAsync(corpus: CorpusConfig, cfg: LibrarianConfig, qu
     const mirror = path.join(path.dirname(indexPath(storeDir, corpus.id)), 'mirror'); const semRoots = fs.existsSync(mirror) ? [...corpus.paths, mirror] : corpus.paths;
     const semHits = semRoots.flatMap((root) => sgrepSearch(query, root, ASK, path.join(storeDir, '.sgrep-cache'), env, sgrepHintOf(corpus)));
     const semUse = allow ? semHits.filter((h) => { const cs = byFile.get(h.file); return !!cs && allow(cs.find((c) => h.start <= c.end && h.end >= c.start) ?? cs[0]!); }) : semHits;
-    rankSemantic(semUse, floor, SEM).forEach((h, i) => {
+    rankSemantic(semUse.filter((h) => !inFrontMatter(h, byFile.get(h.file)?.[0])), floor, SEM).forEach((h, i) => {
       const cs = byFile.get(h.file); if (!cs) return;
       const best = cs.find((c) => h.start <= c.end && h.end >= c.start) ?? cs[0]!; add(best, i + 1, 'semantic', { sem: h.score });
     });

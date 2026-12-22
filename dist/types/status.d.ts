@@ -25,6 +25,7 @@ export interface LibraryStatus {
     /** what is not set up for this library (sgrep, an `embedding` block, an answer model), one short phrase each */ notConfigured: string[];
     /** one line on how to reach the next level */ nextLevel: string;
     /** only when an `embedding` block applies (or is switched off) */ neural?: NeuralReport;
+    /** only when a `metadata` block applies and not zero: files a search finds whose metadata is not read yet (a search never reads it): run `nexus-librarian index <id>` */ metadataUnread?: number;
     /** only when a `pdfCopy` block applies: how many Word files have a PDF copy (nothing is run; `doctor` asks the converter for its version) */ pdfCopy?: PdfCopyReport;
     /** only when a `vision` block applies: reading scanned pages: off / on (not asked here) / refused / invalid, the host and whether it is private, the model, and the pages without a text layer, read, and that the next refresh would send (nothing is run; `doctor` asks the endpoint) */ vision?: VisionReport;
     /** only when NO `graph` block applies and a `graph.json` is on disk from an earlier configuration: its path (it is not used) */ graphLeftover?: string;

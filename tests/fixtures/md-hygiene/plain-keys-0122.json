@@ -1,0 +1,107 @@
+{
+ "takenWith": "0.12.2",
+ "docs": {
+  "press.md": "# Press\n\nThe press is switched on at the panel and warms up for ten minutes.\n\n## Settings\n\nPressure step 1 is written in a plain sentence about the workshop press. Pressure step 2 is written in a plain sentence about the workshop press. Pressure step 3 is written in a plain sentence about the workshop press. Pressure step 4 is written in a plain sentence about the workshop press. Pressure step 5 is written in a plain sentence about the workshop press. Pressure step 6 is written in a plain sentence about the workshop press. Pressure step 7 is written in a plain sentence about the workshop press. Pressure step 8 is written in a plain sentence about the workshop press. Pressure step 9 is written in a plain sentence about the workshop press. Pressure step 10 is written in a plain sentence about the workshop press. Pressure step 11 is written in a plain sentence about the workshop press. Pressure step 12 is written in a plain sentence about the workshop press. Pressure step 13 is written in a plain sentence about the workshop press. Pressure step 14 is written in a plain sentence about the workshop press. Pressure step 15 is written in a plain sentence about the workshop press. Pressure step 16 is written in a plain sentence about the workshop press. Pressure step 17 is written in a plain sentence about the workshop press. Pressure step 18 is written in a plain sentence about the workshop press. Pressure step 19 is written in a plain sentence about the workshop press. Pressure step 20 is written in a plain sentence about the workshop press. Pressure step 21 is written in a plain sentence about the workshop press. Pressure step 22 is written in a plain sentence about the workshop press. Pressure step 23 is written in a plain sentence about the workshop press. Pressure step 24 is written in a plain sentence about the workshop press. Pressure step 25 is written in a plain sentence about the workshop press. Pressure step 26 is written in a plain sentence about the workshop press. Pressure step 27 is written in a plain sentence about the workshop press. Pressure step 28 is written in a plain sentence about the workshop press. Pressure step 29 is written in a plain sentence about the workshop press. Pressure step 30 is written in a plain sentence about the workshop press. Pressure step 31 is written in a plain sentence about the workshop press. Pressure step 32 is written in a plain sentence about the workshop press. Pressure step 33 is written in a plain sentence about the workshop press. Pressure step 34 is written in a plain sentence about the workshop press. Pressure step 35 is written in a plain sentence about the workshop press. Pressure step 36 is written in a plain sentence about the workshop press. Pressure step 37 is written in a plain sentence about the workshop press. Pressure step 38 is written in a plain sentence about the workshop press. Pressure step 39 is written in a plain sentence about the workshop press. Pressure step 40 is written in a plain sentence about the workshop press.\n\nDwell step 1 is written in a plain sentence about the workshop press. Dwell step 2 is written in a plain sentence about the workshop press. Dwell step 3 is written in a plain sentence about the workshop press. Dwell step 4 is written in a plain sentence about the workshop press. Dwell step 5 is written in a plain sentence about the workshop press. Dwell step 6 is written in a plain sentence about the workshop press. Dwell step 7 is written in a plain sentence about the workshop press. Dwell step 8 is written in a plain sentence about the workshop press. Dwell step 9 is written in a plain sentence about the workshop press. Dwell step 10 is written in a plain sentence about the workshop press. Dwell step 11 is written in a plain sentence about the workshop press. Dwell step 12 is written in a plain sentence about the workshop press. Dwell step 13 is written in a plain sentence about the workshop press. Dwell step 14 is written in a plain sentence about the workshop press. Dwell step 15 is written in a plain sentence about the workshop press. Dwell step 16 is written in a plain sentence about the workshop press. Dwell step 17 is written in a plain sentence about the workshop press. Dwell step 18 is written in a plain sentence about the workshop press. Dwell step 19 is written in a plain sentence about the workshop press. Dwell step 20 is written in a plain sentence about the workshop press. Dwell step 21 is written in a plain sentence about the workshop press. Dwell step 22 is written in a plain sentence about the workshop press. Dwell step 23 is written in a plain sentence about the workshop press. Dwell step 24 is written in a plain sentence about the workshop press. Dwell step 25 is written in a plain sentence about the workshop press. Dwell step 26 is written in a plain sentence about the workshop press. Dwell step 27 is written in a plain sentence about the workshop press. Dwell step 28 is written in a plain sentence about the workshop press. Dwell step 29 is written in a plain sentence about the workshop press. Dwell step 30 is written in a plain sentence about the workshop press. Dwell step 31 is written in a plain sentence about the workshop press. Dwell step 32 is written in a plain sentence about the workshop press. Dwell step 33 is written in a plain sentence about the workshop press. Dwell step 34 is written in a plain sentence about the workshop press. Dwell step 35 is written in a plain sentence about the workshop press. Dwell step 36 is written in a plain sentence about the workshop press. Dwell step 37 is written in a plain sentence about the workshop press. Dwell step 38 is written in a plain sentence about the workshop press. Dwell step 39 is written in a plain sentence about the workshop press. Dwell step 40 is written in a plain sentence about the workshop press.\n\n## Notes\n\nA line that ends with two spaces  \nand goes on here.\n\n\n\nAfter several blank lines the text continues.\n",
+  "rule-first.md": "---\n\nThis page starts with a horizontal rule and has no front matter at all.\n\n---\n\nSecond part of the page after the second rule.\n",
+  "rule-pair.md": "---\nthe line under the rule is ordinary prose, not a key\n---\nMore prose follows the second rule in this file.\n",
+  "links.md": "# Links\n\nSee <a href=\"https://example.com/manual\">the manual</a> and <a href=\"#x\"></a> for the torque table.\n\nA flow is written as inlet --> pump --> outlet in this library.\n",
+  "code.md": "# Writing comments\n\nUse `<!-- note -->` to hide text, or an anchor like `<a id=\"x\"></a>` in a page.\n\n```html\n<!-- this comment is part of the example -->\n<a name=\"top\"></a>\n```\n\nThe example above is shown to the reader as it is written.\n",
+  "indented.md": "# Indented\n\nThe example below is an indented code block.\n\n    <!-- shown literally -->\n    <a id=\"y\"></a>\n\nText after the example block.\n",
+  "open-comment.md": "# Unfinished\n\nA sentence that mentions <!-- and never closes it keeps every word after it.\n\nThe last paragraph stays as well.\n",
+  "plain.txt": "---\nstatus: released\n---\n<!-- a text file is not Markdown -->\nThe text file keeps every line it has.\n",
+  "page.html": "<h1>Alpha</h1><!-- hidden --><p>Paragraph one has plenty of text for the chunker.</p><a id=\"z\"></a>",
+  "sub/crlf.md": "# Windows\r\n\r\nThis file has Windows line endings and two paragraphs.\r\n\r\nThe second paragraph of the Windows file.\r\n"
+ },
+ "entryFields": [
+  "chunks",
+  "chunkv",
+  "mtimeMs",
+  "size"
+ ],
+ "passages": [
+  {
+   "rel": "code.md",
+   "start": 1,
+   "end": 10,
+   "key": "5134a8fbb63409ec5cfffeabca1655579fa753b0"
+  },
+  {
+   "rel": "indented.md",
+   "start": 1,
+   "end": 8,
+   "key": "98b01ec73711e8efea52979a24dc42bca760b195"
+  },
+  {
+   "rel": "links.md",
+   "start": 1,
+   "end": 5,
+   "key": "57455df309093c285fc6255e7e6745bd5b9c72a3"
+  },
+  {
+   "rel": "open-comment.md",
+   "start": 1,
+   "end": 5,
+   "key": "d20767ee12ff2c0263cd712cacf11621bdec579c"
+  },
+  {
+   "rel": "page.html",
+   "start": 2,
+   "end": 3,
+   "key": "ca740631d0ecbd0b0f8fc3c728f8a0382ad8c8b9"
+  },
+  {
+   "rel": "plain.txt",
+   "start": 1,
+   "end": 5,
+   "key": "1de4a16f174bb1f1f3b1fc8b6b9b596c015af889"
+  },
+  {
+   "rel": "press.md",
+   "start": 1,
+   "end": 3,
+   "key": "90e45b31fb0654639e77bd7fae180471c4b48462"
+  },
+  {
+   "rel": "press.md",
+   "start": 5,
+   "end": 5,
+   "key": "2a59e4c9e528ef43a55687438c1e4da81c2d9d7f"
+  },
+  {
+   "rel": "press.md",
+   "start": 7,
+   "end": 7,
+   "key": "ca2a62477c6d1259e1d412a3cf44c886d31870c0"
+  },
+  {
+   "rel": "press.md",
+   "start": 9,
+   "end": 9,
+   "key": "8ddc51a83a0ddded87f1612df86aaf060913304d"
+  },
+  {
+   "rel": "press.md",
+   "start": 11,
+   "end": 18,
+   "key": "e048edc52834b197fc68dcae0f25e3578e934ef5"
+  },
+  {
+   "rel": "rule-first.md",
+   "start": 1,
+   "end": 7,
+   "key": "e9be02316d37fb66a81bfe35f0df40ee377a7922"
+  },
+  {
+   "rel": "rule-pair.md",
+   "start": 1,
+   "end": 4,
+   "key": "b729b8dfec1fb7465791d9356b89f4424097e2a1"
+  },
+  {
+   "rel": "sub/crlf.md",
+   "start": 1,
+   "end": 5,
+   "key": "7ea017a67570613a499516161260e34c9b4c57e8"
+  }
+ ]
+}

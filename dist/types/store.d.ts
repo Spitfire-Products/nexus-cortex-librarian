@@ -21,7 +21,8 @@ export interface FileEntry {
         cut?: number;
     };
     textTruncated?: true; /** only a text file's entry: the rule version of its line ranges (CHUNK_RULE_VERSION) */
-    chunkv?: number; /** only with a `pdfCopy` block: the key of the PDF copy and mapping this entry's chunks were last given their pages from (pdfCopyPhase.ts); an entry without it (or with another one) is mapped again by the next `index` */
+    chunkv?: number; /** only a Markdown entry whose passages show a comment, an anchor or a leading `---` because it is code or not front matter: the rules of mdHygiene.ts have been applied to it */
+    mdv?: number; /** only with a `pdfCopy` block: the key of the PDF copy and mapping this entry's chunks were last given their pages from (pdfCopyPhase.ts); an entry without it (or with another one) is mapped again by the next `index` */
     pdfStamp?: string; /** only with an enabled `vision` block, once pages of this PDF that have no text layer were read from their pictures (pageReadPhase.ts): the key of that reading (so it is made again only when it changes), the model, how many of those pages are covered (blank pages included), the pages that hold text, and the status and reason the extraction had given, kept to put back when the reading is switched off */
     pageRead?: {
         stamp: string;
