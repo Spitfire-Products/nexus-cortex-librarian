@@ -40,7 +40,7 @@ export interface LevelDetails {
 }
 export interface LevelDetailInput {
   id: string; level: Level; semanticOff: boolean; engine: SemanticEngine; sgrep: SgrepLeg;
-  /** the neural leg: absent = no `embedding` block applies; `off` = a block exists and is switched off (reason in `reason`) */ neural?: { state: NeuralLeg | 'off'; reason?: string; /** the built-in embedder only: the one thing to do about it */ fix?: string };
+  /** the neural leg: absent = no `embedding` block applies; `off` = a block exists and is switched off (reason in `reason`) */ neural?: { state: NeuralLeg | 'off'; reason?: string; /** the built-in embedder only: the one thing to do about it */ fix?: string; /** the leg is the built-in embedder: there is no endpoint to check */ local?: true };
   /** a top-level or library `embedding` block exists at all (a switched-off block still counts) */ hasEmbeddingBlock: boolean;
   /** absent = no top-level `rerank` block (the sentence is the one it always was); `on` = a `rerank` block with valid settings (and, in `doctor`, an endpoint that answered); `not-working` = a block that is switched off, invalid or does not answer */ rerank?: 'on' | 'not-working';
   /** absent = no `graph` block applies (the sentence is the one it always was); `on` = a `graph` block that is valid and not switched off; `not-working` = a block that is switched off or invalid */ graph?: 'on' | 'not-working';
@@ -74,6 +74,7 @@ function nextLevelOf(i: LevelDetailInput, a: AnswerLeg, neural: NeuralLeg | unde
     if (i.neural?.fix && (neural === 'error' || neural === 'timeout' || neural === 'reindex')) return `for level 2 ${i.neural.fix}.`;
     if (neural === 'invalid') return 'for level 2 fix the mistake in the "embedding" block that the neural line names.';
     if (neural === 'absent' || neural === 'reindex' || neural === 'stale') return `for level 2 run nexus-librarian index ${i.id} to build the vectors.`;
+    if (i.neural?.local) return neural === 'timeout' ? 'for level 2 the built-in model must load and answer in time: run nexus-librarian doctor again (LIBRARIAN_LOAD_WAIT_SEC sets how long a command waits for the load).' : 'for level 2 the built-in embedder must work: see the neural line, then run nexus-librarian doctor.';
     return 'for level 2 the embedding endpoint must answer: check baseUrl, model and apiKeyEnv, then run nexus-librarian doctor.';
   }
   if (a.why === 'not-configured') return 'retrieval is at the highest level this package has; add an "answer" block (an OpenAI-compatible chat endpoint) for model-written answers, or keep the extractive answers that need no model.';

@@ -256,14 +256,21 @@ function locForRange(locs, start, end) {
 var isMarkdownExt = (ext) => ext === ".md" || ext === ".mdx" || ext === ".markdown";
 var FRONT_MATTER_MAX_LINES = 100;
 var RULE_LINE = /^---[ \t]*$/;
-var KEY_LINE = /^[\p{L}_][\p{L}\p{N}_ .\-()/]{0,63}:(?:[ \t]|$)/u;
+var CLOSE_LINE = /^(?:---|\.\.\.)[ \t]*$/;
+var PLAIN_KEY = "[\\p{L}_][\\p{L}\\p{N}_ .\\-()/'\u2019]{0,63}";
+var KEY_LINE = new RegExp(`^(?:${PLAIN_KEY}(?::${PLAIN_KEY})*|(?:"(?:[^"\\\\]|\\\\.){1,64}"|'(?:[^']|''){1,64}')[ \\t]*):(?:[ \\t]|$)`, "u");
+var COMMENT_LINE = /^#/;
 var MORE_LINE = /^(?:[ \t]*$|[ \t]+\S|-(?:[ \t]|$))/;
 function frontMatterLines(lines) {
-  if (!RULE_LINE.test((lines[0] ?? "").replace(/^\uFEFF/, "")) || !KEY_LINE.test(lines[1] ?? "")) return 0;
-  for (let i = 2; i < Math.min(lines.length, FRONT_MATTER_MAX_LINES); i++) {
+  if (!RULE_LINE.test((lines[0] ?? "").replace(/^\uFEFF/, ""))) return 0;
+  const end = Math.min(lines.length, FRONT_MATTER_MAX_LINES);
+  let i = 1;
+  while (i < end && COMMENT_LINE.test(lines[i])) i++;
+  if (i >= end || !KEY_LINE.test(lines[i])) return 0;
+  for (i++; i < end; i++) {
     const l = lines[i];
-    if (RULE_LINE.test(l)) return i + 1;
-    if (!KEY_LINE.test(l) && !MORE_LINE.test(l)) return 0;
+    if (CLOSE_LINE.test(l)) return i + 1;
+    if (!KEY_LINE.test(l) && !MORE_LINE.test(l) && !COMMENT_LINE.test(l)) return 0;
   }
   return 0;
 }

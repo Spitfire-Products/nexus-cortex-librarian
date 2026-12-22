@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
+import { disableRuntimeTelemetry } from './embed/runtimeTelemetry.js';
 import type { ReadArgs, ReadOp } from './ops.js';
 
 export class WorkerUnavailableError extends Error { constructor(m: string) { super(m); this.name = 'WorkerUnavailableError'; } }
@@ -39,6 +40,7 @@ export class WorkerClient {
   get current(): Worker | null { return this.worker; }
 
   private start(): Worker {
+    disableRuntimeTelemetry();   // (0.12.4) a search in this thread may run the built-in model: its environment is the copy made now (embed/runtimeTelemetry.ts)
     const w = new Worker(pathToFileURL(this.file!), { name: 'librarian-search' });
     w.unref();   // an idle worker must never keep a CLI process alive; a pending request keeps it alive through its own (ref'd) timeout timer
     w.on('message', (m: { type?: string; id?: number; ok?: boolean; result?: unknown; error?: { name?: string; message?: string } }) => {

@@ -2,7 +2,7 @@ import {
   LocalEngine,
   RerankEngines,
   serve
-} from "./chunk-WDWIPNK7.js";
+} from "./chunk-DX5GXZY6.js";
 
 // src/embed/embedWorker.ts
 import { isMainThread, parentPort } from "node:worker_threads";

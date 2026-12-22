@@ -20,6 +20,7 @@ export interface LocalFacts {
         via?: string; /** what was examined */
         looked: string[];
     };
+    /** 0.12.4: the runtime's own usage telemetry from this thread: `off`, or `refused` = it cannot be switched off from here, so the runtime is not loaded (absent with a runtime given by the host) */ runtimeTelemetry?: 'off' | 'refused';
     /** the configured runtimeDir, if any */ runtimeDir?: string;
     threads: number;
     batch: number;
@@ -52,13 +53,15 @@ export interface LocalFacts {
         ms: number;
     };
 }
+/** 0.12.4: what the reports say about the runtime's telemetry from this thread (in the main thread this switches it off). */
+export declare const telemetryState: () => "off" | "refused";
 /** The facts about the built-in embedder for these settings (and the stored vectors' meta, when there are some). */
 export declare function localFacts(s: EmbeddingSettings, meta: VectorMeta | undefined, o?: {
     cwd?: string;
     local?: LocalOpts;
 }): LocalFacts;
 /** The fields of the facts of the embedder or the reranker that say what is missing on this machine. */
-export type ProblemFacts = Pick<LocalFacts, 'modelDir' | 'modelDirFound' | 'modelFile' | 'modelFileFound' | 'tokenizerFound' | 'runtime' | 'runtimeDir'>;
+export type ProblemFacts = Pick<LocalFacts, 'modelDir' | 'modelDirFound' | 'modelFile' | 'modelFileFound' | 'tokenizerFound' | 'runtime' | 'runtimeDir' | 'runtimeTelemetry'>;
 /** The first thing missing on this machine (the model folder, a file, the runtime), as one sentence and its one-line fix; null when nothing is missing. `block` names the settings block the fix points at (`embedding`, or `rerank` for the reranker). */
 export declare function localProblem(f: ProblemFacts, block?: 'embedding' | 'rerank'): {
     reason: string;

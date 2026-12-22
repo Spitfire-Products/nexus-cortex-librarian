@@ -11,6 +11,7 @@ import { formatLevel, levelOf, type NeuralLeg } from './level.js';
 import { formatLevelDetails, formatLevelSummary, levelDetails, summarizeLevels, type AnswerLeg, type LevelSummary } from './levelReport.js';
 import { neuralReport, type NeuralReport } from './neural.js';
 import { formatRerank, rerankReport, type RerankReport } from './rerank.js';
+import { runtimeTelemetryLine } from './embed/runtimeTelemetry.js';
 import { formatGraphReport, formatLeftoverGraph, graphReport, leftoverGraph } from './graphReport.js';
 import type { GraphReport } from './graphTypes.js';
 import { formatSgrep, sgrepResolve, type SgrepResolution } from './sgrep.js';
@@ -68,7 +69,7 @@ export function libraryStatus(cwd: string = process.cwd(), o: StatusOptions = {}
     const hint = sgrepHintOf(x); const sg = sgrepResolve(env, hint);
     const lv = levelOf({ semanticOff: x.semantic === false, engine: engineOf(c, x), sgrep: sg.binary ? 'installed' : 'absent', ...(on ? { neural: { state: neural!.state as NeuralLeg, embedded: neural!.embedded, total: neural!.total } } : {}) });
     const graph = graphReport(c, x, store, env); const graphLeftover = graph ? undefined : leftoverGraph(c, x, store, env); const graphLeg: 'on' | 'not-working' | undefined = graph ? (graph.state === 'off' || graph.state === 'invalid' ? 'not-working' : 'on') : undefined;
-    const detail = levelDetails(c, x, { id: x.id, level: lv, semanticOff: x.semantic === false, engine: engineOf(c, x), sgrep: sg.binary ? 'installed' : 'absent', hasEmbeddingBlock: hasBlock, ...(rerankLeg ? { rerank: rerankLeg } : {}), ...(graphLeg ? { graph: graphLeg } : {}), ...(neural ? { neural: { state: neural.state as NeuralLeg | 'off', ...(neural.reason ? { reason: neural.reason } : {}), ...(neural.fix ? { fix: neural.fix } : {}) } } : {}) }, env);
+    const detail = levelDetails(c, x, { id: x.id, level: lv, semanticOff: x.semantic === false, engine: engineOf(c, x), sgrep: sg.binary ? 'installed' : 'absent', hasEmbeddingBlock: hasBlock, ...(rerankLeg ? { rerank: rerankLeg } : {}), ...(graphLeg ? { graph: graphLeg } : {}), ...(neural ? { neural: { ...(neural.provider === 'local' ? { local: true as const } : {}), state: neural.state as NeuralLeg | 'off', ...(neural.reason ? { reason: neural.reason } : {}), ...(neural.fix ? { fix: neural.fix } : {}) } } : {}) }, env);
     const pdfCopy = o.light ? undefined : pdfCopyReport(c, x, store, env, false);
     const metadataUnread = o.light ? 0 : metaUnread(c, x, store);
     const vision = pageReadReport(c, x, store, env, false, !o.light);   // (light: the state of the block only; the page counts need the stored index)
@@ -96,6 +97,7 @@ export function formatStatus(r: StatusReport): string {
       const n = l.neural; const withReason = n.state === 'off' || n.state === 'invalid' || n.state === 'absent' || n.state === 'reindex' || (n.provider === 'local' && n.state === 'error');
       lines.push(`    neural embeddings ${n.state}${withReason ? `: ${n.reason ?? ''}` : `: ${n.embedded} of ${n.total} passages (${n.model}${n.dim ? `, ${n.dim}-d ${n.quantize}` : ''}, ${n.host}); ${n.provider === 'local' ? 'the model is not loaded here' : 'the endpoint is not probed here'} (nexus-librarian doctor)`}`);
       if (n.provider === 'local' && n.fix && n.state !== 'ready') lines.push(`      fix: ${n.fix}`);
+      if (n.local?.runtimeTelemetry) lines.push(`      ${runtimeTelemetryLine(n.local.runtimeTelemetry)}`);
     }
     if (l.graph) lines.push(...formatGraphReport(l.id, l.graph, '    '));
     if (l.graphLeftover) lines.push(`    ${formatLeftoverGraph(l.graphLeftover)}`);

@@ -61,7 +61,7 @@ describe('a question that finds the embedding model cold', () => {
   it('a one-shot process whose load takes longer than its limit is told so, with no word about a next question; the limit is counted from when the load began', async () => {
     const e = getLocalEmbedder(model(), { backend: slow(1500), cwd: scratch });
     const err = await failure(e.embed(['fire'], { ...P, timeoutMs: 300, coldWaitMs: 500 }));
-    expect(err.kind).toBe('timeout'); expect(err.message).toMatch(/^the embedding model had not finished loading after 0\.\d s, the longest this run waits for it \(LIBRARIAN_LOAD_WAIT_SEC changes the limit\)$/); expect(err.message).not.toMatch(/next question/);
+    expect(err.kind).toBe('timeout'); expect(err.message).toMatch(/^the embedding model had not finished loading after 0\.\d s; 0\.5 s is the longest this run waits for it \(LIBRARIAN_LOAD_WAIT_SEC changes the limit\)$/); expect(err.message).not.toMatch(/next question/);
     // a second question of the same run (an eval) does not wait the whole limit again: what is left of it, never less than a question's own short wait
     const t0 = Date.now(); const again = await failure(e.embed(['fire'], { ...P, timeoutMs: 300, coldWaitMs: 500 })); expect(again.kind).toBe('timeout'); expect(Date.now() - t0).toBeLessThan(450);
   }, 20000);
@@ -99,7 +99,7 @@ describe('the command line with a model that loads slowly', () => {
   it('when the load takes longer than LIBRARIAN_LOAD_WAIT_SEC it answers from words and says why, with no promise about a next question', async () => {
     const f = setup(); await cli(f, ['index', 'handbook']); const env = { STUB_LOAD_MS: '4000', LIBRARIAN_LOAD_WAIT_SEC: '1' };
     const r = await cli(f, ['search', LEXICAL, '--json'], env); expect(r.status, r.stderr).toBe(0); const j = JSON.parse(r.stdout) as Out; expect(j.hits[0]).toMatchObject({ rel: 'fire.md', via: ['bm25'] });
-    expect(j.note).toMatch(/^Neural embeddings were not used for handbook: the embedding model had not finished loading after 1(\.\d)? s, the longest this run waits for it \(LIBRARIAN_LOAD_WAIT_SEC changes the limit\); results use word matching only\.$/); expect(r.stdout).not.toMatch(/next question/);
+    expect(j.note).toMatch(/^Neural embeddings were not used for handbook: the embedding model had not finished loading after 1(\.\d)? s; 1 s is the longest this run waits for it \(LIBRARIAN_LOAD_WAIT_SEC changes the limit\); results use word matching only\.$/); expect(r.stdout).not.toMatch(/next question/);
     const t = await cli(f, ['ask', LEXICAL], env); expect(t.stdout).toMatch(/had not finished loading/); expect(t.stdout).not.toMatch(/next question/);
   }, 60000);
   it('when the load fails it answers from words and says what failed', async () => {
@@ -110,13 +110,15 @@ describe('the command line with a model that loads slowly', () => {
 
 // ---- 0.12.2: the same limit for the loads of `doctor` and `index`, and for every question -----------------------------------------------------------------------------------------------------------
 
-const ONE_SHOT = (kind: 'embedding' | 'reranking'): RegExp => new RegExp(`the ${kind} model had not finished loading after [\\d.]+ s, the longest this run waits for it \\(LIBRARIAN_LOAD_WAIT_SEC changes the limit\\)`);
+const ONE_SHOT = (kind: 'embedding' | 'reranking'): RegExp => new RegExp(`the ${kind} model had not finished loading after [\\d.]+ s; [\\d.]+ s is the longest this run waits for it \\(LIBRARIAN_LOAD_WAIT_SEC changes the limit\\)`);
 
 describe('a limit under 3 seconds', () => {
   it('holds for every question of the run, not only the first (0.12.1 gave the later ones 3 seconds)', async () => {
     const e = getLocalEmbedder(model(), { backend: slow(4000), cwd: scratch });
     await failure(e.embed(['fire'], { ...P, timeoutMs: 8000, coldWaitMs: 500 }));
     const t0 = Date.now(); const again = await failure(e.embed(['fire'], { ...P, timeoutMs: 8000, coldWaitMs: 500 })); expect(Date.now() - t0).toBeLessThan(1200); expect(again.message).toMatch(ONE_SHOT('embedding'));
+    // (0.12.4) the sentence names the LIMIT as well as the time the load has run by now, which is longer
+    expect(again.message).toMatch(/ after (0\.[6-9]|1(\.\d)?) s; 0\.5 s is the longest this run waits for it /);
     await closeLocalEmbedders({ loadWaitMs: 5000 });
   }, 20000);
   it('prepare() and the first indexing batch of a one-shot process use it for the load; the batch then keeps its own limit', async () => {
@@ -153,7 +155,13 @@ describe('doctor and a model that loads slowly', () => {
     // the embedder's load is queued behind the reranker's: it is a load that did not finish all the same
     expect(r.corpora[0]!.neural).toMatchObject({ state: 'timeout' }); expect(r.corpora[0]!.neural!.probe!.message).toMatch(ONE_SHOT('embedding')); expect(doctorExitCode(r)).toBe(1);
     expect(formatDoctor(r)).not.toMatch(/next question/);
+    // (0.12.4) no advice about an endpoint: the built-in embedder has none
+    expect(formatDoctor(r)).not.toMatch(/baseUrl|apiKeyEnv/); expect(r.corpora[0]!.nextLevel).toBe('for level 2 the built-in model must load and answer in time: run nexus-librarian doctor again (LIBRARIAN_LOAD_WAIT_SEC sets how long a command waits for the load).');
     await closeLocalEmbedders({ loadWaitMs: 8000 });
+  }, 30000);
+  it('after a failed run of the built-in embedder the next step does not name an endpoint either', async () => {
+    const f = await indexed(); const r = await doctor(f, f.cfg(), { backend: async () => new FakeBackend({ failOnRun: 1 }) });
+    expect(r.corpora[0]!.neural).toMatchObject({ state: 'error' }); expect(r.corpora[0]!.nextLevel).toBe('for level 2 the built-in embedder must work: see the neural line, then run nexus-librarian doctor.'); expect(formatDoctor(r)).not.toMatch(/baseUrl|apiKeyEnv/);
   }, 30000);
   it('a long-lived host keeps its 60 seconds and its sentence, for the embedder and the reranker', async () => {
     for (const kind of ['embedding', 'reranking'] as const) {
@@ -176,7 +184,7 @@ describe('the command line: doctor, index and eval with a model that loads slowl
   }, 60000);
   it('index says the same when the load runs out, and nothing about a next question', async () => {
     const f = setup(); const r = await cli(f, ['index', 'handbook'], SHORT);
-    expect(r.status, r.stdout + r.stderr).toBe(1); expect(r.stdout).toMatch(/handbook: neural embeddings not built: the embedding model had not finished loading after 1(\.\d)? s, the longest this run waits for it \(LIBRARIAN_LOAD_WAIT_SEC changes the limit\)\./); expect(r.stdout + r.stderr).not.toMatch(/next question/);
+    expect(r.status, r.stdout + r.stderr).toBe(1); expect(r.stdout).toMatch(/handbook: neural embeddings not built: the embedding model had not finished loading after 1(\.\d)? s; 1 s is the longest this run waits for it \(LIBRARIAN_LOAD_WAIT_SEC changes the limit\)\./); expect(r.stdout + r.stderr).not.toMatch(/next question/);
   }, 60000);
   it('index --verify-adopt keeps to the variable too', async () => {
     const server = await new FakeEmbeddingServer().start();

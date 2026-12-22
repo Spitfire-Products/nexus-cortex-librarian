@@ -5,14 +5,14 @@ import {
   listDocuments,
   metaFieldsOf,
   verifyAdopt
-} from "./chunk-6CO7YDII.js";
+} from "./chunk-JC6ICIC2.js";
 import {
   LibraryBusyError,
   SetupError,
   isReadOnly,
   refreshCorpus,
   withLibraryLock
-} from "./chunk-LTQ4ECBO.js";
+} from "./chunk-FTLJXQ7Y.js";
 import {
   DEFAULT_LOAD_TIMEOUT_MS,
   LibrarianError,
@@ -46,13 +46,13 @@ import {
   unknownCorpusError,
   validateMetaFilter,
   vectorCompat
-} from "./chunk-YKGAAAC4.js";
+} from "./chunk-ZRNEHJKG.js";
 import {
   resolveMetadata
 } from "./chunk-GWO4SI2K.js";
 import {
   sha256File
-} from "./chunk-WDWIPNK7.js";
+} from "./chunk-DX5GXZY6.js";
 
 // src/embed/embeddingStatus.ts
 async function embeddingStatusOf(cfg, c, store, env, o = {}) {
@@ -466,4 +466,4 @@ export {
   CONTRACT_VERSION,
   createLibrarian
 };
-//# sourceMappingURL=chunk-PENRS74A.js.map
+//# sourceMappingURL=chunk-5NUYOD7S.js.map

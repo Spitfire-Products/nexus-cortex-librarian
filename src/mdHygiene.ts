@@ -5,23 +5,30 @@
  *  for certain (a comment that is never closed). Pure functions on strings: no file, no clock (this is also part of the browser build). */
 
 /** Bump when these rules change what a passage holds: a stored Markdown entry that still shows something of the kind is then read again (store.ts). It is not part of a passage's key. */
-export const MD_HYGIENE_VERSION = 1;
+export const MD_HYGIENE_VERSION = 2;
 
 export const isMarkdownExt = (ext: string): boolean => ext === '.md' || ext === '.mdx' || ext === '.markdown';
 
 /** The closing `---` of a front matter block is looked for in this many lines, the opening one included. */
 export const FRONT_MATTER_MAX_LINES = 100;
 const RULE_LINE = /^---[ \t]*$/;
-const KEY_LINE = /^[\p{L}_][\p{L}\p{N}_ .\-()/]{0,63}:(?:[ \t]|$)/u;
+const CLOSE_LINE = /^(?:---|\.\.\.)[ \t]*$/;   // a block is closed by `---`, or by YAML's `...`
+const PLAIN_KEY = "[\\p{L}_][\\p{L}\\p{N}_ .\\-()/'’]{0,63}";
+/** `key: value`: a plain key (an apostrophe may be in it), a key with namespaces (`dc:title`), or a quoted key. */
+const KEY_LINE = new RegExp(`^(?:${PLAIN_KEY}(?::${PLAIN_KEY})*|(?:"(?:[^"\\\\]|\\\\.){1,64}"|'(?:[^']|''){1,64}')[ \\t]*):(?:[ \\t]|$)`, 'u');
+const COMMENT_LINE = /^#/;   // a YAML comment
 const MORE_LINE = /^(?:[ \t]*$|[ \t]+\S|-(?:[ \t]|$))/;   // a blank line, an indented continuation, a list item
 
-/** How many lines at the start of the file are its front matter (0 = none): `---` on the first line, a `key: value` line right after it, only `key: value` / blank / list and continuation lines, then `---`. A page that merely starts with a horizontal rule is not one. */
+/** How many lines at the start of the file are its front matter (0 = none): `---` on the first line, then (after any `#` comment lines, with no blank line) a `key: value` line, only key / comment / blank / list and continuation lines, then `---` or `...`. A page that merely starts with a horizontal rule is not one, and neither is a block with a blank line before its first key. */
 export function frontMatterLines(lines: readonly string[]): number {
-  if (!RULE_LINE.test((lines[0] ?? '').replace(/^\uFEFF/, '')) || !KEY_LINE.test(lines[1] ?? '')) return 0;
-  for (let i = 2; i < Math.min(lines.length, FRONT_MATTER_MAX_LINES); i++) {
+  if (!RULE_LINE.test((lines[0] ?? '').replace(/^\uFEFF/, ''))) return 0;
+  const end = Math.min(lines.length, FRONT_MATTER_MAX_LINES); let i = 1;
+  while (i < end && COMMENT_LINE.test(lines[i]!)) i++;
+  if (i >= end || !KEY_LINE.test(lines[i]!)) return 0;
+  for (i++; i < end; i++) {
     const l = lines[i]!;
-    if (RULE_LINE.test(l)) return i + 1;
-    if (!KEY_LINE.test(l) && !MORE_LINE.test(l)) return 0;
+    if (CLOSE_LINE.test(l)) return i + 1;
+    if (!KEY_LINE.test(l) && !MORE_LINE.test(l) && !COMMENT_LINE.test(l)) return 0;
   }
   return 0;
 }
@@ -118,6 +125,12 @@ function addPiece(pieces: string[], next: string): void {
 }
 
 const LEFTOVER = /<!--|-->|<a\s/i;
-/** Do these passages of one file still show something the rules above may remove? Used to find a stored entry that was cut before them (and to stamp one that keeps such text because it is code). It may say yes too often (the entry is then read once more, with the same result), never too seldom for front matter, a comment or an anchor that is in a passage. */
+// a block with a `#` comment line is cut at that line, so no stored passage starts with its `---`: a passage that holds its closing line still shows it after a key line (two searches, so a long passage is read once), and one
+// cut at the comment starts with that line and a key line right after it
+const COMMENT_THEN_KEY = /^#[^\n]*\n[^\s:#-][^\n]*:(?:[ \t]|\n|$)/;
+const SHOWN_KEY = /^[^\s:][^\n]*:(?:[ \t]|$)/m;
+const SHOWN_CLOSE = /^(?:---|\.\.\.)[ \t]*$/gm;
+function showsClosedBlock(text: string): boolean { const k = SHOWN_KEY.exec(text); if (!k) return false; SHOWN_CLOSE.lastIndex = k.index + k[0].length; return SHOWN_CLOSE.test(text); }
+/** Do these passages of one file still show something the rules above may remove? Used to find a stored entry that was cut before them (and to stamp one that keeps such text because it is code). It may say yes too often (the entry is then read once more, with the same result); it is meant never to say no for front matter, a comment or an anchor that a passage shows. */
 export const showsMarkdownNoise = (chunks: ReadonlyArray<{ start: number; heading: string; text: string }>): boolean =>
-  chunks.some((c) => (c.start === 1 && c.text.startsWith('---')) || LEFTOVER.test(c.text) || LEFTOVER.test(c.heading));
+  chunks.some((c) => (c.start === 1 && c.text.startsWith('---')) || (c.start <= FRONT_MATTER_MAX_LINES && (showsClosedBlock(c.text) || COMMENT_THEN_KEY.test(c.text))) || LEFTOVER.test(c.text) || LEFTOVER.test(c.heading));

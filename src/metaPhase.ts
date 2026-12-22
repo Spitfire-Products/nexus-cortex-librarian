@@ -13,7 +13,8 @@ import { interpretSources } from './metaRead.js';
 import { forgetMetaView, META_FILE_VERSION, metaPath, metaSrcPath, readMetaFile, readSrcFile, writePrivateJson, type MetaDocEntry, type MetaFile, type MetaSrcEntry, type MetaSrcFile } from './metaStore.js';
 import type { MetaSummary } from './metaTypes.js';
 import { isSecretLike } from './scan.js';
-import { indexPath, listFiles, readIndexFile } from './store.js';
+import { indexPath, isUnderDir, listFiles, pdfCopyDir, readIndexFile } from './store.js';
+import { chunkText } from './chunk.js';
 import { READER_VERSION } from './metaConfig.js';
 
 /** Counters the tests read to prove the cache works. */
@@ -31,7 +32,7 @@ export async function metaCorpus(corpus: CorpusConfig, cfg: LibrarianConfig, sto
   const roots = [...new Set([...(corpus.root ? [corpus.root] : []), ...corpus.paths])]; const sc = new SidecarReader(roots);
   const maxBytes = resolveExtractConfig(corpus).maxFileMB * 1024 * 1024; const needSource = rm.sources.some((s) => s !== 'sidecar');
   const docs: Record<string, MetaDocEntry> = {}; const srcs: Record<string, MetaSrcEntry> = {}; let unchanged = 0; let opened = 0; let made = 0; let sinceYield = 0;
-  const declared = new Set(rm.fields.map((f) => f.name.toLowerCase())); const ignored = new Set<string>(); const useSidecar = rm.sources.includes('sidecar');
+  const declared = new Set(rm.fields.map((f) => f.name.toLowerCase())); const ignored = new Set<string>(); const held = new Set<string>(); let heldObjects = false; const useSidecar = rm.sources.includes('sidecar');
   for (const f of files) {
     let st: fs.Stats; try { st = fs.lstatSync(f); } catch { continue; }
     if (st.isSymbolicLink() || !st.isFile() || isSecretLike(path.basename(f))) continue;
@@ -40,7 +41,8 @@ export async function metaCorpus(corpus: CorpusConfig, cfg: LibrarianConfig, sto
     if (!entry || entry.mtimeMs !== st.mtimeMs || entry.size !== st.size || entry.status === 'skipped') { if (old) docs[f] = old; if (oldSrc) srcs[f] = oldSrc; continue; }
     const key = isExtractExt(path.extname(f)) && entry.hash ? entry.hash : `${st.mtimeMs}:${st.size}`;
     const side = sc.for(f); const sig = sha([rm.sig, key, side.sig].join('|'));
-    if (useSidecar) for (const k of Object.keys(side.obj ?? {})) if (!declared.has(k.toLowerCase())) ignored.add(k);
+    // a key that is no declared field: one that holds a list or an object can never be read as a field, so it is counted apart and nobody is told to declare it
+    if (useSidecar) for (const [k, v] of Object.entries(side.obj ?? {})) if (!declared.has(k.toLowerCase())) { if (v !== null && typeof v === 'object') { held.add(k); if (!Array.isArray(v)) heldObjects = true; } else ignored.add(k); }
     if (!o.force && old && old.sig === sig) { docs[f] = old; if (oldSrc) srcs[f] = oldSrc; unchanged++; continue; }
     let src = needSource && oldSrc && oldSrc.key === key ? oldSrc.src : undefined;
     if (needSource && !src) { src = await readSource(f, rm, maxBytes); metaPerf.sourceReads++; opened++; if (++sinceYield % 10 === 0) await new Promise<void>((r) => setImmediate(r)); }
@@ -49,10 +51,11 @@ export async function metaCorpus(corpus: CorpusConfig, cfg: LibrarianConfig, sto
     metaPerf.interpretations++; made++;
     docs[f] = { key, sig, found, meta };
   }
-  const undeclared = [...ignored].sort();
-  const same = !!prev && prev.cfg === rm.sig && JSON.stringify(prev.undeclared ?? []) === JSON.stringify(undeclared) && Object.keys(prev.docs).length === Object.keys(docs).length && Object.keys(docs).every((f) => prev.docs[f] !== undefined);
+  const undeclared = [...ignored].sort(); const lists = [...held].filter((k) => !ignored.has(k)).sort();
+  const keyNotes = { ...(undeclared.length ? { undeclared } : {}), ...(lists.length ? { lists, ...(heldObjects ? { listsHoldObjects: true as const } : {}) } : {}) };
+  const same = !!prev && prev.cfg === rm.sig && JSON.stringify([prev.undeclared ?? [], prev.lists ?? [], !!prev.listsHoldObjects]) === JSON.stringify([undeclared, lists, lists.length > 0 && heldObjects]) && Object.keys(prev.docs).length === Object.keys(docs).length && Object.keys(docs).every((f) => prev.docs[f] !== undefined);
   if (made > 0 || !same) {
-    const file: MetaFile = { version: META_FILE_VERSION, corpus: corpus.id, builtAt: Date.now(), cfg: rm.sig, docs, ...(undeclared.length ? { undeclared } : {}) }; writePrivateJson(mfile, file);
+    const file: MetaFile = { version: META_FILE_VERSION, corpus: corpus.id, builtAt: Date.now(), cfg: rm.sig, docs, ...keyNotes }; writePrivateJson(mfile, file);
     if (needSource) { const sf: MetaSrcFile = { version: META_FILE_VERSION, reader: READER_VERSION, corpus: corpus.id, docs: srcs }; writePrivateJson(sfile, sf); } else unlinkQuiet(sfile);
     forgetMetaView(store, corpus.id);
   }
@@ -68,7 +71,7 @@ export function formatMetaSummary(s: MetaSummary): string {
 }
 
 /** What `doctor` says about the metadata of one library: counts from the stored readings (nothing is read from a document). Undefined when no block applies. */
-export interface MetaReport { documents: number; read: number; withPlaceholders: number; withoutBlock: number; /** the settings changed since the last `index` (or `index` has not run with a block yet): run `nexus-librarian index <id>` */ outOfDate?: true; /** only when not zero: files a search finds that are new or changed since the metadata was last read (a search never reads metadata): run `nexus-librarian index <id>` */ unread?: number; /** only when the last `index` saw sidecar keys that are no declared field: their names */ undeclaredKeys?: string[]; problems?: string[] }
+export interface MetaReport { documents: number; read: number; withPlaceholders: number; withoutBlock: number; /** the settings changed since the last `index` (or `index` has not run with a block yet): run `nexus-librarian index <id>` */ outOfDate?: true; /** only when not zero: files a search finds that are new or changed since the metadata was last read (a search never reads metadata): run `nexus-librarian index <id>` */ unread?: number; /** only when the last `index` saw sidecar keys that are no declared field: their names */ undeclaredKeys?: string[]; /** only when the last `index` saw undeclared sidecar keys that hold lists or objects (never read as fields): their names */ listKeys?: string[]; listKeysHoldObjects?: true; problems?: string[] }
 /** The files of the stored index that a search finds and whose metadata has no reading, or one of an earlier content of the file. Nothing is opened: the index, meta.json and the file times are compared. (A sidecar that alone was edited is seen by the next `index`, not here.) */
 function unreadFiles(store: string, corpus: CorpusConfig, docs: Record<string, MetaDocEntry>): number {
   let n = 0;
@@ -82,9 +85,19 @@ function unreadFiles(store: string, corpus: CorpusConfig, docs: Record<string, M
   }
   return n;
 }
+/** Text files added since the stored index was written: the next search finds them, and their metadata is not read. Only these new files are opened. (A new document of an extracted type is not found until `index` has read it; a library with no index yet says `not indexed yet`.) */
+function newFiles(store: string, corpus: CorpusConfig): number {
+  const stored = readIndexFile(indexPath(store, corpus.id))?.files; if (!stored) return 0;
+  const copies = pdfCopyDir(store, corpus.id); let n = 0; let files: string[]; try { files = listFiles(corpus); } catch { return 0; }
+  for (const f of files) {
+    const ext = path.extname(f).toLowerCase(); if (stored[f] || isExtractExt(ext) || isUnderDir(copies, f) || isSecretLike(path.basename(f))) continue;
+    try { if (fs.lstatSync(f).isFile() && chunkText(f, fs.readFileSync(f, 'utf8'), ext, undefined, { hygiene: true }).length) n++; } catch { /* gone or unreadable: a search does not find it */ }
+  }
+  return n;
+}
 /** For `status`: how many files of a library a search finds without current metadata; 0 for a library without a `metadata` block. */
 export function metaUnread(cfg: LibrarianConfig, corpus: CorpusConfig, store: string): number {
-  return resolveMetadata(cfg, corpus) ? unreadFiles(store, corpus, readMetaFile(metaPath(store, corpus.id), corpus.id)?.docs ?? {}) : 0;
+  return resolveMetadata(cfg, corpus) ? unreadFiles(store, corpus, readMetaFile(metaPath(store, corpus.id), corpus.id)?.docs ?? {}) + newFiles(store, corpus) : 0;
 }
 /** The sentence of `doctor` and `status` for such files. */
 export const formatUnread = (id: string, n: number): string => `${n} ${n === 1 ? 'file is found but its metadata is' : 'files are found but their metadata is'} not read yet: run nexus-librarian index ${id}`;
@@ -93,13 +106,15 @@ export function metaReport(cfg: LibrarianConfig, corpus: CorpusConfig, store: st
   const mf = readMetaFile(metaPath(store, corpus.id), corpus.id); const e = Object.values(mf?.docs ?? {});
   const read = Math.min(documents, e.filter((x) => x.found).length); const withPlaceholders = Math.min(read, e.filter((x) => x.meta.placeholders.length > 0).length);
   const outOfDate = !mf || mf.cfg !== rm.sig; const unread = outOfDate ? 0 : unreadFiles(store, corpus, mf.docs);   // (with other settings every file is to be read again: the line above already says so)
-  return { documents, read, withPlaceholders, withoutBlock: Math.max(0, documents - read), ...(outOfDate ? { outOfDate: true as const } : {}), ...(unread ? { unread } : {}), ...(mf?.undeclared?.length ? { undeclaredKeys: mf.undeclared } : {}), ...(rm.problems.length ? { problems: rm.problems.slice(0, 10) } : {}) };
+  return { documents, read, withPlaceholders, withoutBlock: Math.max(0, documents - read), ...(outOfDate ? { outOfDate: true as const } : {}), ...(unread ? { unread } : {}), ...(mf?.undeclared?.length ? { undeclaredKeys: mf.undeclared } : {}), ...(mf?.lists?.length ? { listKeys: mf.lists, ...(mf.listsHoldObjects ? { listKeysHoldObjects: true as const } : {}) } : {}), ...(rm.problems.length ? { problems: rm.problems.slice(0, 10) } : {}) };
 }
 export function formatMetaReport(id: string, r: MetaReport): string {
   const lines = [`metadata: ${r.read} of ${r.documents} documents have a header block (${r.withPlaceholders} with placeholders, ${r.withoutBlock} without a block)${r.outOfDate ? `; not read with the current settings: run nexus-librarian index ${id}` : ''}`];
   if (r.unread) lines.push(formatUnread(id, r.unread));
   const keys = r.undeclaredKeys ?? [];
   if (keys.length) lines.push(`${keys.length} sidecar ${keys.length === 1 ? 'key is not declared and was' : 'keys are not declared and were'} ignored: ${keys.slice(0, 10).map((k) => k.slice(0, 40)).join(', ')}${keys.length > 10 ? `, and ${keys.length - 10} more` : ''} (declare a field under metadata.fields to read it)`);
+  const lk = r.listKeys ?? []; const what = r.listKeysHoldObjects ? 'lists or objects' : 'lists';
+  if (lk.length) lines.push(`${lk.length} ${lk.length === 1 ? `key holds ${r.listKeysHoldObjects ? 'a list or an object' : 'a list'} and is not read as a field` : `keys hold ${what} and are not read as fields`}: ${lk.slice(0, 10).map((k) => k.slice(0, 40)).join(', ')}${lk.length > 10 ? `, and ${lk.length - 10} more` : ''}`);
   for (const p of r.problems ?? []) lines.push(`  metadata: ${p}`);
   return lines.join('\n');
 }

@@ -10,7 +10,7 @@ import {
   pageReadReport,
   pdfCopyReport,
   probeVisionReport
-} from "./chunk-LTQ4ECBO.js";
+} from "./chunk-FTLJXQ7Y.js";
 import {
   DEFAULT_LOAD_TIMEOUT_MS,
   LibrarianError,
@@ -63,13 +63,16 @@ import {
   sgrepTimeoutMs,
   storeRoot,
   toEmbedError
-} from "./chunk-YKGAAAC4.js";
+} from "./chunk-ZRNEHJKG.js";
 import {
   DEFAULT_FIELD_NAMES,
   LEGACY_SETUP_EXTENSIONS,
   resolveMetadata,
   scanDirectory
 } from "./chunk-GWO4SI2K.js";
+import {
+  runtimeTelemetryLine
+} from "./chunk-DX5GXZY6.js";
 import {
   isExtractExt
 } from "./chunk-5BM2ABLE.js";
@@ -137,6 +140,7 @@ function nextLevelOf(i, a, neural) {
     if (i.neural?.fix && (neural === "error" || neural === "timeout" || neural === "reindex")) return `for level 2 ${i.neural.fix}.`;
     if (neural === "invalid") return 'for level 2 fix the mistake in the "embedding" block that the neural line names.';
     if (neural === "absent" || neural === "reindex" || neural === "stale") return `for level 2 run nexus-librarian index ${i.id} to build the vectors.`;
+    if (i.neural?.local) return neural === "timeout" ? "for level 2 the built-in model must load and answer in time: run nexus-librarian doctor again (LIBRARIAN_LOAD_WAIT_SEC sets how long a command waits for the load)." : "for level 2 the built-in embedder must work: see the neural line, then run nexus-librarian doctor.";
     return "for level 2 the embedding endpoint must answer: check baseUrl, model and apiKeyEnv, then run nexus-librarian doctor.";
   }
   if (a.why === "not-configured") return 'retrieval is at the highest level this package has; add an "answer" block (an OpenAI-compatible chat endpoint) for model-written answers, or keep the extractive answers that need no model.';
@@ -320,7 +324,7 @@ function libraryStatus(cwd = process.cwd(), o = {}, cfg) {
     const graph = graphReport(c, x, store, env);
     const graphLeftover = graph ? void 0 : leftoverGraph(c, x, store, env);
     const graphLeg = graph ? graph.state === "off" || graph.state === "invalid" ? "not-working" : "on" : void 0;
-    const detail = levelDetails(c, x, { id: x.id, level: lv, semanticOff: x.semantic === false, engine: engineOf(c, x), sgrep: sg.binary ? "installed" : "absent", hasEmbeddingBlock: hasBlock, ...rerankLeg ? { rerank: rerankLeg } : {}, ...graphLeg ? { graph: graphLeg } : {}, ...neural ? { neural: { state: neural.state, ...neural.reason ? { reason: neural.reason } : {}, ...neural.fix ? { fix: neural.fix } : {} } } : {} }, env);
+    const detail = levelDetails(c, x, { id: x.id, level: lv, semanticOff: x.semantic === false, engine: engineOf(c, x), sgrep: sg.binary ? "installed" : "absent", hasEmbeddingBlock: hasBlock, ...rerankLeg ? { rerank: rerankLeg } : {}, ...graphLeg ? { graph: graphLeg } : {}, ...neural ? { neural: { ...neural.provider === "local" ? { local: true } : {}, state: neural.state, ...neural.reason ? { reason: neural.reason } : {}, ...neural.fix ? { fix: neural.fix } : {} } } : {} }, env);
     const pdfCopy = o.light ? void 0 : pdfCopyReport(c, x, store, env, false);
     const metadataUnread = o.light ? 0 : metaUnread(c, x, store);
     const vision = pageReadReport(c, x, store, env, false, !o.light);
@@ -349,6 +353,7 @@ function formatStatus(r) {
       const withReason = n2.state === "off" || n2.state === "invalid" || n2.state === "absent" || n2.state === "reindex" || n2.provider === "local" && n2.state === "error";
       lines.push(`    neural embeddings ${n2.state}${withReason ? `: ${n2.reason ?? ""}` : `: ${n2.embedded} of ${n2.total} passages (${n2.model}${n2.dim ? `, ${n2.dim}-d ${n2.quantize}` : ""}, ${n2.host}); ${n2.provider === "local" ? "the model is not loaded here" : "the endpoint is not probed here"} (nexus-librarian doctor)`}`);
       if (n2.provider === "local" && n2.fix && n2.state !== "ready") lines.push(`      fix: ${n2.fix}`);
+      if (n2.local?.runtimeTelemetry) lines.push(`      ${runtimeTelemetryLine(n2.local.runtimeTelemetry)}`);
     }
     if (l.graph) lines.push(...formatGraphReport(l.id, l.graph, "    "));
     if (l.graphLeftover) lines.push(`    ${formatLeftoverGraph(l.graphLeftover)}`);
@@ -487,7 +492,7 @@ function derive(cfg, c, engine, folders, neural, env, extractedText, rerank, gra
   const sgrepLeg = sgrepBad ?? (extractedText && !folders.length ? extractedText : "ok");
   const lv = levelOf({ semanticOff: c.semantic === false, engine, sgrep: sgrepLeg, ...on ? { neural: { state: neural.state, embedded: neural.embedded, total: neural.total } } : {} });
   const hasBlock = !!cfg.embedding || typeof c.embedding === "object" && c.embedding !== null;
-  const det = levelDetails(cfg, c, { id: c.id, level: lv, semanticOff: c.semantic === false, engine, sgrep: sgrepLeg, hasEmbeddingBlock: hasBlock, ...rerank ? { rerank } : {}, ...graph ? { graph } : {}, ...neural && neural.state !== "none" ? { neural: { state: neural.state, ...neural.reason ? { reason: neural.reason } : {}, ...neural.fix ? { fix: neural.fix } : {} } } : {} }, env);
+  const det = levelDetails(cfg, c, { id: c.id, level: lv, semanticOff: c.semantic === false, engine, sgrep: sgrepLeg, hasEmbeddingBlock: hasBlock, ...rerank ? { rerank } : {}, ...graph ? { graph } : {}, ...neural && neural.state !== "none" ? { neural: { ...neural.provider === "local" ? { local: true } : {}, state: neural.state, ...neural.reason ? { reason: neural.reason } : {}, ...neural.fix ? { fix: neural.fix } : {} } } : {} }, env);
   const more = { answerLeg: det.answerLeg, notConfigured: det.notConfigured, nextLevel: det.nextLevel };
   if (c.semantic === false) return { status: "off", level: lv.level, levelNote: lv.note, ...more };
   let degraded = sgrepBad;
@@ -683,6 +688,7 @@ function formatLocal(n) {
   const out = [`  built-in embedder (in this process: passages stay inside it): ${l.threads} threads, batch ${l.batch}, up to ${l.maxTokens} tokens, ${l.pooling} pooling`];
   out.push(`    model folder ${l.modelDir}: ${l.modelFile} ${l.modelFileFound ? mb(l.modelBytes ?? 0) : "NOT FOUND"}, tokenizer.json ${l.tokenizerFound ? "found" : "NOT FOUND"}`);
   out.push(l.runtime.found ? `    runtime onnxruntime-node ${l.runtime.version} at ${l.runtime.path} (${l.runtime.via})` : `    runtime NOT FOUND; looked in: ${l.runtime.looked.join("; ")}`);
+  if (l.runtimeTelemetry) out.push(`    ${runtimeTelemetryLine(l.runtimeTelemetry)}`);
   if (l.recorded) out.push(`    vectors recorded: ${l.recorded.provider === "local" ? `weights ${hash(l.recorded.modelSha256)}, tokenizer ${hash(l.recorded.tokenizerSha256)}, ${l.recorded.runtime ?? "runtime not recorded"}` : `built through an embedding service (${l.recorded.endpointHost})`}${l.found ? `; loaded now: weights ${hash(l.found.modelSha256)}, tokenizer ${hash(l.found.tokenizerSha256)}` : "; the files were not hashed (doctor loads the model)"}`);
   if (l.loaded) out.push(`    loaded in ${l.loaded.loadMs} ms (hashing ${l.loaded.hashMs} ms), running in a ${l.loaded.thread === "worker" ? "worker thread" : "the calling thread"}; resident memory of the process ${l.loaded.rssMb} MB`);
   else if (l.loading) out.push(`    the model is loading (${Math.round(l.loading.ms / 100) / 10} s so far)`);
@@ -1029,4 +1035,4 @@ export {
   documentsCsv,
   formatDocuments
 };
-//# sourceMappingURL=chunk-6CO7YDII.js.map
+//# sourceMappingURL=chunk-JC6ICIC2.js.map

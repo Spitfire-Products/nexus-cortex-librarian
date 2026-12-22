@@ -43,7 +43,7 @@ import {
   writePdfCopyFile,
   writePrivateBytes,
   writePrivateJson
-} from "./chunk-YKGAAAC4.js";
+} from "./chunk-ZRNEHJKG.js";
 import {
   normalize
 } from "./chunk-RRHMZRWC.js";
@@ -78,7 +78,7 @@ import {
 } from "./chunk-3SYJYB7Y.js";
 
 // src/version.ts
-var VERSION = "0.12.3";
+var VERSION = "0.12.4";
 
 // src/extractPhase.ts
 import fs from "node:fs";
@@ -269,6 +269,8 @@ async function metaCorpus(corpus, cfg, store, o = {}) {
   let sinceYield = 0;
   const declared = new Set(rm.fields.map((f) => f.name.toLowerCase()));
   const ignored = /* @__PURE__ */ new Set();
+  const held2 = /* @__PURE__ */ new Set();
+  let heldObjects = false;
   const useSidecar = rm.sources.includes("sidecar");
   for (const f of files) {
     let st;
@@ -290,7 +292,12 @@ async function metaCorpus(corpus, cfg, store, o = {}) {
     const side = sc.for(f);
     const sig = sha([rm.sig, key, side.sig].join("|"));
     if (useSidecar) {
-      for (const k of Object.keys(side.obj ?? {})) if (!declared.has(k.toLowerCase())) ignored.add(k);
+      for (const [k, v] of Object.entries(side.obj ?? {})) if (!declared.has(k.toLowerCase())) {
+        if (v !== null && typeof v === "object") {
+          held2.add(k);
+          if (!Array.isArray(v)) heldObjects = true;
+        } else ignored.add(k);
+      }
     }
     if (!o.force && old && old.sig === sig) {
       docs[f] = old;
@@ -312,9 +319,11 @@ async function metaCorpus(corpus, cfg, store, o = {}) {
     docs[f] = { key, sig, found, meta };
   }
   const undeclared = [...ignored].sort();
-  const same2 = !!prev && prev.cfg === rm.sig && JSON.stringify(prev.undeclared ?? []) === JSON.stringify(undeclared) && Object.keys(prev.docs).length === Object.keys(docs).length && Object.keys(docs).every((f) => prev.docs[f] !== void 0);
+  const lists = [...held2].filter((k) => !ignored.has(k)).sort();
+  const keyNotes = { ...undeclared.length ? { undeclared } : {}, ...lists.length ? { lists, ...heldObjects ? { listsHoldObjects: true } : {} } : {} };
+  const same2 = !!prev && prev.cfg === rm.sig && JSON.stringify([prev.undeclared ?? [], prev.lists ?? [], !!prev.listsHoldObjects]) === JSON.stringify([undeclared, lists, lists.length > 0 && heldObjects]) && Object.keys(prev.docs).length === Object.keys(docs).length && Object.keys(docs).every((f) => prev.docs[f] !== void 0);
   if (made > 0 || !same2) {
-    const file = { version: META_FILE_VERSION, corpus: corpus.id, builtAt: Date.now(), cfg: rm.sig, docs, ...undeclared.length ? { undeclared } : {} };
+    const file = { version: META_FILE_VERSION, corpus: corpus.id, builtAt: Date.now(), cfg: rm.sig, docs, ...keyNotes };
     writePrivateJson(mfile, file);
     if (needSource) {
       const sf = { version: META_FILE_VERSION, reader: READER_VERSION, corpus: corpus.id, docs: srcs };
@@ -350,8 +359,29 @@ function unreadFiles(store, corpus, docs) {
   }
   return n;
 }
+function newFiles(store, corpus) {
+  const stored = readIndexFile(indexPath(store, corpus.id))?.files;
+  if (!stored) return 0;
+  const copies = pdfCopyDir(store, corpus.id);
+  let n = 0;
+  let files;
+  try {
+    files = listFiles(corpus);
+  } catch {
+    return 0;
+  }
+  for (const f of files) {
+    const ext = path2.extname(f).toLowerCase();
+    if (stored[f] || isExtractExt(ext) || isUnderDir(copies, f) || isSecretLike(path2.basename(f))) continue;
+    try {
+      if (fs2.lstatSync(f).isFile() && chunkText(f, fs2.readFileSync(f, "utf8"), ext, void 0, { hygiene: true }).length) n++;
+    } catch {
+    }
+  }
+  return n;
+}
 function metaUnread(cfg, corpus, store) {
-  return resolveMetadata(cfg, corpus) ? unreadFiles(store, corpus, readMetaFile(metaPath(store, corpus.id), corpus.id)?.docs ?? {}) : 0;
+  return resolveMetadata(cfg, corpus) ? unreadFiles(store, corpus, readMetaFile(metaPath(store, corpus.id), corpus.id)?.docs ?? {}) + newFiles(store, corpus) : 0;
 }
 var formatUnread = (id, n) => `${n} ${n === 1 ? "file is found but its metadata is" : "files are found but their metadata is"} not read yet: run nexus-librarian index ${id}`;
 function metaReport(cfg, corpus, store, documents) {
@@ -363,13 +393,16 @@ function metaReport(cfg, corpus, store, documents) {
   const withPlaceholders = Math.min(read, e.filter((x) => x.meta.placeholders.length > 0).length);
   const outOfDate = !mf || mf.cfg !== rm.sig;
   const unread = outOfDate ? 0 : unreadFiles(store, corpus, mf.docs);
-  return { documents, read, withPlaceholders, withoutBlock: Math.max(0, documents - read), ...outOfDate ? { outOfDate: true } : {}, ...unread ? { unread } : {}, ...mf?.undeclared?.length ? { undeclaredKeys: mf.undeclared } : {}, ...rm.problems.length ? { problems: rm.problems.slice(0, 10) } : {} };
+  return { documents, read, withPlaceholders, withoutBlock: Math.max(0, documents - read), ...outOfDate ? { outOfDate: true } : {}, ...unread ? { unread } : {}, ...mf?.undeclared?.length ? { undeclaredKeys: mf.undeclared } : {}, ...mf?.lists?.length ? { listKeys: mf.lists, ...mf.listsHoldObjects ? { listKeysHoldObjects: true } : {} } : {}, ...rm.problems.length ? { problems: rm.problems.slice(0, 10) } : {} };
 }
 function formatMetaReport(id, r) {
   const lines = [`metadata: ${r.read} of ${r.documents} documents have a header block (${r.withPlaceholders} with placeholders, ${r.withoutBlock} without a block)${r.outOfDate ? `; not read with the current settings: run nexus-librarian index ${id}` : ""}`];
   if (r.unread) lines.push(formatUnread(id, r.unread));
   const keys = r.undeclaredKeys ?? [];
   if (keys.length) lines.push(`${keys.length} sidecar ${keys.length === 1 ? "key is not declared and was" : "keys are not declared and were"} ignored: ${keys.slice(0, 10).map((k) => k.slice(0, 40)).join(", ")}${keys.length > 10 ? `, and ${keys.length - 10} more` : ""} (declare a field under metadata.fields to read it)`);
+  const lk = r.listKeys ?? [];
+  const what = r.listKeysHoldObjects ? "lists or objects" : "lists";
+  if (lk.length) lines.push(`${lk.length} ${lk.length === 1 ? `key holds ${r.listKeysHoldObjects ? "a list or an object" : "a list"} and is not read as a field` : `keys hold ${what} and are not read as fields`}: ${lk.slice(0, 10).map((k) => k.slice(0, 40)).join(", ")}${lk.length > 10 ? `, and ${lk.length - 10} more` : ""}`);
   for (const p of r.problems ?? []) lines.push(`  metadata: ${p}`);
   return lines.join("\n");
 }
@@ -3351,4 +3384,4 @@ export {
   formatScope,
   formatScopeChange
 };
-//# sourceMappingURL=chunk-LTQ4ECBO.js.map
+//# sourceMappingURL=chunk-FTLJXQ7Y.js.map

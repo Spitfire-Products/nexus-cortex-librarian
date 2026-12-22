@@ -1,5 +1,6 @@
 import { type BackendFactory } from './localBackend.js';
 import { type EngineInit, type LoadedInfo, type Pooling, type WorkerReply, type WorkerRequest } from './localEngine.js';
+export { disableRuntimeTelemetry, RUNTIME_TELEMETRY_ENV } from './runtimeTelemetry.js';
 /** A question that finds the model not loaded yet waits at most this long. */
 export declare const COLD_QUERY_WAIT_MS = 3000;
 /** The environment variable with which a command-line run says how many seconds it waits for a model to load: a question, `doctor` and `index` alike (default DEFAULT_LOAD_TIMEOUT_MS). */

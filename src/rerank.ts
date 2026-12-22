@@ -10,6 +10,7 @@ import type { CorpusConfig, LibrarianConfig, RerankConfig } from './config.js';
 import { LocalEmbedError } from './embed/localBackend.js';
 import { getLocalReranker, type LocalOpts } from './embed/localEmbedder.js';
 import { loadRerankFacts, localRerankFacts, type LocalRerankFacts, type LocalRerankSettings } from './embed/rerankStatus.js';
+import { runtimeTelemetryLine } from './embed/runtimeTelemetry.js';
 import type { Hit } from './retrieve.js';
 
 export const DEFAULT_RERANK_TOP_N = 24;
@@ -308,6 +309,7 @@ function formatLocalRerank(r: RerankReport): string[] {
   if (r.fix) out.push(`  fix: ${r.fix}`);
   out.push(`    model folder ${l.modelDir}: ${l.modelFile} ${l.modelFileFound ? mb(l.modelBytes ?? 0) : 'NOT FOUND'}, tokenizer.json ${l.tokenizerFound ? 'found' : 'NOT FOUND'}`);
   out.push(l.runtime.found ? `    runtime onnxruntime-node ${l.runtime.version}${l.runtime.path ? ` at ${l.runtime.path}` : ''} (${l.runtime.via})` : `    runtime NOT FOUND; looked in: ${l.runtime.looked.join('; ')}`);
+  if (l.runtimeTelemetry) out.push(`    ${runtimeTelemetryLine(l.runtimeTelemetry)}`);
   if (l.loaded) out.push(`    loaded in ${l.loaded.loadMs} ms (hashing ${l.loaded.hashMs} ms), running in ${l.loaded.thread === 'worker' ? 'a worker thread' : 'the calling thread'}; weights ${hash12(l.found?.modelSha256)}, tokenizer ${hash12(l.found?.tokenizerSha256)}; resident memory of the process ${l.loaded.rssMb} MB`);
   else if (l.loading) out.push(`    the model is loading (${Math.round(l.loading.ms / 100) / 10} s so far)`);
   else out.push('    not loaded in this process (the weights and tokenizer are hashed when the model loads)');

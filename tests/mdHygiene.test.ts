@@ -19,6 +19,8 @@ import { chunkKeys } from '../src/vectors.js';
 
 const golden = JSON.parse(fs.readFileSync(fileURLToPath(new URL('./fixtures/md-hygiene/plain-keys-0122.json', import.meta.url)), 'utf8')) as { docs: Record<string, string>; passages: Array<{ rel: string; start: number; end: number; key: string }> };
 
+const yaml = JSON.parse(fs.readFileSync(fileURLToPath(new URL('./fixtures/md-hygiene/yaml-forms-0123.json', import.meta.url)), 'utf8')) as { docs: Record<string, string>; entries: Record<string, { chunks: Array<{ heading: string; start: number; end: number; text: string }>; mdv?: number }> };
+
 const made: string[] = [];
 afterEach(() => { resetCaches(); for (const d of made.splice(0)) fs.rmSync(d, { recursive: true, force: true }); });
 
@@ -122,6 +124,40 @@ describe('front matter', () => {
     expect(frontMatterLines(['---', 'status: released'])).toBe(0);
     expect(frontMatterLines(['---', ...Array.from({ length: 200 }, (_, i) => `k${i}: v`), '---'])).toBe(0);
   });
+  it('is also a block with comment lines, a quoted key, a namespace or an apostrophe in a key, or `...` as its last line (0.12.4)', () => {
+    expect(frontMatterLines(['---', '# written by the register', 'status: released', '---'])).toBe(4);
+    expect(frontMatterLines(['---', '# one', '# two', 'status: released', '# three', 'revision: B', '---'])).toBe(7);
+    expect(frontMatterLines(['---', '"doc id": WI-1', "'released by': Pat Example", '"a \\" b" : x', '---'])).toBe(5);
+    expect(frontMatterLines(['---', 'dc:title: A', 'xmp:dc:creator: B', '---'])).toBe(4);
+    expect(frontMatterLines(['---', "owner's name: Pat", 'owner’s role: lead', '---'])).toBe(4);
+    expect(frontMatterLines(['---', 'status: released', '...', 'text'])).toBe(3);
+    // and these stay text: a blank line before the first key, a heading set apart from what follows, comment lines alone, no closing line
+    expect(frontMatterLines(['---', '# A slide', '', 'Note: speak slowly', '---'])).toBe(0);
+    expect(frontMatterLines(['---', '# only a comment', '---'])).toBe(0);
+    expect(frontMatterLines(['---', '', 'status: released', '...'])).toBe(0);
+    expect(frontMatterLines(['---', '...', 'status: released', '---'])).toBe(0);
+    expect(frontMatterLines(['---', 'see http://example.invalid/a and b', '---'])).toBe(0);
+    expect(frontMatterLines(['...', 'status: released', '---'])).toBe(0);
+  });
+  it('an index stored by 0.12.3 with those forms is cut again; every other entry is used as it is, and only passages that held front matter change their keys', () => {
+    const w = world(yaml.docs); const rels = Object.keys(yaml.docs); const files: Record<string, FileEntry> = {};
+    for (const rel of rels) { const f = path.join(w.root, rel); const st = fs.statSync(f); const e = yaml.entries[rel]!; files[f] = { mtimeMs: st.mtimeMs, size: st.size, chunks: e.chunks.map((c, i) => ({ id: `${f}#${i}`, file: f, ...c })), chunkv: 2, ...(e.mdv ? { mdv: e.mdv } : {}) }; }
+    writeIndexFile(indexPath(w.store, 'shop'), w.corpus, files);
+    const oldKeys = new Set(chunkKeys(w.corpus, w.store, Object.values(files).flatMap((e) => e.chunks)));
+    const first = buildIndex(w.corpus, w.store); const after = readIndexFile(indexPath(w.store, 'shop'))!.files;
+    const again = ['apostrophe-key.md', 'blank-first.md', 'comment-first.md', 'comment-inside.md', 'dots-close.md', 'namespace-key.md', 'quoted-key.md'];
+    expect(first.reparsed).toBe(again.length);
+    for (const rel of rels) { const f = path.join(w.root, rel); if (!again.includes(rel)) expect(after[f], rel).toEqual(files[f]); }   // the others are not read: their entries are the stored ones
+    // of those read again only the blank-first file still shows a leading `---`: it is stamped, so that it is not read a third time
+    for (const rel of again) expect(after[path.join(w.root, rel)]!.mdv, rel).toBe(rel === 'blank-first.md' ? 2 : undefined);
+    const now = passages(w);
+    expect(now.filter((p) => p.rel !== 'blank-first.md').map((p) => p.text).join('\n')).not.toMatch(/WI-2[1-68]|---|Pat Example|written by the register|checked by/);
+    expect(now.map((p) => p.heading).join('\n')).not.toMatch(/register|checked by/);
+    // a blank first line stays text, and a body passage keeps its key, so its stored vector is used again
+    expect(after[path.join(w.root, 'blank-first.md')]!.chunks).toEqual(files[path.join(w.root, 'blank-first.md')]!.chunks);
+    for (const p of now) if (p.heading.endsWith('Sharpen the chisel') && !/comment/.test(p.rel)) expect(oldKeys.has(p.key), p.rel).toBe(true);
+    resetCaches(); expect(buildIndex(w.corpus, w.store).reparsed).toBe(0); expect(perf.indexWrites).toBe(0);
+  });
   it('is never passage text: its words are not found, a hit and an answer do not show it, and line numbers are those of the file', async () => {
     const w = world({ 'chisel.md': ENTRY('1', 'Sharpen the chisel', 'Hold the bevel flat on the stone and draw it towards you in long strokes.'), 'saw.md': ENTRY('2', 'Set the saw', 'Set every second tooth to one side with the saw set and check by sighting along the blade.') });
     const lib = openLibrary(w.cfg, w.env);
@@ -222,8 +258,30 @@ describe('metadata: files not read yet, and sidecar keys that are not declared',
     await metaCorpus(w.corpus, w.cfg, w.store);
     expect(doctor()).not.toContain('not read yet'); expect(status()).not.toContain('not read yet');
   });
+  it('status counts a new file at once, before any search (0.12.4); a new file with nothing to find is not counted', async () => {
+    const w = world({ 'one.md': `# One\n\n${body}\n` }, { metadata: {} });
+    const status = (): string => formatStatus(libraryStatus(w.root, { env: w.env }, w.cfg));
+    w.write('early.md', `# Early\n\n${body}\n`); expect(status()).not.toContain('not read yet');   // (no index yet: the line says "not indexed yet")
+    buildIndex(w.corpus, w.store); await metaCorpus(w.corpus, w.cfg, w.store); expect(status()).not.toContain('not read yet');
+    w.write('two.md', `# Two\n\n${body}\n`); w.write('only-front.md', '---\nstatus: released\n---\n'); w.write('empty.md', '');
+    expect(status()).toContain('1 file is found but its metadata is not read yet: run nexus-librarian index shop');
+    openLibrary(w.cfg, w.env).search('bevel stone'); expect(status()).toContain('1 file is found but its metadata is not read yet');
+    await metaCorpus(w.corpus, w.cfg, w.store); expect(status()).not.toContain('not read yet');
+  });
+  it('sidecar keys that hold lists or objects are reported as such, once, and nobody is told to declare them (0.12.4)', async () => {
+    const side = (extra: object): string => JSON.stringify({ doc_id: 'WI-9', pages: [1, 2], steps: ['a'], sources: ['x.docx'], ...extra });
+    const w = world({ 'one.md': `# One\n\n${body}\n`, 'one.md.meta.json': side({ released_by: 'Pat Example' }), 'two.md': `# Two\n\n${body}\n`, 'two.md.meta.json': side({ released_by: 'Pat Example' }) }, { metadata: {} });
+    const run = async (): Promise<string> => { resetCaches(); buildIndex(w.corpus, w.store); await metaCorpus(w.corpus, w.cfg, w.store); return formatDoctor(doctorReport(w.cfg, { env: w.env, cwd: w.root, all: true })); };
+    let text = await run();
+    expect(text).toContain('1 sidecar key is not declared and was ignored: released_by (declare a field under metadata.fields to read it)');
+    expect(text).toContain('3 keys hold lists and are not read as fields: pages, sources, steps'); expect(text.match(/are not read as fields/g)).toHaveLength(1);
+    w.write('one.md.meta.json', side({ approval: { by: 'Pat' } })); w.write('two.md.meta.json', side({})); text = await run();
+    expect(text).toContain('4 keys hold lists or objects and are not read as fields: approval, pages, sources, steps'); expect(text).not.toContain('not declared and');
+    w.write('one.md.meta.json', '{"doc_id":"WI-9","pages":[3]}'); w.write('two.md.meta.json', '{"doc_id":"WI-10"}'); text = await run();
+    expect(text).toContain('1 key holds a list and is not read as a field: pages');
+  });
   it('doctor names the sidecar keys that were ignored, also for readings stored before, and stops when they are declared', async () => {
-    const w = world({ 'one.md': `# One\n\n${body}\n`, 'one.md.meta.json': JSON.stringify({ doc_id: 'WI-9', released_by: 'Pat Example', pages: [1, 2], _note: 'x', $schema: 'y' }) }, { metadata: {} });
+    const w = world({ 'one.md': `# One\n\n${body}\n`, 'one.md.meta.json': JSON.stringify({ doc_id: 'WI-9', released_by: 'Pat Example', pages: 2, _note: 'x', $schema: 'y' }) }, { metadata: {} });
     const run = async (cfg: LibrarianConfig): Promise<string> => { resetCaches(); buildIndex(cfg.corpora[0]!, w.store); await metaCorpus(cfg.corpora[0]!, cfg, w.store); return formatDoctor(doctorReport(cfg, { env: w.env, cwd: w.root, all: true })); };
     expect(await run(w.cfg)).toContain('2 sidecar keys are not declared and were ignored: pages, released_by');
     const file = path.join(w.store, 'shop', 'meta.json'); const stored = JSON.parse(fs.readFileSync(file, 'utf8')) as { undeclared?: string[] }; delete stored.undeclared; fs.writeFileSync(file, JSON.stringify(stored));

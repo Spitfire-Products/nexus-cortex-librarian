@@ -24,7 +24,8 @@ export interface LocalRerankFacts {
         version?: string;
         via?: string;
         looked: string[];
-    };
+    }; /** as LocalFacts.runtimeTelemetry */
+    runtimeTelemetry?: 'off' | 'refused';
     runtimeDir?: string;
     threads: number;
     maxTokens: number;

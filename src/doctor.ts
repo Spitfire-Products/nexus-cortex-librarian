@@ -13,6 +13,7 @@ import { formatLevel, levelOf, type NeuralLeg, type SgrepLeg } from './level.js'
 import { formatLevelDetails, formatLevelSummary, levelDetails, summarizeLevels, type AnswerLeg, type LevelSummary } from './levelReport.js';
 import { neuralReport, probeNeural, type NeuralReport } from './neural.js';
 import type { LocalOpts } from './embed/localEmbedder.js';
+import { runtimeTelemetryLine } from './embed/runtimeTelemetry.js';
 import { formatRerank, probeRerank, rerankReport, type RerankReport } from './rerank.js';
 import { formatGraphReport, graphReport } from './graphReport.js';
 import type { GraphReport } from './graphTypes.js';
@@ -109,7 +110,7 @@ function derive(cfg: LibrarianConfig, c: CorpusConfig, engine: SemanticEngine, f
   const sgrepLeg: SgrepLeg = sgrepBad ?? (extractedText && !folders.length ? extractedText : 'ok');
   const lv = levelOf({ semanticOff: c.semantic === false, engine, sgrep: sgrepLeg, ...(on ? { neural: { state: neural!.state as NeuralLeg, embedded: neural!.embedded, total: neural!.total } } : {}) });
   const hasBlock = !!cfg.embedding || (typeof c.embedding === 'object' && c.embedding !== null);
-  const det = levelDetails(cfg, c, { id: c.id, level: lv, semanticOff: c.semantic === false, engine, sgrep: sgrepLeg, hasEmbeddingBlock: hasBlock, ...(rerank ? { rerank } : {}), ...(graph ? { graph } : {}), ...(neural && neural.state !== 'none' ? { neural: { state: neural.state as NeuralLeg | 'off', ...(neural.reason ? { reason: neural.reason } : {}), ...(neural.fix ? { fix: neural.fix } : {}) } } : {}) }, env);
+  const det = levelDetails(cfg, c, { id: c.id, level: lv, semanticOff: c.semantic === false, engine, sgrep: sgrepLeg, hasEmbeddingBlock: hasBlock, ...(rerank ? { rerank } : {}), ...(graph ? { graph } : {}), ...(neural && neural.state !== 'none' ? { neural: { ...(neural.provider === 'local' ? { local: true as const } : {}), state: neural.state as NeuralLeg | 'off', ...(neural.reason ? { reason: neural.reason } : {}), ...(neural.fix ? { fix: neural.fix } : {}) } } : {}) }, env);
   const more = { answerLeg: det.answerLeg, notConfigured: det.notConfigured, nextLevel: det.nextLevel };
   if (c.semantic === false) return { status: 'off', level: lv.level, levelNote: lv.note, ...more };
   let degraded: Exclude<SemanticState, 'ok'> | undefined = sgrepBad;
@@ -246,6 +247,7 @@ function formatLocal(n: NeuralReport): string[] {
   const out = [`  built-in embedder (in this process: passages stay inside it): ${l.threads} threads, batch ${l.batch}, up to ${l.maxTokens} tokens, ${l.pooling} pooling`];
   out.push(`    model folder ${l.modelDir}: ${l.modelFile} ${l.modelFileFound ? mb(l.modelBytes ?? 0) : 'NOT FOUND'}, tokenizer.json ${l.tokenizerFound ? 'found' : 'NOT FOUND'}`);
   out.push(l.runtime.found ? `    runtime onnxruntime-node ${l.runtime.version} at ${l.runtime.path} (${l.runtime.via})` : `    runtime NOT FOUND; looked in: ${l.runtime.looked.join('; ')}`);
+  if (l.runtimeTelemetry) out.push(`    ${runtimeTelemetryLine(l.runtimeTelemetry)}`);
   if (l.recorded) out.push(`    vectors recorded: ${l.recorded.provider === 'local' ? `weights ${hash(l.recorded.modelSha256)}, tokenizer ${hash(l.recorded.tokenizerSha256)}, ${l.recorded.runtime ?? 'runtime not recorded'}` : `built through an embedding service (${l.recorded.endpointHost})`}${l.found ? `; loaded now: weights ${hash(l.found.modelSha256)}, tokenizer ${hash(l.found.tokenizerSha256)}` : '; the files were not hashed (doctor loads the model)'}`);
   if (l.loaded) out.push(`    loaded in ${l.loaded.loadMs} ms (hashing ${l.loaded.hashMs} ms), running in a ${l.loaded.thread === 'worker' ? 'worker thread' : 'the calling thread'}; resident memory of the process ${l.loaded.rssMb} MB`);
   else if (l.loading) out.push(`    the model is loading (${Math.round(l.loading.ms / 100) / 10} s so far)`);

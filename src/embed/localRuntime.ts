@@ -3,10 +3,11 @@
 /** The real backend: `onnxruntime-node`, found at RUN TIME and loaded with a dynamic import by absolute path, so this package imports and works when the runtime is not installed (a search then falls back exactly as it
  *  does when an embedding endpoint is down). It is an optional peer dependency, never a dependency. One session per model file and thread count in this thread (the embedder runs in one worker thread, so one per process).
  *  The settings are the ones measured: CPU only, `intraOpNumThreads` from the configuration, one inter-op thread, sequential execution. A call to `session.run` blocks the thread it runs in for the whole call: that is why
- *  the embedder (localEmbedder.ts) runs this in a worker thread. Nothing here reads the network. */
+ *  the embedder (localEmbedder.ts) runs this in a worker thread. Nothing here reads the network, and the runtime's own telemetry is switched off before it is imported. */
 import { pathToFileURL } from 'node:url';
 import { LocalEmbedError, type BackendInit, type BackendInput, type BackendOutput, type BackendScores, type LocalBackend } from './localBackend.js';
 import { locateRuntime, RUNTIME_PACKAGE, runtimeMissing } from './localFiles.js';
+import { runtimeTelemetryRefusal } from './runtimeTelemetry.js';
 
 interface OrtTensor { data: unknown; dims: readonly number[] }
 interface OrtSession { inputNames: readonly string[]; outputNames: readonly string[]; run(feeds: Record<string, unknown>): Promise<Record<string, OrtTensor>>; release?: () => Promise<void> | void }
@@ -45,6 +46,8 @@ export function createOrtBackend(init: BackendInit): Promise<LocalBackend> {
     const loc = locateRuntime({ ...(init.runtimeDir ? { runtimeDir: init.runtimeDir } : {}), cwd: init.cwd, ...(init.runtimeFrom ? { runtimeFrom: init.runtimeFrom } : {}) });
     if (!loc.found) throw runtimeMissing(loc, init.runtimeDir);
     let ort: OrtModule;
+    // (0.12.4) the one place the runtime is loaded from: it is loaded only when its own usage telemetry is off for the process (runtimeTelemetry.ts)
+    const refused = runtimeTelemetryRefusal(); if (refused) throw refused;
     try { const mod = (await import(pathToFileURL(loc.entry).href)) as { default?: unknown } & Record<string, unknown>; ort = ((mod.default && typeof mod.default === 'object' ? mod.default : mod) as unknown) as OrtModule; if (!ort.InferenceSession || !ort.Tensor) throw new Error('no InferenceSession in the package'); }
     catch (e) { throw new LocalEmbedError('runtime', `the ONNX runtime at ${loc.packageDir} could not be loaded: ${String((e as Error)?.message ?? e).slice(0, 160)}`, `check that this platform has a build of ${RUNTIME_PACKAGE} ${loc.version} (linux x64 and arm64, macOS arm64, Windows x64 and arm64 ship one), or run the install line again on this machine`); }
     let session: OrtSession;

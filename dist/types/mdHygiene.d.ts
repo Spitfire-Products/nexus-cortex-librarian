@@ -2,15 +2,15 @@
  *  lines of the file (`null` = nothing on that line is shown), so the line range of a passage still points into the file. Code (fenced, indented, inline) is shown as written, and so is whatever these rules cannot read
  *  for certain (a comment that is never closed). Pure functions on strings: no file, no clock (this is also part of the browser build). */
 /** Bump when these rules change what a passage holds: a stored Markdown entry that still shows something of the kind is then read again (store.ts). It is not part of a passage's key. */
-export declare const MD_HYGIENE_VERSION = 1;
+export declare const MD_HYGIENE_VERSION = 2;
 export declare const isMarkdownExt: (ext: string) => boolean;
 /** The closing `---` of a front matter block is looked for in this many lines, the opening one included. */
 export declare const FRONT_MATTER_MAX_LINES = 100;
-/** How many lines at the start of the file are its front matter (0 = none): `---` on the first line, a `key: value` line right after it, only `key: value` / blank / list and continuation lines, then `---`. A page that merely starts with a horizontal rule is not one. */
+/** How many lines at the start of the file are its front matter (0 = none): `---` on the first line, then (after any `#` comment lines, with no blank line) a `key: value` line, only key / comment / blank / list and continuation lines, then `---` or `...`. A page that merely starts with a horizontal rule is not one, and neither is a block with a blank line before its first key. */
 export declare function frontMatterLines(lines: readonly string[]): number;
 /** The lines of a Markdown file as passages read them: the same number of lines, `null` where a line holds nothing to show (a front matter line, a line that was only a comment or an anchor). Every other line is as written, without the comments and anchors it held. */
 export declare function markdownLines(lines: readonly string[]): Array<string | null>;
-/** Do these passages of one file still show something the rules above may remove? Used to find a stored entry that was cut before them (and to stamp one that keeps such text because it is code). It may say yes too often (the entry is then read once more, with the same result), never too seldom for front matter, a comment or an anchor that is in a passage. */
+/** Do these passages of one file still show something the rules above may remove? Used to find a stored entry that was cut before them (and to stamp one that keeps such text because it is code). It may say yes too often (the entry is then read once more, with the same result); it is meant never to say no for front matter, a comment or an anchor that a passage shows. */
 export declare const showsMarkdownNoise: (chunks: ReadonlyArray<{
     start: number;
     heading: string;

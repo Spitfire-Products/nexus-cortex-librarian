@@ -1,0 +1,182 @@
+{
+ "takenWith": "0.12.3",
+ "docs": {
+  "comment-first.md": "---\n# written by the register\ndoc_id: WI-21\nrevision: B\n---\n\n# Sharpen the chisel\n\nHold the bevel flat on the stone and draw it towards you in long strokes.\n",
+  "comment-inside.md": "---\ndoc_id: WI-22\n# checked by the workshop lead\nrevision: C\n---\n\n# Sharpen the chisel\n\nHold the bevel flat on the stone and draw it towards you in long strokes.\n",
+  "quoted-key.md": "---\n\"doc id\": WI-23\n'released by': Pat Example\n---\n\n# Sharpen the chisel\n\nHold the bevel flat on the stone and draw it towards you in long strokes.\n",
+  "namespace-key.md": "---\ndc:identifier: WI-24\ndc:title: Sharpen the chisel\n---\n\n# Sharpen the chisel\n\nHold the bevel flat on the stone and draw it towards you in long strokes.\n",
+  "apostrophe-key.md": "---\nowner's name: Pat Example\nstatus: released\n---\n\n# Sharpen the chisel\n\nHold the bevel flat on the stone and draw it towards you in long strokes.\n",
+  "dots-close.md": "---\ndoc_id: WI-26\nstatus: released\n...\n\n# Sharpen the chisel\n\nHold the bevel flat on the stone and draw it towards you in long strokes.\n",
+  "blank-first.md": "---\n\ndoc_id: WI-27\n---\n\n# Sharpen the chisel\n\nHold the bevel flat on the stone and draw it towards you in long strokes.\n",
+  "recognised.md": "---\ndoc_id: WI-28\nstatus: released\n---\n\n# Sharpen the chisel\n\nHold the bevel flat on the stone and draw it towards you in long strokes.\n",
+  "plain.md": "# Press\n\nThe press is switched on at the panel and warms up for ten minutes.\n\n## Settings\n\nSet the pressure with the wheel on the left side of the press.\n",
+  "rule-later.md": "# Saw\n\nSet every second tooth to one side with the saw set.\n\n## Care\n\nOil the blade after use and hang it on the board.\n\n## Note\n\nThe old saw was thrown out last year.\n"
+ },
+ "entries": {
+  "comment-first.md": {
+   "chunks": [
+    {
+     "heading": "written by the register",
+     "start": 2,
+     "end": 5,
+     "text": "# written by the register\ndoc_id: WI-21\nrevision: B\n---"
+    },
+    {
+     "heading": "Sharpen the chisel",
+     "start": 7,
+     "end": 9,
+     "text": "# Sharpen the chisel\n\nHold the bevel flat on the stone and draw it towards you in long strokes."
+    }
+   ]
+  },
+  "comment-inside.md": {
+   "chunks": [
+    {
+     "heading": "checked by the workshop lead",
+     "start": 3,
+     "end": 5,
+     "text": "# checked by the workshop lead\nrevision: C\n---"
+    },
+    {
+     "heading": "Sharpen the chisel",
+     "start": 7,
+     "end": 9,
+     "text": "# Sharpen the chisel\n\nHold the bevel flat on the stone and draw it towards you in long strokes."
+    }
+   ]
+  },
+  "quoted-key.md": {
+   "chunks": [
+    {
+     "heading": "",
+     "start": 1,
+     "end": 4,
+     "text": "---\n\"doc id\": WI-23\n'released by': Pat Example\n---"
+    },
+    {
+     "heading": "Sharpen the chisel",
+     "start": 6,
+     "end": 8,
+     "text": "# Sharpen the chisel\n\nHold the bevel flat on the stone and draw it towards you in long strokes."
+    }
+   ],
+   "mdv": 1
+  },
+  "namespace-key.md": {
+   "chunks": [
+    {
+     "heading": "",
+     "start": 1,
+     "end": 4,
+     "text": "---\ndc:identifier: WI-24\ndc:title: Sharpen the chisel\n---"
+    },
+    {
+     "heading": "Sharpen the chisel",
+     "start": 6,
+     "end": 8,
+     "text": "# Sharpen the chisel\n\nHold the bevel flat on the stone and draw it towards you in long strokes."
+    }
+   ],
+   "mdv": 1
+  },
+  "apostrophe-key.md": {
+   "chunks": [
+    {
+     "heading": "",
+     "start": 1,
+     "end": 4,
+     "text": "---\nowner's name: Pat Example\nstatus: released\n---"
+    },
+    {
+     "heading": "Sharpen the chisel",
+     "start": 6,
+     "end": 8,
+     "text": "# Sharpen the chisel\n\nHold the bevel flat on the stone and draw it towards you in long strokes."
+    }
+   ],
+   "mdv": 1
+  },
+  "dots-close.md": {
+   "chunks": [
+    {
+     "heading": "",
+     "start": 1,
+     "end": 4,
+     "text": "---\ndoc_id: WI-26\nstatus: released\n..."
+    },
+    {
+     "heading": "Sharpen the chisel",
+     "start": 6,
+     "end": 8,
+     "text": "# Sharpen the chisel\n\nHold the bevel flat on the stone and draw it towards you in long strokes."
+    }
+   ],
+   "mdv": 1
+  },
+  "blank-first.md": {
+   "chunks": [
+    {
+     "heading": "",
+     "start": 1,
+     "end": 4,
+     "text": "---\n\ndoc_id: WI-27\n---"
+    },
+    {
+     "heading": "Sharpen the chisel",
+     "start": 6,
+     "end": 8,
+     "text": "# Sharpen the chisel\n\nHold the bevel flat on the stone and draw it towards you in long strokes."
+    }
+   ],
+   "mdv": 1
+  },
+  "recognised.md": {
+   "chunks": [
+    {
+     "heading": "Sharpen the chisel",
+     "start": 6,
+     "end": 8,
+     "text": "# Sharpen the chisel\n\nHold the bevel flat on the stone and draw it towards you in long strokes."
+    }
+   ]
+  },
+  "plain.md": {
+   "chunks": [
+    {
+     "heading": "Press",
+     "start": 1,
+     "end": 3,
+     "text": "# Press\n\nThe press is switched on at the panel and warms up for ten minutes."
+    },
+    {
+     "heading": "Press › Settings",
+     "start": 5,
+     "end": 7,
+     "text": "## Settings\n\nSet the pressure with the wheel on the left side of the press."
+    }
+   ]
+  },
+  "rule-later.md": {
+   "chunks": [
+    {
+     "heading": "Saw",
+     "start": 1,
+     "end": 3,
+     "text": "# Saw\n\nSet every second tooth to one side with the saw set."
+    },
+    {
+     "heading": "Saw › Care",
+     "start": 5,
+     "end": 7,
+     "text": "## Care\n\nOil the blade after use and hang it on the board."
+    },
+    {
+     "heading": "Saw › Note",
+     "start": 9,
+     "end": 11,
+     "text": "## Note\n\nThe old saw was thrown out last year."
+    }
+   ]
+  }
+ }
+}

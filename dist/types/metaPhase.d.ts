@@ -19,7 +19,9 @@ export interface MetaReport {
     withoutBlock: number; /** the settings changed since the last `index` (or `index` has not run with a block yet): run `nexus-librarian index <id>` */
     outOfDate?: true; /** only when not zero: files a search finds that are new or changed since the metadata was last read (a search never reads metadata): run `nexus-librarian index <id>` */
     unread?: number; /** only when the last `index` saw sidecar keys that are no declared field: their names */
-    undeclaredKeys?: string[];
+    undeclaredKeys?: string[]; /** only when the last `index` saw undeclared sidecar keys that hold lists or objects (never read as fields): their names */
+    listKeys?: string[];
+    listKeysHoldObjects?: true;
     problems?: string[];
 }
 /** For `status`: how many files of a library a search finds without current metadata; 0 for a library without a `metadata` block. */

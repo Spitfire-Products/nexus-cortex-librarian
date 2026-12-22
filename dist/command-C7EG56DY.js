@@ -1,13 +1,13 @@
 import {
   CONTRACT_VERSION,
   createLibrarian
-} from "./chunk-PENRS74A.js";
+} from "./chunk-5NUYOD7S.js";
 import {
   libraryStatus
-} from "./chunk-6CO7YDII.js";
+} from "./chunk-JC6ICIC2.js";
 import {
   VERSION
-} from "./chunk-LTQ4ECBO.js";
+} from "./chunk-FTLJXQ7Y.js";
 import "./chunk-OLXVLXZK.js";
 import {
   LibrarianError,
@@ -15,10 +15,10 @@ import {
   graphActive,
   loadConfig,
   storeRoot
-} from "./chunk-YKGAAAC4.js";
+} from "./chunk-ZRNEHJKG.js";
 import "./chunk-RRHMZRWC.js";
 import "./chunk-GWO4SI2K.js";
-import "./chunk-WDWIPNK7.js";
+import "./chunk-DX5GXZY6.js";
 import "./chunk-5N6NSZWG.js";
 import "./chunk-7KO66BL4.js";
 import "./chunk-B3UDNYKL.js";
@@ -61,19 +61,75 @@ function writeSecret(file, text) {
 }
 var KEY_LOCK_WAIT_MS = 1e4;
 var KEY_LOCK_STALE_MS = 5e3;
+var KEY_LOCK_UNKNOWN_STALE_MS = 6e4;
 var sleepSync = (ms) => {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 };
+function holderOf(text) {
+  const m = /^([1-9]\d{0,9})\n/.exec(text);
+  const pid = m ? Number(m[1]) : 0;
+  if (!pid || pid > 2147483647 || pid === process.pid) return "unknown";
+  try {
+    process.kill(pid, 0);
+    return "running";
+  } catch (e) {
+    const code = e.code;
+    return code === "ESRCH" ? "gone" : code === "EPERM" ? "running" : "unknown";
+  }
+}
+function leftBehind(lock) {
+  const age = Date.now() - fs.statSync(lock).mtimeMs;
+  let text = "";
+  try {
+    text = fs.readFileSync(lock, "utf8");
+  } catch (e) {
+    if (e.code === "ENOENT") throw e;
+  }
+  const holder = holderOf(text);
+  return holder === "running" ? false : age > (holder === "gone" ? KEY_LOCK_STALE_MS : KEY_LOCK_UNKNOWN_STALE_MS);
+}
+function removeLeftLock(lock) {
+  const guard = `${lock}.takeover`;
+  let fd;
+  try {
+    fd = fs.openSync(guard, "wx", 384);
+  } catch (e) {
+    if (e.code !== "EEXIST") throw e;
+    try {
+      if (Date.now() - fs.statSync(guard).mtimeMs > KEY_LOCK_UNKNOWN_STALE_MS) fs.unlinkSync(guard);
+    } catch {
+    }
+    return false;
+  }
+  try {
+    if (!leftBehind(lock)) return false;
+    fs.unlinkSync(lock);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    try {
+      fs.closeSync(fd);
+    } catch {
+    }
+    try {
+      fs.unlinkSync(guard);
+    } catch {
+    }
+  }
+}
 function withKeyLock(file, fn) {
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 448 });
   const lock = `${file}.lock`;
+  const own = `${process.pid}
+${crypto.randomBytes(8).toString("hex")}
+`;
   const t0 = Date.now();
   let fd;
-  for (let n = 0; fd === void 0; n++) {
+  while (fd === void 0) {
     try {
       fd = fs.openSync(lock, "wx", 384);
-      fs.writeSync(fd, `${process.pid}
-`);
+      fs.writeSync(fd, own);
     } catch (e) {
       if (fd !== void 0) {
         try {
@@ -84,16 +140,13 @@ function withKeyLock(file, fn) {
         throw e;
       }
       if (e.code !== "EEXIST") throw e;
+      let left = false;
       try {
-        if (Date.now() - fs.statSync(lock).mtimeMs > KEY_LOCK_STALE_MS) {
-          const old = `${lock}.${process.pid}.stale`;
-          fs.renameSync(lock, old);
-          fs.unlinkSync(old);
-          continue;
-        }
+        left = leftBehind(lock);
       } catch {
         continue;
       }
+      if (left && removeLeftLock(lock)) continue;
       if (Date.now() - t0 > KEY_LOCK_WAIT_MS) throw new Error("The key file is locked by another nexus-librarian command that has not finished; try again in a moment.");
       sleepSync(5 + Math.floor(Math.random() * 20));
     }
@@ -106,7 +159,7 @@ function withKeyLock(file, fn) {
     } catch {
     }
     try {
-      fs.unlinkSync(lock);
+      if (fs.readFileSync(lock, "utf8") === own) fs.unlinkSync(lock);
     } catch {
     }
   }
@@ -975,4 +1028,4 @@ export {
   looseKeyFileMode,
   runHttpCommand
 };
-//# sourceMappingURL=command-WKYBVFQP.js.map
+//# sourceMappingURL=command-C7EG56DY.js.map

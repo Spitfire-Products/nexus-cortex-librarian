@@ -39,24 +39,47 @@ function writeSecret(file: string, text: string): void {
   try { fs.writeFileSync(tmp, text, { mode: 0o600, flag: 'wx' }); fs.chmodSync(tmp, 0o600); fs.renameSync(tmp, file); } catch (e) { try { fs.unlinkSync(tmp); } catch { /* nothing to clean */ } throw e; }   // ('wx': a name somebody planted as a link is never written through)
 }
 
-/** How long a command waits for the lock before it gives up, and how old a lock must be before it is taken as left behind by a command that died. */
-export const KEY_LOCK_WAIT_MS = 10_000; export const KEY_LOCK_STALE_MS = 5_000;
+/** How long a command waits for the lock before it gives up. */
+export const KEY_LOCK_WAIT_MS = 10_000;
+/** A lock whose process is no longer running on this machine is taken over once it is this old (a process of another container or machine cannot be asked about, so a fresh lock is never taken). */
+export const KEY_LOCK_STALE_MS = 5_000;
+/** A lock that names no process, or one that cannot be asked about, is taken over only once it is this old. */
+export const KEY_LOCK_UNKNOWN_STALE_MS = 60_000;
 const sleepSync = (ms: number): void => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
-/** Run `fn` while holding the lock of the key file: `<file>.lock`, made with an exclusive open (only one command can make it), removed when `fn` ends, whatever happens. Another command that finds it waits a few milliseconds and tries again; a lock older than a few seconds was left by a command that died and is taken over. The commands that change the key file (`key add`, `key revoke`) read it, change it and write it back inside this lock, so two of them that start at the same moment never lose each other's change. */
+/** What the process named in a lock is doing: `process.kill(pid, 0)` sends nothing and only asks. `unknown`: no process is named, or it is this one (another thread of it, or an earlier process with the same number, as in a container). */
+function holderOf(text: string): 'running' | 'gone' | 'unknown' {
+  const m = /^([1-9]\d{0,9})\n/.exec(text); const pid = m ? Number(m[1]) : 0;
+  if (!pid || pid > 0x7fffffff || pid === process.pid) return 'unknown';
+  try { process.kill(pid, 0); return 'running'; } catch (e) { const code = (e as NodeJS.ErrnoException).code; return code === 'ESRCH' ? 'gone' : code === 'EPERM' ? 'running' : 'unknown'; }
+}
+/** Was the lock left behind? A running holder keeps its lock however old it is (it may only not have been scheduled for a while). Throws when the lock is gone. */
+function leftBehind(lock: string): boolean {
+  const age = Date.now() - fs.statSync(lock).mtimeMs; let text = ''; try { text = fs.readFileSync(lock, 'utf8'); } catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') throw e; }
+  const holder = holderOf(text); return holder === 'running' ? false : age > (holder === 'gone' ? KEY_LOCK_STALE_MS : KEY_LOCK_UNKNOWN_STALE_MS);
+}
+/** Remove a lock that was left behind. Only one command at a time does this (a second exclusive file), and it looks again while it is the only one: of several that found the same old lock, none removes the lock another has just made. True = removed. */
+function removeLeftLock(lock: string): boolean {
+  const guard = `${lock}.takeover`; let fd: number;
+  try { fd = fs.openSync(guard, 'wx', 0o600); }
+  catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e; try { if (Date.now() - fs.statSync(guard).mtimeMs > KEY_LOCK_UNKNOWN_STALE_MS) fs.unlinkSync(guard); } catch { /* gone */ } return false; }
+  try { if (!leftBehind(lock)) return false; fs.unlinkSync(lock); return true; } catch { return false; } finally { try { fs.closeSync(fd); } catch { /* closed */ } try { fs.unlinkSync(guard); } catch { /* gone */ } }
+}
+/** Run `fn` while holding the lock of the key file: `<file>.lock`, made with an exclusive open (only one command can make it), holding this process's number, removed when `fn` ends, whatever happens (only while it is still this command's own). Another command that finds it waits a few milliseconds and tries again. A lock is taken over only when the process it names is not running any more and it is a few seconds old, or, when it names no process that can be asked about, a minute old. The commands that change the key file (`key add`, `key revoke`) read it, change it and write it back inside this lock, so two of them that start at the same moment never lose each other's change. */
 export function withKeyLock<T>(file: string, fn: () => T): T {
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  const lock = `${file}.lock`; const t0 = Date.now(); let fd: number | undefined;
-  for (let n = 0; fd === undefined; n++) {
-    try { fd = fs.openSync(lock, 'wx', 0o600); fs.writeSync(fd, `${process.pid}\n`); }
+  const lock = `${file}.lock`; const own = `${process.pid}\n${crypto.randomBytes(8).toString('hex')}\n`; const t0 = Date.now(); let fd: number | undefined;
+  while (fd === undefined) {
+    try { fd = fs.openSync(lock, 'wx', 0o600); fs.writeSync(fd, own); }
     catch (e) {
       if (fd !== undefined) { try { fs.closeSync(fd); fs.unlinkSync(lock); } catch { /* gone */ } throw e; }
       if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
-      try { if (Date.now() - fs.statSync(lock).mtimeMs > KEY_LOCK_STALE_MS) { const old = `${lock}.${process.pid}.stale`; fs.renameSync(lock, old); fs.unlinkSync(old); continue; } } catch { continue; }   // (a stale lock is moved aside first: of several commands that find it, one wins the rename)
+      let left = false; try { left = leftBehind(lock); } catch { continue; }   // (gone meanwhile: try again at once)
+      if (left && removeLeftLock(lock)) continue;
       if (Date.now() - t0 > KEY_LOCK_WAIT_MS) throw new Error('The key file is locked by another nexus-librarian command that has not finished; try again in a moment.');
       sleepSync(5 + Math.floor(Math.random() * 20));
     }
   }
-  try { return fn(); } finally { try { fs.closeSync(fd); } catch { /* closed */ } try { fs.unlinkSync(lock); } catch { /* gone */ } }
+  try { return fn(); } finally { try { fs.closeSync(fd); } catch { /* closed */ } try { if (fs.readFileSync(lock, 'utf8') === own) fs.unlinkSync(lock); } catch { /* gone */ } }
 }
 function readKeyFile(file: string): KeyFile {
   let raw: string; try { raw = fs.readFileSync(file, 'utf8'); } catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { version: 1, keys: [] }; throw e; }

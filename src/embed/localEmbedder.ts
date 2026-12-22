@@ -19,6 +19,9 @@ import { Worker } from 'node:worker_threads';
 import { LocalEmbedError, type BackendFactory } from './localBackend.js';
 import { LocalEngine, serve, type EngineInit, type LoadedInfo, type Pooling, type WorkerReply, type WorkerRequest } from './localEngine.js';
 import { RerankEngines } from './rerankEngine.js';
+import { disableRuntimeTelemetry } from './runtimeTelemetry.js';
+
+export { disableRuntimeTelemetry, RUNTIME_TELEMETRY_ENV } from './runtimeTelemetry.js';
 
 /** A question that finds the model not loaded yet waits at most this long. */
 export const COLD_QUERY_WAIT_MS = 3000;
@@ -75,6 +78,7 @@ class WorkerTransport implements Transport {
   readonly thread = 'worker' as const; private worker: Worker | null = null; private readonly pending = new Map<number, (r: WorkerReply) => void>();
   constructor(private readonly file: string, private readonly init: EngineInit, private readonly onExit: () => void) {}
   private start(): Worker {
+    disableRuntimeTelemetry();   // (0.12.4) BEFORE the thread: it gets a copy of this thread's environment (runtimeTelemetry.ts)
     const w = new Worker(pathToFileURL(this.file), { name: 'librarian-embed' });
     w.on('message', (m: WorkerReply | { type: 'ready' }) => { if ('type' in m) return; const done = this.pending.get(m.id); if (done) { this.pending.delete(m.id); done(m); } });
     w.on('error', () => { /* the 'exit' event that follows carries the handling */ });
@@ -145,7 +149,7 @@ export class LocalEmbedder {
         if (job.state === 'queued') this.queue = this.queue.filter((j) => j !== job); else job.state = 'abandoned';
         const loading = !track.info && track.loadStart !== null;
         const soFar = loading ? Math.round((Date.now() - track.loadStart!) / 100) / 10 : 0;
-        const stillLoading = coldWaitMs === undefined ? `the ${track.kind} model is still loading (${soFar} s so far); it keeps loading and the next question will find it ready` : `the ${track.kind} model had not finished loading after ${Math.max(soFar, Math.round(wait / 100) / 10)} s, the longest this run waits for it (${LOAD_WAIT_ENV} changes the limit)`;
+        const stillLoading = coldWaitMs === undefined ? `the ${track.kind} model is still loading (${soFar} s so far); it keeps loading and the next question will find it ready` : `the ${track.kind} model had not finished loading after ${Math.max(soFar, Math.round(wait / 100) / 10)} s; ${Math.round(coldWaitMs / 100) / 10} s is the longest this run waits for it (${LOAD_WAIT_ENV} changes the limit)`;
         reject(new LocalEmbedError('timeout', loading || behindLoad ? stillLoading : `the local ${track.kind === 'reranking' ? 'reranker' : 'embedder'} did not answer within ${Math.round(wait / 100) / 10} s`));
       }, wait) };
       // a question goes ahead of every queued indexing job (and behind the other questions); an indexing job goes to the back
@@ -242,6 +246,7 @@ export function getLocalEmbedder(t: LocalTarget, o: LocalOpts = {}): LocalEmbedd
   const store = o.backend ? (byFactory.get(o.backend) ?? byFactory.set(o.backend, new Map()).get(o.backend)!) : registry;
   const hit = store.get(key); if (hit && !hit.isClosed) { if (o.owner) hit.owners.add(o.owner); return hit; }
   const file = o.backend ? null : o.workerFile === undefined ? defaultEmbedWorkerFile() : o.workerFile;
+  disableRuntimeTelemetry();   // in the main thread, as soon as a built-in model is asked for (runtimeTelemetry.ts; the runtime itself is checked where it is loaded, localRuntime.ts)
   const make = (onExit: () => void): Transport => (file ? new WorkerTransport(file, init, onExit) : new InlineTransport(init, o.backend));
   const em = new LocalEmbedder(init, make, file ? 'worker' : 'inline'); store.set(key, em); live.add(em); workerOf.set(em, o.workerFile === undefined ? '' : String(o.workerFile));
   em.onClosed = () => { live.delete(em); if (store.get(key) === em) store.delete(key); };

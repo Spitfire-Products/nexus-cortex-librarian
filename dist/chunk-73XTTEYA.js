@@ -9,18 +9,21 @@ import {
   removeCorpus,
   scopeNote,
   setCorpusScope
-} from "./chunk-LTQ4ECBO.js";
+} from "./chunk-FTLJXQ7Y.js";
 import {
   runConfigured,
   runReadOp
-} from "./chunk-QDZ54KAV.js";
+} from "./chunk-ZNFVHAYP.js";
 import {
   graphActive,
   loadConfig,
   normalizeAllowList,
   openLibrary,
   restrictConfig
-} from "./chunk-YKGAAAC4.js";
+} from "./chunk-ZRNEHJKG.js";
+import {
+  disableRuntimeTelemetry
+} from "./chunk-DX5GXZY6.js";
 
 // src/mcp.ts
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -82,6 +85,7 @@ var WorkerClient = class {
     return this.worker;
   }
   start() {
+    disableRuntimeTelemetry();
     const w = new Worker(pathToFileURL(this.file), { name: "librarian-search" });
     w.unref();
     w.on("message", (m) => {
@@ -345,4 +349,4 @@ function createLibrarianMCP(lib, opts = {}) {
 export {
   createLibrarianMCP
 };
-//# sourceMappingURL=chunk-A4RYWZGN.js.map
+//# sourceMappingURL=chunk-73XTTEYA.js.map

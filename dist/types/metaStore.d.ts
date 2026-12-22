@@ -15,7 +15,9 @@ export interface MetaFile {
     builtAt: number; /** the signature of the settings the readings were made with */
     cfg: string;
     docs: Record<string, MetaDocEntry>; /** only when a sidecar holds keys that are no declared field: their names (they are not read) */
-    undeclared?: string[];
+    undeclared?: string[]; /** those of them whose value is a list or an object: they can never be read as fields */
+    lists?: string[];
+    listsHoldObjects?: true;
 }
 export interface MetaSrcEntry {
     key: string;

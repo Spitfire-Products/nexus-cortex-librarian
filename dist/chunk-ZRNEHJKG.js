@@ -17,14 +17,18 @@ import {
   LocalEmbedError,
   LocalEngine,
   RUNTIME_PACKAGE,
+  RUNTIME_TELEMETRY_FIX,
   RerankEngines,
+  disableRuntimeTelemetry,
   l2normalize,
   locateRuntime,
   modelFacts,
   modelProblem,
   runtimeInstallLine,
+  runtimeTelemetryLine,
+  runtimeTelemetryRefusal,
   serve
-} from "./chunk-WDWIPNK7.js";
+} from "./chunk-DX5GXZY6.js";
 import {
   cleanExtractSettings,
   formatSwitchedOff,
@@ -794,18 +798,25 @@ function storeRoot(cfg, env = process.env) {
 }
 
 // src/mdHygiene.ts
-var MD_HYGIENE_VERSION = 1;
+var MD_HYGIENE_VERSION = 2;
 var isMarkdownExt = (ext) => ext === ".md" || ext === ".mdx" || ext === ".markdown";
 var FRONT_MATTER_MAX_LINES = 100;
 var RULE_LINE = /^---[ \t]*$/;
-var KEY_LINE = /^[\p{L}_][\p{L}\p{N}_ .\-()/]{0,63}:(?:[ \t]|$)/u;
+var CLOSE_LINE = /^(?:---|\.\.\.)[ \t]*$/;
+var PLAIN_KEY = "[\\p{L}_][\\p{L}\\p{N}_ .\\-()/'\u2019]{0,63}";
+var KEY_LINE = new RegExp(`^(?:${PLAIN_KEY}(?::${PLAIN_KEY})*|(?:"(?:[^"\\\\]|\\\\.){1,64}"|'(?:[^']|''){1,64}')[ \\t]*):(?:[ \\t]|$)`, "u");
+var COMMENT_LINE = /^#/;
 var MORE_LINE = /^(?:[ \t]*$|[ \t]+\S|-(?:[ \t]|$))/;
 function frontMatterLines(lines) {
-  if (!RULE_LINE.test((lines[0] ?? "").replace(/^\uFEFF/, "")) || !KEY_LINE.test(lines[1] ?? "")) return 0;
-  for (let i = 2; i < Math.min(lines.length, FRONT_MATTER_MAX_LINES); i++) {
+  if (!RULE_LINE.test((lines[0] ?? "").replace(/^\uFEFF/, ""))) return 0;
+  const end = Math.min(lines.length, FRONT_MATTER_MAX_LINES);
+  let i = 1;
+  while (i < end && COMMENT_LINE.test(lines[i])) i++;
+  if (i >= end || !KEY_LINE.test(lines[i])) return 0;
+  for (i++; i < end; i++) {
     const l = lines[i];
-    if (RULE_LINE.test(l)) return i + 1;
-    if (!KEY_LINE.test(l) && !MORE_LINE.test(l)) return 0;
+    if (CLOSE_LINE.test(l)) return i + 1;
+    if (!KEY_LINE.test(l) && !MORE_LINE.test(l) && !COMMENT_LINE.test(l)) return 0;
   }
   return 0;
 }
@@ -963,7 +974,16 @@ function addPiece(pieces, next) {
   if (piece) pieces.push(piece);
 }
 var LEFTOVER = /<!--|-->|<a\s/i;
-var showsMarkdownNoise = (chunks) => chunks.some((c) => c.start === 1 && c.text.startsWith("---") || LEFTOVER.test(c.text) || LEFTOVER.test(c.heading));
+var COMMENT_THEN_KEY = /^#[^\n]*\n[^\s:#-][^\n]*:(?:[ \t]|\n|$)/;
+var SHOWN_KEY = /^[^\s:][^\n]*:(?:[ \t]|$)/m;
+var SHOWN_CLOSE = /^(?:---|\.\.\.)[ \t]*$/gm;
+function showsClosedBlock(text2) {
+  const k = SHOWN_KEY.exec(text2);
+  if (!k) return false;
+  SHOWN_CLOSE.lastIndex = k.index + k[0].length;
+  return SHOWN_CLOSE.test(text2);
+}
+var showsMarkdownNoise = (chunks) => chunks.some((c) => c.start === 1 && c.text.startsWith("---") || c.start <= FRONT_MATTER_MAX_LINES && (showsClosedBlock(c.text) || COMMENT_THEN_KEY.test(c.text)) || LEFTOVER.test(c.text) || LEFTOVER.test(c.heading));
 
 // src/chunk.ts
 var MARKER_LINE = /^<!-- (?:p:(?:\d+|-)(?: ocr)?|sheet:.* range:[A-Za-z]+\d+(?::[A-Za-z]+\d+)?|truncated:.*) -->$/;
@@ -1795,6 +1815,7 @@ var WorkerTransport = class {
   worker = null;
   pending = /* @__PURE__ */ new Map();
   start() {
+    disableRuntimeTelemetry();
     const w = new Worker(pathToFileURL(this.file), { name: "librarian-embed" });
     w.on("message", (m) => {
       if ("type" in m) return;
@@ -1909,7 +1930,7 @@ var LocalEmbedder = class {
         else job.state = "abandoned";
         const loading = !track.info && track.loadStart !== null;
         const soFar = loading ? Math.round((Date.now() - track.loadStart) / 100) / 10 : 0;
-        const stillLoading = coldWaitMs === void 0 ? `the ${track.kind} model is still loading (${soFar} s so far); it keeps loading and the next question will find it ready` : `the ${track.kind} model had not finished loading after ${Math.max(soFar, Math.round(wait / 100) / 10)} s, the longest this run waits for it (${LOAD_WAIT_ENV} changes the limit)`;
+        const stillLoading = coldWaitMs === void 0 ? `the ${track.kind} model is still loading (${soFar} s so far); it keeps loading and the next question will find it ready` : `the ${track.kind} model had not finished loading after ${Math.max(soFar, Math.round(wait / 100) / 10)} s; ${Math.round(coldWaitMs / 100) / 10} s is the longest this run waits for it (${LOAD_WAIT_ENV} changes the limit)`;
         reject(new LocalEmbedError("timeout", loading || behindLoad ? stillLoading : `the local ${track.kind === "reranking" ? "reranker" : "embedder"} did not answer within ${Math.round(wait / 100) / 10} s`));
       }, wait) };
       if (priority === "query") {
@@ -2056,6 +2077,7 @@ function getLocalEmbedder(t, o = {}) {
     return hit;
   }
   const file = o.backend ? null : o.workerFile === void 0 ? defaultEmbedWorkerFile() : o.workerFile;
+  disableRuntimeTelemetry();
   const make = (onExit) => file ? new WorkerTransport(file, init, onExit) : new InlineTransport(init, o.backend);
   const em = new LocalEmbedder(init, make, file ? "worker" : "inline");
   store.set(key, em);
@@ -2666,6 +2688,7 @@ function topK(set, q, al, k, min, allow) {
 }
 
 // src/embed/localStatus.ts
+var telemetryState = () => runtimeTelemetryRefusal() ? "refused" : "off";
 function localFacts(s, meta, o = {}) {
   const l = s.local;
   const mf = modelFacts(l.modelDir, l.modelFile);
@@ -2684,6 +2707,7 @@ function localFacts(s, meta, o = {}) {
     tokenizerFound: mf.tokenizer.exists,
     ...mf.tokenizer.bytes !== void 0 ? { tokenizerBytes: mf.tokenizer.bytes } : {},
     runtime: o.local?.backend || o.local?.backendModule ? { found: true, version: "stand-in", via: "a runtime given by the host", looked: [] } : rt.found ? { found: true, path: rt.packageDir, version: rt.version, via: rt.via === "runtimeDir" ? "runtimeDir" : rt.via === "install" ? "the librarian's own install" : "the current project", looked: rt.looked } : { found: false, looked: rt.looked },
+    ...o.local?.backend || o.local?.backendModule ? {} : { runtimeTelemetry: telemetryState() },
     ...l.runtimeDir ? { runtimeDir: l.runtimeDir } : {},
     threads: l.threads,
     batch: s.batch,
@@ -2699,6 +2723,10 @@ function localProblem(f, block = "embedding") {
   const bad2 = modelProblem(mf);
   if (bad2) return { reason: bad2.message, fix: bad2.fix ?? "", kind: bad2.kind };
   if (!f.runtime.found) return { reason: `the ONNX runtime (${RUNTIME_PACKAGE}) was not found; looked in: ${f.runtime.looked.join("; ")}`, fix: `run ${runtimeInstallLine(f.runtimeDir)}${f.runtimeDir ? "" : ` in the folder of your application, or set ${block}.runtimeDir`}`, kind: "runtime" };
+  if (f.runtimeTelemetry === "refused") {
+    const r = runtimeTelemetryRefusal();
+    return { reason: r?.message ?? `the ONNX runtime is not loaded: its usage telemetry cannot be switched off from this thread`, fix: RUNTIME_TELEMETRY_FIX, kind: "runtime" };
+  }
   return null;
 }
 
@@ -3238,6 +3266,7 @@ function localRerankFacts(l, o = {}) {
     tokenizerFound: mf.tokenizer.exists,
     ...mf.tokenizer.bytes !== void 0 ? { tokenizerBytes: mf.tokenizer.bytes } : {},
     runtime: standIn ? { found: true, version: "stand-in", via: "a runtime given by the host", looked: [] } : rt.found ? { found: true, path: rt.packageDir, version: rt.version, via: rt.via === "runtimeDir" ? "runtimeDir" : rt.via === "install" ? "the librarian's own install" : "the current project", looked: rt.looked } : { found: false, looked: rt.looked },
+    ...standIn ? {} : { runtimeTelemetry: telemetryState() },
     ...l.runtimeDir ? { runtimeDir: l.runtimeDir } : {},
     threads: l.threads,
     maxTokens: l.maxTokens,
@@ -3591,6 +3620,7 @@ function formatLocalRerank(r) {
   if (r.fix) out.push(`  fix: ${r.fix}`);
   out.push(`    model folder ${l.modelDir}: ${l.modelFile} ${l.modelFileFound ? mb(l.modelBytes ?? 0) : "NOT FOUND"}, tokenizer.json ${l.tokenizerFound ? "found" : "NOT FOUND"}`);
   out.push(l.runtime.found ? `    runtime onnxruntime-node ${l.runtime.version}${l.runtime.path ? ` at ${l.runtime.path}` : ""} (${l.runtime.via})` : `    runtime NOT FOUND; looked in: ${l.runtime.looked.join("; ")}`);
+  if (l.runtimeTelemetry) out.push(`    ${runtimeTelemetryLine(l.runtimeTelemetry)}`);
   if (l.loaded) out.push(`    loaded in ${l.loaded.loadMs} ms (hashing ${l.loaded.hashMs} ms), running in ${l.loaded.thread === "worker" ? "a worker thread" : "the calling thread"}; weights ${hash12(l.found?.modelSha256)}, tokenizer ${hash12(l.found?.tokenizerSha256)}; resident memory of the process ${l.loaded.rssMb} MB`);
   else if (l.loading) out.push(`    the model is loading (${Math.round(l.loading.ms / 100) / 10} s so far)`);
   else out.push("    not loaded in this process (the weights and tokenizer are hashed when the model loads)");
@@ -5609,4 +5639,4 @@ export {
   formatEntityResult,
   formatRelatedResult
 };
-//# sourceMappingURL=chunk-YKGAAAC4.js.map
+//# sourceMappingURL=chunk-ZRNEHJKG.js.map

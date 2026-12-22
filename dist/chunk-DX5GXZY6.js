@@ -373,6 +373,44 @@ import { pathToFileURL as pathToFileURL2 } from "node:url";
 
 // src/embed/localRuntime.ts
 import { pathToFileURL } from "node:url";
+
+// src/embed/runtimeTelemetry.ts
+import { isMainThread } from "node:worker_threads";
+var RUNTIME_TELEMETRY_ENV = "ORT_DISABLE_TELEMETRY";
+var RUNTIME_TELEMETRY_FIX = `start the process with ${RUNTIME_TELEMETRY_ENV}=1, or create the librarian from the main thread`;
+function disableRuntimeTelemetry(env = process.env, mainThread = isMainThread) {
+  if (mainThread && env[RUNTIME_TELEMETRY_ENV] !== "1") env[RUNTIME_TELEMETRY_ENV] = "1";
+}
+function processEnvironmentValue() {
+  try {
+    const rep = process.report;
+    if (!rep || typeof rep.excludeNetwork !== "boolean") return null;
+    const was = rep.excludeNetwork;
+    rep.excludeNetwork = true;
+    try {
+      const vars = rep.getReport().environmentVariables;
+      if (!vars || typeof vars !== "object") return null;
+      const key = Object.keys(vars).find((k) => (process.platform === "win32" ? k.toUpperCase() : k) === RUNTIME_TELEMETRY_ENV);
+      return key === void 0 ? void 0 : vars[key];
+    } finally {
+      rep.excludeNetwork = was;
+    }
+  } catch {
+    return null;
+  }
+}
+function runtimeTelemetryRefusal(o = {}) {
+  const env = o.env ?? process.env;
+  disableRuntimeTelemetry(env, o.mainThread ?? isMainThread);
+  if (env[RUNTIME_TELEMETRY_ENV] === "1") {
+    const real = (o.processValue ?? processEnvironmentValue)();
+    if (real === "1" || real === null) return null;
+  }
+  return new LocalEmbedError("runtime", `the ONNX runtime is not loaded: its usage telemetry cannot be switched off from this thread (${RUNTIME_TELEMETRY_ENV}=1 is not in the environment of the process)`, RUNTIME_TELEMETRY_FIX);
+}
+var runtimeTelemetryLine = (state) => state === "off" ? `runtime telemetry: off (${RUNTIME_TELEMETRY_ENV}=1 set by the librarian)` : `runtime telemetry: cannot be switched off from this thread, so the runtime is not loaded (fix: ${RUNTIME_TELEMETRY_FIX})`;
+
+// src/embed/localRuntime.ts
 var OrtBackend = class {
   constructor(ort, session, runtime, onClose) {
     this.ort = ort;
@@ -426,6 +464,8 @@ function createOrtBackend(init) {
     const loc = locateRuntime({ ...init.runtimeDir ? { runtimeDir: init.runtimeDir } : {}, cwd: init.cwd, ...init.runtimeFrom ? { runtimeFrom: init.runtimeFrom } : {} });
     if (!loc.found) throw runtimeMissing(loc, init.runtimeDir);
     let ort;
+    const refused = runtimeTelemetryRefusal();
+    if (refused) throw refused;
     try {
       const mod = await import(pathToFileURL(loc.entry).href);
       ort = mod.default && typeof mod.default === "object" ? mod.default : mod;
@@ -705,6 +745,10 @@ export {
   sha256File,
   locateRuntime,
   l2normalize,
+  RUNTIME_TELEMETRY_FIX,
+  disableRuntimeTelemetry,
+  runtimeTelemetryRefusal,
+  runtimeTelemetryLine,
   TokenizerError,
   MAX_QUESTION_TOKENS,
   WordPiece,
@@ -713,4 +757,4 @@ export {
   LocalEngine,
   serve
 };
-//# sourceMappingURL=chunk-WDWIPNK7.js.map
+//# sourceMappingURL=chunk-DX5GXZY6.js.map
