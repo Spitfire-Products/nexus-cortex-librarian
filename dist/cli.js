@@ -22,7 +22,7 @@ import {
   metadataHelp,
   verifyAdopt,
   visionHelp
-} from "./chunk-WK3RN5JE.js";
+} from "./chunk-RVGTHWDI.js";
 import {
   LibraryBusyError,
   SetupError,
@@ -48,10 +48,11 @@ import {
   scopeNote,
   setCorpusScope,
   withLibraryLock
-} from "./chunk-SGISVZGC.js";
+} from "./chunk-Y6Z732Z6.js";
 import "./chunk-OLXVLXZK.js";
 import {
   DEFAULT_LOAD_TIMEOUT_MS,
+  answerReads,
   buildIndex,
   closeLocalEmbedders,
   coldWaitFromEnv,
@@ -83,7 +84,7 @@ import {
   sgrepHintOf,
   storeRoot,
   validateMetaFilter
-} from "./chunk-VTWZ3IT4.js";
+} from "./chunk-GVK5FZ2N.js";
 import "./chunk-RRHMZRWC.js";
 import "./chunk-GWO4SI2K.js";
 import "./chunk-DX5GXZY6.js";
@@ -107,7 +108,7 @@ if (cmd === "documents" && (args.includes("--help") || args.includes("-h"))) {
   process.exit(0);
 }
 if (cmd === "serve" || cmd === "key") {
-  const { runHttpCommand } = await import("./command-AMTIWJHT.js");
+  const { runHttpCommand } = await import("./command-GNNSS3XN.js");
   process.exit(await runHttpCommand(args));
 }
 if (cmd === void 0 || args.includes("--help") || args.includes("-h") || cmd === "help") {
@@ -363,9 +364,12 @@ ${formatGraphView(gv).join("\n")}` : ""}`);
       const q = positional.join(" ");
       if (!q) usage();
       unknownCorpus();
-      const r = await lib.ask(q, { ...corpus ? { corpus } : {}, ...flag("-k") !== void 0 ? { k } : {}, ...all ? { all } : {} });
+      const refine = refineBy(dedupe, perDocument);
+      const reads = answerReads(lib.cfg.answer);
+      const askK = flag("-k") !== void 0 ? k : reads.passagesSet ? reads.passages : 6;
+      const r = await lib.ask(q, { ...corpus ? { corpus } : {}, ...flag("-k") !== void 0 ? { k } : {}, ...all ? { all } : {}, ...refine ? { pool: poolFor(askK, perDocument), refine } : {} });
       const gv = graphOn ? lib.graph(r.hits, r.plan) : null;
-      console.log(has("--json") ? JSON.stringify({ answer: r.answer, sources: r.answer.sources, hits: r.hits, ...planJson(r.plan), ...lib.pending(r.plan).length ? { notExtracted: lib.pending(r.plan) } : {}, ...r.better ? { better: { corpus: r.better.corpus, file: r.better.rel } } : {}, ...r.note ? { note: r.note } : {}, ...r.rerank ? { rerank: r.rerank } : {}, ...gv ? { graph: gv.graph, related: gv.related, ...gv.note ? { graphNote: gv.note } : {} } : {} }, null, 2) : `${formatAnswer(r.answer)}
+      console.log(has("--json") ? JSON.stringify({ answer: r.answer, sources: r.answer.sources, hits: refine ? r.hits.map((h) => ({ ...h, docKey: h.rel })) : r.hits, ...planJson(r.plan), ...lib.pending(r.plan).length ? { notExtracted: lib.pending(r.plan) } : {}, ...r.better ? { better: { corpus: r.better.corpus, file: r.better.rel } } : {}, ...r.note ? { note: r.note } : {}, ...r.rerank ? { rerank: r.rerank } : {}, ...gv ? { graph: gv.graph, related: gv.related, ...gv.note ? { graphNote: gv.note } : {} } : {} }, null, 2) : `${formatAnswer(r.answer)}
 
 ${describePlan(r.plan, "cli", r.better, lib.pending(r.plan)).join("\n")}${r.note ? `
 ${r.note}` : ""}${gv ? `

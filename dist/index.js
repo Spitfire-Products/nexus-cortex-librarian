@@ -2,7 +2,7 @@ import {
   CONTRACT_VERSION,
   createLibrarian,
   embeddingStatusOf
-} from "./chunk-HIBYJXEY.js";
+} from "./chunk-4XMCOIWN.js";
 import {
   evaluate,
   evaluateAsync,
@@ -34,10 +34,10 @@ import {
   sortDocuments,
   summarizeLevels,
   verifyAdopt
-} from "./chunk-WK3RN5JE.js";
+} from "./chunk-RVGTHWDI.js";
 import {
   createLibrarianMCP
-} from "./chunk-6VQV4JVI.js";
+} from "./chunk-IMUVZU7V.js";
 import {
   BATCH_MAX,
   DEFAULT_LOCK_WAIT_SEC,
@@ -120,9 +120,9 @@ import {
   tokenize as tokenize2,
   validateRoot,
   withLibraryLock
-} from "./chunk-SGISVZGC.js";
+} from "./chunk-Y6Z732Z6.js";
 import "./chunk-OLXVLXZK.js";
-import "./chunk-CWPPONGZ.js";
+import "./chunk-3NKOGCWG.js";
 import {
   BUILTIN_CORPUS_ID,
   Bm25,
@@ -146,6 +146,7 @@ import {
   DEFAULT_QUERY_TIMEOUT_MS,
   DEFAULT_RATE_LIMIT_WAIT_MS,
   DEFAULT_RERANK_BLEND,
+  DEFAULT_RERANK_DOCUMENT_SLOTS,
   DEFAULT_RERANK_MAX_CHARS,
   DEFAULT_RERANK_TIMEOUT_MS,
   DEFAULT_RERANK_TOP_N,
@@ -285,7 +286,7 @@ import {
   validateMetaFilter,
   vectorCompat,
   writeVectors
-} from "./chunk-VTWZ3IT4.js";
+} from "./chunk-GVK5FZ2N.js";
 import "./chunk-RRHMZRWC.js";
 import {
   DEFAULT_CLASS_MAP,
@@ -376,6 +377,7 @@ export {
   DEFAULT_QUERY_TIMEOUT_MS,
   DEFAULT_RATE_LIMIT_WAIT_MS,
   DEFAULT_RERANK_BLEND,
+  DEFAULT_RERANK_DOCUMENT_SLOTS,
   DEFAULT_RERANK_MAX_CHARS,
   DEFAULT_RERANK_TIMEOUT_MS,
   DEFAULT_RERANK_TOP_N,

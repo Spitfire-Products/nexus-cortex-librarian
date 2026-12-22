@@ -4,6 +4,9 @@ import { type PdfCopyConfig } from './pdfCopyConfig.js';
 import { type VisionConfig } from './pageReadConfig.js';
 import type { MetadataConfig } from './metaTypes.js';
 export interface CorpusConfig {
+    rerank?: {
+        documentSlots?: number | 'half';
+    };
     id: string; /** true = in scope from EVERY directory (a company-wide library such as SOPs); default = only from inside `root` */
     everywhere?: boolean;
     title?: string;
@@ -104,6 +107,7 @@ export interface RerankConfig {
     accountIdEnv?: string;
     /** 0.13.1, any provider: what `blend` mixes. `rank` (default) = the position in the fused order with the position in the reranker's; `similarity` = the passage's meaning similarity from the neural leg (0 when it has none) with the reranker's score, both as they come */ blendBy?: 'rank' | 'similarity';
     /** 0.13.1, any provider: how many of the first passages of the fused order are always in the result (default 3, never more than half of `k`; 0 = none), 0 to 20 */ keepFused?: number;
+    /** 0.13.3, any provider, used only by a search that asks for one result per document (`perDocument` / `dedupe`): how many places of the reranker's window hold the best passage of one document each, 0 to `topN`, or `"half"` (default: half of `topN`, rounded down); 0 = the best `topN` passages of the fused order. A library may set its own (`CorpusConfig.rerank`) */ documentSlots?: number | 'half';
 }
 /** One pattern of the `graph` block: things the text names by a regular expression (a document number, a part number ...). `regex` is JavaScript syntax; with a capture group the first group is the name, else the whole match. `flags`: some of i, m, s, u. Refused patterns are reported by `doctor`; see graphRegex.ts for the guards. */
 export interface GraphPatternConfig {

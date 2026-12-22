@@ -65,7 +65,7 @@ describe('one result per document with a reranker: the step runs on the reranked
     expect(ids((await w.bare().searchAsync(Q, { k: 6 })).hits)).toEqual(['alpha:xxxx', 'bravo:bbbb', 'alpha:yyyy', 'charlie:cccc']);   // (the fused order)
     const r = await w.lib().searchAsync(Q, { k: 6, ...one });
     expect(ids(r.hits)).toEqual(['alpha:yyyy', 'bravo:bbbb', 'charlie:cccc']); expect(r.hits.map((h) => h.n)).toEqual([1, 2, 3]); expect(r.hits[0]!.rerankScore).toBe(0.999);
-    expect(r.rerank).toEqual({ state: 'ok', order: 'blend', blend: 1, candidates: 4, perDocumentAfter: true }); expect(r.note).toBeUndefined();
+    expect(r.rerank).toEqual({ state: 'ok', order: 'blend', blend: 1, candidates: 4, perDocumentAfter: true, documentSlots: 3 }); expect(r.note).toBeUndefined();
     expect(server.requests).toBe(1); expect((server.seen[0]!.body['documents'] as string[]).map(markOf)).toEqual(['xxxx', 'bbbb', 'yyyy', 'cccc']);   // both passages of alpha were sent
     // at the default blend too (by rank: Y and the document between tie, the higher reranker score first), with the table rule at its default and off
     for (const keepFused of [undefined, 0]) expect(ids((await world(SMALL, { blend: 0.5, ...(keepFused === 0 ? { keepFused } : {}) }).lib().searchAsync(Q, { k: 6, ...one })).hits)).toEqual(['alpha:yyyy', 'bravo:bbbb', 'charlie:cccc']);
@@ -134,10 +134,11 @@ describe('k, topN and keepFused', () => {
     expect(await k2()).toEqual(['delta:d1d1', 'alpha:a3a3']);   // default 3, never more than half of k: one place for the first document of the fused order
     expect(ids((await world(MANY).lib().searchAsync(Q, { k: 4, ...one })).hits)).toEqual(['delta:d1d1', 'charlie:c1c1', 'bravo:b2b2', 'alpha:a3a3']);
   });
-  it('the table rule takes the protected passage itself when the step kept it', async () => {
+  // (0.13.3) before, a protected passage the step kept was taken itself, which left a better passage of the same document out; a search without the option still protects the passage
+  it('the table rule protects the DOCUMENT of the passage: also when the step keeps several of its passages, the best reranked one takes the place', async () => {
     marks = { a1a1: 0.01, a2a2: 0.9, a3a3: 0.8, b1b1: 0.3, b2b2: 0.7, c1c1: 0.6, d1d1: 0.5 };
     const r = await world(MANY).lib().searchAsync(Q, { k: 3, pool: 60, refine: refineBy('none', 20)! });
-    expect(ids(r.hits)).toEqual(ids((await world(MANY).lib().searchAsync(Q, { k: 3 })).hits)); expect(ids(r.hits)).toContain('alpha:a1a1');
+    expect(ids(r.hits)).toEqual(['alpha:a2a2', 'alpha:a3a3', 'bravo:b2b2']); expect(ids((await world(MANY).lib().searchAsync(Q, { k: 3 })).hits)).toContain('alpha:a1a1');
   });
 });
 

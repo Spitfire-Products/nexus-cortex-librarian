@@ -598,7 +598,7 @@ function cleanEmbeddingBlock(raw) {
   }
   return out;
 }
-var RERANK_KEYS = ["provider", "baseUrl", "model", "apiKeyEnv", "topN", "blend", "maxChars", "timeoutMs", "private", "modelDir", "modelFile", "runtimeDir", "threads", "maxTokens", "accountId", "accountIdEnv", "blendBy", "keepFused"];
+var RERANK_KEYS = ["provider", "baseUrl", "model", "apiKeyEnv", "topN", "blend", "maxChars", "timeoutMs", "private", "modelDir", "modelFile", "runtimeDir", "threads", "maxTokens", "accountId", "accountIdEnv", "blendBy", "keepFused", "documentSlots"];
 function cleanRerankBlock(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return void 0;
   const out = {};
@@ -3563,6 +3563,7 @@ var DEFAULT_RERANK_MAX_CHARS = 2e3;
 var DEFAULT_RERANK_TIMEOUT_MS = 6e3;
 var WORKERS_AI_BASE_URL = "https://api.cloudflare.com/client/v4/accounts/{accountId}/ai/run";
 var MAX_KEEP_FUSED = 20;
+var DEFAULT_RERANK_DOCUMENT_SLOTS = "half";
 var DEFAULT_LOCAL_RERANK_MODEL_FILE = "model_int8.onnx";
 var DEFAULT_LOCAL_RERANK_THREADS = 2;
 var DEFAULT_LOCAL_RERANK_MAX_TOKENS = 256;
@@ -3591,7 +3592,19 @@ function commonProblem(b) {
   return null;
 }
 var orderSettings = (b) => ({ ...b.blendBy === "similarity" ? { blendBy: "similarity" } : {}, ...b.keepFused !== void 0 && b.keepFused !== RERANK_FUSED_KEEP ? { keepFused: b.keepFused } : {} });
-function resolveLocal(b) {
+var slotsOf = (v, topN) => v === "half" ? Math.floor(topN / 2) : Math.min(v, topN);
+function documentSlotsOf(b, searched, topN) {
+  const bad2 = (v) => v !== void 0 && v !== "half" && !isInt4(v, 0, topN);
+  const say = `documentSlots must be "half" or a whole number from 0 to topN (${topN} here)`;
+  if (bad2(b.documentSlots)) return { problem: say };
+  const wrong = searched.find((c) => bad2(c.rerank?.documentSlots));
+  if (wrong) return { problem: `library "${wrong.id ?? ""}": ${say}` };
+  const block = slotsOf(b.documentSlots ?? DEFAULT_RERANK_DOCUMENT_SLOTS, topN);
+  const own = Object.fromEntries(searched.flatMap((c) => c.rerank?.documentSlots === void 0 ? [] : [[c.id ?? "", slotsOf(c.rerank.documentSlots, topN)]]));
+  const each = searched.map((c) => c.rerank?.documentSlots === void 0 ? block : slotsOf(c.rerank.documentSlots, topN));
+  return { slots: each.length ? Math.max(...each) : block, ...Object.keys(own).length ? { own } : {} };
+}
+function resolveLocal(b, searched) {
   const bad2 = (reason) => ({ kind: "invalid", reason });
   if (typeof b.model !== "string" || !b.model.trim()) return bad2('model is required for the "local" provider (a name for the model, shown in the reports, for example "ms-marco-MiniLM-L-12-v2")');
   if (b.model.length > 200) return bad2("model must be a text of at most 200 characters");
@@ -3603,8 +3616,10 @@ function resolveLocal(b) {
   if (b.maxTokens !== void 0 && !isInt4(b.maxTokens, 16, 512)) return bad2("maxTokens must be a whole number between 16 and 512");
   const common = commonProblem(b);
   if (common) return bad2(common);
+  const ds = documentSlotsOf(b, searched, b.topN ?? DEFAULT_LOCAL_RERANK_TOP_N);
+  if ("problem" in ds) return bad2(ds.problem);
   const local = { modelDir: path13.resolve(b.modelDir), modelFile: b.modelFile ?? DEFAULT_LOCAL_RERANK_MODEL_FILE, ...b.runtimeDir ? { runtimeDir: path13.resolve(b.runtimeDir) } : {}, threads: b.threads ?? DEFAULT_LOCAL_RERANK_THREADS, maxTokens: b.maxTokens ?? DEFAULT_LOCAL_RERANK_MAX_TOKENS };
-  return { kind: "on", s: { provider: "local", local, baseUrl: "", host: LOCAL_RERANK_HOST, private: true, model: b.model.trim(), topN: b.topN ?? DEFAULT_LOCAL_RERANK_TOP_N, blend: b.blend ?? DEFAULT_RERANK_BLEND, maxChars: b.maxChars ?? DEFAULT_RERANK_MAX_CHARS, timeoutMs: b.timeoutMs ?? DEFAULT_LOCAL_RERANK_TIMEOUT_MS, ...orderSettings(b) } };
+  return { kind: "on", s: { provider: "local", local, baseUrl: "", host: LOCAL_RERANK_HOST, private: true, model: b.model.trim(), topN: b.topN ?? DEFAULT_LOCAL_RERANK_TOP_N, blend: b.blend ?? DEFAULT_RERANK_BLEND, maxChars: b.maxChars ?? DEFAULT_RERANK_MAX_CHARS, timeoutMs: b.timeoutMs ?? DEFAULT_LOCAL_RERANK_TIMEOUT_MS, documentSlots: ds.slots, ...orderSettings(b) } };
 }
 var MODEL_PATH = /^@?[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/;
 var ACCOUNT_ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -3630,7 +3645,7 @@ function resolveRerank(cfg, searched, env = process.env) {
   if (rerankKilled(env)) return { kind: "off", reason: "switched off with LIBRARIAN_NO_RERANK=1", killed: true };
   const bad2 = (reason) => ({ kind: "invalid", reason });
   if (b.provider !== void 0 && b.provider !== "cohere-compatible" && b.provider !== "tei" && b.provider !== "local" && b.provider !== "workers-ai") return bad2('provider must be "cohere-compatible", "tei", "workers-ai" or "local"');
-  if (b.provider === "local") return resolveLocal(b);
+  if (b.provider === "local") return resolveLocal(b, searched);
   const provider = b.provider ?? "cohere-compatible";
   if (provider === "workers-ai") {
     const w = workersAiBlock(b, env);
@@ -3653,6 +3668,8 @@ function resolveRerank(cfg, searched, env = process.env) {
     const common = commonProblem(b);
     if (common) return bad2(common);
   }
+  const ds = documentSlotsOf(b, searched, b.topN ?? DEFAULT_RERANK_TOP_N);
+  if ("problem" in ds) return bad2(ds.problem);
   if (b.private !== void 0 && typeof b.private !== "boolean") return bad2("private must be true or false");
   const isPrivate = isPrivateEndpoint(b.baseUrl);
   if (!isPrivate) {
@@ -3671,6 +3688,7 @@ function resolveRerank(cfg, searched, env = process.env) {
     blend: b.blend ?? DEFAULT_RERANK_BLEND,
     maxChars: b.maxChars ?? DEFAULT_RERANK_MAX_CHARS,
     timeoutMs: b.timeoutMs ?? DEFAULT_RERANK_TIMEOUT_MS,
+    documentSlots: ds.slots,
     ...orderSettings(b)
   };
   return { kind: "on", s };
@@ -3841,12 +3859,38 @@ function reduceReranked(reduce, ordered, window, k, keep) {
   const claim = (is) => {
     const i = kept.findIndex((h, at) => !take.has(at) && is(h));
     if (i >= 0) take.add(i);
-    return i >= 0;
   };
-  const moved = reduce(window).slice(0, Math.max(0, Math.min(keep, Math.floor(k / 2)))).filter((p) => !claim((h) => h.corpus === p.corpus && h.rel === p.rel && h.start === p.start && h.end === p.end));
-  for (const p of moved) claim((h) => h.corpus === p.corpus && (h.rel === p.rel || h.alsoIn?.includes(p.rel) === true));
+  for (const p of reduce(window).slice(0, Math.max(0, Math.min(keep, Math.floor(k / 2))))) claim((h) => h.corpus === p.corpus && (h.rel === p.rel || h.alsoIn?.includes(p.rel) === true));
   for (let i = 0; i < kept.length && take.size < k; i++) take.add(i);
   return kept.filter((_, i) => take.has(i));
+}
+function documentWindow(all, listed, owed, reduce, topN, slots) {
+  const picked = /* @__PURE__ */ new Set();
+  let covered = 0;
+  if (slots > 0) {
+    const eligible = all.slice(0, listed + owed);
+    const passage = (h) => `${h.corpus}\0${h.rel}\0${h.start}\0${h.end}`;
+    const at = /* @__PURE__ */ new Map();
+    eligible.forEach((h, i) => {
+      if (!at.has(passage(h))) at.set(passage(h), i);
+    });
+    const documents = /* @__PURE__ */ new Set();
+    for (const h of reduce(eligible)) {
+      if (covered >= Math.min(slots, topN)) break;
+      const document = `${h.corpus}\0${h.rel}`;
+      const i = at.get(passage(h));
+      if (i === void 0 || documents.has(document)) continue;
+      documents.add(document);
+      picked.add(i);
+      covered++;
+    }
+    for (let i = listed, held = 0; i < listed + owed && held < slots && picked.size < topN; i++) if (!picked.has(i)) {
+      picked.add(i);
+      held++;
+    }
+  }
+  for (let i = 0; i < all.length && picked.size < topN; i++) picked.add(i);
+  return { picked: [...picked].sort((a, b) => a - b), covered };
 }
 async function rerankHits(resolved, query, pool, k, o) {
   if (resolved.kind === "none") return { hits: cut(pool, k), info: { state: "skipped", order: "fused" } };
@@ -3856,8 +3900,10 @@ async function rerankHits(resolved, query, pool, k, o) {
   if (o.lexical) return fusedKept("words-only search", "skipped", pool, k);
   const list = o.perDocument?.candidates ?? pool;
   const extra = list.length ? o.extra ?? [] : [];
-  const head = [...list, ...extra].slice(0, s.topN);
-  const admitted = Math.min(list.length, head.length);
+  const all = [...list, ...extra];
+  const window = o.perDocument ? documentWindow(all, list.length, Math.min(extra.length, Math.max(0, s.topN - pool.length)), o.perDocument.reduce, s.topN, s.documentSlots ?? slotsOf(DEFAULT_RERANK_DOCUMENT_SLOTS, s.topN)) : { picked: all.slice(0, s.topN).map((_, i) => i), covered: 0 };
+  const head = window.picked.map((i) => all[i]);
+  const admitted = window.picked.filter((i) => i < list.length).length;
   if (head.length < 2 || admitted < 1) return fusedKept("fewer than two passages", "skipped", pool, k);
   try {
     const scores = await rerankScores(s, query, head.map((h) => textOf(h, s.maxChars)), o);
@@ -3869,14 +3915,15 @@ async function rerankHits(resolved, query, pool, k, o) {
     for (let i = admitted; i < head.length; i++) if (!passing.includes(i)) dropped.add(i);
     const keep = head.map((_, i) => i).filter((i) => !dropped.has(i));
     const remap = new Map(keep.map((from, to) => [from, to]));
-    const items = [...keep.map((i) => head[i]), ...list.slice(head.length)];
+    const sent = new Set(window.picked);
+    const items = [...keep.map((i) => head[i]), ...list.filter((_, i) => !sent.has(i))];
     const bySim = s.blendBy === "similarity" && head.some((h) => h[SIMILARITY] !== void 0);
     const blended = bySim ? blendValues(head.map((h) => h[SIMILARITY] ?? 0), scores, s.blend) : blendOrder(scores, s.blend);
     const order = blended.filter((i) => !dropped.has(i)).map((i) => remap.get(i));
     const scored = (i) => ({ ...items[i], ...i < keep.length ? { rerankScore: Math.round(scores[keep[i]] * 1e5) / 1e5 } : {}, ...i < keep.length && keep[i] >= admitted ? { admittedBy: "rerank" } : {} });
     const picked = o.perDocument ? reduceReranked(o.perDocument.reduce, [...order, ...items.map((_, i) => i).slice(order.length)].map(scored), keep.map((_, i) => scored(i)), k, s.keepFused ?? RERANK_FUSED_KEEP) : arrangeWindow(order, items.length, k, s.keepFused).map(scored);
     const hits = picked.map((h, pos) => ({ ...h, n: pos + 1 }));
-    return { hits, info: { state: "ok", order: "blend", blend: s.blend, candidates: head.length, ...bySim ? { blendBy: "similarity" } : {}, ...o.perDocument ? { perDocumentAfter: true } : {} }, ...s.blendBy === "similarity" && !bySim ? { note: "rerank: no meaning similarity for these passages (no neural embedding leg answered), so the ranks were blended, not the similarity and the score." } : {} };
+    return { hits, info: { state: "ok", order: "blend", blend: s.blend, candidates: head.length, ...bySim ? { blendBy: "similarity" } : {}, ...o.perDocument ? { perDocumentAfter: true } : {}, ...window.covered > 0 ? { documentSlots: window.covered } : {} }, ...s.blendBy === "similarity" && !bySim ? { note: "rerank: no meaning similarity for these passages (no neural embedding leg answered), so the ranks were blended, not the similarity and the score." } : {} };
   } catch (e) {
     const reason = e instanceof RerankError ? e.message : "the reranker failed";
     const fix = e instanceof RerankError ? e.fix : void 0;
@@ -3898,7 +3945,10 @@ function rerankReport(cfg, libraries, env = process.env, local) {
   if (r.kind === "off") return { state: "off", reason: r.reason, ...named };
   if (r.kind === "invalid") return { state: "invalid", reason: r.reason, ...named };
   const s = r.s;
-  const base = { provider: s.provider, host: s.host, private: s.private, ...s.model ? { model: s.model } : {}, topN: s.topN, blend: s.blend, maxChars: s.maxChars, timeoutMs: s.timeoutMs, ...s.blendBy ? { blendBy: s.blendBy } : {}, ...s.keepFused !== void 0 ? { keepFused: s.keepFused } : {} };
+  const ds = documentSlotsOf(b, libraries, s.topN);
+  const own = "own" in ds ? ds.own : void 0;
+  const slotsSet = b.documentSlots !== void 0 || own !== void 0;
+  const base = { provider: s.provider, host: s.host, private: s.private, ...s.model ? { model: s.model } : {}, topN: s.topN, ...slotsSet && s.documentSlots !== void 0 ? { documentSlots: s.documentSlots } : {}, ...own ? { libraryDocumentSlots: own } : {}, blend: s.blend, maxChars: s.maxChars, timeoutMs: s.timeoutMs, ...s.blendBy ? { blendBy: s.blendBy } : {}, ...s.keepFused !== void 0 ? { keepFused: s.keepFused } : {} };
   if (s.provider === "local") {
     const facts = localRerankFacts(s.local, { ...local ? { local } : {} });
     return facts.problem ? { state: "error", reason: facts.problem.reason, fix: facts.problem.fix, ...base, local: facts } : { state: "configured", ...base, local: facts };
@@ -3931,6 +3981,7 @@ async function probeRerank(cfg, libraries, env, report, probeQuery, o = {}) {
     return { ...report, state: timeout ? "timeout" : "error", probe: { state: timeout ? "timeout" : "error", ms: Date.now() - t0, message: ee instanceof RerankError ? ee.message : "the endpoint failed" } };
   }
 }
+var slotsLabel = (r) => r.documentSlots === void 0 ? "" : `, document slots ${r.documentSlots}${r.libraryDocumentSlots ? ` (set by ${Object.entries(r.libraryDocumentSlots).map(([id, n3]) => `library ${id}: ${n3}`).join(", ")})` : ""}`;
 var orderLabel = (r) => `${r.blendBy === "similarity" ? " of meaning similarity and reranker score" : ""}${r.keepFused !== void 0 ? `, first ${r.keepFused} of the fused order always kept` : ""}`;
 var mb = (b) => `${Math.round(b / 104857.6) / 10} MB`;
 var hash12 = (h) => h ? h.slice(0, 12) : "not computed";
@@ -3939,7 +3990,7 @@ function formatLocalRerank(r) {
   if (!l) return [];
   const ms = r.probe ? `${String(r.probe.ms).padStart(6)} ms  ` : "";
   const what = `built-in cross-encoder ${r.model ?? ""} (in this process: passages stay inside it)`;
-  const detail = `${l.modelFile} ${l.modelFileFound ? mb(l.modelBytes ?? 0) : "NOT FOUND"}; ${l.threads} threads, top ${r.topN} passages of up to ${l.maxTokens} tokens, blend ${r.blend}${orderLabel(r)}`;
+  const detail = `${l.modelFile} ${l.modelFileFound ? mb(l.modelBytes ?? 0) : "NOT FOUND"}; ${l.threads} threads, top ${r.topN} passages of up to ${l.maxTokens} tokens, blend ${r.blend}${orderLabel(r)}${slotsLabel(r)}`;
   const out = [];
   switch (r.state) {
     case "timeout":
@@ -3972,7 +4023,7 @@ function formatRerank(r) {
     case "error":
       return [`rerank ${r.state}  ${ms}${r.probe?.message ?? "the endpoint did not work"} (${where}): results keep the fused order.`];
     default:
-      return [`rerank ${r.state}  ${ms}${where} (top ${r.topN} passages of at most ${r.maxChars} characters, blend ${r.blend}${orderLabel(r)})${r.state === "configured" ? "; the endpoint is not probed here (nexus-librarian doctor)" : ""}${r.keySet === false ? "; the variable named in apiKeyEnv is not set" : ""}`];
+      return [`rerank ${r.state}  ${ms}${where} (top ${r.topN} passages of at most ${r.maxChars} characters, blend ${r.blend}${orderLabel(r)}${slotsLabel(r)})${r.state === "configured" ? "; the endpoint is not probed here (nexus-librarian doctor)" : ""}${r.keySet === false ? "; the variable named in apiKeyEnv is not set" : ""}`];
   }
 }
 
@@ -5939,6 +5990,7 @@ export {
   DEFAULT_RERANK_BLEND,
   DEFAULT_RERANK_MAX_CHARS,
   DEFAULT_RERANK_TIMEOUT_MS,
+  DEFAULT_RERANK_DOCUMENT_SLOTS,
   DEFAULT_LOCAL_RERANK_MODEL_FILE,
   DEFAULT_LOCAL_RERANK_THREADS,
   DEFAULT_LOCAL_RERANK_MAX_TOKENS,
@@ -5988,4 +6040,4 @@ export {
   formatEntityResult,
   formatRelatedResult
 };
-//# sourceMappingURL=chunk-VTWZ3IT4.js.map
+//# sourceMappingURL=chunk-GVK5FZ2N.js.map

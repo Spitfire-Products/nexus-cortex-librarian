@@ -10,6 +10,8 @@ export declare const DEFAULT_RERANK_TIMEOUT_MS = 6000;
 export declare const WORKERS_AI_BASE_URL = "https://api.cloudflare.com/client/v4/accounts/{accountId}/ai/run";
 /** 0.13.1: the most `keepFused` may be. */
 export declare const MAX_KEEP_FUSED = 20;
+/** 0.13.3: the default of `documentSlots`: how many places of the window of a one-result-per-document search hold the best passage of one document each. `"half"` = half of `topN`, rounded down; a number is used as it is (never more than `topN`). */
+export declare const DEFAULT_RERANK_DOCUMENT_SLOTS: number | 'half';
 /** The built-in reranker (`provider: "local"`, 0.12.0): the weights file a cross-encoder export is usually called, 2 threads and pairs of at most 256 tokens (measured: 0.6 s for 12 passages of about 200 tokens), the best 12 passages, and a time limit
  *  that is a second more than a rerank takes on a loaded machine. Pairs go through the model 8 at a time (a larger batch only costs memory). */
 export declare const DEFAULT_LOCAL_RERANK_MODEL_FILE = "model_int8.onnx";
@@ -29,7 +31,8 @@ export declare const RERANK_MIN_LISTED_TO_ADMIT = 3;
 export interface RerankSettings {
     provider: 'cohere-compatible' | 'tei' | 'local' | 'workers-ai'; /** 0.13.1, only when set to "similarity" */
     blendBy?: 'similarity'; /** 0.13.1, only when set: in place of RERANK_FUSED_KEEP */
-    keepFused?: number; /** only with provider "local" */
+    keepFused?: number; /** 0.13.3: the number of places (`"half"` and the libraries' own values worked out; absent = the default) */
+    documentSlots?: number; /** only with provider "local" */
     local?: LocalRerankSettings; /** empty for the built-in reranker */
     baseUrl: string; /** host[:port] of baseUrl: all that is ever stored or printed of it (a URL may carry a path or a token) */
     host: string; /** loopback or private network */
@@ -58,9 +61,12 @@ export type ResolvedRerank = {
 };
 /** LIBRARIAN_NO_RERANK=1 (also true, yes, on): no rerank call is made. A package-level variable, not a harness lever. */
 export declare function rerankKilled(env?: NodeJS.ProcessEnv): boolean;
+type Searched = Pick<CorpusConfig, 'sensitive' | 'rerank'> & {
+    id?: string;
+};
 /** The settings for a search that reads `searched`. Privacy: an endpoint on this machine or a private network is used as it is; any other endpoint needs `"private": false` AND https, and is never used when a library that
  *  is read is marked `sensitive` (nothing lifts that). The sentences name no host: a search result may reach a caller who must not learn where the reranker is (`doctor` shows the host). */
-export declare function resolveRerank(cfg: LibrarianConfig, searched: readonly Pick<CorpusConfig, 'sensitive'>[], env?: NodeJS.ProcessEnv): ResolvedRerank;
+export declare function resolveRerank(cfg: LibrarianConfig, searched: readonly Searched[], env?: NodeJS.ProcessEnv): ResolvedRerank;
 /** timeout = the endpoint did not answer in time; error = anything else (refused, HTTP error, a reply that is not a list of scores for these passages). The message never contains the key. */
 export declare class RerankError extends Error {
     readonly state: 'timeout' | 'error';
@@ -101,7 +107,8 @@ export interface RerankInfo {
     blend?: number; /** ok only: how many passages were sent */
     candidates?: number; /** 0.13.1, ok only, when the order is the blend of meaning similarity and reranker score (`blendBy: "similarity"`) */
     blendBy?: 'similarity'; /** 0.13.2, ok only, when the search asked for the per-document step (`perDocument` / `dedupe`): that step ran AFTER the reranker, on the reranked order (without the field it ran on the fused order) */
-    perDocumentAfter?: true;
+    perDocumentAfter?: true; /** 0.13.3, ok only, with the per-document step: how many places of the window went to the best passage of a document each (`documentSlots`); absent when none did */
+    documentSlots?: number;
 }
 export interface Reranked {
     hits: Hit[];
@@ -112,8 +119,9 @@ export interface Reranked {
  *  `o.extra` (0.12.0): candidates the admission rule of the search did NOT let into `pool` (a neural score under `semanticMin`, a passage only the second word pass found), best first. They join the window behind the pool as
  *  candidates only, and after the blend one is shown ONLY when the window holds at least RERANK_MIN_LISTED_TO_ADMIT pool passages (0.12.1) and the reranker's own score puts it above their median, and at most RERANK_MAX_ADMITTED (the two it scores highest); the others are dropped. A shown one
  *  carries `admittedBy: 'rerank'`. Whenever the reranker is not used or does not answer, the result is `pool` alone, as the search admitted it.
- *  `o.perDocument` (0.13.2): the per-document step of the search. `candidates` = the passages before that step (best first; `pool` is what the step made of them). The window is then the top `topN` of `candidates`, and the step runs
- *  on the reranked order (`reduceReranked`). Every path on which the reranker is not used or does not answer still returns `pool`. */
+ *  `o.perDocument` (0.13.2): the per-document step of the search. `candidates` = the passages before that step (best first; `pool` is what the step made of them). The window is then cut from `candidates` (0.13.3:
+ *  `documentWindow`, with `documentSlots` places for one passage of a document each), and the step runs on the reranked order (`reduceReranked`). A passage of `candidates` that is not sent follows the reranked ones in
+ *  fused order. Every path on which the reranker is not used or does not answer still returns `pool`. */
 export declare function rerankHits(resolved: ResolvedRerank, query: string, pool: Hit[], k: number, o: RerankCall & {
     lexical?: boolean;
     extra?: Hit[];
@@ -129,7 +137,9 @@ export interface RerankReport {
     reason?: string;
     provider?: 'cohere-compatible' | 'tei' | 'local' | 'workers-ai'; /** 0.13.1, only when set to "similarity" */
     blendBy?: 'similarity'; /** 0.13.1, only when not the default */
-    keepFused?: number;
+    keepFused?: number; /** 0.13.3, only when `documentSlots` is set (in the block or by a library): the places a one-result-per-document search over these libraries gives to one passage of a document each */
+    documentSlots?: number; /** 0.13.3, only when a library sets its own: those values, by library id */
+    libraryDocumentSlots?: Record<string, number>;
     host?: string;
     private?: boolean;
     model?: string;
@@ -147,11 +157,12 @@ export interface RerankReport {
     local?: LocalRerankFacts;
 }
 /** The state of reranking from the configuration alone (no network, no model load); undefined when no `rerank` block exists. `libraries` are the libraries the report covers (a sensitive one forbids a public endpoint). `local`: how the built-in reranker is run (tests, hosts). */
-export declare function rerankReport(cfg: LibrarianConfig, libraries: readonly Pick<CorpusConfig, 'sensitive'>[], env?: NodeJS.ProcessEnv, local?: LocalOpts): RerankReport | undefined;
+export declare function rerankReport(cfg: LibrarianConfig, libraries: readonly Searched[], env?: NodeJS.ProcessEnv, local?: LocalOpts): RerankReport | undefined;
 /** The fixed probe: two tiny passages and the doctor's neutral question. Only a report that is `configured` is probed; any other report is returned as it is. The built-in reranker is LOADED here (the one slow step, paid by `doctor` so it shows what a first question would wait for). */
-export declare function probeRerank(cfg: LibrarianConfig, libraries: readonly Pick<CorpusConfig, 'sensitive'>[], env: NodeJS.ProcessEnv, report: RerankReport, probeQuery: string, o?: {
+export declare function probeRerank(cfg: LibrarianConfig, libraries: readonly Searched[], env: NodeJS.ProcessEnv, report: RerankReport, probeQuery: string, o?: {
     fetchFn?: typeof fetch;
     local?: LocalOpts;
 }): Promise<RerankReport>;
 /** The lines `doctor` and `status` print for the reranking of the install (nothing when no block exists). */
 export declare function formatRerank(r: RerankReport | undefined): string[];
+export {};
