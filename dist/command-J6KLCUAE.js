@@ -1,13 +1,13 @@
 import {
   CONTRACT_VERSION,
   createLibrarian
-} from "./chunk-5NUYOD7S.js";
+} from "./chunk-6ONLV7KM.js";
 import {
   libraryStatus
-} from "./chunk-JC6ICIC2.js";
+} from "./chunk-YBONWVUQ.js";
 import {
   VERSION
-} from "./chunk-FTLJXQ7Y.js";
+} from "./chunk-VN7QG3ZU.js";
 import "./chunk-OLXVLXZK.js";
 import {
   LibrarianError,
@@ -15,7 +15,7 @@ import {
   graphActive,
   loadConfig,
   storeRoot
-} from "./chunk-ZRNEHJKG.js";
+} from "./chunk-I6TNPFRJ.js";
 import "./chunk-RRHMZRWC.js";
 import "./chunk-GWO4SI2K.js";
 import "./chunk-DX5GXZY6.js";
@@ -563,9 +563,8 @@ function createHttpServer(o) {
     const cfg0 = config();
     let cfg = cfg0;
     if (extractiveOnly) {
-      const { answer: _a, ...rest } = cfg0;
-      void _a;
-      cfg = rest;
+      const { answer: a, ...rest } = cfg0;
+      cfg = a?.passages !== void 0 ? { ...rest, answer: { provider: "extractive", passages: a.passages } } : rest;
     }
     return { lib: createLibrarian({ config: cfg, env, allowedCorpora: key.libraries, ...o.cwd ? { cwd: o.cwd } : {} }), cfg: cfg0 };
   };
@@ -1028,4 +1027,4 @@ export {
   looseKeyFileMode,
   runHttpCommand
 };
-//# sourceMappingURL=command-C7EG56DY.js.map
+//# sourceMappingURL=command-J6KLCUAE.js.map

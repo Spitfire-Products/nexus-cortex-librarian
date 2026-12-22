@@ -22,7 +22,7 @@ import {
   metadataHelp,
   verifyAdopt,
   visionHelp
-} from "./chunk-JC6ICIC2.js";
+} from "./chunk-YBONWVUQ.js";
 import {
   LibraryBusyError,
   SetupError,
@@ -48,7 +48,7 @@ import {
   scopeNote,
   setCorpusScope,
   withLibraryLock
-} from "./chunk-FTLJXQ7Y.js";
+} from "./chunk-VN7QG3ZU.js";
 import "./chunk-OLXVLXZK.js";
 import {
   DEFAULT_LOAD_TIMEOUT_MS,
@@ -75,6 +75,7 @@ import {
   parseMetaFlags,
   planJson,
   poolFor,
+  rateLimitLine,
   refineBy,
   resetNeuralHealth,
   resolveEmbedding,
@@ -82,7 +83,7 @@ import {
   sgrepHintOf,
   storeRoot,
   validateMetaFilter
-} from "./chunk-ZRNEHJKG.js";
+} from "./chunk-I6TNPFRJ.js";
 import "./chunk-RRHMZRWC.js";
 import "./chunk-GWO4SI2K.js";
 import "./chunk-DX5GXZY6.js";
@@ -106,7 +107,7 @@ if (cmd === "documents" && (args.includes("--help") || args.includes("-h"))) {
   process.exit(0);
 }
 if (cmd === "serve" || cmd === "key") {
-  const { runHttpCommand } = await import("./command-C7EG56DY.js");
+  const { runHttpCommand } = await import("./command-J6KLCUAE.js");
   process.exit(await runHttpCommand(args));
 }
 if (cmd === void 0 || args.includes("--help") || args.includes("-h") || cmd === "help") {
@@ -320,7 +321,7 @@ try {
               console.log(formatGraphSummary(c.id, gx));
               if (gx.state === "invalid" || gx.state === "failed") process.exitCode = Math.max(Number(process.exitCode ?? 0), 3);
             }
-            const e = await embedIndex(c, lib.cfg, storeRoot(lib.cfg), process.env, { local, ...has("--yes") ? { yes: true } : {}, ...has("--dry-run") ? { dryRun: true } : {}, ...has("--force") ? { force: true } : {}, onProgress: (p) => console.error(`  embedding [${p.done}/${p.total}] passages (${p.ms} ms)`) });
+            const e = await embedIndex(c, lib.cfg, storeRoot(lib.cfg), process.env, { local, ...has("--yes") ? { yes: true } : {}, ...has("--dry-run") ? { dryRun: true } : {}, ...has("--force") ? { force: true } : {}, onProgress: (p) => console.error(`  embedding [${p.done}/${p.total}] passages (${p.ms} ms)`), onWait: (w) => console.error(rateLimitLine(w)) });
             for (const l of e.lines) console.log(l);
             if (e.exitCode) process.exitCode = Math.max(Number(process.exitCode ?? 0), e.exitCode);
           }, { onWait: (h, sec) => console.error(`nexus-librarian: library "${c.id}" is being indexed by pid ${h?.pid ?? "unknown"} (started ${h?.started ?? "unknown"}); waiting up to ${sec} s for it (LIBRARIAN_LOCK_WAIT_SEC)`) });
@@ -353,11 +354,12 @@ Ordered by the reranker blended with the fused order (blend ${found.rerank.blend
 ${formatGraphView(gv).join("\n")}` : ""}`);
       break;
     }
+    // (without -k the configuration's `answer.passages` applies, else 6)
     case "ask": {
       const q = positional.join(" ");
       if (!q) usage();
       unknownCorpus();
-      const r = await lib.ask(q, { ...corpus ? { corpus } : {}, k, ...all ? { all } : {} });
+      const r = await lib.ask(q, { ...corpus ? { corpus } : {}, ...flag("-k") !== void 0 ? { k } : {}, ...all ? { all } : {} });
       const gv = graphOn ? lib.graph(r.hits, r.plan) : null;
       console.log(has("--json") ? JSON.stringify({ answer: r.answer, sources: r.answer.sources, hits: r.hits, ...planJson(r.plan), ...lib.pending(r.plan).length ? { notExtracted: lib.pending(r.plan) } : {}, ...r.better ? { better: { corpus: r.better.corpus, file: r.better.rel } } : {}, ...r.note ? { note: r.note } : {}, ...r.rerank ? { rerank: r.rerank } : {}, ...gv ? { graph: gv.graph, related: gv.related, ...gv.note ? { graphNote: gv.note } : {} } : {} }, null, 2) : `${formatAnswer(r.answer)}
 

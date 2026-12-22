@@ -5,13 +5,14 @@
  *  Everything here is reached only when an `embedding` block applies to the library; without one no function of this file runs. */
 import type { Chunk } from './chunk.js';
 import type { CorpusConfig, LibrarianConfig, SemanticEngine } from './config.js';
-import { embedQuery, embedTexts, EmbedError, engineOf, resolveEmbedding, toEmbedError, type EmbeddingSettings } from './embed.js';
+import { DEFAULT_RATE_LIMIT_WAIT_MS, embedQuery, embedTexts, EmbedError, engineOf, resolveEmbedding, toEmbedError, type EmbeddingSettings } from './embed.js';
 import { coldWaitOf, getLocalEmbedder, DEFAULT_LOAD_TIMEOUT_MS, type LocalOpts } from './embed/localEmbedder.js';
 import { localFacts, localProblem, type LocalFacts } from './embed/localStatus.js';
 import { embedderIdentityOf } from './embed/identity.js';
 import { sgrepBinary, type SgrepHint } from './sgrep.js';
 import { buildIndex } from './store.js';
-import { alignChunks, chunkKeys, embedInput, encodeRow, localIdentityMismatch, readVectors, topK, vectorCompat, vectorReusable, writeVectors, type EmbedderIdentity, type FoundIdentity, type VectorMeta, type VectorRow } from './vectors.js';
+import { alignChunks, chunkKeys, embedInput, encodeRow, localIdentityMismatch, readVectors, taskOf, topK, vectorCompat, vectorReusable, writeVectors, type EmbedderIdentity, type FoundIdentity, type VectorMeta, type VectorRow, type VectorTask } from './vectors.js';
+import { documentTitles } from './embedTitle.js';
 
 export interface NeuralCtx { /** one question is embedded once per search, whatever the number of libraries that share the endpoint */ queries: Map<string, Promise<Float32Array>>; fetchFn?: typeof fetch; sleep?: (ms: number) => Promise<void>; /** how the built-in embedder is run (tests, hosts) */ local?: LocalOpts; }
 
@@ -38,7 +39,7 @@ export async function neuralHits(corpus: CorpusConfig, s: EmbeddingSettings, que
   const set = rd.set; const why = vectorCompat(set.meta, s); if (why) return { hits: [], outcome: done('reindex', 0, { message: why, ...(s.provider === 'local' ? { provider: 'local' as const, fix: reindexFix(corpus.id, why) } : {}) }) };
   const al = alignChunks(set, corpus, store, chunks); if (al.embedded === 0) return { hits: [], outcome: done('absent', 0, { message: 'no stored vector matches a current passage' }) };
   const local = s.provider === 'local'; const mark: Partial<NeuralOutcome> = local ? { provider: 'local' } : {};
-  const id = `${s.baseUrl}|${s.model}|${s.dimensions ?? ''}|${s.queryPrefix}|${local ? `${s.local!.modelDir}|${s.local!.modelFile}|${s.local!.pooling}|${s.local!.maxTokens}|` : ''}${query}`;
+  const id = `${s.provider ?? ''}|${s.baseUrl}|${s.model}|${s.dimensions ?? ''}|${s.queryPrefix}|${local ? `${s.local!.modelDir}|${s.local!.modelFile}|${s.local!.pooling}|${s.local!.maxTokens}|` : ''}${query}`;
   const p = ctx.queries.get(id) ?? (() => { const q = embedQuery(s, query, { env, ...(ctx.fetchFn ? { fetchFn: ctx.fetchFn } : {}), ...(ctx.sleep ? { sleep: ctx.sleep } : {}), ...(ctx.local ? { local: ctx.local } : {}) }); q.catch(() => undefined); ctx.queries.set(id, q); return q; })();
   let qv: Float32Array;
   try { qv = await p; } catch (e) { const ee = e as EmbedError; return { hits: [], outcome: done(ee.state === 'timeout' ? 'timeout' : 'error', 0, { ...mark, message: ee instanceof EmbedError ? ee.message : local ? 'the local embedder failed' : 'the endpoint failed', ...(ee instanceof EmbedError && ee.fix ? { fix: ee.fix } : {}) }) }; }
@@ -76,6 +77,7 @@ export const fallbackLabel = (engine: SemanticEngine, env: NodeJS.ProcessEnv, hi
 export type NeuralState = 'none' | 'off' | 'invalid' | 'absent' | 'reindex' | 'ready' | 'stale' | 'ok' | 'timeout' | 'error';
 export interface NeuralReport {
   state: NeuralState; engine: SemanticEngine; reason?: string; model?: string; host?: string; dim?: number; quantize?: 'int8' | 'float32'; /** passages with a vector / passages */ embedded: number; total: number;
+  /** 0.13.0, only with `provider: "gemini"`: the task types these settings send */ task?: VectorTask;
   /** a key variable is named and is (not) set in the environment: its value is never shown */ keySet?: boolean; probe?: { state: 'ok' | 'timeout' | 'error'; ms: number; message?: string };
   /** only with the built-in embedder (`provider: "local"`): */ provider?: 'local'; /** the one thing to do about a state that is not ready or ok */ fix?: string; /** the files and runtime found, what the vectors recorded, what is loaded */ local?: LocalFacts;
 }
@@ -86,7 +88,7 @@ export function neuralReport(cfg: LibrarianConfig, corpus: CorpusConfig, store: 
   if (r.kind === 'none') return { ...base, state: 'none' };
   if (r.kind === 'off') return { ...base, state: 'off', reason: r.reason };
   if (r.kind === 'invalid') return { ...base, state: 'invalid', reason: r.reason };
-  const s = r.s; const id = { model: s.model, host: s.host, ...(s.apiKeyEnv ? { keySet: !!env[s.apiKeyEnv] } : {}) };
+  const s = r.s; const task = taskOf(s); const id = { model: s.model, host: s.host, ...(task ? { task } : {}), ...(s.apiKeyEnv ? { keySet: !!env[s.apiKeyEnv] } : {}) };
   const rd = readVectors(store, corpus.id);
   if (s.provider === 'local') return localReport(corpus, s, { ...base, ...id }, rd, store, chunks, local);
   if (rd.state === 'absent') return { ...base, ...id, state: 'absent', reason: 'no vectors are built yet' };
@@ -151,9 +153,17 @@ async function probeLocal(id: string, s: EmbeddingSettings, report: NeuralReport
 
 export interface EmbedIndexOptions {
   /** the person agreed that passages leave this machine for an endpoint that is not on a private network */ yes?: boolean; /** print the estimate, send nothing, write nothing */ dryRun?: boolean; /** ignore the stored vectors and embed everything again */ force?: boolean;
-  onProgress?: (p: { done: number; total: number; ms: number }) => void; fetchFn?: typeof fetch; sleep?: (ms: number) => Promise<void>; /** how the built-in embedder is run (tests, hosts) */ local?: LocalOpts; /** write what is embedded so far every N batches (default 10) so an interrupted run keeps its progress */ flushEvery?: number;
+  onProgress?: (p: { done: number; total: number; ms: number }) => void; /** 0.13.0: called before each wait for a rate limit */ onWait?: (w: RateLimitWait) => void; fetchFn?: typeof fetch; sleep?: (ms: number) => Promise<void>; /** how the built-in embedder is run (tests, hosts) */ local?: LocalOpts; /** write what is embedded so far every N batches (default 10) so an interrupted run keeps its progress */ flushEvery?: number;
 }
 export interface EmbedEstimate { passages: number; chars: number; tokens: number }
+/** 0.13.0: one wait for a rate limit: the status the endpoint answered with, how long this wait is, how long the run has waited before it, the limit, and the passages done. */
+export interface RateLimitWait { status: number; waitMs: number; waitedMs: number; limitMs: number; done: number; total: number }
+/** 0.13.0: the waits for a rate limit are never shorter than what the endpoint asks for, and never shorter than a backoff that starts here, doubles and stops here. */
+export const RATE_LIMIT_FIRST_WAIT_MS = 2000;
+export const RATE_LIMIT_MAX_BACKOFF_MS = 60000;
+/** The one line of a wait (the command line prints it on stderr). */
+export const rateLimitLine = (w: RateLimitWait): string => `  embedding: HTTP ${w.status} from the endpoint, waiting ${secondsOf(w.waitMs)} (${secondsOf(w.waitedMs)} of ${secondsOf(w.limitMs)} waited so far); ${w.done} of ${w.total} passages done`;
+const secondsOf = (ms: number): string => `${Math.round(ms / 100) / 10} s`;
 export interface EmbedIndexResult {
   corpus: string; state: 'none' | 'off' | 'invalid' | 'up-to-date' | 'dry-run' | 'refused' | 'embedded' | 'failed'; /** unique passages (by content key) */ total: number; reused: number; embedded: number; estimate?: EmbedEstimate;
   /** the lines `index` prints (nothing at all when no embedding block applies) */ lines: string[]; /** 0 ok; 1 the endpoint failed; 3 refused, or the settings are unusable */ exitCode: number; ms: number;
@@ -175,12 +185,13 @@ export async function embedIndex(corpus: CorpusConfig, cfg: LibrarianConfig, sto
     catch (e) { const ee = toEmbedError(e); return out({ state: 'failed', exitCode: 1, lines: [`${id}: neural embeddings not built: ${ee.message}.`, ...(ee.fix ? [`  Fix: ${ee.fix}.`] : [])] }); }
   } else if (isLocal) found = foundOf(s, o.local);
   const idx = buildIndex(corpus, store); const keys = chunkKeys(corpus, store, idx.chunks);
-  const entries = new Map<string, string>(); idx.chunks.forEach((c, i) => { if (!entries.has(keys[i]!)) entries.set(keys[i]!, embedInput(c, s.documentPrefix)); });
+  const titleOf = s.provider === 'gemini' ? documentTitles(store, id) : undefined; const titles = new Map<string, string>();
+  const entries = new Map<string, string>(); idx.chunks.forEach((c, i) => { if (!entries.has(keys[i]!)) { entries.set(keys[i]!, embedInput(c, s.documentPrefix)); if (titleOf) titles.set(keys[i]!, titleOf(c)); } });
   const prior = readVectors(store, id); const keep = new Map<string, Uint8Array>(); let priorMeta: VectorMeta | null = null;
   if (prior.state === 'ok' && !o.force && vectorReusable(prior.set.meta, s, found)) { priorMeta = prior.set.meta; for (const k of entries.keys()) { const row = prior.set.rowOf.get(k); if (row !== undefined) keep.set(k, prior.set.raw(row).slice()); } }
   const todo = [...entries].filter(([k]) => !keep.has(k)); const chars = todo.reduce((n, [, t]) => n + t.length, 0); const estimate: EmbedEstimate = { passages: todo.length, chars, tokens: Math.ceil(chars / 4) };
   const rows = (): VectorRow[] => [...entries.keys()].filter((k) => keep.has(k)).map((k) => ({ key: k, raw: keep.get(k)! }));
-  const info = (dim: number) => ({ model: s.model, endpointHost: s.host, dim, quantize: s.quantize, prefixes: { query: s.queryPrefix, document: s.documentPrefix }, ...(ident ? { embedder: ident } : {}) });
+  const info = (dim: number) => ({ model: s.model, endpointHost: s.host, dim, quantize: s.quantize, prefixes: { query: s.queryPrefix, document: s.documentPrefix }, ...(taskOf(s) ? { task: taskOf(s)! } : {}), ...(ident ? { embedder: ident } : {}) });
   const where = isLocal ? 'the built-in embedder (nothing leaves this machine)' : s.private ? s.host : `${s.host}, which is outside this machine and private networks`;
   if (priorMeta && priorMeta.endpointHost !== s.host && !s.private && !o.yes && !o.dryRun) {
     // a new endpoint outside this machine receives every later question: `index` is where that is confirmed (nothing is sent now, but the stored vectors would be bound to it)
@@ -197,10 +208,25 @@ export async function embedIndex(corpus: CorpusConfig, cfg: LibrarianConfig, sto
   if (!s.private && !o.yes) return out({ state: 'refused', exitCode: 3, total: entries.size, reused: keep.size, estimate, lines: [`${id}: not embedded. It would send ${est}.`, `  Nothing was sent. If you agree, run again with --yes (nexus-librarian index ${id} --yes), or point embedding.baseUrl at a server on this machine or a private network.`] });
   const flushEvery = Math.max(1, o.flushEvery ?? 10); let dim = keep.size && priorMeta ? priorMeta.dim : 0; let batches = 0; let done = 0;
   const flush = (): void => { if (dim) writeVectors(store, id, rows(), info(dim)); };
+  const limitMs = isLocal ? 0 : s.rateLimitWaitMs ?? DEFAULT_RATE_LIMIT_WAIT_MS; let waited = 0; const sleep = o.sleep ?? ((ms: number) => new Promise<void>((res) => setTimeout(res, ms)));
+  /** One batch, waiting out a rate limit (429, or 503 with a time) for as long as the run's limit allows; what is embedded is written before every wait. */
+  const embedBatch = async (batch: Array<[string, string]>): Promise<Float32Array[]> => {
+    for (let step = 0; ; step++) {
+      try {
+        return await embedTexts(s, batch.map(([, t]) => t), { env, timeoutMs: s.indexTimeoutMs, retries: 3, backoffMs: 400, priority: 'index', ...(titleOf ? { task: 'document' as const, titles: batch.map(([k]) => titles.get(k)) } : {}), ...(limitMs > 0 ? { deferRateLimit: true } : {}), ...(o.fetchFn ? { fetchFn: o.fetchFn } : {}), ...(o.sleep ? { sleep: o.sleep } : {}), ...(o.local ? { local: o.local } : {}) });
+      } catch (e) {
+        if (limitMs <= 0 || !(e instanceof EmbedError) || !e.rateLimited) throw e;
+        const asked = e.retryAfterMs ?? 0; const left = limitMs - waited;
+        if (Math.max(asked, 1000) > left) throw new EmbedError('error', `${e.message}; waiting ${asked > left ? `the ${secondsOf(asked)} it asks for ` : 'longer '}would pass the limit of ${secondsOf(limitMs)} (embedding.rateLimitWaitMs; ${secondsOf(waited)} already waited)`, e.status);
+        const waitMs = Math.min(left, Math.max(asked, Math.min(RATE_LIMIT_MAX_BACKOFF_MS, RATE_LIMIT_FIRST_WAIT_MS * 2 ** step)));
+        flush(); o.onWait?.({ status: e.status!, waitMs, waitedMs: waited, limitMs, done, total: todo.length }); await sleep(waitMs); waited += waitMs;
+      }
+    }
+  };
   try {
     for (let i = 0; i < todo.length; i += s.batch) {
       const batch = todo.slice(i, i + s.batch); const tb = Date.now();
-      const vecs = await embedTexts(s, batch.map(([, t]) => t), { env, timeoutMs: s.indexTimeoutMs, retries: 3, backoffMs: 400, priority: 'index', ...(o.fetchFn ? { fetchFn: o.fetchFn } : {}), ...(o.sleep ? { sleep: o.sleep } : {}), ...(o.local ? { local: o.local } : {}) });
+      const vecs = await embedBatch(batch);
       const d = vecs[0]!.length;
       if (!dim) dim = d; else if (d !== dim) throw new EmbedError('error', `the ${isLocal ? 'model' : 'endpoint'} returned ${d}-dimension vectors and the stored ones have ${dim}: run nexus-librarian index ${id} --force to embed everything again`);
       batch.forEach(([k], j) => keep.set(k, encodeRow(vecs[j]!, s.quantize))); done += batch.length;

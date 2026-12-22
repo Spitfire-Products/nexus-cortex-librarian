@@ -588,7 +588,7 @@ function readJson(file) {
     return null;
   }
 }
-var EMBEDDING_KEYS = ["provider", "baseUrl", "model", "apiKeyEnv", "dimensions", "queryPrefix", "documentPrefix", "batch", "timeoutMs", "quantize", "semanticMin", "modelDir", "modelFile", "runtimeDir", "threads", "maxTokens", "pooling", "precision", "depth", "wordsFloor"];
+var EMBEDDING_KEYS = ["provider", "baseUrl", "model", "apiKeyEnv", "dimensions", "queryPrefix", "documentPrefix", "batch", "timeoutMs", "quantize", "semanticMin", "modelDir", "modelFile", "runtimeDir", "threads", "maxTokens", "pooling", "precision", "depth", "wordsFloor", "rateLimitWaitMs"];
 function cleanEmbeddingBlock(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return void 0;
   const out = {};
@@ -682,10 +682,10 @@ function applySgrepPath(cfg, explicit) {
     if (c.semantic === false) return c;
     const own = typeof c.semantic === "object" && c.semantic ? c.semantic : {};
     const ownHint = sgrepHintOf(c);
-    const path18 = explicit ?? ownHint?.path ?? top;
-    if (!path18) return c;
+    const path19 = explicit ?? ownHint?.path ?? top;
+    if (!path19) return c;
     const from = explicit ? "option" : ownHint ? ownHint.from : topFrom;
-    return { ...c, semantic: { ...own, sgrepPath: path18, sgrepFrom: from } };
+    return { ...c, semantic: { ...own, sgrepPath: path19, sgrepFrom: from } };
   });
   return { ...cfg, corpora, ...top ? { semantic: { ...cfg.semantic, sgrepPath: top, sgrepFrom: topFrom } } : {} };
 }
@@ -798,7 +798,7 @@ function storeRoot(cfg, env = process.env) {
 }
 
 // src/mdHygiene.ts
-var MD_HYGIENE_VERSION = 2;
+var MD_HYGIENE_VERSION = 3;
 var isMarkdownExt = (ext) => ext === ".md" || ext === ".mdx" || ext === ".markdown";
 var FRONT_MATTER_MAX_LINES = 100;
 var RULE_LINE = /^---[ \t]*$/;
@@ -807,16 +807,27 @@ var PLAIN_KEY = "[\\p{L}_][\\p{L}\\p{N}_ .\\-()/'\u2019]{0,63}";
 var KEY_LINE = new RegExp(`^(?:${PLAIN_KEY}(?::${PLAIN_KEY})*|(?:"(?:[^"\\\\]|\\\\.){1,64}"|'(?:[^']|''){1,64}')[ \\t]*):(?:[ \\t]|$)`, "u");
 var COMMENT_LINE = /^#/;
 var MORE_LINE = /^(?:[ \t]*$|[ \t]+\S|-(?:[ \t]|$))/;
+var LEFT_LIST_ITEM = /^-(?:[ \t]|$)/;
+var OPENS_A_VALUE = /^(?:$|[#&!])/;
+var READER_WORDS = ["Note", "Warning", "Caution", "Danger", "Important", "Attention", "Notice", "Tip", "Hint", "Remember", "NB"];
+var TO_THE_READER = new RegExp(`^(?:${[...new Set(READER_WORDS.flatMap((x) => [x, x.toUpperCase()]))].join("|")})(?: \\d{1,3})?[ \\t]*:`);
 function frontMatterLines(lines) {
   if (!RULE_LINE.test((lines[0] ?? "").replace(/^\uFEFF/, ""))) return 0;
   const end = Math.min(lines.length, FRONT_MATTER_MAX_LINES);
   let i = 1;
   while (i < end && COMMENT_LINE.test(lines[i])) i++;
-  if (i >= end || !KEY_LINE.test(lines[i])) return 0;
-  for (i++; i < end; i++) {
+  if (i >= end || !KEY_LINE.test(lines[i]) || TO_THE_READER.test(lines[i])) return 0;
+  let listMayFollow = false;
+  for (; i < end; i++) {
     const l = lines[i];
     if (CLOSE_LINE.test(l)) return i + 1;
-    if (!KEY_LINE.test(l) && !MORE_LINE.test(l) && !COMMENT_LINE.test(l)) return 0;
+    const key = KEY_LINE.exec(l);
+    if (key) {
+      listMayFollow = OPENS_A_VALUE.test(l.slice(key[0].length).trim());
+      continue;
+    }
+    if (!MORE_LINE.test(l) && !COMMENT_LINE.test(l)) return 0;
+    if (LEFT_LIST_ITEM.test(l) && !listMayFollow) return 0;
   }
   return 0;
 }
@@ -983,6 +994,8 @@ function showsClosedBlock(text2) {
   SHOWN_CLOSE.lastIndex = k.index + k[0].length;
   return SHOWN_CLOSE.test(text2);
 }
+var mayHideTopBlock = (chunks) => chunks.length === 0 || chunks[0].start > 3;
+var opensWithRuleLine = (firstChars) => RULE_LINE.test(firstChars.replace(/^\uFEFF/, "").split(/\r?\n/, 1)[0] ?? "");
 var showsMarkdownNoise = (chunks) => chunks.some((c) => c.start === 1 && c.text.startsWith("---") || c.start <= FRONT_MATTER_MAX_LINES && (showsClosedBlock(c.text) || COMMENT_THEN_KEY.test(c.text)) || LEFTOVER.test(c.text) || LEFTOVER.test(c.heading));
 
 // src/chunk.ts
@@ -1246,6 +1259,19 @@ function resetCaches() {
   perf.indexWrites = 0;
   perf.bm25Builds = 0;
 }
+function headOf(file) {
+  try {
+    const fd = fs2.openSync(file, "r");
+    try {
+      const b = Buffer.alloc(64);
+      return b.toString("utf8", 0, fs2.readSync(fd, b, 0, b.length, 0));
+    } finally {
+      fs2.closeSync(fd);
+    }
+  } catch {
+    return "";
+  }
+}
 function readIndexFile(file) {
   try {
     const j = JSON.parse(fs2.readFileSync(file, "utf8"));
@@ -1304,6 +1330,7 @@ function* buildSteps(corpus, storeDir) {
   const stale = /* @__PURE__ */ new Set();
   let reused = 0;
   let reparsed = 0;
+  let stamped = 0;
   for (const [f, st] of stats) {
     const old = prev?.files[f];
     const current = !!old && old.mtimeMs === st.mtimeMs && old.size === st.size;
@@ -1319,24 +1346,41 @@ function* buildSteps(corpus, storeDir) {
     }
     const ext = path3.extname(f).toLowerCase();
     const md = isMarkdownExt(ext);
+    let raw;
     if (current && old.chunkv === CHUNK_RULE_VERSION && !(md && old.mdv !== MD_HYGIENE_VERSION && showsMarkdownNoise(old.chunks))) {
-      files[f] = old;
-      reused++;
-      continue;
+      if (!(md && old.mdv !== MD_HYGIENE_VERSION && old.fmv !== MD_HYGIENE_VERSION && mayHideTopBlock(old.chunks) && opensWithRuleLine(headOf(f)))) {
+        files[f] = old;
+        reused++;
+        continue;
+      }
+      try {
+        raw = fs2.readFileSync(f, "utf8");
+      } catch {
+        files[f] = old;
+        reused++;
+        continue;
+      }
+      if (frontMatterLines(raw.split(/\r?\n/)) > 0) {
+        files[f] = { ...old, fmv: MD_HYGIENE_VERSION };
+        reused++;
+        stamped++;
+        continue;
+      }
     }
-    let raw = "";
-    try {
-      raw = fs2.readFileSync(f, "utf8");
-    } catch {
-      continue;
+    if (raw === void 0) {
+      try {
+        raw = fs2.readFileSync(f, "utf8");
+      } catch {
+        continue;
+      }
     }
     const cut2 = chunkText(f, raw, ext, void 0, { hygiene: true });
-    files[f] = { mtimeMs: st.mtimeMs, size: st.size, chunks: cut2, chunkv: CHUNK_RULE_VERSION, ...md && showsMarkdownNoise(cut2) ? { mdv: MD_HYGIENE_VERSION } : {} };
+    files[f] = { mtimeMs: st.mtimeMs, size: st.size, chunks: cut2, chunkv: CHUNK_RULE_VERSION, ...md && showsMarkdownNoise(cut2) ? { mdv: MD_HYGIENE_VERSION } : {}, ...md && opensWithRuleLine(raw.slice(0, 64)) ? { fmv: MD_HYGIENE_VERSION } : {} };
     reparsed++;
     yield;
   }
   const removed = prev ? Object.keys(prev.files).filter((f) => !(f in files)).length : 0;
-  if (!prev || reparsed > 0 || removed > 0) {
+  if (!prev || reparsed > 0 || removed > 0 || stamped > 0) {
     writeIndexFile(file, corpus, files);
     perf.indexWrites++;
   }
@@ -1657,6 +1701,26 @@ function whyUnreachable(e) {
   if (/invalid url|failed to parse url|invalid_url/.test(text2) || e?.cause?.code === "ERR_INVALID_URL" || e?.code === "ERR_INVALID_URL") return "the endpoint address is not a valid URL";
   return "the connection failed";
 }
+var MAX_ANSWER_PASSAGES = 20;
+var MIN_PASSAGE_CHARS = 100;
+var DEFAULT_ANSWER_PASSAGES = 6;
+var DEFAULT_CONTEXT_CHARS = 9e3;
+function answerReads(cfg) {
+  const out = { passages: DEFAULT_ANSWER_PASSAGES, passagesSet: false, maxPassageChars: null, maxContextChars: cfg?.maxContextChars ?? DEFAULT_CONTEXT_CHARS, problems: [] };
+  const k = cfg?.passages;
+  if (k !== void 0) {
+    if (typeof k === "number" && Number.isInteger(k) && k >= 1 && k <= MAX_ANSWER_PASSAGES) {
+      out.passages = k;
+      out.passagesSet = true;
+    } else out.problems.push(`"passages" in the "answer" block must be a whole number from 1 to ${MAX_ANSWER_PASSAGES}`);
+  }
+  const c = cfg?.maxPassageChars;
+  if (c !== void 0) {
+    if (typeof c === "number" && Number.isInteger(c) && c >= MIN_PASSAGE_CHARS) out.maxPassageChars = c;
+    else out.problems.push(`"maxPassageChars" in the "answer" block must be a whole number of at least ${MIN_PASSAGE_CHARS}`);
+  }
+  return out;
+}
 var OWN_FIELDS = /* @__PURE__ */ new Set(["model", "messages", "stream", "tools", "temperature"]);
 var MAX_PARAMS = 8;
 function answerSettings(cfg) {
@@ -1700,16 +1764,19 @@ function refusedSettings(body, sent) {
 async function answer(query, hits, cfg, env = process.env, fetchFn = fetch, searched) {
   const base = extractiveAnswer(query, hits, searched);
   if (!hits.length || cfg?.provider !== "openai-compatible" || !cfg.baseUrl || !cfg.model) return base;
-  const max = cfg.maxContextChars ?? 9e3;
+  const reads = answerReads(cfg);
+  const max = reads.maxContextChars;
+  const cut2 = reads.maxPassageChars;
   let used = 0;
   const ctx = [];
   for (const h of hits) {
     const block = `[${h.n}] ${h.cite ?? `${h.rel}${h.heading ? " \u203A " + h.heading : ""}`}
-${h.text}`;
+${cut2 === null ? h.text : h.text.slice(0, cut2)}`;
     if (used + block.length > max) break;
     ctx.push(block);
     used += block.length;
   }
+  const ignored = reads.problems.length ? `${reads.problems.join("; ")} (ignored)` : void 0;
   const set = answerSettings(cfg);
   if (set.problem) return { ...base, note: `the answer model is not used: ${set.problem}; showing the extracted passages` };
   try {
@@ -1748,7 +1815,8 @@ Question: ${query}` }
     if (!res.ok) return { ...base, note: `answer model returned HTTP ${res.status}; showing the extracted passages` };
     const body = await res.json();
     const text2 = body.choices?.[0]?.message?.content?.trim();
-    return text2 ? { text: text2, mode: "model", sources: sources(hits), ...retried ? { note: retried } : {} } : { ...base, note: "answer model returned no text; showing the extracted passages" };
+    const said = [retried, ignored].filter(Boolean).join("; ");
+    return text2 ? { text: text2, mode: "model", sources: sources(hits), ...said ? { note: said } : {} } : { ...base, note: "answer model returned no text; showing the extracted passages" };
   } catch (e) {
     return { ...base, note: `answer model unreachable (${whyUnreachable(e)}); showing the extracted passages` };
   }
@@ -2153,6 +2221,13 @@ var DEFAULT_LOCAL_BATCH = 8;
 var DEFAULT_LOCAL_MAX_TOKENS = 512;
 var DEFAULT_LOCAL_QUERY_TIMEOUT_MS = 8e3;
 var DEFAULT_LOCAL_INDEX_TIMEOUT_MS = 12e4;
+var GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
+var GEMINI_DOCUMENT_TASK = "RETRIEVAL_DOCUMENT";
+var GEMINI_QUERY_TASK = "RETRIEVAL_QUERY";
+var GEMINI_MAX_BATCH = 100;
+var GEMINI_MAX_TEXT_CHARS = 8e3;
+var GEMINI_MAX_TITLE_CHARS = 200;
+var DEFAULT_RATE_LIMIT_WAIT_MS = 6e5;
 var LOCAL_HOST = "in-process";
 function embeddingKilled(env = process.env) {
   return ["off", "0", "false", "no"].includes(String(env["LIBRARIAN_EMBEDDING"] ?? "").trim().toLowerCase());
@@ -2176,9 +2251,11 @@ function resolveEmbedding(cfg, corpus, env = process.env) {
   if (engine === "sgrep") return { kind: "off", reason: "the engine for this library is sgrep" };
   const b = { ...cfg.embedding, ...own && typeof own === "object" ? own : {} };
   const bad2 = (reason) => ({ kind: "invalid", reason });
-  if (b.provider !== void 0 && b.provider !== "openai-compatible" && b.provider !== "local") return bad2('provider must be "openai-compatible" or "local"');
+  if (b.provider !== void 0 && b.provider !== "openai-compatible" && b.provider !== "local" && b.provider !== "gemini") return bad2('provider must be "openai-compatible", "gemini" or "local"');
   const local = b.provider === "local";
+  const gemini = b.provider === "gemini";
   let url;
+  if (gemini && (b.baseUrl === void 0 || b.baseUrl === "")) b.baseUrl = GEMINI_BASE_URL;
   if (!local) {
     if (typeof b.baseUrl !== "string" || !b.baseUrl) return bad2("baseUrl is required (for example http://127.0.0.1:11434/v1)");
     try {
@@ -2190,9 +2267,13 @@ function resolveEmbedding(cfg, corpus, env = process.env) {
     if (url.username || url.password) return bad2("baseUrl must not contain a user name or password (put the key in an environment variable and name it in apiKeyEnv)");
   }
   if (typeof b.model !== "string" || !b.model.trim()) return bad2("model is required");
+  const model = gemini ? b.model.trim().replace(/^models\//, "") : b.model.trim();
+  if (gemini && /^gemini-embedding-2/.test(model)) return bad2(`${model} takes no task type, so provider "gemini" cannot use it: use gemini-embedding-001, or provider "openai-compatible"`);
   if (b.apiKeyEnv !== void 0 && (typeof b.apiKeyEnv !== "string" || !ENV_NAME2.test(b.apiKeyEnv))) return bad2("apiKeyEnv must be the NAME of an environment variable (the key itself must never be written in a configuration file)");
   if (b.dimensions !== void 0 && !isInt3(b.dimensions, 1, 16384)) return bad2("dimensions must be a whole number between 1 and 16384");
   if (b.batch !== void 0 && !isInt3(b.batch, 1, 512)) return bad2("batch must be a whole number between 1 and 512");
+  if (gemini && b.batch !== void 0 && b.batch > GEMINI_MAX_BATCH) return bad2(`batch must be at most ${GEMINI_MAX_BATCH} for provider "gemini"`);
+  if (b.rateLimitWaitMs !== void 0 && !isNum(b.rateLimitWaitMs, 0, 864e5)) return bad2("rateLimitWaitMs must be between 0 and 86400000");
   if (b.timeoutMs !== void 0 && !isNum(b.timeoutMs, 100, 6e5)) return bad2("timeoutMs must be between 100 and 600000");
   if (b.quantize !== void 0 && b.quantize !== "int8" && b.quantize !== "float32") return bad2('quantize must be "int8" or "float32"');
   if (b.semanticMin !== void 0 && !isNum(b.semanticMin, -1, 1)) return bad2("semanticMin must be a number between -1 and 1");
@@ -2214,12 +2295,13 @@ function resolveEmbedding(cfg, corpus, env = process.env) {
   const isPrivate = local ? true : isPrivateEndpoint(b.baseUrl);
   if (!local && corpus.sensitive === true && !isPrivate) return { kind: "invalid", refusal: true, reason: `this library is marked sensitive: its passages and questions may only go to an embedding endpoint on this machine or a private network (${url.host} is not)` };
   const s = {
-    provider: local ? "local" : "openai-compatible",
+    provider: local ? "local" : gemini ? "gemini" : "openai-compatible",
     ...ls ? { local: ls } : {},
-    baseUrl: local ? "" : b.baseUrl.replace(/\/+$/, ""),
+    rateLimitWaitMs: b.rateLimitWaitMs ?? DEFAULT_RATE_LIMIT_WAIT_MS,
+    baseUrl: local ? "" : gemini && url.host === new URL(GEMINI_BASE_URL).host ? b.baseUrl.replace(/\/+$/, "").replace(/\/openai$/, "") : b.baseUrl.replace(/\/+$/, ""),
     host: local ? LOCAL_HOST : url.host,
     private: isPrivate,
-    model: b.model.trim(),
+    model,
     ...b.apiKeyEnv ? { apiKeyEnv: b.apiKeyEnv } : {},
     ...b.dimensions ? { dimensions: b.dimensions } : {},
     queryPrefix: b.queryPrefix ?? "",
@@ -2243,6 +2325,10 @@ var EmbedError = class extends Error {
     this.fix = fix;
     this.name = "EmbedError";
   }
+  /** 0.13.0: a rate limit handed back to `index`, which waits it out */
+  rateLimited;
+  /** 0.13.0, only with `rateLimited`: how long the endpoint asked to wait */
+  retryAfterMs;
 };
 var redact = (msg, key) => {
   let m = msg;
@@ -2253,6 +2339,35 @@ var isAbort = (e) => {
   const n3 = e?.name;
   return n3 === "TimeoutError" || n3 === "AbortError";
 };
+function retryAfterOf(header, body, now = Date.now()) {
+  const h = header?.trim();
+  if (h) {
+    if (/^\d+(\.\d+)?$/.test(h)) return Math.round(Number(h) * 1e3);
+    const at = Date.parse(h);
+    if (Number.isFinite(at)) return Math.max(0, at - now);
+  }
+  const m = /"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/.exec(body);
+  return m ? Math.round(Number(m[1]) * 1e3) : void 0;
+}
+function requestOf(s, texts, o, key) {
+  const headers = { "content-type": "application/json" };
+  if (s.provider !== "gemini") {
+    if (key) headers["authorization"] = `Bearer ${key}`;
+    return { url: s.baseUrl + "/embeddings", headers, body: JSON.stringify({ model: s.model, input: texts, ...s.dimensions ? { dimensions: s.dimensions } : {} }) };
+  }
+  if (key) headers["x-goog-api-key"] = key;
+  const taskType = o.task === "query" ? GEMINI_QUERY_TASK : GEMINI_DOCUMENT_TASK;
+  const size = s.dimensions ? { outputDimensionality: s.dimensions } : {};
+  const method = `${s.baseUrl}/models/${encodeURIComponent(s.model)}`;
+  const content = (t) => ({ parts: [{ text: t.slice(0, GEMINI_MAX_TEXT_CHARS) }] });
+  if (o.task === "query" && texts.length === 1) return { url: `${method}:embedContent`, headers, body: JSON.stringify({ content: content(texts[0]), taskType, ...size }), single: true };
+  return { url: `${method}:batchEmbedContents`, headers, body: JSON.stringify({ requests: texts.map((t, i) => ({ model: `models/${s.model}`, content: content(t), taskType, ...o.task !== "query" && o.titles?.[i] ? { title: o.titles[i].slice(0, GEMINI_MAX_TITLE_CHARS) } : {}, ...size })) }) };
+}
+function fromGemini(json, single) {
+  const j = json;
+  const rows = single ? [j?.embedding] : j?.embeddings;
+  return { data: Array.isArray(rows) ? rows.map((r) => ({ embedding: r?.values })) : void 0 };
+}
 async function embedTexts(s, texts, o) {
   if (s.provider === "local") return embedLocal(s, texts, o);
   const fetchFn = o.fetchFn ?? fetch;
@@ -2261,14 +2376,13 @@ async function embedTexts(s, texts, o) {
   const backoff = o.backoffMs ?? 400;
   const key = s.apiKeyEnv ? o.env[s.apiKeyEnv] : void 0;
   const deadline = Date.now() + o.timeoutMs;
-  const url = s.baseUrl + "/embeddings";
-  const body = JSON.stringify({ model: s.model, input: texts, ...s.dimensions ? { dimensions: s.dimensions } : {} });
+  const { url, headers, body, single } = requestOf(s, texts, o, key);
   for (let attempt = 0; ; attempt++) {
     const left = deadline - Date.now();
     if (left <= 0) throw new EmbedError("timeout", `the endpoint did not answer within ${Math.round(o.timeoutMs / 100) / 10} s`);
     let res;
     try {
-      res = await fetchFn(url, { method: "POST", redirect: "error", signal: AbortSignal.timeout(left), headers: { "content-type": "application/json", ...key ? { authorization: `Bearer ${key}` } : {} }, body });
+      res = await fetchFn(url, { method: "POST", redirect: "error", signal: AbortSignal.timeout(left), headers, body });
     } catch (e) {
       if (isAbort(e)) throw new EmbedError("timeout", `the endpoint did not answer within ${Math.round(o.timeoutMs / 100) / 10} s`);
       const cause = e?.cause;
@@ -2276,9 +2390,19 @@ async function embedTexts(s, texts, o) {
       throw new EmbedError("error", redact(`cannot reach the endpoint${code ? ` (${code})` : ""}`, key));
     }
     if (res.status === 429 || res.status >= 500) {
+      let text2 = "";
       try {
-        await res.arrayBuffer();
+        text2 = (await res.text()).slice(0, 2e4);
       } catch {
+      }
+      if (o.deferRateLimit) {
+        const asked = retryAfterOf(res.headers.get("retry-after"), text2);
+        if (res.status === 429 || res.status === 503 && asked !== void 0) {
+          const e = new EmbedError("error", `HTTP ${res.status} from the endpoint${res.status === 429 ? " (rate limit)" : " (not available)"}`, res.status);
+          e.rateLimited = true;
+          if (asked !== void 0) e.retryAfterMs = asked;
+          throw e;
+        }
       }
       if (attempt >= retries) throw new EmbedError("error", `HTTP ${res.status} from the endpoint`, res.status);
       const ra = Number(res.headers.get("retry-after"));
@@ -2301,7 +2425,7 @@ async function embedTexts(s, texts, o) {
       if (isAbort(e)) throw new EmbedError("timeout", `the endpoint did not answer within ${Math.round(o.timeoutMs / 100) / 10} s`);
       throw new EmbedError("error", "the endpoint answered with something that is not JSON");
     }
-    return parseEmbeddings(s, json, texts.length);
+    return parseEmbeddings(s, s.provider === "gemini" ? fromGemini(json, single === true) : json, texts.length);
   }
 }
 async function embedLocal(s, texts, o) {
@@ -2339,7 +2463,7 @@ function parseEmbeddings(s, json, want) {
   return out;
 }
 async function embedQuery(s, query, o) {
-  const [v] = await embedTexts(s, [s.queryPrefix + query], { env: o.env, timeoutMs: s.queryTimeoutMs, retries: 1, backoffMs: 150, priority: "query", ...o.fetchFn ? { fetchFn: o.fetchFn } : {}, ...o.sleep ? { sleep: o.sleep } : {}, ...o.local ? { local: o.local } : {} });
+  const [v] = await embedTexts(s, [s.queryPrefix + query], { env: o.env, timeoutMs: s.queryTimeoutMs, retries: 1, backoffMs: 150, priority: "query", task: "query", ...o.fetchFn ? { fetchFn: o.fetchFn } : {}, ...o.sleep ? { sleep: o.sleep } : {}, ...o.local ? { local: o.local } : {} });
   return v;
 }
 
@@ -2448,6 +2572,7 @@ var VECTORS_META = "vectors.meta.json";
 var MAGIC = "LBV1";
 var HEADER = 16;
 var LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
+var taskOf = (s) => s.provider === "gemini" ? { document: GEMINI_DOCUMENT_TASK, query: GEMINI_QUERY_TASK } : void 0;
 var vectorDir = (storeDir, corpusId) => path9.dirname(indexPath(storeDir, corpusId));
 function chunkKey(file, heading, text2) {
   return crypto3.createHash("sha1").update(file).update("\0").update(heading).update("\0").update(text2).digest("hex");
@@ -2588,6 +2713,7 @@ function writeVectors(storeDir, corpusId, rows, info) {
     prefixes: info.prefixes,
     builtAt: (/* @__PURE__ */ new Date()).toISOString(),
     buildId,
+    ...info.task ? { provider: "gemini", task: info.task } : {},
     ...e ? { provider: "local", runtime: e.runtime, modelFile: e.modelFile, modelSha256: e.modelSha256, tokenizerSha256: e.tokenizerSha256, pooling: e.pooling, maxTokens: e.maxTokens, ...e.precision ? { precision: e.precision } : {} } : {},
     ...info.adoptedFrom ? { adoptedFrom: info.adoptedFrom } : {}
   };
@@ -2635,6 +2761,13 @@ function localIdentityMismatch(meta, s, found) {
 }
 var providerOf = (m) => m.provider ?? "openai-compatible";
 var settingsProvider = (s) => s.provider ?? "openai-compatible";
+function taskMismatch(meta, s) {
+  const was = meta.task?.document;
+  const now = taskOf(s);
+  if (was === now?.document) return null;
+  if (now) return `the passages were embedded ${was ? `as ${was}` : "without a task type"} and provider "gemini" embeds questions as ${now.query}: the two do not match`;
+  return `the passages were embedded as ${was} (provider "gemini") and these settings embed questions without a task type: the two do not match`;
+}
 function vectorCompat(meta, s, found) {
   if (meta.model !== s.model) return `the model changed (${meta.model} -> ${s.model})`;
   if (s.dimensions && meta.dim !== s.dimensions) return `the dimension changed (${meta.dim} -> ${s.dimensions})`;
@@ -2646,12 +2779,15 @@ function vectorCompat(meta, s, found) {
   if (now === "local") {
     const m = localIdentityMismatch(meta, s, found);
     if (m) return m;
+  } else {
+    const m = taskMismatch(meta, s);
+    if (m) return m;
   }
   if (meta.endpointHost !== s.host) return `the endpoint changed (${meta.endpointHost} -> ${s.host})`;
   return null;
 }
 function vectorReusable(meta, s, found) {
-  return meta.model === s.model && (!s.dimensions || meta.dim === s.dimensions) && (meta.prefixes?.document ?? "") === s.documentPrefix && meta.quantize === s.quantize && providerOf(meta) === settingsProvider(s) && (settingsProvider(s) !== "local" || localIdentityMismatch(meta, s, found) === null);
+  return meta.model === s.model && (!s.dimensions || meta.dim === s.dimensions) && (meta.prefixes?.document ?? "") === s.documentPrefix && meta.quantize === s.quantize && meta.task?.document === taskOf(s)?.document && providerOf(meta) === settingsProvider(s) && (settingsProvider(s) !== "local" || localIdentityMismatch(meta, s, found) === null);
 }
 var alignMemo = /* @__PURE__ */ new WeakMap();
 function alignChunks(set, corpus, storeDir, chunks) {
@@ -2736,6 +2872,39 @@ function embedderIdentityOf(s, info) {
   return { runtime: info.runtime, modelFile: info.modelFile, modelSha256: info.modelSha256, tokenizerSha256: info.tokenizerSha256, pooling: l.pooling, maxTokens: l.maxTokens, ...l.precision ? { precision: l.precision } : {} };
 }
 
+// src/embedTitle.ts
+import fs8 from "node:fs";
+import path10 from "node:path";
+function frontMatterTitle(file) {
+  if (!isMarkdownExt(path10.extname(file).toLowerCase())) return void 0;
+  let lines;
+  try {
+    lines = fs8.readFileSync(file, "utf8").split(/\r?\n/);
+  } catch {
+    return void 0;
+  }
+  for (const l of lines.slice(1, frontMatterLines(lines))) {
+    const m = /^title[ \t]*:[ \t]*(.*?)[ \t]*$/i.exec(l);
+    if (!m) continue;
+    const v = m[1].replace(/^(["'])(.*)\1$/, "$2").trim();
+    return v && !/^[|>][+-]?$/.test(v) ? v : void 0;
+  }
+  return void 0;
+}
+function documentTitles(storeDir, corpusId) {
+  const docs = metaView(storeDir, corpusId)?.docs;
+  const seen = /* @__PURE__ */ new Map();
+  return (c) => {
+    const file = c.loc?.src ?? c.file;
+    let t = seen.get(file);
+    if (t === void 0) {
+      t = docs?.get(file)?.title?.trim() || frontMatterTitle(file) || path10.basename(file, path10.extname(file));
+      seen.set(file, t);
+    }
+    return t;
+  };
+}
+
 // src/neural.ts
 var health2 = /* @__PURE__ */ new Map();
 var MAX_LIBS = 50;
@@ -2769,7 +2938,7 @@ async function neuralHits(corpus, s, query, chunks, store, env, ctx, depth, allo
   if (al.embedded === 0) return { hits: [], outcome: done("absent", 0, { message: "no stored vector matches a current passage" }) };
   const local = s.provider === "local";
   const mark = local ? { provider: "local" } : {};
-  const id = `${s.baseUrl}|${s.model}|${s.dimensions ?? ""}|${s.queryPrefix}|${local ? `${s.local.modelDir}|${s.local.modelFile}|${s.local.pooling}|${s.local.maxTokens}|` : ""}${query}`;
+  const id = `${s.provider ?? ""}|${s.baseUrl}|${s.model}|${s.dimensions ?? ""}|${s.queryPrefix}|${local ? `${s.local.modelDir}|${s.local.modelFile}|${s.local.pooling}|${s.local.maxTokens}|` : ""}${query}`;
   const p = ctx.queries.get(id) ?? (() => {
     const q = embedQuery(s, query, { env, ...ctx.fetchFn ? { fetchFn: ctx.fetchFn } : {}, ...ctx.sleep ? { sleep: ctx.sleep } : {}, ...ctx.local ? { local: ctx.local } : {} });
     q.catch(() => void 0);
@@ -2816,7 +2985,8 @@ function neuralReport(cfg, corpus, store, env, chunks, local) {
   if (r.kind === "off") return { ...base, state: "off", reason: r.reason };
   if (r.kind === "invalid") return { ...base, state: "invalid", reason: r.reason };
   const s = r.s;
-  const id = { model: s.model, host: s.host, ...s.apiKeyEnv ? { keySet: !!env[s.apiKeyEnv] } : {} };
+  const task = taskOf(s);
+  const id = { model: s.model, host: s.host, ...task ? { task } : {}, ...s.apiKeyEnv ? { keySet: !!env[s.apiKeyEnv] } : {} };
   const rd = readVectors(store, corpus.id);
   if (s.provider === "local") return localReport(corpus, s, { ...base, ...id }, rd, store, chunks, local);
   if (rd.state === "absent") return { ...base, ...id, state: "absent", reason: "no vectors are built yet" };
@@ -2882,6 +3052,10 @@ async function probeLocal(id, s, report, probeQuery, local, t0) {
     return { ...report, state: timeout ? "timeout" : "error", reason: ee.message, ...ee.fix ? { fix: ee.fix } : {}, probe: { state: timeout ? "timeout" : "error", ms: Date.now() - t0, message: ee.message } };
   }
 }
+var RATE_LIMIT_FIRST_WAIT_MS = 2e3;
+var RATE_LIMIT_MAX_BACKOFF_MS = 6e4;
+var rateLimitLine = (w) => `  embedding: HTTP ${w.status} from the endpoint, waiting ${secondsOf(w.waitMs)} (${secondsOf(w.waitedMs)} of ${secondsOf(w.limitMs)} waited so far); ${w.done} of ${w.total} passages done`;
+var secondsOf = (ms) => `${Math.round(ms / 100) / 10} s`;
 var num = (n3) => n3.toLocaleString("en-US");
 async function embedIndex(corpus, cfg, store, env, o = {}) {
   const t0 = Date.now();
@@ -2907,9 +3081,14 @@ async function embedIndex(corpus, cfg, store, env, o = {}) {
   } else if (isLocal) found = foundOf(s, o.local);
   const idx = buildIndex(corpus, store);
   const keys = chunkKeys(corpus, store, idx.chunks);
+  const titleOf = s.provider === "gemini" ? documentTitles(store, id) : void 0;
+  const titles = /* @__PURE__ */ new Map();
   const entries = /* @__PURE__ */ new Map();
   idx.chunks.forEach((c, i) => {
-    if (!entries.has(keys[i])) entries.set(keys[i], embedInput(c, s.documentPrefix));
+    if (!entries.has(keys[i])) {
+      entries.set(keys[i], embedInput(c, s.documentPrefix));
+      if (titleOf) titles.set(keys[i], titleOf(c));
+    }
   });
   const prior = readVectors(store, id);
   const keep = /* @__PURE__ */ new Map();
@@ -2925,7 +3104,7 @@ async function embedIndex(corpus, cfg, store, env, o = {}) {
   const chars = todo.reduce((n3, [, t]) => n3 + t.length, 0);
   const estimate = { passages: todo.length, chars, tokens: Math.ceil(chars / 4) };
   const rows = () => [...entries.keys()].filter((k) => keep.has(k)).map((k) => ({ key: k, raw: keep.get(k) }));
-  const info = (dim2) => ({ model: s.model, endpointHost: s.host, dim: dim2, quantize: s.quantize, prefixes: { query: s.queryPrefix, document: s.documentPrefix }, ...ident ? { embedder: ident } : {} });
+  const info = (dim2) => ({ model: s.model, endpointHost: s.host, dim: dim2, quantize: s.quantize, prefixes: { query: s.queryPrefix, document: s.documentPrefix }, ...taskOf(s) ? { task: taskOf(s) } : {}, ...ident ? { embedder: ident } : {} });
   const where = isLocal ? "the built-in embedder (nothing leaves this machine)" : s.private ? s.host : `${s.host}, which is outside this machine and private networks`;
   if (priorMeta && priorMeta.endpointHost !== s.host && !s.private && !o.yes && !o.dryRun) {
     return out({ state: "refused", exitCode: 3, total: entries.size, reused: keep.size, estimate, lines: [`${id}: the embedding endpoint changed from ${priorMeta.endpointHost} to ${s.host}, which is outside this machine and private networks: questions would be sent there. Nothing was changed. If you agree, run again with --yes.`] });
@@ -2946,11 +3125,31 @@ async function embedIndex(corpus, cfg, store, env, o = {}) {
   const flush = () => {
     if (dim) writeVectors(store, id, rows(), info(dim));
   };
+  const limitMs = isLocal ? 0 : s.rateLimitWaitMs ?? DEFAULT_RATE_LIMIT_WAIT_MS;
+  let waited = 0;
+  const sleep = o.sleep ?? ((ms) => new Promise((res) => setTimeout(res, ms)));
+  const embedBatch = async (batch) => {
+    for (let step = 0; ; step++) {
+      try {
+        return await embedTexts(s, batch.map(([, t]) => t), { env, timeoutMs: s.indexTimeoutMs, retries: 3, backoffMs: 400, priority: "index", ...titleOf ? { task: "document", titles: batch.map(([k]) => titles.get(k)) } : {}, ...limitMs > 0 ? { deferRateLimit: true } : {}, ...o.fetchFn ? { fetchFn: o.fetchFn } : {}, ...o.sleep ? { sleep: o.sleep } : {}, ...o.local ? { local: o.local } : {} });
+      } catch (e) {
+        if (limitMs <= 0 || !(e instanceof EmbedError) || !e.rateLimited) throw e;
+        const asked = e.retryAfterMs ?? 0;
+        const left = limitMs - waited;
+        if (Math.max(asked, 1e3) > left) throw new EmbedError("error", `${e.message}; waiting ${asked > left ? `the ${secondsOf(asked)} it asks for ` : "longer "}would pass the limit of ${secondsOf(limitMs)} (embedding.rateLimitWaitMs; ${secondsOf(waited)} already waited)`, e.status);
+        const waitMs = Math.min(left, Math.max(asked, Math.min(RATE_LIMIT_MAX_BACKOFF_MS, RATE_LIMIT_FIRST_WAIT_MS * 2 ** step)));
+        flush();
+        o.onWait?.({ status: e.status, waitMs, waitedMs: waited, limitMs, done, total: todo.length });
+        await sleep(waitMs);
+        waited += waitMs;
+      }
+    }
+  };
   try {
     for (let i = 0; i < todo.length; i += s.batch) {
       const batch = todo.slice(i, i + s.batch);
       const tb = Date.now();
-      const vecs = await embedTexts(s, batch.map(([, t]) => t), { env, timeoutMs: s.indexTimeoutMs, retries: 3, backoffMs: 400, priority: "index", ...o.fetchFn ? { fetchFn: o.fetchFn } : {}, ...o.sleep ? { sleep: o.sleep } : {}, ...o.local ? { local: o.local } : {} });
+      const vecs = await embedBatch(batch);
       const d = vecs[0].length;
       if (!dim) dim = d;
       else if (d !== dim) throw new EmbedError("error", `the ${isLocal ? "model" : "endpoint"} returned ${d}-dimension vectors and the stored ones have ${dim}: run nexus-librarian index ${id} --force to embed everything again`);
@@ -2972,12 +3171,12 @@ async function embedIndex(corpus, cfg, store, env, o = {}) {
 }
 
 // src/retrieve.ts
-import fs8 from "node:fs";
-import path11 from "node:path";
+import fs9 from "node:fs";
+import path12 from "node:path";
 
 // src/cite.ts
-import path10 from "node:path";
-var isPdf = (loc) => path10.extname(loc.src).toLowerCase() === ".pdf";
+import path11 from "node:path";
+var isPdf = (loc) => path11.extname(loc.src).toLowerCase() === ".pdf";
 var pagesText = (loc) => `p.${loc.page}${loc.pageEnd !== void 0 && loc.page !== void 0 && loc.pageEnd > loc.page ? "-" + loc.pageEnd : ""}`;
 function formatCite(rel, loc) {
   if (loc.pageSource === "pdf-copy" && loc.page !== void 0 && loc.sheet === void 0) return `${rel}, ${pagesText(loc)}${loc.pageApprox ? " approx." : ""} (PDF copy)`;
@@ -2987,7 +3186,7 @@ function formatCite(rel, loc) {
   return `${rel}${trail.length ? " \u203A " + trail.join(" \u203A ") : ""}${loc.page !== void 0 ? ` (p.${loc.page} approx.)` : ""}`;
 }
 function openAt(loc, copy) {
-  const name2 = path10.basename(loc.src);
+  const name2 = path11.basename(loc.src);
   if (copy !== void 0 && loc.pageSource === "pdf-copy" && loc.page !== void 0 && loc.sheet === void 0) return { path: copy, page: loc.page, kind: "pdf-copy", hint: `Open the PDF copy at page ${loc.page}${loc.pageEnd !== void 0 && loc.pageEnd > loc.page ? ` (the passage continues to page ${loc.pageEnd})` : ""}${loc.pageApprox ? " (the page is approximate)" : ""}`, original: loc.src };
   if (loc.sheet !== void 0) return { path: loc.src, sheet: loc.sheet, ...loc.range ? { range: loc.range } : {}, hint: `Open ${name2}, go to sheet "${loc.sheet}"${loc.range ? ` and select ${loc.range} (Ctrl+G / Go To)` : ""}.` };
   if (isPdf(loc) && loc.page !== void 0) return { path: loc.src, page: loc.page, hint: `Open ${name2} at page ${loc.page}${loc.pageEnd !== void 0 && loc.pageEnd > loc.page ? ` (the passage continues to page ${loc.pageEnd})` : ""}.` };
@@ -3004,13 +3203,13 @@ function headerMatches(file, pattern) {
   if (got !== void 0) return got;
   let hit = false;
   try {
-    const fd = fs8.openSync(file, "r");
+    const fd = fs9.openSync(file, "r");
     try {
       const buf = Buffer.alloc(1500);
-      const n3 = fs8.readSync(fd, buf, 0, 1500, 0);
+      const n3 = fs9.readSync(fd, buf, 0, 1500, 0);
       hit = new RegExp(pattern).test(buf.toString("utf8", 0, n3));
     } finally {
-      fs8.closeSync(fd);
+      fs9.closeSync(fd);
     }
   } catch {
     hit = false;
@@ -3030,9 +3229,9 @@ function bm25For(chunks, corpus) {
   return b;
 }
 function inFrontMatter(h, first) {
-  if (!first || first.loc || h.end >= first.start || !isMarkdownExt(path11.extname(h.file).toLowerCase())) return false;
+  if (!first || first.loc || h.end >= first.start || !isMarkdownExt(path12.extname(h.file).toLowerCase())) return false;
   try {
-    return h.end <= frontMatterLines(fs8.readFileSync(h.file, "utf8").split(/\r?\n/));
+    return h.end <= frontMatterLines(fs9.readFileSync(h.file, "utf8").split(/\r?\n/));
   } catch {
     return false;
   }
@@ -3070,9 +3269,9 @@ function search(corpus, query, k, storeDir, env = process.env, mo) {
     for (const c of idx.chunks) (byFile.get(c.file) ?? byFile.set(c.file, []).get(c.file)).push(c);
     const floor = corpus.semanticMin ?? 0.3;
     const ASK = Math.max(SEM * 5, 40);
-    const mirror = path11.join(path11.dirname(indexPath(storeDir, corpus.id)), "mirror");
-    const semRoots = fs8.existsSync(mirror) ? [...corpus.paths, mirror] : corpus.paths;
-    const semHits = semRoots.flatMap((root) => sgrepSearch(query, root, ASK, path11.join(storeDir, ".sgrep-cache"), env, sgrepHintOf(corpus)));
+    const mirror = path12.join(path12.dirname(indexPath(storeDir, corpus.id)), "mirror");
+    const semRoots = fs9.existsSync(mirror) ? [...corpus.paths, mirror] : corpus.paths;
+    const semHits = semRoots.flatMap((root) => sgrepSearch(query, root, ASK, path12.join(storeDir, ".sgrep-cache"), env, sgrepHintOf(corpus)));
     const semUse = allow ? semHits.filter((h) => {
       const cs = byFile.get(h.file);
       return !!cs && allow(cs.find((c) => h.start <= c.end && h.end >= c.start) ?? cs[0]);
@@ -3087,7 +3286,7 @@ function search(corpus, query, k, storeDir, env = process.env, mo) {
   const wt = (c) => {
     let m = 1;
     const file = c.file;
-    const base = path11.basename(c.loc?.src ?? file);
+    const base = path12.basename(c.loc?.src ?? file);
     for (const x of corpus.weights ?? []) {
       try {
         if (new RegExp(x.match).test(base)) {
@@ -3134,7 +3333,7 @@ function rankSemantic(hits, floor, keep) {
 }
 var relTo = (roots, f) => {
   for (const r of roots) {
-    const x = path11.relative(r, f);
+    const x = path12.relative(r, f);
     if (!x.startsWith("..")) return x;
   }
   return f;
@@ -3174,9 +3373,9 @@ async function searchAsync(corpus, cfg, query, k, storeDir, env = process.env, c
     for (const c of idx.chunks) (byFile.get(c.file) ?? byFile.set(c.file, []).get(c.file)).push(c);
     const floor = corpus.semanticMin ?? 0.3;
     const ASK = Math.max(SEM * 5, 40);
-    const mirror = path11.join(path11.dirname(indexPath(storeDir, corpus.id)), "mirror");
-    const semRoots = fs8.existsSync(mirror) ? [...corpus.paths, mirror] : corpus.paths;
-    const semHits = semRoots.flatMap((root) => sgrepSearch(query, root, ASK, path11.join(storeDir, ".sgrep-cache"), env, sgrepHintOf(corpus)));
+    const mirror = path12.join(path12.dirname(indexPath(storeDir, corpus.id)), "mirror");
+    const semRoots = fs9.existsSync(mirror) ? [...corpus.paths, mirror] : corpus.paths;
+    const semHits = semRoots.flatMap((root) => sgrepSearch(query, root, ASK, path12.join(storeDir, ".sgrep-cache"), env, sgrepHintOf(corpus)));
     const semUse = allow ? semHits.filter((h) => {
       const cs = byFile.get(h.file);
       return !!cs && allow(cs.find((c) => h.start <= c.end && h.end >= c.start) ?? cs[0]);
@@ -3191,7 +3390,7 @@ async function searchAsync(corpus, cfg, query, k, storeDir, env = process.env, c
   const wt = (c) => {
     let m = 1;
     const file = c.file;
-    const base = path11.basename(c.loc?.src ?? file);
+    const base = path12.basename(c.loc?.src ?? file);
     for (const x of corpus.weights ?? []) {
       try {
         if (new RegExp(x.match).test(base)) {
@@ -3284,7 +3483,7 @@ async function loadRerankFacts(l, o = {}) {
 }
 
 // src/rerank.ts
-import path12 from "node:path";
+import path13 from "node:path";
 var DEFAULT_RERANK_TOP_N = 24;
 var DEFAULT_RERANK_BLEND = 0.5;
 var DEFAULT_RERANK_MAX_CHARS = 2e3;
@@ -3319,14 +3518,14 @@ function resolveLocal(b) {
   if (typeof b.model !== "string" || !b.model.trim()) return bad2('model is required for the "local" provider (a name for the model, shown in the reports, for example "ms-marco-MiniLM-L-12-v2")');
   if (b.model.length > 200) return bad2("model must be a text of at most 200 characters");
   if (typeof b.modelDir !== "string" || !b.modelDir.trim()) return bad2('modelDir is required for the "local" provider (the absolute folder that holds the model file and tokenizer.json)');
-  if (!path12.isAbsolute(b.modelDir)) return bad2("modelDir must be an absolute path");
-  if (b.runtimeDir !== void 0 && (typeof b.runtimeDir !== "string" || !path12.isAbsolute(b.runtimeDir))) return bad2("runtimeDir must be an absolute path (a folder whose node_modules holds onnxruntime-node)");
-  if (b.modelFile !== void 0 && (typeof b.modelFile !== "string" || !b.modelFile.trim() || b.modelFile !== path12.basename(b.modelFile) || b.modelFile.includes("\\"))) return bad2("modelFile must be a file name inside modelDir, without a folder");
+  if (!path13.isAbsolute(b.modelDir)) return bad2("modelDir must be an absolute path");
+  if (b.runtimeDir !== void 0 && (typeof b.runtimeDir !== "string" || !path13.isAbsolute(b.runtimeDir))) return bad2("runtimeDir must be an absolute path (a folder whose node_modules holds onnxruntime-node)");
+  if (b.modelFile !== void 0 && (typeof b.modelFile !== "string" || !b.modelFile.trim() || b.modelFile !== path13.basename(b.modelFile) || b.modelFile.includes("\\"))) return bad2("modelFile must be a file name inside modelDir, without a folder");
   if (b.threads !== void 0 && !isInt4(b.threads, 1, 64)) return bad2("threads must be a whole number between 1 and 64");
   if (b.maxTokens !== void 0 && !isInt4(b.maxTokens, 16, 512)) return bad2("maxTokens must be a whole number between 16 and 512");
   const common = commonProblem(b);
   if (common) return bad2(common);
-  const local = { modelDir: path12.resolve(b.modelDir), modelFile: b.modelFile ?? DEFAULT_LOCAL_RERANK_MODEL_FILE, ...b.runtimeDir ? { runtimeDir: path12.resolve(b.runtimeDir) } : {}, threads: b.threads ?? DEFAULT_LOCAL_RERANK_THREADS, maxTokens: b.maxTokens ?? DEFAULT_LOCAL_RERANK_MAX_TOKENS };
+  const local = { modelDir: path13.resolve(b.modelDir), modelFile: b.modelFile ?? DEFAULT_LOCAL_RERANK_MODEL_FILE, ...b.runtimeDir ? { runtimeDir: path13.resolve(b.runtimeDir) } : {}, threads: b.threads ?? DEFAULT_LOCAL_RERANK_THREADS, maxTokens: b.maxTokens ?? DEFAULT_LOCAL_RERANK_MAX_TOKENS };
   return { kind: "on", s: { provider: "local", local, baseUrl: "", host: LOCAL_RERANK_HOST, private: true, model: b.model.trim(), topN: b.topN ?? DEFAULT_LOCAL_RERANK_TOP_N, blend: b.blend ?? DEFAULT_RERANK_BLEND, maxChars: b.maxChars ?? DEFAULT_RERANK_MAX_CHARS, timeoutMs: b.timeoutMs ?? DEFAULT_LOCAL_RERANK_TIMEOUT_MS } };
 }
 function resolveRerank(cfg, searched, env = process.env) {
@@ -3646,21 +3845,21 @@ function formatRerank(r) {
 
 // src/graphStore.ts
 import { randomBytes as randomBytes2 } from "node:crypto";
-import fs9 from "node:fs";
-import path13 from "node:path";
-var graphDir = (storeDir, corpusId) => path13.dirname(indexPath(storeDir, corpusId));
-var graphPath = (storeDir, corpusId) => path13.join(graphDir(storeDir, corpusId), GRAPH_FILE);
-var graphDocsPath = (storeDir, corpusId) => path13.join(graphDir(storeDir, corpusId), GRAPH_DOCS_FILE);
+import fs10 from "node:fs";
+import path14 from "node:path";
+var graphDir = (storeDir, corpusId) => path14.dirname(indexPath(storeDir, corpusId));
+var graphPath = (storeDir, corpusId) => path14.join(graphDir(storeDir, corpusId), GRAPH_FILE);
+var graphDocsPath = (storeDir, corpusId) => path14.join(graphDir(storeDir, corpusId), GRAPH_DOCS_FILE);
 function writeJsonAtomic(file, value) {
-  fs9.mkdirSync(path13.dirname(file), { recursive: true, mode: 448 });
+  fs10.mkdirSync(path14.dirname(file), { recursive: true, mode: 448 });
   const tmp = `${file}.${process.pid}.${randomBytes2(3).toString("hex")}.tmp`;
   try {
-    fs9.writeFileSync(tmp, JSON.stringify(value), { mode: 384 });
-    fs9.chmodSync(tmp, 384);
-    fs9.renameSync(tmp, file);
+    fs10.writeFileSync(tmp, JSON.stringify(value), { mode: 384 });
+    fs10.chmodSync(tmp, 384);
+    fs10.renameSync(tmp, file);
   } catch (e) {
     try {
-      fs9.unlinkSync(tmp);
+      fs10.unlinkSync(tmp);
     } catch {
     }
     throw e;
@@ -3670,7 +3869,7 @@ var isObj5 = (x) => !!x && typeof x === "object" && !Array.isArray(x);
 function readGraphFile(file) {
   let j;
   try {
-    j = JSON.parse(fs9.readFileSync(file, "utf8"));
+    j = JSON.parse(fs10.readFileSync(file, "utf8"));
   } catch {
     return null;
   }
@@ -3680,7 +3879,7 @@ function readGraphFile(file) {
 function readDocsCache(file) {
   let j;
   try {
-    j = JSON.parse(fs9.readFileSync(file, "utf8"));
+    j = JSON.parse(fs10.readFileSync(file, "utf8"));
   } catch {
     return null;
   }
@@ -3692,7 +3891,7 @@ function loadGraphFile(storeDir, corpusId) {
   const file = graphPath(storeDir, corpusId);
   let st;
   try {
-    st = fs9.statSync(file);
+    st = fs10.statSync(file);
   } catch {
     memo3.delete(file);
     return null;
@@ -3708,7 +3907,7 @@ function forgetGraph(storeDir, corpusId) {
 }
 
 // src/graphQuery.ts
-import path14 from "node:path";
+import path15 from "node:path";
 
 // src/graphRules.ts
 import crypto4 from "node:crypto";
@@ -4298,9 +4497,9 @@ var docOf = (L, di, shared) => {
 function documentsNamed(L, q) {
   const clean = q.trim().replace(/\\/g, "/");
   if (!clean) return [];
-  const tries = [path14.posix.normalize(clean.replace(/^\.\//, ""))];
-  if (path14.posix.isAbsolute(clean)) for (const root of L.c.paths) {
-    const r = path14.posix.normalize(String(root).replace(/\\/g, "/")).replace(/\/+$/, "");
+  const tries = [path15.posix.normalize(clean.replace(/^\.\//, ""))];
+  if (path15.posix.isAbsolute(clean)) for (const root of L.c.paths) {
+    const r = path15.posix.normalize(String(root).replace(/\\/g, "/")).replace(/\/+$/, "");
     if (r && clean.toLowerCase().startsWith(r.toLowerCase() + "/")) tries.push(clean.slice(r.length + 1));
   }
   for (const t of tries) {
@@ -4635,18 +4834,18 @@ function parseMetaFlags(flags) {
 }
 
 // src/library.ts
-import fs10 from "node:fs";
-import path15 from "node:path";
+import fs11 from "node:fs";
+import path16 from "node:path";
 var canon = (p) => {
   try {
-    return fs10.realpathSync(p);
+    return fs11.realpathSync(p);
   } catch {
-    return path15.resolve(p);
+    return path16.resolve(p);
   }
 };
 function isInside(outer, inner) {
-  const rel = path15.relative(outer, inner);
-  return rel === "" || !rel.startsWith("..") && !path15.isAbsolute(rel);
+  const rel = path16.relative(outer, inner);
+  return rel === "" || !rel.startsWith("..") && !path16.isAbsolute(rel);
 }
 function resolveScope(cfg, cwd = process.cwd(), all = false) {
   if (cfg.allowedCorpora) return { corpora: cfg.corpora, reason: "all" };
@@ -4781,7 +4980,10 @@ function openLibrary(cfg = loadConfig(), env = process.env, lo = {}) {
       const idx = buildIndex(c, store);
       return idx.pending > 0 ? [{ corpus: c.id, pending: idx.pending, total: idx.extractTotal }] : [];
     }),
-    ask: async (query, opts) => {
+    // (0.13.0) a caller that names no `k` gets `answer.passages` passages; without that setting nothing changes
+    ask: async (query, o) => {
+      const reads = answerReads(cfg.answer);
+      const opts = o?.k === void 0 && reads.passagesSet ? { ...o, k: reads.passages } : o;
       const found = await searchAsync2(query, opts);
       const hits = found.hits;
       const plan = planSearch(cfg, opts ?? {});
@@ -4804,9 +5006,9 @@ ${src}` : ""}`;
 }
 
 // src/perDocument.ts
-import path16 from "node:path";
+import path17 from "node:path";
 var docStem = (rel) => {
-  const x = path16.extname(rel);
+  const x = path17.extname(rel);
   return x ? rel.slice(0, -x.length) : rel;
 };
 var stemOf = docStem;
@@ -4843,7 +5045,7 @@ var poolFor = (k, perDocument) => Math.min(Math.max(k, 1) * 3 * Math.max(1, perD
 
 // src/graphBuild.ts
 import crypto5 from "node:crypto";
-import path17 from "node:path";
+import path18 from "node:path";
 var TOPIC_KIND = "topic";
 var DOC_KIND = "document";
 var TERM_KIND = "term";
@@ -4979,9 +5181,9 @@ function mergeGraph(corpus, docs, textOf2, s, meta) {
       t = decodeURIComponent(t);
     } catch {
     }
-    const joined = t.startsWith("/") ? t.slice(1) : path17.posix.join(path17.posix.dirname(fromRel), t);
-    const norm = path17.posix.normalize(joined);
-    if (norm.startsWith("../") || norm === ".." || path17.posix.isAbsolute(norm)) return void 0;
+    const joined = t.startsWith("/") ? t.slice(1) : path18.posix.join(path18.posix.dirname(fromRel), t);
+    const norm = path18.posix.normalize(joined);
+    if (norm.startsWith("../") || norm === ".." || path18.posix.isAbsolute(norm)) return void 0;
     const lc = norm.toLowerCase();
     return relIndex.get(lc) ?? relIndex.get(lc.replace(/\.[^./]+$/, "")) ?? relIndex.get(lc + ".md");
   };
@@ -5324,7 +5526,7 @@ function formatGraphSummary(id, g) {
 }
 
 // src/graphReport.ts
-import fs11 from "node:fs";
+import fs12 from "node:fs";
 var n2 = (x) => x.toLocaleString("en-US");
 function graphReport(cfg, c, store, env = process.env, chunks) {
   const r = resolveGraph(cfg, c, env);
@@ -5367,7 +5569,7 @@ function leftoverGraph(cfg, c, store, env = process.env) {
   if (resolveGraph(cfg, c, env).kind !== "none") return void 0;
   const file = graphPath(store, c.id);
   try {
-    return fs11.statSync(file).isFile() ? file : void 0;
+    return fs12.statSync(file).isFile() ? file : void 0;
   } catch {
     return void 0;
   }
@@ -5520,6 +5722,7 @@ export {
   isPrivateEndpoint,
   isHeaderBlock,
   extractiveAnswer,
+  answerReads,
   answerSettings,
   settingsLabel,
   answer,
@@ -5546,6 +5749,8 @@ export {
   DEFAULT_LOCAL_THREADS,
   DEFAULT_LOCAL_BATCH,
   DEFAULT_LOCAL_MAX_TOKENS,
+  GEMINI_BASE_URL,
+  DEFAULT_RATE_LIMIT_WAIT_MS,
   LOCAL_HOST,
   embeddingKilled,
   engineOf,
@@ -5581,6 +5786,7 @@ export {
   fallbackLabel,
   neuralReport,
   probeNeural,
+  rateLimitLine,
   embedIndex,
   search,
   relTo,
@@ -5639,4 +5845,4 @@ export {
   formatEntityResult,
   formatRelatedResult
 };
-//# sourceMappingURL=chunk-ZRNEHJKG.js.map
+//# sourceMappingURL=chunk-I6TNPFRJ.js.map

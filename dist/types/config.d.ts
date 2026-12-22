@@ -43,6 +43,8 @@ export interface AnswerConfig {
     model?: string;
     apiKeyEnv?: string;
     maxContextChars?: number;
+    /** 0.13.0: how many passages an answer (`ask`) is made from, 1 to 20. Unset = as before: what the caller asked for (`-k` / `k`), else 6. A caller's own `k` always wins */ passages?: number;
+    /** 0.13.0: the most characters of EACH passage the answer model is sent, 100 or more. Unset = no cut */ maxPassageChars?: number;
     /** 0.11.1: sent only when set (0.11.0 always sent 0.1, which some current models refuse with HTTP 400); a number from 0 to 2 */ temperature?: number;
     /** 0.11.1: extra fields of the request body, for a model that wants one (`{ "reasoning_effort": "none" }`, `{ "max_completion_tokens": 700 }`): at most 8, names of lower-case letters and `_`, values text, number or true/false; never `model`, `messages`, `stream` or `tools` */ params?: Record<string, string | number | boolean>;
 }
@@ -57,7 +59,7 @@ export interface SemanticConfig {
 }
 /** Optional neural embeddings from any OpenAI-compatible `/v1/embeddings` endpoint (a local server or a hosted one). `apiKeyEnv` is the NAME of an environment variable: the key itself is never in a configuration file. Defaults: batch 32, timeoutMs 4000 for a query / 30000 for an indexing batch, quantize 'int8', semanticMin 0.30 (calibrate per model with `nexus-librarian eval`). */
 export interface EmbeddingConfig {
-    /** `openai-compatible` (default) = an HTTP endpoint; `local` = the embedder that runs inside this process (README: "A built-in embedder (no service)") */ provider?: 'openai-compatible' | 'local';
+    /** `openai-compatible` (default) = an HTTP endpoint; `local` = the embedder that runs inside this process (README: "A built-in embedder (no service)"); `gemini` (0.13.0) = Google's own embedding API, which carries a task type: passages are embedded as RETRIEVAL_DOCUMENT with the document's title, questions as RETRIEVAL_QUERY (README: "Gemini task types") */ provider?: 'openai-compatible' | 'local' | 'gemini';
     baseUrl?: string;
     model?: string;
     apiKeyEnv?: string;
@@ -75,6 +77,7 @@ export interface EmbeddingConfig {
     maxTokens?: number; /** `cls` (default) or `mean` */
     pooling?: 'cls' | 'mean'; /** a label for the weights, recorded in the vector file */
     precision?: string;
+    /** 0.13.0, endpoints only: how long ONE `index` run of a library may wait in all for a rate limit (HTTP 429, or 503 with a time to come back) before it stops, in ms (default 600000; 0 = do not wait). What was embedded is kept and a re-run continues */ rateLimitWaitMs?: number;
     /** 0.12.0, any provider: how many passages the neural leg takes as candidates for the fusion, 1 to 200 (default 24). The best `depth` by similarity are candidates; the list a search returns is admitted as in 0.11.1 (a word match, or a neural score at `semanticMin` or above), and the candidates under `semanticMin` are offered to a reranker only */ depth?: number;
     /** 0.12.0, any provider: when the word leg finds nothing for a question and the neural leg answered, the words are searched once more with this share (0 to 1, default 0.2) of the question's rarity mass required instead of the library's own floor (`minMass`, default 0.5); a passage only that pass finds is offered to a reranker, never to the list */ wordsFloor?: number;
 }

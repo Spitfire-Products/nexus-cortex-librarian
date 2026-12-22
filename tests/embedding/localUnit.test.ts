@@ -83,7 +83,7 @@ describe('the settings of provider "local"', () => {
     expect(bad({ ...LOCAL, maxTokens: 1024 })).toBe('maxTokens must be a whole number between 8 and 512'); expect(bad({ ...LOCAL, maxTokens: 2 })).toBe('maxTokens must be a whole number between 8 and 512');
     expect(bad({ ...LOCAL, pooling: 'max' })).toBe('pooling must be "cls" or "mean"'); expect(bad({ ...LOCAL, precision: 'x'.repeat(41) })).toBe('precision must be a label of at most 40 characters');
     expect(bad({ ...LOCAL, model: ' ' })).toBe('model is required'); expect(bad({ ...LOCAL, batch: 0 })).toBe('batch must be a whole number between 1 and 512'); expect(bad({ ...LOCAL, quantize: 'int4' })).toBe('quantize must be "int8" or "float32"');
-    expect(bad({ provider: 'cohere', model: 'm' })).toBe('provider must be "openai-compatible" or "local"');
+    expect(bad({ provider: 'cohere', model: 'm' })).toBe('provider must be "openai-compatible", "gemini" or "local"');
   });
   it('a baseUrl and a key variable beside "local" are ignored; with no provider the block is an endpoint as before', () => {
     expect(settingsOf({ ...LOCAL, baseUrl: 'https://api.example.org/v1', apiKeyEnv: 'KEY_X' })).toMatchObject({ provider: 'local', host: 'in-process', baseUrl: '' });

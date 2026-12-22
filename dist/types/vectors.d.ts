@@ -1,8 +1,15 @@
 import type { Chunk } from './chunk.js';
 import type { CorpusConfig } from './config.js';
-import type { EmbeddingSettings } from './embed.js';
+import { type EmbeddingSettings } from './embed.js';
 export declare const VECTORS_BIN = "vectors.bin";
 export declare const VECTORS_META = "vectors.meta.json";
+/** 0.13.0: the task types of an index built with `provider: "gemini"`. */
+export interface VectorTask {
+    document: string;
+    query: string;
+}
+/** The task types a settings block sends (undefined = none). */
+export declare const taskOf: (s: EmbeddingSettings) => VectorTask | undefined;
 /** What makes the vectors of the built-in embedder what they are: the runtime, the weights file and the tokenizer (by hash: another conversion of the same model gives different numbers), how the hidden states are pooled, the longest text, and the label of the precision. */
 export interface EmbedderIdentity {
     runtime: string;
@@ -36,7 +43,8 @@ export interface VectorMeta {
     };
     builtAt: string;
     buildId: string;
-    provider?: 'openai-compatible' | 'local';
+    /** 0.13.0, only with `provider: "gemini"`: the task types the passages were embedded with and the questions are meant to be embedded with. Absent = no task type was sent */ task?: VectorTask;
+    provider?: 'openai-compatible' | 'local' | 'gemini';
     runtime?: string;
     modelFile?: string;
     modelSha256?: string;
@@ -92,7 +100,8 @@ export interface VectorInfo {
     prefixes: {
         query: string;
         document: string;
-    }; /** the built-in embedder's identity (absent for an endpoint) */
+    }; /** 0.13.0: set by `provider: "gemini"` */
+    task?: VectorTask; /** the built-in embedder's identity (absent for an endpoint) */
     embedder?: EmbedderIdentity;
     adoptedFrom?: AdoptedFrom;
 }
@@ -108,6 +117,8 @@ export interface FoundIdentity {
 }
 /** What differs between the embedder that made these vectors and the one the settings name (null = nothing recorded differs). Only what BOTH sides know is compared. */
 export declare function localIdentityMismatch(meta: Pick<VectorMeta, 'pooling' | 'maxTokens' | 'precision' | 'modelSha256' | 'tokenizerSha256' | 'runtime'>, s: EmbeddingSettings, found?: FoundIdentity): string | null;
+/** Why the way the passages were embedded and the way questions would be embedded now do not match (null = they do). */
+export declare function taskMismatch(meta: Pick<VectorMeta, 'task'>, s: EmbeddingSettings): string | null;
 /** Why stored vectors cannot answer for these settings (null = they can). Model, dimension and document prefix change what a vector means; the host is part of it so that a configuration file cannot redirect questions to another server until `index` has been run for it.
  *  With the built-in embedder the vectors must also have been made by it (never rows of another embedder, even of the same model name) and, where both sides recorded them, with the same pooling, text length and
  *  precision label; `found` (the hashes of the files the embedder loaded) adds the weights, the tokenizer and the runtime. */

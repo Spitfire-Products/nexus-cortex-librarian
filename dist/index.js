@@ -2,7 +2,7 @@ import {
   CONTRACT_VERSION,
   createLibrarian,
   embeddingStatusOf
-} from "./chunk-5NUYOD7S.js";
+} from "./chunk-6ONLV7KM.js";
 import {
   evaluate,
   evaluateAsync,
@@ -34,10 +34,10 @@ import {
   sortDocuments,
   summarizeLevels,
   verifyAdopt
-} from "./chunk-JC6ICIC2.js";
+} from "./chunk-YBONWVUQ.js";
 import {
   createLibrarianMCP
-} from "./chunk-73XTTEYA.js";
+} from "./chunk-WIC4UYGH.js";
 import {
   BATCH_MAX,
   DEFAULT_LOCK_WAIT_SEC,
@@ -120,9 +120,9 @@ import {
   tokenize as tokenize2,
   validateRoot,
   withLibraryLock
-} from "./chunk-FTLJXQ7Y.js";
+} from "./chunk-VN7QG3ZU.js";
 import "./chunk-OLXVLXZK.js";
-import "./chunk-ZNFVHAYP.js";
+import "./chunk-4KHR3NFI.js";
 import {
   BUILTIN_CORPUS_ID,
   Bm25,
@@ -144,6 +144,7 @@ import {
   DEFAULT_NEURAL_DEPTH,
   DEFAULT_PATTERNS,
   DEFAULT_QUERY_TIMEOUT_MS,
+  DEFAULT_RATE_LIMIT_WAIT_MS,
   DEFAULT_RERANK_BLEND,
   DEFAULT_RERANK_MAX_CHARS,
   DEFAULT_RERANK_TIMEOUT_MS,
@@ -153,6 +154,7 @@ import {
   DEFAULT_VISION_PROMPT,
   DEFAULT_WORDS_FLOOR,
   EmbedError,
+  GEMINI_BASE_URL,
   GRAPH_DOCS_FILE,
   GRAPH_FILE,
   GRAPH_RULES_VERSION,
@@ -175,6 +177,7 @@ import {
   VECTORS_META,
   VISION_DEFAULTS,
   answer,
+  answerReads,
   applySgrepPath,
   arrangeWindow,
   blendOrder,
@@ -249,6 +252,7 @@ import {
   probeNeural,
   probeRerank,
   quantizeInt8,
+  rateLimitLine,
   readGraphFile,
   readVectors,
   refineBy,
@@ -281,7 +285,7 @@ import {
   validateMetaFilter,
   vectorCompat,
   writeVectors
-} from "./chunk-ZRNEHJKG.js";
+} from "./chunk-I6TNPFRJ.js";
 import "./chunk-RRHMZRWC.js";
 import {
   DEFAULT_CLASS_MAP,
@@ -370,6 +374,7 @@ export {
   DEFAULT_MODEL_FILE,
   DEFAULT_NEURAL_DEPTH,
   DEFAULT_QUERY_TIMEOUT_MS,
+  DEFAULT_RATE_LIMIT_WAIT_MS,
   DEFAULT_RERANK_BLEND,
   DEFAULT_RERANK_MAX_CHARS,
   DEFAULT_RERANK_TIMEOUT_MS,
@@ -381,6 +386,7 @@ export {
   DEFAULT_VISION_PROMPT,
   DEFAULT_WORDS_FLOOR,
   EmbedError,
+  GEMINI_BASE_URL,
   GRAPH_DOCS_FILE,
   GRAPH_FILE,
   MAX_PATTERN_CHARS as GRAPH_MAX_PATTERN_CHARS,
@@ -433,6 +439,7 @@ export {
   addCorpus,
   answer,
   answerLegOf,
+  answerReads,
   applySgrepPath,
   arrangeWindow,
   askPage,
@@ -599,6 +606,7 @@ export {
   probeNeural,
   probeRerank,
   quantizeInt8,
+  rateLimitLine,
   readBlocks,
   readGraphFile,
   readHeaderBlock,

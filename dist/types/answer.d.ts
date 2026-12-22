@@ -29,6 +29,23 @@ export declare function isHeaderBlock(text: string): boolean;
  *   - at most three passages speak, and one whose fused score is under half of the best fused score among the first three is left out (the first passage that speaks is never left out; without a reranker the first passage has the best score, as before);
  *  inside a passage the sentences are chosen as before (the most words of the question, up to two, in text order; with no shared word the first sentence). */
 export declare function extractiveAnswer(query: string, hits: Hit[], searched?: string[]): Answer;
+/** `answer.passages` is at most this, as `k` is. */
+export declare const MAX_ANSWER_PASSAGES = 20;
+/** The smallest `answer.maxPassageChars`: less than this is not a passage any more. */
+export declare const MIN_PASSAGE_CHARS = 100;
+/** `k` when nobody says otherwise, and `answer.maxContextChars` when it is not set. */
+export declare const DEFAULT_ANSWER_PASSAGES = 6;
+export declare const DEFAULT_CONTEXT_CHARS = 9000;
+/** What an answer reads (0.13.0): the effective values of `answer.passages`, `answer.maxPassageChars` and `answer.maxContextChars`. */
+export interface AnswerReads {
+    passages: number; /** true = from `answer.passages`; false = the default */
+    passagesSet: boolean; /** characters of each passage sent to the answer model; null = no cut */
+    maxPassageChars: number | null; /** characters of all passages together sent to the answer model */
+    maxContextChars: number; /** settings that cannot be used (the default applies to each), as sentences */
+    problems: string[];
+}
+/** The one place that reads the two 0.13.0 settings: a value that cannot be used is named in `problems` and the default applies. */
+export declare function answerReads(cfg: Pick<AnswerConfig, 'passages' | 'maxPassageChars' | 'maxContextChars'> | undefined): AnswerReads;
 export interface AnswerSettings {
     temperature?: number;
     params: Record<string, string | number | boolean>; /** the first mistake in `temperature` or `params`, as a sentence; the block is not used while there is one */

@@ -101,6 +101,23 @@ function whyUnreachable(e: any): string {
   return 'the connection failed';
 }
 
+/** `answer.passages` is at most this, as `k` is. */
+export const MAX_ANSWER_PASSAGES = 20;
+/** The smallest `answer.maxPassageChars`: less than this is not a passage any more. */
+export const MIN_PASSAGE_CHARS = 100;
+/** `k` when nobody says otherwise, and `answer.maxContextChars` when it is not set. */
+export const DEFAULT_ANSWER_PASSAGES = 6;
+export const DEFAULT_CONTEXT_CHARS = 9000;
+/** What an answer reads (0.13.0): the effective values of `answer.passages`, `answer.maxPassageChars` and `answer.maxContextChars`. */
+export interface AnswerReads { /** passages an `ask` without its own `k` is made from */ passages: number; /** true = from `answer.passages`; false = the default */ passagesSet: boolean; /** characters of each passage sent to the answer model; null = no cut */ maxPassageChars: number | null; /** characters of all passages together sent to the answer model */ maxContextChars: number; /** settings that cannot be used (the default applies to each), as sentences */ problems: string[] }
+/** The one place that reads the two 0.13.0 settings: a value that cannot be used is named in `problems` and the default applies. */
+export function answerReads(cfg: Pick<AnswerConfig, 'passages' | 'maxPassageChars' | 'maxContextChars'> | undefined): AnswerReads {
+  const out: AnswerReads = { passages: DEFAULT_ANSWER_PASSAGES, passagesSet: false, maxPassageChars: null, maxContextChars: cfg?.maxContextChars ?? DEFAULT_CONTEXT_CHARS, problems: [] };
+  const k = cfg?.passages as unknown; if (k !== undefined) { if (typeof k === 'number' && Number.isInteger(k) && k >= 1 && k <= MAX_ANSWER_PASSAGES) { out.passages = k; out.passagesSet = true; } else out.problems.push(`"passages" in the "answer" block must be a whole number from 1 to ${MAX_ANSWER_PASSAGES}`); }
+  const c = cfg?.maxPassageChars as unknown; if (c !== undefined) { if (typeof c === 'number' && Number.isInteger(c) && c >= MIN_PASSAGE_CHARS) out.maxPassageChars = c; else out.problems.push(`"maxPassageChars" in the "answer" block must be a whole number of at least ${MIN_PASSAGE_CHARS}`); }
+  return out;
+}
+
 /** Keys of the request body the package owns: an installer cannot set them through `answer.params`. */
 const OWN_FIELDS: ReadonlySet<string> = new Set(['model', 'messages', 'stream', 'tools', 'temperature']);
 const MAX_PARAMS = 8;
@@ -134,8 +151,9 @@ function refusedSettings(body: string, sent: string[]): string[] {
 export async function answer(query: string, hits: Hit[], cfg: AnswerConfig | undefined, env: NodeJS.ProcessEnv = process.env, fetchFn: typeof fetch = fetch, searched?: string[]): Promise<Answer> {
   const base = extractiveAnswer(query, hits, searched);
   if (!hits.length || cfg?.provider !== 'openai-compatible' || !cfg.baseUrl || !cfg.model) return base;
-  const max = cfg.maxContextChars ?? 9000; let used = 0; const ctx: string[] = [];
-  for (const h of hits) { const block = `[${h.n}] ${h.cite ?? `${h.rel}${h.heading ? ' › ' + h.heading : ''}`}\n${h.text}`; if (used + block.length > max) break; ctx.push(block); used += block.length; }
+  const reads = answerReads(cfg); const max = reads.maxContextChars; const cut = reads.maxPassageChars; let used = 0; const ctx: string[] = [];
+  for (const h of hits) { const block = `[${h.n}] ${h.cite ?? `${h.rel}${h.heading ? ' › ' + h.heading : ''}`}\n${cut === null ? h.text : h.text.slice(0, cut)}`; if (used + block.length > max) break; ctx.push(block); used += block.length; }
+  const ignored = reads.problems.length ? `${reads.problems.join('; ')} (ignored)` : undefined;
   const set = answerSettings(cfg); if (set.problem) return { ...base, note: `the answer model is not used: ${set.problem}; showing the extracted passages` };
   try {
     const key = cfg.apiKeyEnv ? env[cfg.apiKeyEnv] : undefined; const url = cfg.baseUrl.replace(/\/+$/, '') + '/chat/completions';
@@ -159,6 +177,7 @@ export async function answer(query: string, hits: Hit[], cfg: AnswerConfig | und
     if (!res.ok) return { ...base, note: `answer model returned HTTP ${res.status}; showing the extracted passages` };
     const body = await res.json() as { choices?: Array<{ message?: { content?: string } }> };
     const text = body.choices?.[0]?.message?.content?.trim();
-    return text ? { text, mode: 'model', sources: sources(hits), ...(retried ? { note: retried } : {}) } : { ...base, note: 'answer model returned no text; showing the extracted passages' };
+    const said = [retried, ignored].filter(Boolean).join('; ');
+    return text ? { text, mode: 'model', sources: sources(hits), ...(said ? { note: said } : {}) } : { ...base, note: 'answer model returned no text; showing the extracted passages' };
   } catch (e: any) { return { ...base, note: `answer model unreachable (${whyUnreachable(e)}); showing the extracted passages` }; }
 }

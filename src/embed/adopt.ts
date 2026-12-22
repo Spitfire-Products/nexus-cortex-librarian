@@ -53,6 +53,7 @@ export async function verifyAdopt(corpus: CorpusConfig, cfg: LibrarianConfig, st
     const info = getLocalEmbedder(s.local!, o.local).loadedInfo;
     return res({ state: 'already', rows, lines: [`${id}: the stored vectors were already built by the built-in embedder${meta.adoptedFrom ? ` (adopted from ${meta.adoptedFrom.endpointHost} on ${meta.adoptedFrom.at.slice(0, 10)})` : ''}.${info ? '' : ' Nothing was checked now.'}`] });
   }
+  if (meta.task) return res({ state: 'unusable', rows, lines: [`${id}: the stored vectors were built with Gemini task types (provider "gemini"), which the built-in embedder cannot reproduce. ${rebuild}`] });
   if (meta.model !== s.model) return res({ state: 'unusable', rows, lines: [`${id}: the stored vectors name the model ${meta.model} and the settings name ${s.model}. ${rebuild}`] });
   if ((meta.prefixes?.document ?? '') !== s.documentPrefix) return res({ state: 'unusable', rows, lines: [`${id}: the document prefix differs from the one the stored vectors were built with. ${rebuild}`] });
   if (meta.quantize !== s.quantize) return res({ state: 'unusable', rows, lines: [`${id}: the stored rows are ${meta.quantize} and the settings say ${s.quantize}. ${rebuild}`] });

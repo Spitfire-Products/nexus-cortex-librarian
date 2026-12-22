@@ -5,7 +5,7 @@
  *  and one line on how to reach the next level, per library and for the install as a whole. It only READS the configuration and the facts `status` / `doctor` already hold: no search, no answer, no network, and no change of behaviour.
  *  The answer rule is the one `Library.ask` applies (library.ts): a model answer needs an `answer` block with provider openai-compatible, a baseUrl and a model; a library marked `sensitive` never sends a passage to an endpoint that is
  *  not on this machine or a private network. Hosts are shown, never full URLs and never a key. */
-import { answerSettings, isPrivateEndpoint, settingsLabel } from './answer.js';
+import { answerReads, answerSettings, isPrivateEndpoint, settingsLabel, type AnswerReads } from './answer.js';
 import type { CorpusConfig, LibrarianConfig, SemanticEngine } from './config.js';
 import type { Level, NeuralLeg, SgrepLeg } from './level.js';
 
@@ -16,12 +16,23 @@ export interface AnswerLeg {
   /** only `extractive`: why no model is used: `not-configured` (no `answer` block), `incomplete` (the block lacks a baseUrl or a model), `invalid` (0.11.1: its `temperature` or `params` cannot be used; `problem` says why), `sensitive` (the library is marked sensitive and the endpoint is not private) */ why?: 'not-configured' | 'incomplete' | 'invalid' | 'sensitive'; /** only `invalid`: the sentence that says what to change */ problem?: string;
   /** only with `model` and an `apiKeyEnv` that is not set in the environment */ keyMissing?: true;
   /** the sentence the `answer:` line shows */ note: string;
+  /** 0.13.0, only with an `answer` block: what an answer reads (the effective values) */ reads?: AnswerReads;
 }
 
 const hostOf = (baseUrl: string | undefined): string | undefined => { try { return new URL(baseUrl ?? '').hostname.replace(/^\[|\]$/g, ''); } catch { return undefined; } };
 
 /** The answer mode `ask` would use for this library (the same decision as library.ts), with the reason when it is extractive. */
 export function answerLegOf(cfg: LibrarianConfig, c: Pick<CorpusConfig, 'sensitive'>, env: NodeJS.ProcessEnv = process.env): AnswerLeg {
+  const leg = answerModeOf(cfg, c, env); return cfg.answer ? { ...leg, reads: answerReads(cfg.answer) } : leg;
+}
+/** The `answer reads:` line: the effective values. The two character limits are said only where a model is sent the passages. */
+export function readsLine(a: AnswerLeg): string | null {
+  const r = a.reads; if (!r) return null;
+  const parts = [`up to ${r.passages} passages (${r.passagesSet ? 'answer.passages' : 'the default'}; -k / k of a call wins)`];
+  if (a.mode === 'model') parts.push(r.maxPassageChars === null ? 'each in full' : `each cut to ${r.maxPassageChars} characters`, `at most ${r.maxContextChars} characters together`);
+  return `answer reads: ${parts.join(', ')}${r.problems.length ? `; ${r.problems.join('; ')} (ignored)` : ''}`;
+}
+function answerModeOf(cfg: LibrarianConfig, c: Pick<CorpusConfig, 'sensitive'>, env: NodeJS.ProcessEnv): AnswerLeg {
   const a = cfg.answer;
   if (!a || a.provider !== 'openai-compatible') return { mode: 'extractive', why: 'not-configured', note: 'extractive (no answer model configured: the best sentences of the passages, cited; nothing leaves this machine)' };
   const host = hostOf(a.baseUrl);
@@ -122,6 +133,7 @@ export function summarizeLevels(rows: readonly LevelRow[]): LevelSummary | undef
 /** The lines `status` and `doctor` print for one library (after its `level:` line). */
 export function formatLevelDetails(d: LevelDetails, indent: string): string[] {
   const lines = [`${indent}answer: ${d.answerLeg.note}`];
+  const reads = readsLine(d.answerLeg); if (reads) lines.push(`${indent}${reads}`);
   if (d.notConfigured.length) lines.push(`${indent}not configured: ${d.notConfigured.join('; ')}`);
   lines.push(`${indent}next level: ${d.nextLevel}`);
   return lines;

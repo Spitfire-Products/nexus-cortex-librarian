@@ -7,7 +7,7 @@ import { type EmbeddingSettings } from './embed.js';
 import { type LocalOpts } from './embed/localEmbedder.js';
 import { type LocalFacts } from './embed/localStatus.js';
 import { type SgrepHint } from './sgrep.js';
-import { type FoundIdentity } from './vectors.js';
+import { type FoundIdentity, type VectorTask } from './vectors.js';
 export interface NeuralCtx {
     queries: Map<string, Promise<Float32Array>>;
     fetchFn?: typeof fetch;
@@ -58,6 +58,7 @@ export interface NeuralReport {
     quantize?: 'int8' | 'float32'; /** passages with a vector / passages */
     embedded: number;
     total: number;
+    /** 0.13.0, only with `provider: "gemini"`: the task types these settings send */ task?: VectorTask;
     /** a key variable is named and is (not) set in the environment: its value is never shown */ keySet?: boolean;
     probe?: {
         state: 'ok' | 'timeout' | 'error';
@@ -84,7 +85,8 @@ export interface EmbedIndexOptions {
         done: number;
         total: number;
         ms: number;
-    }) => void;
+    }) => void; /** 0.13.0: called before each wait for a rate limit */
+    onWait?: (w: RateLimitWait) => void;
     fetchFn?: typeof fetch;
     sleep?: (ms: number) => Promise<void>; /** how the built-in embedder is run (tests, hosts) */
     local?: LocalOpts; /** write what is embedded so far every N batches (default 10) so an interrupted run keeps its progress */
@@ -95,6 +97,20 @@ export interface EmbedEstimate {
     chars: number;
     tokens: number;
 }
+/** 0.13.0: one wait for a rate limit: the status the endpoint answered with, how long this wait is, how long the run has waited before it, the limit, and the passages done. */
+export interface RateLimitWait {
+    status: number;
+    waitMs: number;
+    waitedMs: number;
+    limitMs: number;
+    done: number;
+    total: number;
+}
+/** 0.13.0: the waits for a rate limit are never shorter than what the endpoint asks for, and never shorter than a backoff that starts here, doubles and stops here. */
+export declare const RATE_LIMIT_FIRST_WAIT_MS = 2000;
+export declare const RATE_LIMIT_MAX_BACKOFF_MS = 60000;
+/** The one line of a wait (the command line prints it on stderr). */
+export declare const rateLimitLine: (w: RateLimitWait) => string;
 export interface EmbedIndexResult {
     corpus: string;
     state: 'none' | 'off' | 'invalid' | 'up-to-date' | 'dry-run' | 'refused' | 'embedded' | 'failed'; /** unique passages (by content key) */

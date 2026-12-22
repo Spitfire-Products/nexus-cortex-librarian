@@ -2,7 +2,7 @@ import { type LibrarianConfig } from './config.js';
 import { type DoctorReport } from './doctor.js';
 import type { RerankInfo } from './rerank.js';
 import type { EntityResult, GraphEdge, GraphNode, RelatedDoc, RelatedResult } from './graphTypes.js';
-import { type EmbedIndexResult } from './neural.js';
+import { type EmbedIndexResult, type RateLimitWait } from './neural.js';
 import { type AdoptResult } from './embed/adopt.js';
 import { type EmbeddingStatus } from './embed/embeddingStatus.js';
 import { type LocalOpts } from './embed/localEmbedder.js';
@@ -352,7 +352,7 @@ export interface RefreshMetadata {
 export type DoctorResult = DoctorReport;
 /** Options of `search()` and `answer()`. Keys the API does not know are ignored; none of them can reach a library outside the allow-list. */
 export interface LibrarianSearchOptions {
-    /** how many passages, 1 to 20 (default 6; more than 20 is cut to 20) */ k?: number;
+    /** how many passages, 1 to 20 (default 6; more than 20 is cut to 20). `answer()` without it takes `answer.passages` of the configuration when that is set (0.13.0) */ k?: number;
     /** search ONE library (an id visible to this Librarian, else `unknown_corpus`) */ corpus?: string;
     /** words only: skip the semantic search (faster, deterministic) */ lexical?: boolean;
     /** without an allow-list: search every registered library whatever the directory (the CLI's `--all`). With one it changes nothing: the allow-list already is the whole scope. */ all?: boolean;
@@ -443,7 +443,8 @@ export interface Librarian {
             done: number;
             total: number;
             ms: number;
-        }) => void;
+        }) => void; /** 0.13.0: called before each wait for a rate limit of the endpoint */
+        onWait?: (w: RateLimitWait) => void;
     }): Promise<EmbedResult>;
     /** For `"provider": "local"`: keep an index that was built through an embedding service when the built-in embedder reproduces it. A sample of up to 20 stored passages is embedded again and compared with the stored rows byte for byte; when all are identical ONLY the meta file is rewritten (`adopted`), otherwise nothing changes (`differs`, `unusable`). Never automatic. */
     verifyAdopt(id: string): Promise<VerifyAdoptResult>;

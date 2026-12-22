@@ -7,12 +7,12 @@ import path from 'node:path';
 import { chunkText, type Chunk } from './chunk.js';
 import { DEFAULT_EXTENSIONS, type CorpusConfig } from './config.js';
 import { formatSwitchedOff, isExtractExt, resolveExtractConfig } from './extractFormats.js';
-import { isMarkdownExt, MD_HYGIENE_VERSION, showsMarkdownNoise } from './mdHygiene.js';
+import { frontMatterLines, isMarkdownExt, MD_HYGIENE_VERSION, mayHideTopBlock, opensWithRuleLine, showsMarkdownNoise } from './mdHygiene.js';
 import { LEGACY_SETUP_EXTENSIONS, MAX_FILE_BYTES, scanDirectory } from './scan.js';
 
 /** One file of the index. A TEXT file has only (mtimeMs, size, chunks). A file of an extracted type (docx, xlsx, pdf, csv) is written by the extraction phase (extractPhase.ts, `nexus-librarian index`), never by a search, and also records how
  *  the extraction went: `hash` = SHA-256 of the source bytes, `extractor` = who read it, `status` / `reason` = the outcome (ok, partial, empty, protected, failed:corrupt, ...), `mirror` = the text file sgrep sees, `pages` = PDF pages seen / without a text layer. */
-export interface FileEntry { mtimeMs: number; size: number; chunks: Chunk[]; extractor?: { id: string; version: string }; hash?: string; status?: string; reason?: string; mirror?: string; pages?: { total: number; noText: number; sparse?: number; cut?: number }; textTruncated?: true; /** only a text file's entry: the rule version of its line ranges (CHUNK_RULE_VERSION) */ chunkv?: number; /** only a Markdown entry whose passages show a comment, an anchor or a leading `---` because it is code or not front matter: the rules of mdHygiene.ts have been applied to it */ mdv?: number; /** only with a `pdfCopy` block: the key of the PDF copy and mapping this entry's chunks were last given their pages from (pdfCopyPhase.ts); an entry without it (or with another one) is mapped again by the next `index` */ pdfStamp?: string; /** only with an enabled `vision` block, once pages of this PDF that have no text layer were read from their pictures (pageReadPhase.ts): the key of that reading (so it is made again only when it changes), the model, how many of those pages are covered (blank pages included), the pages that hold text, and the status and reason the extraction had given, kept to put back when the reading is switched off */ pageRead?: { stamp: string; model: string; done: number; pages: number[]; plain: { status: string; reason?: string } }; /** rule version of the page / range stamping of the chunks (chunk.ts); an entry with an older one is re-chunked from the extraction cache by the next `index` run */ locv?: number; }
+export interface FileEntry { mtimeMs: number; size: number; chunks: Chunk[]; extractor?: { id: string; version: string }; hash?: string; status?: string; reason?: string; mirror?: string; pages?: { total: number; noText: number; sparse?: number; cut?: number }; textTruncated?: true; /** only a text file's entry: the rule version of its line ranges (CHUNK_RULE_VERSION) */ chunkv?: number; /** only a Markdown entry whose passages show a comment, an anchor or a leading `---` because it is code or not front matter: the rules of mdHygiene.ts have been applied to it */ mdv?: number; /** only a Markdown entry whose file opens with a `---` line: the MD_HYGIENE_VERSION under which its top was last cut or checked */ fmv?: number; /** only with a `pdfCopy` block: the key of the PDF copy and mapping this entry's chunks were last given their pages from (pdfCopyPhase.ts); an entry without it (or with another one) is mapped again by the next `index` */ pdfStamp?: string; /** only with an enabled `vision` block, once pages of this PDF that have no text layer were read from their pictures (pageReadPhase.ts): the key of that reading (so it is made again only when it changes), the model, how many of those pages are covered (blank pages included), the pages that hold text, and the status and reason the extraction had given, kept to put back when the reading is switched off */ pageRead?: { stamp: string; model: string; done: number; pages: number[]; plain: { status: string; reason?: string } }; /** rule version of the page / range stamping of the chunks (chunk.ts); an entry with an older one is re-chunked from the extraction cache by the next `index` run */ locv?: number; }
 /** Bump when the way a chunk's location (page range, sheet range) is computed changes: 2 = pages without text no longer appear in a passage's page range (0.2.1). */
 export const LOC_RULE_VERSION = 2;
 /** Rule version of the line ranges of a TEXT file's chunks (chunk.ts). 2 (0.8.1): the `end` of every pack after the first in one section is its own last line (0.1 to 0.8.0 stored an `end` too large, and a `start` that missed blank lines). A text entry without this stamp, or with an older one, is re-read and re-chunked by the next build (search or `index`); nothing is deleted and no extracted file is touched. */
@@ -81,6 +81,11 @@ const memo = new Map<string, Cached>();
 export function forgetIndex(storeDir: string, corpusId: string): void { memo.delete(indexPath(storeDir, corpusId)); }
 export function resetCaches(): void { memo.clear(); perf.indexReads = 0; perf.indexWrites = 0; perf.bm25Builds = 0; }
 
+/** The first characters of a file (enough for its first line); '' when it cannot be read. */
+function headOf(file: string): string {
+  try { const fd = fs.openSync(file, 'r'); try { const b = Buffer.alloc(64); return b.toString('utf8', 0, fs.readSync(fd, b, 0, b.length, 0)); } finally { fs.closeSync(fd); } } catch { return ''; }
+}
+
 /** The index build as a generator: it yields after every file it had to re-chunk, so an async driver can give the event loop back (an in-process MCP server must not freeze the TUI). The sync buildIndex drives it to the end. */
 /** Read the stored index; null when there is none, it is unreadable, or it is not version 2 (a version 1 index from 0.1.x is rebuilt). */
 export function readIndexFile(file: string): IndexFile | null {
@@ -105,7 +110,7 @@ function* buildSteps(corpus: CorpusConfig, storeDir: string): Generator<void, Co
   const hit = memo.get(key); if (hit && hit.sig === sig) return { ...hit.index, reused: hit.index.chunks.length ? stats.size - hit.index.pending : 0, reparsed: 0, removed: 0 };
   let prev: IndexFile | null = readIndexFile(file); if (prev) perf.indexReads++;
   if (prev && corpus.indexKey && prev.key !== corpus.indexKey) prev = null;   // content key changed (a new package version): ignore the stored index, mtimes inside node_modules cannot be trusted
-  const files: Record<string, FileEntry> = {}; const stale = new Set<string>(); let reused = 0; let reparsed = 0;
+  const files: Record<string, FileEntry> = {}; const stale = new Set<string>(); let reused = 0; let reparsed = 0; let stamped = 0;
   for (const [f, st] of stats) {
     const old = prev?.files[f];
     const current = !!old && old.mtimeMs === st.mtimeMs && old.size === st.size;
@@ -115,14 +120,20 @@ function* buildSteps(corpus: CorpusConfig, storeDir: string): Generator<void, Co
     }
     const ext = path.extname(f).toLowerCase(); const md = isMarkdownExt(ext);
     // (a text entry cut by an older chunker is read again; so is a Markdown entry from before 0.12.3 whose stored passages show what is no longer passage text. No rule version is bumped for that: every other entry is used as it is)
-    if (current && old!.chunkv === CHUNK_RULE_VERSION && !(md && old!.mdv !== MD_HYGIENE_VERSION && showsMarkdownNoise(old!.chunks))) { files[f] = old!; reused++; continue; }
-    let raw = ''; try { raw = fs.readFileSync(f, 'utf8'); } catch { continue; }
+    let raw: string | undefined;
+    if (current && old!.chunkv === CHUNK_RULE_VERSION && !(md && old!.mdv !== MD_HYGIENE_VERSION && showsMarkdownNoise(old!.chunks))) {
+      // (0.13.0) the rules leave more blocks as text than before: an entry that hides one at the top is looked at once. Still front matter = the entry is kept as it is and stamped; else it is cut again
+      if (!(md && old!.mdv !== MD_HYGIENE_VERSION && old!.fmv !== MD_HYGIENE_VERSION && mayHideTopBlock(old!.chunks) && opensWithRuleLine(headOf(f)))) { files[f] = old!; reused++; continue; }
+      try { raw = fs.readFileSync(f, 'utf8'); } catch { files[f] = old!; reused++; continue; }
+      if (frontMatterLines(raw.split(/\r?\n/)) > 0) { files[f] = { ...old!, fmv: MD_HYGIENE_VERSION }; reused++; stamped++; continue; }
+    }
+    if (raw === undefined) { try { raw = fs.readFileSync(f, 'utf8'); } catch { continue; } }
     const cut = chunkText(f, raw, ext, undefined, { hygiene: true });
-    files[f] = { mtimeMs: st.mtimeMs, size: st.size, chunks: cut, chunkv: CHUNK_RULE_VERSION, ...(md && showsMarkdownNoise(cut) ? { mdv: MD_HYGIENE_VERSION } : {}) }; reparsed++;
+    files[f] = { mtimeMs: st.mtimeMs, size: st.size, chunks: cut, chunkv: CHUNK_RULE_VERSION, ...(md && showsMarkdownNoise(cut) ? { mdv: MD_HYGIENE_VERSION } : {}), ...(md && opensWithRuleLine(raw.slice(0, 64)) ? { fmv: MD_HYGIENE_VERSION } : {}) }; reparsed++;
     yield;
   }
   const removed = prev ? Object.keys(prev.files).filter((f) => !(f in files)).length : 0;
-  if (!prev || reparsed > 0 || removed > 0) {   // rewrite only when something changed (a full-file write per query was the other half of the slowness)
+  if (!prev || reparsed > 0 || removed > 0 || stamped > 0) {   // rewrite only when something changed (a full-file write per query was the other half of the slowness)
     writeIndexFile(file, corpus, files); perf.indexWrites++;
   }
   const pending = [...stats.keys()].filter((f) => isX(f) && !(f in files && !stale.has(f))).length;

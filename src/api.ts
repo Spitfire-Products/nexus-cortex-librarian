@@ -22,12 +22,12 @@ import { isInside, openLibrary } from './library.js';
 import { poolFor, refineBy } from './perDocument.js';
 import type { Hit } from './retrieve.js';
 import type { RerankInfo } from './rerank.js';
-import type { Answer } from './answer.js';
+import { answerReads, type Answer } from './answer.js';
 import type { EntityResult, GraphEdge, GraphNode, RelatedDoc, RelatedResult } from './graphTypes.js';
 import { graphActive } from './graphQuery.js';
 import { refreshCorpus, SetupError } from './setup.js';
 import { libraryStatus } from './status.js';
-import { embedIndex, type EmbedIndexResult } from './neural.js';
+import { embedIndex, type EmbedIndexResult, type RateLimitWait } from './neural.js';
 import { verifyAdopt, type AdoptResult } from './embed/adopt.js';
 import { embeddingStatusOf, type EmbeddingStatus } from './embed/embeddingStatus.js';
 import { coldWaitOf, getLocalEmbedder, releaseLocalEmbedders, DEFAULT_LOAD_TIMEOUT_MS, type LocalOpts } from './embed/localEmbedder.js';
@@ -313,7 +313,7 @@ export type DoctorResult = DoctorReport;
 
 /** Options of `search()` and `answer()`. Keys the API does not know are ignored; none of them can reach a library outside the allow-list. */
 export interface LibrarianSearchOptions {
-  /** how many passages, 1 to 20 (default 6; more than 20 is cut to 20) */ k?: number;
+  /** how many passages, 1 to 20 (default 6; more than 20 is cut to 20). `answer()` without it takes `answer.passages` of the configuration when that is set (0.13.0) */ k?: number;
   /** search ONE library (an id visible to this Librarian, else `unknown_corpus`) */ corpus?: string;
   /** words only: skip the semantic search (faster, deterministic) */ lexical?: boolean;
   /** without an allow-list: search every registered library whatever the directory (the CLI's `--all`). With one it changes nothing: the allow-list already is the whole scope. */ all?: boolean;
@@ -377,7 +377,7 @@ export interface Librarian {
   /** Is semantic search answering? `doctor()` = every visible library in scope; `doctor(id)` = one. */
   doctor(id?: string): Promise<DoctorResult>;
   /** Build or refresh the neural vectors of one library (what `nexus-librarian index <id>` does after reading the documents): embeds the passages that have no vector yet and reuses the others; `force` embeds everything again. Call `refresh(id)` first when documents changed. Needs an `embedding` block; with none the state is `none`. An interrupted or failed run keeps what it embedded. One indexer per library at a time (the index lock); a busy library is a `failed` error. A `sensitive` library is never sent to an endpoint outside private networks; an endpoint outside them is `refused` here (use `nexus-librarian index --yes`). */
-  embed(id: string, opts?: { force?: boolean; onProgress?: (p: { done: number; total: number; ms: number }) => void }): Promise<EmbedResult>;
+  embed(id: string, opts?: { force?: boolean; onProgress?: (p: { done: number; total: number; ms: number }) => void; /** 0.13.0: called before each wait for a rate limit of the endpoint */ onWait?: (w: RateLimitWait) => void }): Promise<EmbedResult>;
   /** For `"provider": "local"`: keep an index that was built through an embedding service when the built-in embedder reproduces it. A sample of up to 20 stored passages is embedded again and compared with the stored rows byte for byte; when all are identical ONLY the meta file is rewritten (`adopted`), otherwise nothing changes (`differs`, `unusable`). Never automatic. */
   verifyAdopt(id: string): Promise<VerifyAdoptResult>;
   /** The neural leg of each visible library (or of one): provider, model, the files and runtime found and where it looked, the hashes recorded against the ones found, the number of vectors, whether they need to be rebuilt and why, and the load time and resident memory when the model is loaded. Loads nothing; with `hash: true` it reads the two model files once to compare their hashes. */
@@ -534,6 +534,7 @@ export function createLibrarian(opts: LibrarianOptions = {}): Librarian {
     answer: (query, o) => guard(async () => {
       const q = checkQuery(query); const p = parseOptions(o); const cfg = current(); const scoped = target(cfg, p);
       const lib = openLibrary(scoped, env, lo()); const scope = scopeOf(p); const meta = metaOf(scoped, lib.plan(scope).searched.map((e) => e.id), p);
+      const reads = answerReads(scoped.answer); if (p.k === undefined && reads.passagesSet) p.k = reads.passages;   // (before `engine`: a dedupe widens its candidate list by the number of passages kept)
       const r = await lib.ask(q, engine(p, scope, meta)); const gv = lib.graph(r.hits, r.plan);
       const searched = r.plan.searched.map((e) => e.id); const sources = r.answer.sources.map(toSource);
       return { query, answer: { text: r.answer.text, mode: r.answer.mode, sources: r.answer.sources.map(toSource), ...(r.answer.note ? { note: r.answer.note } : {}) }, sources, hits: r.hits.map(toHit), searched, notSearched: r.plan.notSearched.map((e) => e.id), ...toNotExtracted(lib.pending(r.plan)), ...(r.better ? { better: { corpus: r.better.corpus, file: r.better.rel } } : {}), ...(r.note ? { note: r.note } : {}), ...(r.rerank ? { rerank: { ...r.rerank } } : {}), ...(gv ? { graph: gv.graph, related: gv.related, ...(gv.note ? { graphNote: gv.note } : {}) } : {}) };
@@ -598,7 +599,7 @@ export function createLibrarian(opts: LibrarianOptions = {}): Librarian {
       const cfg = current(); const c = cfg.corpora.find((x) => x.id === id); if (!c) throw unknownCorpusError(id, cfg);
       const store = storeRoot(cfg, env);
       try {
-        const r = await withLibraryLock(store, id, () => embedIndex(c, cfg, store, env, { ...(o?.force ? { force: true } : {}), ...(o?.onProgress ? { onProgress: o.onProgress } : {}), local: localOpts }), { env });
+        const r = await withLibraryLock(store, id, () => embedIndex(c, cfg, store, env, { ...(o?.force ? { force: true } : {}), ...(o?.onProgress ? { onProgress: o.onProgress } : {}), ...(o?.onWait ? { onWait: o.onWait } : {}), local: localOpts }), { env });
         return { id: r.corpus, state: r.state, total: r.total, reused: r.reused, embedded: r.embedded, ms: r.ms, lines: [...r.lines] };
       } catch (e) { if (e instanceof LibraryBusyError) throw new LibrarianError('failed', e.message); throw e; }
     }),

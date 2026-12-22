@@ -11,7 +11,7 @@ import { chunkText } from '../src/chunk.js';
 import type { CorpusConfig, LibrarianConfig } from '../src/config.js';
 import { doctorReport, formatDoctor } from '../src/doctor.js';
 import { openLibrary } from '../src/library.js';
-import { frontMatterLines, markdownLines } from '../src/mdHygiene.js';
+import { frontMatterLines, markdownLines, MD_HYGIENE_VERSION } from '../src/mdHygiene.js';
 import { metaCorpus } from '../src/metaPhase.js';
 import { formatStatus, libraryStatus } from '../src/status.js';
 import { buildIndex, indexPath, perf, readIndexFile, resetCaches, writeIndexFile, type FileEntry } from '../src/store.js';
@@ -147,9 +147,10 @@ describe('front matter', () => {
     const first = buildIndex(w.corpus, w.store); const after = readIndexFile(indexPath(w.store, 'shop'))!.files;
     const again = ['apostrophe-key.md', 'blank-first.md', 'comment-first.md', 'comment-inside.md', 'dots-close.md', 'namespace-key.md', 'quoted-key.md'];
     expect(first.reparsed).toBe(again.length);
-    for (const rel of rels) { const f = path.join(w.root, rel); if (!again.includes(rel)) expect(after[f], rel).toEqual(files[f]); }   // the others are not read: their entries are the stored ones
+    // the others are not cut again: their entries are the stored ones (0.13.0: one that opens with front matter is looked at once and stamped `fmv`, nothing else of it changes)
+    for (const rel of rels) { const f = path.join(w.root, rel); if (!again.includes(rel)) { const { fmv: _fmv, ...rest } = after[f]!; expect(rest, rel).toEqual(files[f]); } }
     // of those read again only the blank-first file still shows a leading `---`: it is stamped, so that it is not read a third time
-    for (const rel of again) expect(after[path.join(w.root, rel)]!.mdv, rel).toBe(rel === 'blank-first.md' ? 2 : undefined);
+    for (const rel of again) expect(after[path.join(w.root, rel)]!.mdv, rel).toBe(rel === 'blank-first.md' ? MD_HYGIENE_VERSION : undefined);
     const now = passages(w);
     expect(now.filter((p) => p.rel !== 'blank-first.md').map((p) => p.text).join('\n')).not.toMatch(/WI-2[1-68]|---|Pat Example|written by the register|checked by/);
     expect(now.map((p) => p.heading).join('\n')).not.toMatch(/register|checked by/);
@@ -184,6 +185,52 @@ describe('front matter', () => {
     const w = world({ 'note.txt': golden.docs['plain.txt']! });
     expect(passages(w)[0]!.text).toContain('status: released');
     expect(chunkText('/x/a.md', ENTRY('3', 'Title', 'A body sentence that is long enough to be kept.')).map((c) => c.text).join('\n')).toContain('doc_id');
+  });
+});
+
+describe('a page that opens with a rule and speaks to its reader keeps its text (0.13.0)', () => {
+  const PAGES: Record<string, string> = {
+    'warning-list.md': '---\nWarning: amberlock isolate the supply first.\n# Steps\n\n- amberstep close the inlet valve\n- hang the lock\n\n---\n\nAfter the work, remove the lock.\n',
+    'warning-heading.md': '---\n# Safety notice\nWarning: amberheat hot surface, wear gloves.\n---\n\nWait ten minutes before touching the housing.\n',
+    'note-dots.md': '---\nNote: ambernote read this before starting.\n...\n\nThen open the drain.\n',
+    'plain-list.md': '---\nBefore you begin: amberbegin check the guard.\n\n- close the inlet\n---\n\nThen start the motor and watch the gauge.\n',
+  };
+  const WORDS: Record<string, string> = { 'warning-list.md': 'amberlock', 'warning-heading.md': 'amberheat', 'note-dots.md': 'ambernote', 'plain-list.md': 'amberbegin' };
+
+  it('is not front matter: a first key that speaks to the reader, or a list at the left edge under a key with a value', () => {
+    for (const [rel, text] of Object.entries(PAGES)) expect(frontMatterLines(text.split('\n')), rel).toBe(0);
+    for (const k of ['Note', 'NOTE', 'Warning', 'WARNING', 'Caution', 'Danger', 'Important', 'Attention', 'Notice', 'Tip', 'Hint', 'Remember', 'NB', 'Note 2']) expect(frontMatterLines(['---', `${k}: read on`, '---']), k).toBe(0);
+    expect(frontMatterLines(['---', 'status: released', '- a step', '---'])).toBe(0);
+  });
+  it('and these stay front matter: the same words as keys in small letters or further down, and lists that are values', () => {
+    expect(frontMatterLines(['---', 'note: internal', '---'])).toBe(3);
+    expect(frontMatterLines(['---', 'title: A', 'Note: internal', '---'])).toBe(4);
+    expect(frontMatterLines(['---', 'Notes: internal', '---'])).toBe(3);
+    expect(frontMatterLines(['---', 'tags:', '- a', '', '- b', 'owner: x', '---'])).toBe(7);
+    expect(frontMatterLines(['---', 'tags: # the labels', '# one', '- a', '---'])).toBe(5);
+    expect(frontMatterLines(['---', 'tags: &all', '- a', '---'])).toBe(4);
+    expect(frontMatterLines(['---', 'title: a long title', '  that goes on', 'tags:', '  - a', '---'])).toBe(6);
+  });
+  it('its words are found', () => {
+    const w = world(PAGES); const lib = openLibrary(w.cfg, w.env);
+    for (const [rel, word] of Object.entries(WORDS)) expect(lib.search(word)[0]?.rel, rel).toBe(rel);
+  });
+  it('an index stored by 0.12.4, which hid these blocks: they are cut again, other front matter is looked at once and kept, and the next build writes nothing', () => {
+    const entry = ENTRY('7', 'Sharpen the chisel', 'Hold the bevel flat on the stone and draw it towards you in long strokes.');
+    const body = '# Bench\n\n## Vice\n\nOpen the vice until the jaws clear the work piece by a finger.\n';
+    // late.md opens with a rule, is no front matter and has its first passage far down: it must not be read again and again
+    const w = world({ ...PAGES, 'entry.md': entry, 'plain.md': body, 'late.md': `---\n\n\n\n${body}` });
+    // what 0.12.4 stored: the passages after the block it took for front matter
+    const hidden: Record<string, number> = { 'warning-list.md': 8, 'warning-heading.md': 4, 'note-dots.md': 3, 'plain-list.md': 5, 'entry.md': entry.split('\n').indexOf('---', 1) + 1, 'plain.md': 0, 'late.md': 1 };
+    const files: Record<string, FileEntry> = {};
+    for (const [rel, n] of Object.entries(hidden)) { const f = path.join(w.root, rel); const st = fs.statSync(f); const lines = fs.readFileSync(f, 'utf8').split('\n'); const rest = chunkText(f, [...Array.from({ length: n }, () => ''), ...lines.slice(n)].join('\n'), '.md'); files[f] = { mtimeMs: st.mtimeMs, size: st.size, chunks: rest, chunkv: 2 }; }
+    writeIndexFile(indexPath(w.store, 'shop'), w.corpus, files);
+    const first = buildIndex(w.corpus, w.store); const after = readIndexFile(indexPath(w.store, 'shop'))!.files;
+    expect(first.reparsed).toBe(Object.keys(PAGES).length + 1);   // the four hidden pages and late.md
+    for (const [rel, word] of Object.entries(WORDS)) expect(after[path.join(w.root, rel)]!.chunks.map((c) => c.text).join('\n'), rel).toContain(word);
+    expect(after[path.join(w.root, 'entry.md')]).toEqual({ ...files[path.join(w.root, 'entry.md')], fmv: MD_HYGIENE_VERSION });
+    expect(after[path.join(w.root, 'plain.md')]).toEqual(files[path.join(w.root, 'plain.md')]);
+    resetCaches(); expect(buildIndex(w.corpus, w.store).reparsed).toBe(0); expect(perf.indexWrites).toBe(0);
   });
 });
 

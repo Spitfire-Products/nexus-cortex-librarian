@@ -3,7 +3,7 @@
 /** The core every face (CLI, MCP, later HTTP and the TUI /ask) calls: pick corpora, search, answer. No presentation here. */
 import fs from 'node:fs';
 import path from 'node:path';
-import { answer as makeAnswer, isPrivateEndpoint, type Answer } from './answer.js';
+import { answer as makeAnswer, answerReads, isPrivateEndpoint, type Answer } from './answer.js';
 import { loadConfig, storeRoot, type CorpusConfig, type LibrarianConfig } from './config.js';
 import type { NeuralCtx } from './neural.js';
 import type { LocalOpts } from './embed/localEmbedder.js';
@@ -166,7 +166,8 @@ export function openLibrary(cfg: LibrarianConfig = loadConfig(), env: NodeJS.Pro
     plan: (opts = {}) => planSearch(cfg, opts),
     better: (query, hits, plan) => betterElsewhere(cfg, store, env, query, hits, plan),
     pending: (plan) => plan.searched.flatMap((p) => { const c = cfg.corpora.find((x) => x.id === p.id); if (!c) return []; const idx = buildIndex(c, store); return idx.pending > 0 ? [{ corpus: c.id, pending: idx.pending, total: idx.extractTotal }] : []; }),
-    ask: async (query, opts) => { const found = await searchAsync(query, opts); const hits = found.hits; const plan = planSearch(cfg, opts ?? {}); const better = betterElsewhere(cfg, store, env, query, hits, plan); // a library marked `sensitive` never sends a passage to an answer model that is not on this machine or a private network: the answer stays extractive and says so
+    // (0.13.0) a caller that names no `k` gets `answer.passages` passages; without that setting nothing changes
+    ask: async (query, o) => { const reads = answerReads(cfg.answer); const opts = o?.k === undefined && reads.passagesSet ? { ...o, k: reads.passages } : o; const found = await searchAsync(query, opts); const hits = found.hits; const plan = planSearch(cfg, opts ?? {}); const better = betterElsewhere(cfg, store, env, query, hits, plan); // a library marked `sensitive` never sends a passage to an answer model that is not on this machine or a private network: the answer stays extractive and says so
       const sens = plan.searched.some((p) => cfg.corpora.find((c) => c.id === p.id)?.sensitive === true); const blocked = sens && cfg.answer?.provider === 'openai-compatible' && !isPrivateEndpoint(cfg.answer.baseUrl);
       const answer = await makeAnswer(query, hits, blocked ? { ...cfg.answer, provider: 'extractive' } : cfg.answer, env, fetch, plan.searched.map((c) => c.id));
       return { hits, plan, better, ...(found.note ? { note: found.note } : {}), ...(found.rerank ? { rerank: found.rerank } : {}), answer: blocked ? { ...answer, note: 'a library searched here is marked sensitive and the answer model is not on this machine or a private network, so no passage was sent to it; showing the extracted passages' } : answer }; },

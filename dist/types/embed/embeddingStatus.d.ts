@@ -7,7 +7,7 @@ import type { LocalOpts } from './localEmbedder.js';
 export interface EmbeddingStatus {
     /** the library */ id: string; /** none = no embedding block applies; off / invalid = a block that is not used (see `reason`); the other states are those of `status` and `doctor` */
     state: NeuralState;
-    provider: 'local' | 'openai-compatible' | null;
+    provider: 'local' | 'openai-compatible' | 'gemini' | null;
     model?: string;
     engine: NeuralReport['engine'];
     reason?: string; /** the one thing to do about it */

@@ -10,10 +10,11 @@ import {
   pageReadReport,
   pdfCopyReport,
   probeVisionReport
-} from "./chunk-FTLJXQ7Y.js";
+} from "./chunk-VN7QG3ZU.js";
 import {
   DEFAULT_LOAD_TIMEOUT_MS,
   LibrarianError,
+  answerReads,
   answerSettings,
   buildIndex,
   chunkKeys,
@@ -63,7 +64,7 @@ import {
   sgrepTimeoutMs,
   storeRoot,
   toEmbedError
-} from "./chunk-ZRNEHJKG.js";
+} from "./chunk-I6TNPFRJ.js";
 import {
   DEFAULT_FIELD_NAMES,
   LEGACY_SETUP_EXTENSIONS,
@@ -102,6 +103,17 @@ var hostOf = (baseUrl) => {
   }
 };
 function answerLegOf(cfg, c, env = process.env) {
+  const leg = answerModeOf(cfg, c, env);
+  return cfg.answer ? { ...leg, reads: answerReads(cfg.answer) } : leg;
+}
+function readsLine(a) {
+  const r = a.reads;
+  if (!r) return null;
+  const parts = [`up to ${r.passages} passages (${r.passagesSet ? "answer.passages" : "the default"}; -k / k of a call wins)`];
+  if (a.mode === "model") parts.push(r.maxPassageChars === null ? "each in full" : `each cut to ${r.maxPassageChars} characters`, `at most ${r.maxContextChars} characters together`);
+  return `answer reads: ${parts.join(", ")}${r.problems.length ? `; ${r.problems.join("; ")} (ignored)` : ""}`;
+}
+function answerModeOf(cfg, c, env) {
   const a = cfg.answer;
   if (!a || a.provider !== "openai-compatible") return { mode: "extractive", why: "not-configured", note: "extractive (no answer model configured: the best sentences of the passages, cited; nothing leaves this machine)" };
   const host = hostOf(a.baseUrl);
@@ -174,6 +186,8 @@ function summarizeLevels(rows) {
 }
 function formatLevelDetails(d, indent) {
   const lines = [`${indent}answer: ${d.answerLeg.note}`];
+  const reads = readsLine(d.answerLeg);
+  if (reads) lines.push(`${indent}${reads}`);
   if (d.notConfigured.length) lines.push(`${indent}not configured: ${d.notConfigured.join("; ")}`);
   lines.push(`${indent}next level: ${d.nextLevel}`);
   return lines;
@@ -661,7 +675,7 @@ function formatNeural(id, n, sgrep) {
   const detail = `${n.model ?? ""}${n.dim ? `, ${n.dim}-d ${n.quantize}` : ""}${n.host ? `, ${n.host}` : ""}`;
   const ms = n.probe ? `${String(n.probe.ms).padStart(6)} ms  ` : "";
   const head = (word) => `  neural ${word.padEnd(7)} ${ms}`;
-  const local = n.provider === "local" ? formatLocal(n) : [];
+  const local = n.provider === "local" ? formatLocal(n) : n.task ? [`    task types (provider "gemini"): passages ${n.task.document} with the document's title, questions ${n.task.query}`] : [];
   switch (n.state) {
     case "off":
       return [`  neural embeddings off: ${n.reason ?? "not used"}`];
@@ -813,6 +827,7 @@ async function verifyAdopt(corpus, cfg, store, env, o = {}) {
     const info2 = getLocalEmbedder(s.local, o.local).loadedInfo;
     return res({ state: "already", rows, lines: [`${id}: the stored vectors were already built by the built-in embedder${meta.adoptedFrom ? ` (adopted from ${meta.adoptedFrom.endpointHost} on ${meta.adoptedFrom.at.slice(0, 10)})` : ""}.${info2 ? "" : " Nothing was checked now."}`] });
   }
+  if (meta.task) return res({ state: "unusable", rows, lines: [`${id}: the stored vectors were built with Gemini task types (provider "gemini"), which the built-in embedder cannot reproduce. ${rebuild}`] });
   if (meta.model !== s.model) return res({ state: "unusable", rows, lines: [`${id}: the stored vectors name the model ${meta.model} and the settings name ${s.model}. ${rebuild}`] });
   if ((meta.prefixes?.document ?? "") !== s.documentPrefix) return res({ state: "unusable", rows, lines: [`${id}: the document prefix differs from the one the stored vectors were built with. ${rebuild}`] });
   if (meta.quantize !== s.quantize) return res({ state: "unusable", rows, lines: [`${id}: the stored rows are ${meta.quantize} and the settings say ${s.quantize}. ${rebuild}`] });
@@ -1035,4 +1050,4 @@ export {
   documentsCsv,
   formatDocuments
 };
-//# sourceMappingURL=chunk-JC6ICIC2.js.map
+//# sourceMappingURL=chunk-YBONWVUQ.js.map

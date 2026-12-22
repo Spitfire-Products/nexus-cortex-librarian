@@ -1,3 +1,9 @@
+/** The honest report of which level an install runs at (`status`, `doctor`, the facade's `list()` and the HTTP `/health`). `level.ts` says which RETRIEVAL level a library is at (1 = word matching, plus sgrep when it works;
+ *  2 = neural embeddings answer too). This file adds the other half: which ANSWER mode a library gets (extractive, or a model answer through a configured endpoint, and whether that endpoint is private), what is NOT configured,
+ *  and one line on how to reach the next level, per library and for the install as a whole. It only READS the configuration and the facts `status` / `doctor` already hold: no search, no answer, no network, and no change of behaviour.
+ *  The answer rule is the one `Library.ask` applies (library.ts): a model answer needs an `answer` block with provider openai-compatible, a baseUrl and a model; a library marked `sensitive` never sends a passage to an endpoint that is
+ *  not on this machine or a private network. Hosts are shown, never full URLs and never a key. */
+import { type AnswerReads } from './answer.js';
 import type { CorpusConfig, LibrarianConfig, SemanticEngine } from './config.js';
 import type { Level, NeuralLeg, SgrepLeg } from './level.js';
 /** How a library's answers are made. `extractive`: the best sentences of the passages, no model, nothing leaves the machine. `model`: a model writes the answer from the passages through `host`. */
@@ -10,9 +16,12 @@ export interface AnswerLeg {
     problem?: string;
     /** only with `model` and an `apiKeyEnv` that is not set in the environment */ keyMissing?: true;
     /** the sentence the `answer:` line shows */ note: string;
+    /** 0.13.0, only with an `answer` block: what an answer reads (the effective values) */ reads?: AnswerReads;
 }
 /** The answer mode `ask` would use for this library (the same decision as library.ts), with the reason when it is extractive. */
 export declare function answerLegOf(cfg: LibrarianConfig, c: Pick<CorpusConfig, 'sensitive'>, env?: NodeJS.ProcessEnv): AnswerLeg;
+/** The `answer reads:` line: the effective values. The two character limits are said only where a model is sent the passages. */
+export declare function readsLine(a: AnswerLeg): string | null;
 export interface LevelDetails {
     /** how answers are made for this library */ answerLeg: AnswerLeg;
     /** what is not set up, one short phrase each: sgrep missing, no `embedding` block (or it is switched off), no answer model */ notConfigured: string[];

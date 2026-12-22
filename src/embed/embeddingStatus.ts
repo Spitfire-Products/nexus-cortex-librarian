@@ -14,7 +14,7 @@ import { localFacts } from './localStatus.js';
 
 export interface EmbeddingStatus {
   /** the library */ id: string; /** none = no embedding block applies; off / invalid = a block that is not used (see `reason`); the other states are those of `status` and `doctor` */ state: NeuralState;
-  provider: 'local' | 'openai-compatible' | null; model?: string; engine: NeuralReport['engine']; reason?: string; /** the one thing to do about it */ fix?: string;
+  provider: 'local' | 'openai-compatible' | 'gemini' | null; model?: string; engine: NeuralReport['engine']; reason?: string; /** the one thing to do about it */ fix?: string;
   /** stored vectors: how many rows, how many passages of the library have one, how many passages there are */ vectors: { rows: number; embedded: number; passages: number };
   /** true when the stored vectors cannot answer for the current settings (or the files found), and why */ needsReindex: boolean; reindexReason?: string;
   /** the built-in embedder only: the files and the runtime found, the hashes recorded and found, the load time and resident memory */ local?: NeuralReport['local'] & { /** the weights and tokenizer hashes were computed for this call */ hashed?: boolean };

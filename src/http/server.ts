@@ -148,7 +148,7 @@ export function createHttpServer(o: HttpServerOptions): LibrarianHttpServer {
   const tokens = new OpenTokens(limits.openTtlMs, limits.openPerKey, limits.openTotal, now);
   const config = (): LibrarianConfig => o.config ?? loadConfig(env, o.cwd ?? process.cwd());
   const librarianFor = (key: AuthKey, extractiveOnly = false): { lib: Librarian; cfg: LibrarianConfig } => {
-    const cfg0 = config(); let cfg = cfg0; if (extractiveOnly) { const { answer: _a, ...rest } = cfg0; void _a; cfg = rest; }
+    const cfg0 = config(); let cfg = cfg0; if (extractiveOnly) { const { answer: a, ...rest } = cfg0; cfg = a?.passages !== undefined ? { ...rest, answer: { provider: 'extractive', passages: a.passages } } : rest; }   // (no model, but the number of passages still holds)
     return { lib: createLibrarian({ config: cfg, env, allowedCorpora: key.libraries, ...(o.cwd ? { cwd: o.cwd } : {}) }), cfg: cfg0 };
   };
 

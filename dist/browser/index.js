@@ -261,16 +261,27 @@ var PLAIN_KEY = "[\\p{L}_][\\p{L}\\p{N}_ .\\-()/'\u2019]{0,63}";
 var KEY_LINE = new RegExp(`^(?:${PLAIN_KEY}(?::${PLAIN_KEY})*|(?:"(?:[^"\\\\]|\\\\.){1,64}"|'(?:[^']|''){1,64}')[ \\t]*):(?:[ \\t]|$)`, "u");
 var COMMENT_LINE = /^#/;
 var MORE_LINE = /^(?:[ \t]*$|[ \t]+\S|-(?:[ \t]|$))/;
+var LEFT_LIST_ITEM = /^-(?:[ \t]|$)/;
+var OPENS_A_VALUE = /^(?:$|[#&!])/;
+var READER_WORDS = ["Note", "Warning", "Caution", "Danger", "Important", "Attention", "Notice", "Tip", "Hint", "Remember", "NB"];
+var TO_THE_READER = new RegExp(`^(?:${[...new Set(READER_WORDS.flatMap((x) => [x, x.toUpperCase()]))].join("|")})(?: \\d{1,3})?[ \\t]*:`);
 function frontMatterLines(lines) {
   if (!RULE_LINE.test((lines[0] ?? "").replace(/^\uFEFF/, ""))) return 0;
   const end = Math.min(lines.length, FRONT_MATTER_MAX_LINES);
   let i = 1;
   while (i < end && COMMENT_LINE.test(lines[i])) i++;
-  if (i >= end || !KEY_LINE.test(lines[i])) return 0;
-  for (i++; i < end; i++) {
+  if (i >= end || !KEY_LINE.test(lines[i]) || TO_THE_READER.test(lines[i])) return 0;
+  let listMayFollow = false;
+  for (; i < end; i++) {
     const l = lines[i];
     if (CLOSE_LINE.test(l)) return i + 1;
-    if (!KEY_LINE.test(l) && !MORE_LINE.test(l) && !COMMENT_LINE.test(l)) return 0;
+    const key = KEY_LINE.exec(l);
+    if (key) {
+      listMayFollow = OPENS_A_VALUE.test(l.slice(key[0].length).trim());
+      continue;
+    }
+    if (!MORE_LINE.test(l) && !COMMENT_LINE.test(l)) return 0;
+    if (LEFT_LIST_ITEM.test(l) && !listMayFollow) return 0;
   }
   return 0;
 }

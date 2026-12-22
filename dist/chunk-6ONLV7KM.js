@@ -5,17 +5,18 @@ import {
   listDocuments,
   metaFieldsOf,
   verifyAdopt
-} from "./chunk-JC6ICIC2.js";
+} from "./chunk-YBONWVUQ.js";
 import {
   LibraryBusyError,
   SetupError,
   isReadOnly,
   refreshCorpus,
   withLibraryLock
-} from "./chunk-FTLJXQ7Y.js";
+} from "./chunk-VN7QG3ZU.js";
 import {
   DEFAULT_LOAD_TIMEOUT_MS,
   LibrarianError,
+  answerReads,
   applySgrepPath,
   coldWaitOf,
   configFiles,
@@ -46,7 +47,7 @@ import {
   unknownCorpusError,
   validateMetaFilter,
   vectorCompat
-} from "./chunk-ZRNEHJKG.js";
+} from "./chunk-I6TNPFRJ.js";
 import {
   resolveMetadata
 } from "./chunk-GWO4SI2K.js";
@@ -284,6 +285,8 @@ function createLibrarian(opts = {}) {
       const lib = openLibrary(scoped, env, lo());
       const scope = scopeOf(p);
       const meta = metaOf(scoped, lib.plan(scope).searched.map((e) => e.id), p);
+      const reads = answerReads(scoped.answer);
+      if (p.k === void 0 && reads.passagesSet) p.k = reads.passages;
       const r = await lib.ask(q, engine(p, scope, meta));
       const gv = lib.graph(r.hits, r.plan);
       const searched = r.plan.searched.map((e) => e.id);
@@ -366,7 +369,7 @@ function createLibrarian(opts = {}) {
       if (!c) throw unknownCorpusError(id, cfg);
       const store = storeRoot(cfg, env);
       try {
-        const r = await withLibraryLock(store, id, () => embedIndex(c, cfg, store, env, { ...o?.force ? { force: true } : {}, ...o?.onProgress ? { onProgress: o.onProgress } : {}, local: localOpts }), { env });
+        const r = await withLibraryLock(store, id, () => embedIndex(c, cfg, store, env, { ...o?.force ? { force: true } : {}, ...o?.onProgress ? { onProgress: o.onProgress } : {}, ...o?.onWait ? { onWait: o.onWait } : {}, local: localOpts }), { env });
         return { id: r.corpus, state: r.state, total: r.total, reused: r.reused, embedded: r.embedded, ms: r.ms, lines: [...r.lines] };
       } catch (e) {
         if (e instanceof LibraryBusyError) throw new LibrarianError("failed", e.message);
@@ -466,4 +469,4 @@ export {
   CONTRACT_VERSION,
   createLibrarian
 };
-//# sourceMappingURL=chunk-5NUYOD7S.js.map
+//# sourceMappingURL=chunk-6ONLV7KM.js.map

@@ -13,6 +13,15 @@ export declare const DEFAULT_LOCAL_BATCH = 8;
 export declare const DEFAULT_LOCAL_MAX_TOKENS = 512;
 export declare const DEFAULT_LOCAL_QUERY_TIMEOUT_MS = 8000;
 export declare const DEFAULT_LOCAL_INDEX_TIMEOUT_MS = 120000;
+/** 0.13.0, `provider: "gemini"`: the API's own address (a `baseUrl` replaces it, for a proxy), the task types sent, and the limits of one request. */
+export declare const GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
+export declare const GEMINI_DOCUMENT_TASK = "RETRIEVAL_DOCUMENT";
+export declare const GEMINI_QUERY_TASK = "RETRIEVAL_QUERY";
+export declare const GEMINI_MAX_BATCH = 100;
+export declare const GEMINI_MAX_TEXT_CHARS = 8000;
+export declare const GEMINI_MAX_TITLE_CHARS = 200;
+/** 0.13.0: how long one `index` run of a library waits in all for a rate limit (`embedding.rateLimitWaitMs`). */
+export declare const DEFAULT_RATE_LIMIT_WAIT_MS = 600000;
 /** The host name recorded in the vectors of the built-in embedder (there is no endpoint). */
 export declare const LOCAL_HOST = "in-process";
 /** The settings of the built-in embedder (`provider: "local"`). */
@@ -26,7 +35,8 @@ export interface LocalSettings {
     precision?: string;
 }
 export interface EmbeddingSettings {
-    /** absent = openai-compatible (settings built by hand before the built-in embedder existed) */ provider?: 'openai-compatible' | 'local'; /** only with provider "local" */
+    /** absent = openai-compatible (settings built by hand before the built-in embedder existed) */ provider?: 'openai-compatible' | 'local' | 'gemini'; /** endpoints only: the most `index` waits for a rate limit in one run (default 600000 ms) */
+    rateLimitWaitMs?: number; /** only with provider "local" */
     local?: LocalSettings;
     /** empty for the built-in embedder */ baseUrl: string; /** host[:port] of baseUrl: all that is ever stored or printed of it (a URL may carry a path or a token) */
     host: string; /** loopback or private network: passages may go there without --yes (the built-in embedder: always, nothing leaves the process) */
@@ -70,6 +80,8 @@ export declare class EmbedError extends Error {
     readonly state: 'timeout' | 'error';
     readonly status?: number | undefined;
     readonly fix?: string | undefined;
+    rateLimited?: true; /** 0.13.0, only with `rateLimited`: how long the endpoint asked to wait */
+    retryAfterMs?: number;
     constructor(state: 'timeout' | 'error', message: string, status?: number | undefined, /** the one thing to do about it (the built-in embedder: an install line, the files to copy) */ fix?: string | undefined);
 }
 export interface EmbedCall {
@@ -81,9 +93,14 @@ export interface EmbedCall {
     backoffMs?: number;
     fetchFn?: typeof fetch;
     sleep?: (ms: number) => Promise<void>;
+    /** 0.13.0, `provider: "gemini"`: what the texts are (default: passages of documents) and, for passages, the title of the document each one is from */ task?: 'query' | 'document';
+    titles?: ReadonlyArray<string | undefined>;
+    /** 0.13.0: hand a rate limit (429, or 503 with a time to come back) back at once, with `retryAfterMs`, instead of retrying it here (`index` waits those out itself) */ deferRateLimit?: boolean;
 }
 export { l2normalize } from './embed/vecmath.js';
-/** POST {baseUrl}/embeddings with `{ model, input: [...], dimensions? }`; returns one L2-normalised vector per input, in order. 429 and 5xx are retried with a doubling wait (bounded by the call's time limit and `retries`);
+/** How long a 429 / 503 asks to be left alone, in ms (undefined = it did not say): the `Retry-After` header (seconds or a date), else the `retryDelay` of a Google error body. Only that number is ever taken from the body. */
+export declare function retryAfterOf(header: string | null, body: string, now?: number): number | undefined;
+/** POST {baseUrl}/embeddings with `{ model, input: [...], dimensions? }` (provider `gemini`: Google's own shape, see `requestOf`); returns one L2-normalised vector per input, in order. 429 and 5xx are retried with a doubling wait (bounded by the call's time limit and `retries`);
  *  nothing else is retried. Throws EmbedError. */
 export declare function embedTexts(s: EmbeddingSettings, texts: string[], o: EmbedCall): Promise<Float32Array[]>;
 /** A failure of the built-in embedder as the error the rest of the package already knows: a timeout stays a timeout, everything else is an error, and the one-line fix travels with it. */

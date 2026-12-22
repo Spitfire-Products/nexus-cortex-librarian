@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Chunk } from './chunk.js';
 import type { CorpusConfig } from './config.js';
-import type { EmbeddingSettings } from './embed.js';
+import { GEMINI_DOCUMENT_TASK, GEMINI_QUERY_TASK, type EmbeddingSettings } from './embed.js';
 import { indexPath } from './store.js';
 
 export const VECTORS_BIN = 'vectors.bin';
@@ -19,6 +19,10 @@ export const VECTORS_META = 'vectors.meta.json';
 const MAGIC = 'LBV1'; const HEADER = 16;
 const LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
 
+/** 0.13.0: the task types of an index built with `provider: "gemini"`. */
+export interface VectorTask { document: string; query: string }
+/** The task types a settings block sends (undefined = none). */
+export const taskOf = (s: EmbeddingSettings): VectorTask | undefined => (s.provider === 'gemini' ? { document: GEMINI_DOCUMENT_TASK, query: GEMINI_QUERY_TASK } : undefined);
 /** What makes the vectors of the built-in embedder what they are: the runtime, the weights file and the tokenizer (by hash: another conversion of the same model gives different numbers), how the hidden states are pooled, the longest text, and the label of the precision. */
 export interface EmbedderIdentity { runtime: string; modelFile: string; modelSha256: string; tokenizerSha256: string; pooling: 'cls' | 'mean'; maxTokens: number; precision?: string }
 /** How an index built through an embedding service was taken over by the built-in embedder (`index --verify-adopt`): where the rows came from and what the check found. */
@@ -26,7 +30,8 @@ export interface AdoptedFrom { endpointHost: string; at: string; /** passages re
 /** vectors.meta.json. The fields after `buildId` are optional and only written by the built-in embedder (`provider: "local"`); a file without `provider` was built through an endpoint. Old readers ignore them. */
 export interface VectorMeta {
   version: 1; model: string; endpointHost: string; dim: number; quantize: 'int8' | 'float32'; count: number; keys: string[]; prefixes: { query: string; document: string }; builtAt: string; buildId: string;
-  provider?: 'openai-compatible' | 'local'; runtime?: string; modelFile?: string; modelSha256?: string; tokenizerSha256?: string; pooling?: 'cls' | 'mean'; maxTokens?: number; precision?: string; adoptedFrom?: AdoptedFrom;
+  /** 0.13.0, only with `provider: "gemini"`: the task types the passages were embedded with and the questions are meant to be embedded with. Absent = no task type was sent */ task?: VectorTask;
+  provider?: 'openai-compatible' | 'local' | 'gemini'; runtime?: string; modelFile?: string; modelSha256?: string; tokenizerSha256?: string; pooling?: 'cls' | 'mean'; maxTokens?: number; precision?: string; adoptedFrom?: AdoptedFrom;
 }
 
 export const vectorDir = (storeDir: string, corpusId: string): string => path.dirname(indexPath(storeDir, corpusId));
@@ -101,7 +106,7 @@ export function float32Bytes(v: Float32Array): Uint8Array { const out = new Uint
 export const encodeRow = (v: Float32Array, quantize: 'int8' | 'float32'): Uint8Array => (quantize === 'int8' ? quantizeInt8(v) : float32Bytes(v));
 
 export interface VectorRow { key: string; raw: Uint8Array }
-export interface VectorInfo { model: string; endpointHost: string; dim: number; quantize: 'int8' | 'float32'; prefixes: { query: string; document: string }; /** the built-in embedder's identity (absent for an endpoint) */ embedder?: EmbedderIdentity; adoptedFrom?: AdoptedFrom }
+export interface VectorInfo { model: string; endpointHost: string; dim: number; quantize: 'int8' | 'float32'; prefixes: { query: string; document: string }; /** 0.13.0: set by `provider: "gemini"` */ task?: VectorTask; /** the built-in embedder's identity (absent for an endpoint) */ embedder?: EmbedderIdentity; adoptedFrom?: AdoptedFrom }
 
 /** Write the whole store: vectors.bin first, vectors.meta.json (the commit marker) second, each through a temp file and a rename. */
 export function writeVectors(storeDir: string, corpusId: string, rows: VectorRow[], info: VectorInfo): VectorMeta {
@@ -111,6 +116,7 @@ export function writeVectors(storeDir: string, corpusId: string, rows: VectorRow
   rows.forEach((r, i) => { if (r.raw.length !== rowBytes) throw new Error('vector row has the wrong length'); buf.set(r.raw, HEADER + i * rowBytes); });
   const e = info.embedder;
   const meta: VectorMeta = { version: 1, model: info.model, endpointHost: info.endpointHost, dim: info.dim, quantize: info.quantize, count: rows.length, keys: rows.map((r) => r.key), prefixes: info.prefixes, builtAt: new Date().toISOString(), buildId,
+    ...(info.task ? { provider: 'gemini' as const, task: info.task } : {}),
     ...(e ? { provider: 'local' as const, runtime: e.runtime, modelFile: e.modelFile, modelSha256: e.modelSha256, tokenizerSha256: e.tokenizerSha256, pooling: e.pooling, maxTokens: e.maxTokens, ...(e.precision ? { precision: e.precision } : {}) } : {}), ...(info.adoptedFrom ? { adoptedFrom: info.adoptedFrom } : {}) };
   putFile(dir, VECTORS_BIN, buf); putFile(dir, VECTORS_META, JSON.stringify(meta)); forgetVectors(storeDir, corpusId);
   return meta;
@@ -143,8 +149,15 @@ export function localIdentityMismatch(meta: Pick<VectorMeta, 'pooling' | 'maxTok
   if (found?.runtime && meta.runtime && name(found.runtime) !== name(meta.runtime)) return `the runtime changed (${name(meta.runtime)} -> ${name(found.runtime)})`;
   return null;
 }
-const providerOf = (m: VectorMeta): 'openai-compatible' | 'local' => m.provider ?? 'openai-compatible';
-const settingsProvider = (s: EmbeddingSettings): 'openai-compatible' | 'local' => s.provider ?? 'openai-compatible';
+const providerOf = (m: VectorMeta): 'openai-compatible' | 'local' | 'gemini' => m.provider ?? 'openai-compatible';
+const settingsProvider = (s: EmbeddingSettings): 'openai-compatible' | 'local' | 'gemini' => s.provider ?? 'openai-compatible';
+/** Why the way the passages were embedded and the way questions would be embedded now do not match (null = they do). */
+export function taskMismatch(meta: Pick<VectorMeta, 'task'>, s: EmbeddingSettings): string | null {
+  const was = meta.task?.document; const now = taskOf(s);
+  if (was === now?.document) return null;
+  if (now) return `the passages were embedded ${was ? `as ${was}` : 'without a task type'} and provider "gemini" embeds questions as ${now.query}: the two do not match`;
+  return `the passages were embedded as ${was} (provider "gemini") and these settings embed questions without a task type: the two do not match`;
+}
 
 /** Why stored vectors cannot answer for these settings (null = they can). Model, dimension and document prefix change what a vector means; the host is part of it so that a configuration file cannot redirect questions to another server until `index` has been run for it.
  *  With the built-in embedder the vectors must also have been made by it (never rows of another embedder, even of the same model name) and, where both sides recorded them, with the same pooling, text length and
@@ -157,12 +170,13 @@ export function vectorCompat(meta: VectorMeta, s: EmbeddingSettings, found?: Fou
   if (now === 'local' && was !== 'local') return `these vectors were built through an embedding service (${meta.endpointHost}), not by the built-in embedder`;
   if (now !== 'local' && was === 'local') return 'these vectors were built by the built-in embedder, and the settings now name an endpoint';
   if (now === 'local') { const m = localIdentityMismatch(meta, s, found); if (m) return m; }
+  else { const m = taskMismatch(meta, s); if (m) return m; }
   if (meta.endpointHost !== s.host) return `the endpoint changed (${meta.endpointHost} -> ${s.host})`;
   return null;
 }
 /** Can `index` carry these vectors over? Same as vectorCompat without the host (running `index` is what confirms a new host) and with the same storage format; never across embedders (a service and the built-in one, or two different weights files). */
 export function vectorReusable(meta: VectorMeta, s: EmbeddingSettings, found?: FoundIdentity): boolean {
-  return meta.model === s.model && (!s.dimensions || meta.dim === s.dimensions) && (meta.prefixes?.document ?? '') === s.documentPrefix && meta.quantize === s.quantize
+  return meta.model === s.model && (!s.dimensions || meta.dim === s.dimensions) && (meta.prefixes?.document ?? '') === s.documentPrefix && meta.quantize === s.quantize && meta.task?.document === taskOf(s)?.document
     && providerOf(meta) === settingsProvider(s) && (settingsProvider(s) !== 'local' || localIdentityMismatch(meta, s, found) === null);
 }
 

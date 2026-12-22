@@ -227,7 +227,7 @@ function formatNeural(id: string, n: NeuralReport, sgrep: string | null): string
   const detail = `${n.model ?? ''}${n.dim ? `, ${n.dim}-d ${n.quantize}` : ''}${n.host ? `, ${n.host}` : ''}`;
   const ms = n.probe ? `${String(n.probe.ms).padStart(6)} ms  ` : '';
   const head = (word: string): string => `  neural ${word.padEnd(7)} ${ms}`;
-  const local = n.provider === 'local' ? formatLocal(n) : [];
+  const local = n.provider === 'local' ? formatLocal(n) : n.task ? [`    task types (provider "gemini"): passages ${n.task.document} with the document's title, questions ${n.task.query}`] : [];
   switch (n.state) {
     case 'off': return [`  neural embeddings off: ${n.reason ?? 'not used'}`];
     case 'invalid': return [`  neural invalid  the embedding settings cannot be used: ${n.reason}. ${instead.replace(/^./, (x) => x.toUpperCase())} meanwhile.`];

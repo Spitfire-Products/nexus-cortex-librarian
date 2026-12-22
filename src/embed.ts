@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Spitfire-Commercial
 // Copyright (c) 2025-2026 Spitfire Products. See LICENSE and LICENSE-COMMERCIAL.md.
-/** Optional neural embeddings: the settings of an `embedding` block (validated, merged top-level < per-library), the client of an OpenAI-compatible `POST {baseUrl}/embeddings` endpoint
+/** Optional neural embeddings: the settings of an `embedding` block (validated, merged top-level < per-library), the client of an OpenAI-compatible `POST {baseUrl}/embeddings` endpoint and (0.13.0, `provider: "gemini"`) of Google's own `:batchEmbedContents` / `:embedContent` methods, which carry a task type
  *  (a local server or a hosted one) and, for `provider: "local"`, the dispatch to the embedder that runs inside this process (embed/localEmbedder.ts). Nothing here runs unless a block is configured. The API key is read from the environment variable NAMED by `apiKeyEnv` at call time: it is sent in the
  *  Authorization header and nowhere else (never logged, never stored, never in an error message). Package-level kill switch: LIBRARIAN_EMBEDDING=off. */
 import path from 'node:path';
@@ -24,6 +24,15 @@ export const DEFAULT_LOCAL_BATCH = 8;
 export const DEFAULT_LOCAL_MAX_TOKENS = 512;
 export const DEFAULT_LOCAL_QUERY_TIMEOUT_MS = 8000;
 export const DEFAULT_LOCAL_INDEX_TIMEOUT_MS = 120000;
+/** 0.13.0, `provider: "gemini"`: the API's own address (a `baseUrl` replaces it, for a proxy), the task types sent, and the limits of one request. */
+export const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
+export const GEMINI_DOCUMENT_TASK = 'RETRIEVAL_DOCUMENT';
+export const GEMINI_QUERY_TASK = 'RETRIEVAL_QUERY';
+export const GEMINI_MAX_BATCH = 100;
+export const GEMINI_MAX_TEXT_CHARS = 8000;
+export const GEMINI_MAX_TITLE_CHARS = 200;
+/** 0.13.0: how long one `index` run of a library waits in all for a rate limit (`embedding.rateLimitWaitMs`). */
+export const DEFAULT_RATE_LIMIT_WAIT_MS = 600000;
 /** The host name recorded in the vectors of the built-in embedder (there is no endpoint). */
 export const LOCAL_HOST = 'in-process';
 
@@ -34,7 +43,7 @@ export interface LocalSettings {
 }
 
 export interface EmbeddingSettings {
-  /** absent = openai-compatible (settings built by hand before the built-in embedder existed) */ provider?: 'openai-compatible' | 'local'; /** only with provider "local" */ local?: LocalSettings;
+  /** absent = openai-compatible (settings built by hand before the built-in embedder existed) */ provider?: 'openai-compatible' | 'local' | 'gemini'; /** endpoints only: the most `index` waits for a rate limit in one run (default 600000 ms) */ rateLimitWaitMs?: number; /** only with provider "local" */ local?: LocalSettings;
   /** empty for the built-in embedder */ baseUrl: string; /** host[:port] of baseUrl: all that is ever stored or printed of it (a URL may carry a path or a token) */ host: string; /** loopback or private network: passages may go there without --yes (the built-in embedder: always, nothing leaves the process) */ private: boolean;
   model: string; apiKeyEnv?: string; dimensions?: number; queryPrefix: string; documentPrefix: string; batch: number;
   /** the time one embedding call may take: the configured timeoutMs, else 4 s for a query and 30 s for an indexing batch */ queryTimeoutMs: number; indexTimeoutMs: number;
@@ -71,8 +80,9 @@ export function resolveEmbedding(cfg: LibrarianConfig, corpus: CorpusConfig, env
   if (engine === 'sgrep') return { kind: 'off', reason: 'the engine for this library is sgrep' };
   const b: EmbeddingConfig = { ...cfg.embedding, ...(own && typeof own === 'object' ? own : {}) };
   const bad = (reason: string): ResolvedEmbedding => ({ kind: 'invalid', reason });
-  if (b.provider !== undefined && b.provider !== 'openai-compatible' && b.provider !== 'local') return bad('provider must be "openai-compatible" or "local"');
-  const local = b.provider === 'local'; let url: URL | undefined;
+  if (b.provider !== undefined && b.provider !== 'openai-compatible' && b.provider !== 'local' && b.provider !== 'gemini') return bad('provider must be "openai-compatible", "gemini" or "local"');
+  const local = b.provider === 'local'; const gemini = b.provider === 'gemini'; let url: URL | undefined;
+  if (gemini && (b.baseUrl === undefined || b.baseUrl === '')) b.baseUrl = GEMINI_BASE_URL;
   if (!local) {
     if (typeof b.baseUrl !== 'string' || !b.baseUrl) return bad('baseUrl is required (for example http://127.0.0.1:11434/v1)');
     try { url = new URL(b.baseUrl); } catch { return bad('baseUrl is not a valid URL'); }
@@ -80,9 +90,13 @@ export function resolveEmbedding(cfg: LibrarianConfig, corpus: CorpusConfig, env
     if (url.username || url.password) return bad('baseUrl must not contain a user name or password (put the key in an environment variable and name it in apiKeyEnv)');
   }
   if (typeof b.model !== 'string' || !b.model.trim()) return bad('model is required');
+  const model = gemini ? b.model.trim().replace(/^models\//, '') : b.model.trim();
+  if (gemini && /^gemini-embedding-2/.test(model)) return bad(`${model} takes no task type, so provider "gemini" cannot use it: use gemini-embedding-001, or provider "openai-compatible"`);
   if (b.apiKeyEnv !== undefined && (typeof b.apiKeyEnv !== 'string' || !ENV_NAME.test(b.apiKeyEnv))) return bad('apiKeyEnv must be the NAME of an environment variable (the key itself must never be written in a configuration file)');
   if (b.dimensions !== undefined && !isInt(b.dimensions, 1, 16384)) return bad('dimensions must be a whole number between 1 and 16384');
   if (b.batch !== undefined && !isInt(b.batch, 1, 512)) return bad('batch must be a whole number between 1 and 512');
+  if (gemini && b.batch !== undefined && b.batch > GEMINI_MAX_BATCH) return bad(`batch must be at most ${GEMINI_MAX_BATCH} for provider "gemini"`);
+  if (b.rateLimitWaitMs !== undefined && !isNum(b.rateLimitWaitMs, 0, 86400000)) return bad('rateLimitWaitMs must be between 0 and 86400000');
   if (b.timeoutMs !== undefined && !isNum(b.timeoutMs, 100, 600000)) return bad('timeoutMs must be between 100 and 600000');
   if (b.quantize !== undefined && b.quantize !== 'int8' && b.quantize !== 'float32') return bad('quantize must be "int8" or "float32"');
   if (b.semanticMin !== undefined && !isNum(b.semanticMin, -1, 1)) return bad('semanticMin must be a number between -1 and 1');
@@ -104,9 +118,11 @@ export function resolveEmbedding(cfg: LibrarianConfig, corpus: CorpusConfig, env
   // an embedder inside this process sends nothing anywhere: it is private by construction (a sensitive library may use it); an endpoint is judged by its host name
   const isPrivate = local ? true : isPrivateEndpoint(b.baseUrl);
   if (!local && corpus.sensitive === true && !isPrivate) return { kind: 'invalid', refusal: true, reason: `this library is marked sensitive: its passages and questions may only go to an embedding endpoint on this machine or a private network (${url!.host} is not)` };
+  // (gemini: a block changed over from Google's OpenAI-compatible address still works; its `/openai` part is left off)
   const s: EmbeddingSettings = {
-    provider: local ? 'local' : 'openai-compatible', ...(ls ? { local: ls } : {}),
-    baseUrl: local ? '' : b.baseUrl!.replace(/\/+$/, ''), host: local ? LOCAL_HOST : url!.host, private: isPrivate, model: b.model.trim(), ...(b.apiKeyEnv ? { apiKeyEnv: b.apiKeyEnv } : {}), ...(b.dimensions ? { dimensions: b.dimensions } : {}),
+    provider: local ? 'local' : gemini ? 'gemini' : 'openai-compatible', ...(ls ? { local: ls } : {}), rateLimitWaitMs: b.rateLimitWaitMs ?? DEFAULT_RATE_LIMIT_WAIT_MS,
+    baseUrl: local ? '' : gemini && url!.host === new URL(GEMINI_BASE_URL).host ? b.baseUrl!.replace(/\/+$/, '').replace(/\/openai$/, '') : b.baseUrl!.replace(/\/+$/, ''),
+    host: local ? LOCAL_HOST : url!.host, private: isPrivate, model, ...(b.apiKeyEnv ? { apiKeyEnv: b.apiKeyEnv } : {}), ...(b.dimensions ? { dimensions: b.dimensions } : {}),
     queryPrefix: b.queryPrefix ?? '', documentPrefix: b.documentPrefix ?? '', batch: b.batch ?? (local ? DEFAULT_LOCAL_BATCH : DEFAULT_BATCH),
     queryTimeoutMs: b.timeoutMs ?? (local ? DEFAULT_LOCAL_QUERY_TIMEOUT_MS : DEFAULT_QUERY_TIMEOUT_MS), indexTimeoutMs: b.timeoutMs ?? (local ? DEFAULT_LOCAL_INDEX_TIMEOUT_MS : DEFAULT_INDEX_TIMEOUT_MS), quantize: b.quantize ?? 'int8', semanticMin: b.semanticMin ?? DEFAULT_SEMANTIC_MIN, engine, depth: b.depth ?? DEFAULT_NEURAL_DEPTH, wordsFloor: b.wordsFloor ?? DEFAULT_WORDS_FLOOR,
   };
@@ -114,12 +130,14 @@ export function resolveEmbedding(cfg: LibrarianConfig, corpus: CorpusConfig, env
 }
 
 /** timeout = the endpoint did not answer in time; error = anything else (refused, HTTP error, a reply that is not an embedding list, the wrong dimension). The message never contains the key. */
-export class EmbedError extends Error { constructor(readonly state: 'timeout' | 'error', message: string, readonly status?: number, /** the one thing to do about it (the built-in embedder: an install line, the files to copy) */ readonly fix?: string) { super(message); this.name = 'EmbedError'; } }
+export class EmbedError extends Error { /** 0.13.0: a rate limit handed back to `index`, which waits it out */ rateLimited?: true; /** 0.13.0, only with `rateLimited`: how long the endpoint asked to wait */ retryAfterMs?: number; constructor(readonly state: 'timeout' | 'error', message: string, readonly status?: number, /** the one thing to do about it (the built-in embedder: an install line, the files to copy) */ readonly fix?: string) { super(message); this.name = 'EmbedError'; } }
 
 export interface EmbedCall {
   /** the built-in embedder: a question goes ahead of indexing batches (default index) */ priority?: 'query' | 'index'; /** the built-in embedder: how it is run (tests, hosts) */ local?: LocalOpts;
   env: NodeJS.ProcessEnv; /** the whole call, retries included */ timeoutMs: number; /** extra tries after a 429 or a 5xx (default 2) */ retries?: number; /** first wait before a retry, doubled each time (default 400) */ backoffMs?: number;
   fetchFn?: typeof fetch; sleep?: (ms: number) => Promise<void>;
+  /** 0.13.0, `provider: "gemini"`: what the texts are (default: passages of documents) and, for passages, the title of the document each one is from */ task?: 'query' | 'document'; titles?: ReadonlyArray<string | undefined>;
+  /** 0.13.0: hand a rate limit (429, or 503 with a time to come back) back at once, with `retryAfterMs`, instead of retrying it here (`index` waits those out itself) */ deferRateLimit?: boolean;
 }
 
 export { l2normalize } from './embed/vecmath.js';
@@ -127,25 +145,52 @@ export { l2normalize } from './embed/vecmath.js';
 const redact = (msg: string, key: string | undefined): string => { let m = msg; if (key && key.length >= 4) m = m.split(key).join('***'); return m.replace(/Bearer\s+\S+/gi, 'Bearer ***').slice(0, 160); };
 const isAbort = (e: unknown): boolean => { const n = (e as { name?: string } | null)?.name; return n === 'TimeoutError' || n === 'AbortError'; };
 
-/** POST {baseUrl}/embeddings with `{ model, input: [...], dimensions? }`; returns one L2-normalised vector per input, in order. 429 and 5xx are retried with a doubling wait (bounded by the call's time limit and `retries`);
+/** How long a 429 / 503 asks to be left alone, in ms (undefined = it did not say): the `Retry-After` header (seconds or a date), else the `retryDelay` of a Google error body. Only that number is ever taken from the body. */
+export function retryAfterOf(header: string | null, body: string, now: number = Date.now()): number | undefined {
+  const h = header?.trim();
+  if (h) { if (/^\d+(\.\d+)?$/.test(h)) return Math.round(Number(h) * 1000); const at = Date.parse(h); if (Number.isFinite(at)) return Math.max(0, at - now); }
+  const m = /"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/.exec(body); return m ? Math.round(Number(m[1]) * 1000) : undefined;
+}
+
+/** The request of one call: the OpenAI-compatible shape, or Google's own (one question = `:embedContent`, everything else `:batchEmbedContents`). The key goes into a header, never into the address. */
+function requestOf(s: EmbeddingSettings, texts: string[], o: EmbedCall, key: string | undefined): { url: string; headers: Record<string, string>; body: string; single?: true } {
+  const headers: Record<string, string> = { 'content-type': 'application/json' };
+  if (s.provider !== 'gemini') { if (key) headers['authorization'] = `Bearer ${key}`; return { url: s.baseUrl + '/embeddings', headers, body: JSON.stringify({ model: s.model, input: texts, ...(s.dimensions ? { dimensions: s.dimensions } : {}) }) }; }
+  if (key) headers['x-goog-api-key'] = key;
+  const taskType = o.task === 'query' ? GEMINI_QUERY_TASK : GEMINI_DOCUMENT_TASK; const size = s.dimensions ? { outputDimensionality: s.dimensions } : {}; const method = `${s.baseUrl}/models/${encodeURIComponent(s.model)}`;
+  const content = (t: string): { parts: Array<{ text: string }> } => ({ parts: [{ text: t.slice(0, GEMINI_MAX_TEXT_CHARS) }] });
+  if (o.task === 'query' && texts.length === 1) return { url: `${method}:embedContent`, headers, body: JSON.stringify({ content: content(texts[0]!), taskType, ...size }), single: true };
+  return { url: `${method}:batchEmbedContents`, headers, body: JSON.stringify({ requests: texts.map((t, i) => ({ model: `models/${s.model}`, content: content(t), taskType, ...(o.task !== 'query' && o.titles?.[i] ? { title: o.titles[i]!.slice(0, GEMINI_MAX_TITLE_CHARS) } : {}), ...size })) }) };
+}
+/** Google's replies (`{ embedding: { values } }`, `{ embeddings: [{ values }] }`) as the list the reader below takes. */
+function fromGemini(json: unknown, single: boolean): unknown {
+  const j = json as { embedding?: { values?: unknown }; embeddings?: unknown } | null; const rows = single ? [j?.embedding] : j?.embeddings;
+  return { data: Array.isArray(rows) ? rows.map((r) => ({ embedding: (r as { values?: unknown } | undefined)?.values })) : undefined };
+}
+
+/** POST {baseUrl}/embeddings with `{ model, input: [...], dimensions? }` (provider `gemini`: Google's own shape, see `requestOf`); returns one L2-normalised vector per input, in order. 429 and 5xx are retried with a doubling wait (bounded by the call's time limit and `retries`);
  *  nothing else is retried. Throws EmbedError. */
 export async function embedTexts(s: EmbeddingSettings, texts: string[], o: EmbedCall): Promise<Float32Array[]> {
   if (s.provider === 'local') return embedLocal(s, texts, o);
   const fetchFn = o.fetchFn ?? fetch; const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const retries = o.retries ?? 2; const backoff = o.backoffMs ?? 400; const key = s.apiKeyEnv ? o.env[s.apiKeyEnv] : undefined;
-  const deadline = Date.now() + o.timeoutMs; const url = s.baseUrl + '/embeddings';
-  const body = JSON.stringify({ model: s.model, input: texts, ...(s.dimensions ? { dimensions: s.dimensions } : {}) });
+  const deadline = Date.now() + o.timeoutMs; const { url, headers, body, single } = requestOf(s, texts, o, key);
   for (let attempt = 0; ; attempt++) {
     const left = deadline - Date.now(); if (left <= 0) throw new EmbedError('timeout', `the endpoint did not answer within ${Math.round(o.timeoutMs / 100) / 10} s`);
     let res: Response;
     try {
-      res = await fetchFn(url, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(left), headers: { 'content-type': 'application/json', ...(key ? { authorization: `Bearer ${key}` } : {}) }, body });
+      res = await fetchFn(url, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(left), headers, body });
     } catch (e) {
       if (isAbort(e)) throw new EmbedError('timeout', `the endpoint did not answer within ${Math.round(o.timeoutMs / 100) / 10} s`);
       const cause = (e as { cause?: { code?: string; errors?: Array<{ code?: string }> } } | null)?.cause; const code = cause?.code ?? cause?.errors?.[0]?.code; throw new EmbedError('error', redact(`cannot reach the endpoint${code ? ` (${code})` : ''}`, key));
     }
     if (res.status === 429 || res.status >= 500) {
-      try { await res.arrayBuffer(); } catch { /* the body of an error is not used */ }
+      let text = ''; try { text = (await res.text()).slice(0, 20000); } catch { /* the body of an error is used for nothing but the time it asks for */ }
+      // a rate limit is a 429, or a 503 that says when to come back; a 503 that says nothing is an endpoint that is broken, and is treated as before
+      if (o.deferRateLimit) {
+        const asked = retryAfterOf(res.headers.get('retry-after'), text);
+        if (res.status === 429 || (res.status === 503 && asked !== undefined)) { const e = new EmbedError('error', `HTTP ${res.status} from the endpoint${res.status === 429 ? ' (rate limit)' : ' (not available)'}`, res.status); e.rateLimited = true; if (asked !== undefined) e.retryAfterMs = asked; throw e; }
+      }
       if (attempt >= retries) throw new EmbedError('error', `HTTP ${res.status} from the endpoint`, res.status);
       const ra = Number(res.headers.get('retry-after')); const wait = Math.min(5000, Number.isFinite(ra) && ra > 0 ? ra * 1000 : backoff * 2 ** attempt);
       if (wait >= deadline - Date.now()) throw new EmbedError('error', `HTTP ${res.status} from the endpoint`, res.status);
@@ -154,7 +199,7 @@ export async function embedTexts(s: EmbeddingSettings, texts: string[], o: Embed
     if (!res.ok) { try { await res.arrayBuffer(); } catch { /* ignore */ } throw new EmbedError('error', res.status === 401 || res.status === 403 ? `HTTP ${res.status}: the endpoint refused the credentials (is the variable named in apiKeyEnv set?)` : `HTTP ${res.status} from the endpoint`, res.status); }
     let json: unknown;
     try { json = await res.json(); } catch (e) { if (isAbort(e)) throw new EmbedError('timeout', `the endpoint did not answer within ${Math.round(o.timeoutMs / 100) / 10} s`); throw new EmbedError('error', 'the endpoint answered with something that is not JSON'); }
-    return parseEmbeddings(s, json, texts.length);
+    return parseEmbeddings(s, s.provider === 'gemini' ? fromGemini(json, single === true) : json, texts.length);
   }
 }
 
@@ -191,6 +236,6 @@ function parseEmbeddings(s: EmbeddingSettings, json: unknown, want: number): Flo
 
 /** The query side: the query prefix, then one embedding; short time limit and one retry (a search waits for it). */
 export async function embedQuery(s: EmbeddingSettings, query: string, o: { env: NodeJS.ProcessEnv; fetchFn?: typeof fetch; sleep?: (ms: number) => Promise<void>; local?: LocalOpts }): Promise<Float32Array> {
-  const [v] = await embedTexts(s, [s.queryPrefix + query], { env: o.env, timeoutMs: s.queryTimeoutMs, retries: 1, backoffMs: 150, priority: 'query', ...(o.fetchFn ? { fetchFn: o.fetchFn } : {}), ...(o.sleep ? { sleep: o.sleep } : {}), ...(o.local ? { local: o.local } : {}) });
+  const [v] = await embedTexts(s, [s.queryPrefix + query], { env: o.env, timeoutMs: s.queryTimeoutMs, retries: 1, backoffMs: 150, priority: 'query', task: 'query', ...(o.fetchFn ? { fetchFn: o.fetchFn } : {}), ...(o.sleep ? { sleep: o.sleep } : {}), ...(o.local ? { local: o.local } : {}) });
   return v!;
 }
