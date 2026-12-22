@@ -4,7 +4,7 @@
  *  The answer rule is the one `Library.ask` applies (library.ts): a model answer needs an `answer` block with provider openai-compatible, a baseUrl and a model; a library marked `sensitive` never sends a passage to an endpoint that is
  *  not on this machine or a private network. Hosts are shown, never full URLs and never a key. */
 import { type AnswerReads } from './answer.js';
-import type { CorpusConfig, LibrarianConfig, SemanticEngine } from './config.js';
+import { type CorpusConfig, type LibrarianConfig, type SemanticEngine } from './config.js';
 import type { Level, NeuralLeg, SgrepLeg } from './level.js';
 /** How a library's answers are made. `extractive`: the best sentences of the passages, no model, nothing leaves the machine. `model`: a model writes the answer from the passages through `host`. */
 export interface AnswerLeg {
@@ -18,6 +18,17 @@ export interface AnswerLeg {
     /** the sentence the `answer:` line shows */ note: string;
     /** 0.13.0, only with an `answer` block: what an answer reads (the effective values) */ reads?: AnswerReads;
 }
+/** 0.13.1: the candidate pool of one library, only when a depth is configured for it (`wordDepth`, `fusedDepth`, `embedding.depth`): the values in effect. */
+export interface PoolReport {
+    wordDepth: number; /** only when an `embedding` block applies to the library and can be used */
+    neuralDepth?: number; /** null = no cut: each library hands on what the search takes */
+    fusedDepth: number | null; /** the environment variables that replaced a depth */
+    env?: string[]; /** settings that cannot be used (the default applies to each) */
+    problems?: string[];
+}
+export declare function poolReport(cfg: LibrarianConfig, corpus: CorpusConfig, env?: NodeJS.ProcessEnv): PoolReport | undefined;
+/** The `candidate pool:` line. */
+export declare function poolLine(p: PoolReport): string;
 /** The answer mode `ask` would use for this library (the same decision as library.ts), with the reason when it is extractive. */
 export declare function answerLegOf(cfg: LibrarianConfig, c: Pick<CorpusConfig, 'sensitive'>, env?: NodeJS.ProcessEnv): AnswerLeg;
 /** The `answer reads:` line: the effective values. The two character limits are said only where a model is sent the passages. */

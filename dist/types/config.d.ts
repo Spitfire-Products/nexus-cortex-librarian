@@ -24,7 +24,9 @@ export interface CorpusConfig {
         w: number;
     }; /** floor for the semantic leg (sgrep's absolute semantic score; default 0.30 — calibrate per corpus with `nexus-librarian eval`) */
     semanticMin?: number; /** keyword coverage floor: matched terms must carry this share of the question's rarity mass (default 0.5; a short-document SOP corpus wants 0.35) */
-    minMass?: number; /** SET UP by `addCorpus` (setup.ts): the absolute directory this corpus was made from. A corpus with a root is searched by default only from inside that directory (and is walked by the safe scanner in scan.ts); a corpus without one (a hand-written entry) behaves exactly as before. */
+    minMass?: number; /** 0.13.1: how many passages the word leg proposes to the fusion, 1 to 200 (default 12; LIBRARIAN_LEX_DEPTH wins). Over the top-level `wordDepth` */
+    wordDepth?: number; /** 0.13.1: how many passages of the fused order this library hands on (to the per-document rules, the reranker's window and the result), 1 to 200; a larger `k` of a caller still gets `k`. Unset = as before. Over the top-level `fusedDepth` */
+    fusedDepth?: number; /** SET UP by `addCorpus` (setup.ts): the absolute directory this corpus was made from. A corpus with a root is searched by default only from inside that directory (and is walked by the safe scanner in scan.ts); a corpus without one (a hand-written entry) behaves exactly as before. */
     root?: string; /** ISO timestamp of when `addCorpus` registered it */
     addedAt?: string; /** set only on the built-in corpus: `list` marks it, and indexing keys on indexKey (not file mtimes) */
     builtin?: boolean; /** content key of the corpus: when it changes the stored index is discarded and rebuilt (the built-in corpus uses its MANIFEST hash — mtimes inside node_modules are not reliable) */
@@ -81,9 +83,10 @@ export interface EmbeddingConfig {
     /** 0.12.0, any provider: how many passages the neural leg takes as candidates for the fusion, 1 to 200 (default 24). The best `depth` by similarity are candidates; the list a search returns is admitted as in 0.11.1 (a word match, or a neural score at `semanticMin` or above), and the candidates under `semanticMin` are offered to a reranker only */ depth?: number;
     /** 0.12.0, any provider: when the word leg finds nothing for a question and the neural leg answered, the words are searched once more with this share (0 to 1, default 0.2) of the question's rarity mass required instead of the library's own floor (`minMass`, default 0.5); a passage only that pass finds is offered to a reranker, never to the list */ wordsFloor?: number;
 }
-/** Optional reranking of the fused top passages by a reranker model at a `cohere-compatible` (`POST {baseUrl}/rerank` with `{ model, query, documents, top_n }`) or `tei` (`{ query, texts }`) endpoint. `apiKeyEnv` is the NAME of an environment variable: the key itself is never in a configuration file. `private` (default true): the endpoint host must be this machine or a private network; `false` lets a library that is not `sensitive` use an https endpoint elsewhere. Defaults: topN 24, blend 0.5, maxChars 2000, timeoutMs 6000 (provider `local`: topN 12, timeoutMs 2500). Top level only. */
+/** Optional reranking of the fused top passages by a reranker model at a `cohere-compatible` (`POST {baseUrl}/rerank` with `{ model, query, documents, top_n }`) or `tei` (`{ query, texts }`) endpoint. `apiKeyEnv` is the NAME of an environment variable: the key itself is never in a configuration file. `private` (default true): the endpoint host must be this machine or a private network; `false` lets a library that is not `sensitive` use an https endpoint elsewhere. Defaults: topN 24, blend 0.5, maxChars 2000, timeoutMs 6000 (provider `local`: topN 12, timeoutMs 2500). Top level only.
+ *  0.13.1: `workers-ai` (`POST {baseUrl}/{model}` with `{ query, contexts: [{ text }] }`; README: "A reranker with the Workers AI request shape"). */
 export interface RerankConfig {
-    provider?: 'cohere-compatible' | 'tei' | 'local';
+    provider?: 'cohere-compatible' | 'tei' | 'local' | 'workers-ai';
     baseUrl?: string;
     model?: string;
     apiKeyEnv?: string;
@@ -97,6 +100,10 @@ export interface RerankConfig {
     runtimeDir?: string;
     /** CPU threads of the model run (default 2) */ threads?: number; /** the longest (question, passage) pair, in tokens, 16 to 512 (default 256); the passage is cut, the question is not */
     maxTokens?: number;
+    /** 0.13.1, provider `workers-ai`: the account in the default address (needed unless `baseUrl` is given), or */ accountId?: string; /** the NAME of an environment variable that holds it */
+    accountIdEnv?: string;
+    /** 0.13.1, any provider: what `blend` mixes. `rank` (default) = the position in the fused order with the position in the reranker's; `similarity` = the passage's meaning similarity from the neural leg (0 when it has none) with the reranker's score, both as they come */ blendBy?: 'rank' | 'similarity';
+    /** 0.13.1, any provider: how many of the first passages of the fused order are always in the result (default 3, never more than half of `k`; 0 = none), 0 to 20 */ keepFused?: number;
 }
 /** One pattern of the `graph` block: things the text names by a regular expression (a document number, a part number ...). `regex` is JavaScript syntax; with a capture group the first group is the name, else the whole match. `flags`: some of i, m, s, u. Refused patterns are reported by `doctor`; see graphRegex.ts for the guards. */
 export interface GraphPatternConfig {
@@ -117,7 +124,9 @@ export interface GraphConfig {
     mergeCopies?: boolean;
 }
 export interface LibrarianConfig {
-    corpora: CorpusConfig[];
+    corpora: CorpusConfig[]; /** 0.13.1: the word leg's depth for every library that does not say otherwise (see `CorpusConfig.wordDepth`) */
+    wordDepth?: number; /** 0.13.1: what every library hands on from the fused order, unless it says otherwise (see `CorpusConfig.fusedDepth`) */
+    fusedDepth?: number;
     answer?: AnswerConfig; /** only when an `embedding` block is configured */
     embedding?: EmbeddingConfig; /** only when a top-level `rerank` block is configured */
     rerank?: RerankConfig; /** only when a top-level `graph` block is configured: the optional entity graph for every library that does not say otherwise */
@@ -157,4 +166,16 @@ export declare function loadConfig(env?: NodeJS.ProcessEnv, cwd?: string, builti
 export declare function loadConfigFile(file: string, env?: NodeJS.ProcessEnv, allowedCorpora?: readonly string[] | undefined): LibrarianConfig;
 /** `over` laid on top of `base`, the way a later configuration file is laid on an earlier one: libraries by id (`over` wins), the top-level blocks key by key, `storeDir` and `builtin` from `over` when it has them. */
 export declare function mergeConfigs(base: LibrarianConfig, over: LibrarianConfig): LibrarianConfig;
+/** The word leg's depth when nothing says otherwise. */
+export declare const DEFAULT_WORD_DEPTH = 12;
+/** The most `wordDepth` and `fusedDepth` may be (as `embedding.depth`). */
+export declare const MAX_POOL_DEPTH = 200;
+/** `corpus` with the top-level `wordDepth` / `fusedDepth` filled in where it has none of its own. With neither key at the top level it is `corpus` itself. */
+export declare function withPool(cfg: Pick<LibrarianConfig, 'wordDepth' | 'fusedDepth'>, corpus: CorpusConfig): CorpusConfig;
+/** The one place that reads the two depths of a library: a value that cannot be used is named in `problems` and counts as unset. */
+export declare function poolSettings(c: Pick<CorpusConfig, 'wordDepth' | 'fusedDepth'>): {
+    wordDepth?: number;
+    fusedDepth?: number;
+    problems: string[];
+};
 export declare function storeRoot(cfg: LibrarianConfig, env?: NodeJS.ProcessEnv): string;

@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { answer as makeAnswer, answerReads, isPrivateEndpoint, type Answer } from './answer.js';
-import { loadConfig, storeRoot, type CorpusConfig, type LibrarianConfig } from './config.js';
+import { loadConfig, poolSettings, storeRoot, withPool, type CorpusConfig, type LibrarianConfig } from './config.js';
 import type { NeuralCtx } from './neural.js';
 import type { LocalOpts } from './embed/localEmbedder.js';
 import { search as searchCorpus, searchAsync as searchCorpusAsync, type Hit, type SearchMeta } from './retrieve.js';
@@ -122,11 +122,13 @@ export function openLibrary(cfg: LibrarianConfig = loadConfig(), env: NodeJS.Pro
     const rm = resolveMetadata(cfg, c); if (!rm) return filter ? 'left-out' : undefined;
     return { docs: metaView(store, c.id)?.docs ?? new Map(), ...(filter ? { test: compileMetaFilter(filter, rm) } : {}) };
   };
+  /** How many passages one library hands on: what this search would take (`take`), or with a `fusedDepth` that many, never fewer than the `k` asked for (0.13.1). */
+  const handOn = (c: CorpusConfig, k: number, take: number): number => { const f = poolSettings(c).fusedDepth; return f === undefined ? take : Math.max(k, f); };
   const search = (query: string, opts: SearchOptions = {}): Hit[] => {
     const k = Math.max(1, Math.min(opts.k ?? 6, 20)); const merged: Hit[] = [];
     // lexical: skip the semantic leg for this call (no sgrep process: a caller on a latency budget, e.g. a per-prompt pointer, must never wait on a cold semantic index)
     const take = Math.max(opts.perFile ? k * 4 : k, opts.pool ? Math.min(Math.floor(opts.pool), 60) : 0);
-    for (const c of pick(opts)) { const mo = metaFor(c, opts.meta); if (mo === 'left-out') continue; merged.push(...searchCorpus(opts.lexical ? { ...c, semantic: false } : c, query, take, store, env, mo)); }
+    for (const c of pick(opts)) { const mo = metaFor(c, opts.meta); if (mo === 'left-out') continue; const p = withPool(cfg, c); merged.push(...searchCorpus(opts.lexical ? { ...p, semantic: false } : p, query, handOn(p, k, take), store, env, mo)); }
     const ranked = merged.sort((a, b) => b.score - a.score); const sorted = opts.refine ? opts.refine(ranked) : ranked;
     const kept = opts.perFile ? sorted.filter((h, i) => sorted.slice(0, i).filter((x) => x.file === h.file).length < opts.perFile!) : sorted;
     return kept.slice(0, k).map((h, i) => ({ ...h, n: i + 1 }));
@@ -141,7 +143,7 @@ export function openLibrary(cfg: LibrarianConfig = loadConfig(), env: NodeJS.Pro
     const none: string[] = []; const unread: string[] = [];
     for (const c of picked) {
       const mo = metaFor(c, opts.meta); if (mo === 'left-out') { none.push(c.id); continue; } if (opts.meta && mo && mo.docs.size === 0) unread.push(c.id);
-      const r = await searchCorpusAsync(opts.lexical ? { ...c, semantic: false } : c, cfg, query, take, store, env, ctx, mo); merged.push(...r.hits); if (r.extra) extras.push(...r.extra); if (r.note) notes.push(r.note);
+      const p = withPool(cfg, c); const r = await searchCorpusAsync(opts.lexical ? { ...p, semantic: false } : p, cfg, query, handOn(p, k, take), store, env, ctx, mo); merged.push(...r.hits); if (r.extra) extras.push(...r.extra); if (r.note) notes.push(r.note);
     }
     if (none.length) notes.push(`Not searched because the metadata filter cannot apply (no metadata block): ${none.join(', ')}.`);
     if (unread.length) notes.push(`No document of ${unread.join(', ')} has its metadata read yet, so the metadata filter matched nothing there: run nexus-librarian index.`);

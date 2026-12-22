@@ -22,7 +22,7 @@ import {
   metadataHelp,
   verifyAdopt,
   visionHelp
-} from "./chunk-YBONWVUQ.js";
+} from "./chunk-TCYAO3J7.js";
 import {
   LibraryBusyError,
   SetupError,
@@ -48,7 +48,7 @@ import {
   scopeNote,
   setCorpusScope,
   withLibraryLock
-} from "./chunk-VN7QG3ZU.js";
+} from "./chunk-II6NKQTC.js";
 import "./chunk-OLXVLXZK.js";
 import {
   DEFAULT_LOAD_TIMEOUT_MS,
@@ -83,7 +83,7 @@ import {
   sgrepHintOf,
   storeRoot,
   validateMetaFilter
-} from "./chunk-I6TNPFRJ.js";
+} from "./chunk-SNWXW2UD.js";
 import "./chunk-RRHMZRWC.js";
 import "./chunk-GWO4SI2K.js";
 import "./chunk-DX5GXZY6.js";
@@ -107,7 +107,7 @@ if (cmd === "documents" && (args.includes("--help") || args.includes("-h"))) {
   process.exit(0);
 }
 if (cmd === "serve" || cmd === "key") {
-  const { runHttpCommand } = await import("./command-J6KLCUAE.js");
+  const { runHttpCommand } = await import("./command-YDLQ63TV.js");
   process.exit(await runHttpCommand(args));
 }
 if (cmd === void 0 || args.includes("--help") || args.includes("-h") || cmd === "help") {
@@ -269,6 +269,10 @@ try {
       console.log(JSON.stringify(lib.list(), null, 2));
       break;
     case "index":
+      if (positional[0] && !lib.cfg.corpora.some((c) => c.id === positional[0])) {
+        console.error(`No library "${positional[0]}". Known: ${lib.cfg.corpora.map((c) => c.id).join(", ")}. Nothing was indexed.`);
+        process.exit(3);
+      }
       for (const c of lib.cfg.corpora.filter((x) => !positional[0] || x.id === positional[0])) {
         if (has("--verify-adopt")) {
           if (!positional[0]) {
@@ -350,7 +354,7 @@ try {
 
 ${describePlan(plan, "cli", better, pend).join("\n")}${found.note ? `
 ${found.note}` : ""}${found.rerank?.state === "ok" ? `
-Ordered by the reranker blended with the fused order (blend ${found.rerank.blend}; the first ${found.rerank.candidates} passages were reranked).` : ""}${gv ? `
+Ordered by the reranker blended with the ${found.rerank.blendBy === "similarity" ? "meaning similarity" : "fused order"} (blend ${found.rerank.blend}; the first ${found.rerank.candidates} passages were reranked).` : ""}${gv ? `
 ${formatGraphView(gv).join("\n")}` : ""}`);
       break;
     }

@@ -116,7 +116,7 @@ export interface SearchResult {
   /** ids of the libraries that were read */ searched: string[];
   /** ids of the libraries visible to this Librarian that were left out because they are out of scope from the working directory (the same list as `notSearched` in `search --json`, ids only). Always empty with an allow-list, and when `corpus` / `filter` name the libraries. Never names a library the allow-list hides. */ notSearched: string[];
   /** present only when a configured neural embedding leg did not fully answer, or a configured reranker did not answer: what happened and what answered instead */ note?: string;
-  /** present only when a top-level `rerank` block is configured: how the reranking went and the order the hits are in (`blend` = the fused top passages reordered by the reranker blended with the fused order; `fused` = untouched, with `reason`) */ rerank?: RerankInfo;
+  /** present only when a top-level `rerank` block is configured: how the reranking went and the order the hits are in (`blend` = the fused top passages reordered by the reranker blended with the fused order, or, with `blendBy: "similarity"`, with their meaning similarity; `fused` = untouched, with `reason`) */ rerank?: RerankInfo;
   /** present only when document files in the searched libraries are not extracted yet (their text cannot be found until `refresh`) */ notExtracted?: NotExtracted[];
   /** present only when a library that was not read matches the question clearly better: `{ corpus, file }` */ better?: { corpus: string; file: string };
   /** present only when a searched library has a `graph` block that is not switched off: the small graph of the things named in the passages (nodes found in a passage have `hit: true`) */ graph?: { nodes: GraphNode[]; edges: GraphEdge[] };
@@ -147,7 +147,7 @@ export interface AnswerSource {
 export interface AnswerBody {
   /** the answer, with `[n]` citations */ text: string;
   /** `extractive` = the best sentences of the passages (no model); `model` = written by the configured answer model */ mode: 'extractive' | 'model';
-  /** the numbered passages the answer may cite */ sources: AnswerSource[];
+  /** the numbered passages the answer may cite: for a model's answer those it was sent (`hits` holds every passage found) */ sources: AnswerSource[];
   /** present only when something worth saying happened (the answer model was unreachable, a library is marked sensitive) */ note?: string;
 }
 /** The answer of `answer()`: the same as `nexus-librarian ask --json`, plus `query`. */

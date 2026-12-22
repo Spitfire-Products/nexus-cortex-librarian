@@ -185,7 +185,7 @@ export async function embedIndex(corpus: CorpusConfig, cfg: LibrarianConfig, sto
     catch (e) { const ee = toEmbedError(e); return out({ state: 'failed', exitCode: 1, lines: [`${id}: neural embeddings not built: ${ee.message}.`, ...(ee.fix ? [`  Fix: ${ee.fix}.`] : [])] }); }
   } else if (isLocal) found = foundOf(s, o.local);
   const idx = buildIndex(corpus, store); const keys = chunkKeys(corpus, store, idx.chunks);
-  const titleOf = s.provider === 'gemini' ? documentTitles(store, id) : undefined; const titles = new Map<string, string>();
+  const titleOf = s.provider === 'gemini' ? documentTitles(store, id, idx.chunks) : undefined; const titles = new Map<string, string>();
   const entries = new Map<string, string>(); idx.chunks.forEach((c, i) => { if (!entries.has(keys[i]!)) { entries.set(keys[i]!, embedInput(c, s.documentPrefix)); if (titleOf) titles.set(keys[i]!, titleOf(c)); } });
   const prior = readVectors(store, id); const keep = new Map<string, Uint8Array>(); let priorMeta: VectorMeta | null = null;
   if (prior.state === 'ok' && !o.force && vectorReusable(prior.set.meta, s, found)) { priorMeta = prior.set.meta; for (const k of entries.keys()) { const row = prior.set.rowOf.get(k); if (row !== undefined) keep.set(k, prior.set.raw(row).slice()); } }
@@ -193,13 +193,15 @@ export async function embedIndex(corpus: CorpusConfig, cfg: LibrarianConfig, sto
   const rows = (): VectorRow[] => [...entries.keys()].filter((k) => keep.has(k)).map((k) => ({ key: k, raw: keep.get(k)! }));
   const info = (dim: number) => ({ model: s.model, endpointHost: s.host, dim, quantize: s.quantize, prefixes: { query: s.queryPrefix, document: s.documentPrefix }, ...(taskOf(s) ? { task: taskOf(s)! } : {}), ...(ident ? { embedder: ident } : {}) });
   const where = isLocal ? 'the built-in embedder (nothing leaves this machine)' : s.private ? s.host : `${s.host}, which is outside this machine and private networks`;
-  if (priorMeta && priorMeta.endpointHost !== s.host && !s.private && !o.yes && !o.dryRun) {
+  if (priorMeta && priorMeta.endpointHost !== s.host && !s.private && !o.yes) {
+    // 0.13.1: a dry run changes nothing either. 0.3.0 to 0.13.0 skipped this check for --dry-run and then recorded the new host below, so the next question went to it without --yes.
+    if (o.dryRun) return out({ state: 'dry-run', total: entries.size, reused: keep.size, estimate, lines: [`${id}: the embedding endpoint would change from ${priorMeta.endpointHost} to ${s.host}, which is outside this machine and private networks: questions would be sent there. Nothing was changed. A run without --dry-run needs --yes.`] });
     // a new endpoint outside this machine receives every later question: `index` is where that is confirmed (nothing is sent now, but the stored vectors would be bound to it)
     return out({ state: 'refused', exitCode: 3, total: entries.size, reused: keep.size, estimate, lines: [`${id}: the embedding endpoint changed from ${priorMeta.endpointHost} to ${s.host}, which is outside this machine and private networks: questions would be sent there. Nothing was changed. If you agree, run again with --yes.`] });
   }
   if (!todo.length) {
     // nothing to send; rewrite only when the stored file no longer matches (passages left the library, or the endpoint host or settings were updated)
-    if (priorMeta && (priorMeta.count !== keep.size || priorMeta.endpointHost !== s.host || priorMeta.prefixes.query !== s.queryPrefix)) writeVectors(store, id, rows(), info(priorMeta.dim));
+    if (!o.dryRun && priorMeta && (priorMeta.count !== keep.size || priorMeta.endpointHost !== s.host || priorMeta.prefixes.query !== s.queryPrefix)) writeVectors(store, id, rows(), info(priorMeta.dim));
     const meta = readVectors(store, id); const dim = meta.state === 'ok' ? meta.set.dim : 0;
     return out({ state: 'up-to-date', total: entries.size, reused: keep.size, lines: [entries.size ? `${id}: neural embeddings up to date (${num(entries.size)} passages${dim ? `, ${s.model}, ${dim}-d, ${s.quantize}` : ''})` : `${id}: no passages to embed`] });
   }

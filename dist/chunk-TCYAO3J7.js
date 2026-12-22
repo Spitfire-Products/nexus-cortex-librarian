@@ -10,9 +10,10 @@ import {
   pageReadReport,
   pdfCopyReport,
   probeVisionReport
-} from "./chunk-VN7QG3ZU.js";
+} from "./chunk-II6NKQTC.js";
 import {
   DEFAULT_LOAD_TIMEOUT_MS,
+  DEFAULT_WORD_DEPTH,
   LibrarianError,
   answerReads,
   answerSettings,
@@ -45,6 +46,7 @@ import {
   neuralReport,
   pdfCopyDir,
   pdfCopyView,
+  poolSettings,
   probeNeural,
   probeRerank,
   readIndexFile,
@@ -63,8 +65,9 @@ import {
   sgrepSearch,
   sgrepTimeoutMs,
   storeRoot,
-  toEmbedError
-} from "./chunk-I6TNPFRJ.js";
+  toEmbedError,
+  withPool
+} from "./chunk-SNWXW2UD.js";
 import {
   DEFAULT_FIELD_NAMES,
   LEGACY_SETUP_EXTENSIONS,
@@ -95,6 +98,26 @@ function levelOf(i) {
 var formatLevel = (l) => `level: ${l.level} (${l.note})`;
 
 // src/levelReport.ts
+function poolReport(cfg, corpus, env = process.env) {
+  const c = withPool(cfg, corpus);
+  const own = typeof c.embedding === "object" && c.embedding !== null ? c.embedding : void 0;
+  if (c.wordDepth === void 0 && c.fusedDepth === void 0 && own?.depth === void 0 && (cfg.embedding?.depth === void 0 || c.embedding === false)) return void 0;
+  const p = poolSettings(c);
+  const r = resolveEmbedding(cfg, c, env);
+  const used = [];
+  const over = (name, v) => {
+    if (env[name] === void 0) return v;
+    used.push(name);
+    return Number(env[name]);
+  };
+  const wordDepth = over("LIBRARIAN_LEX_DEPTH", p.wordDepth ?? DEFAULT_WORD_DEPTH);
+  const neuralDepth = r.kind === "on" ? over("LIBRARIAN_SEM_DEPTH", r.s.depth) : void 0;
+  return { wordDepth, ...neuralDepth !== void 0 ? { neuralDepth } : {}, fusedDepth: p.fusedDepth ?? null, ...used.length ? { env: used } : {}, ...p.problems.length ? { problems: p.problems } : {} };
+}
+function poolLine(p) {
+  const parts = [`${p.wordDepth} by words`, ...p.neuralDepth !== void 0 ? [`${p.neuralDepth} by meaning (embedding.depth)`] : [], p.fusedDepth === null ? "no cut of the fused order" : `at most ${p.fusedDepth} of the fused order handed on (a larger k gets k)`];
+  return `candidate pool: ${parts.join(", ")}${p.env ? `; set by ${p.env.join(" and ")}` : ""}${p.problems ? `; ${p.problems.join("; ")} (ignored)` : ""}`;
+}
 var hostOf = (baseUrl) => {
   try {
     return new URL(baseUrl ?? "").hostname.replace(/^\[|\]$/g, "");
@@ -341,8 +364,9 @@ function libraryStatus(cwd = process.cwd(), o = {}, cfg) {
     const detail = levelDetails(c, x, { id: x.id, level: lv, semanticOff: x.semantic === false, engine: engineOf(c, x), sgrep: sg.binary ? "installed" : "absent", hasEmbeddingBlock: hasBlock, ...rerankLeg ? { rerank: rerankLeg } : {}, ...graphLeg ? { graph: graphLeg } : {}, ...neural ? { neural: { ...neural.provider === "local" ? { local: true } : {}, state: neural.state, ...neural.reason ? { reason: neural.reason } : {}, ...neural.fix ? { fix: neural.fix } : {} } } : {} }, env);
     const pdfCopy = o.light ? void 0 : pdfCopyReport(c, x, store, env, false);
     const metadataUnread = o.light ? 0 : metaUnread(c, x, store);
+    const pool = poolReport(c, x, env);
     const vision = pageReadReport(c, x, store, env, false, !o.light);
-    return { id: x.id, title: x.title ?? x.id, ...x.root ? { root: x.root } : {}, ...x.builtin ? { builtin: true } : {}, inScope: here.has(x.id), everywhere: !x.builtin && (x.everywhere === true || !x.root), files: idx?.files ?? null, passages: idx?.passages ?? null, lastIndexed: idx?.lastIndexed ?? null, ...otherTypes ? { otherTypes } : {}, ...extraction ? { extraction } : {}, ...pdfCopy ? { pdfCopy } : {}, ...metadataUnread ? { metadataUnread } : {}, ...vision ? { vision } : {}, level: lv.level, levelNote: lv.note, answerLeg: detail.answerLeg, notConfigured: detail.notConfigured, nextLevel: detail.nextLevel, ...neural ? { neural } : {}, ...graph ? { graph } : {}, ...graphLeftover ? { graphLeftover } : {}, ...hint ? { sgrep: sg } : {} };
+    return { id: x.id, title: x.title ?? x.id, ...x.root ? { root: x.root } : {}, ...x.builtin ? { builtin: true } : {}, inScope: here.has(x.id), everywhere: !x.builtin && (x.everywhere === true || !x.root), files: idx?.files ?? null, passages: idx?.passages ?? null, lastIndexed: idx?.lastIndexed ?? null, ...otherTypes ? { otherTypes } : {}, ...extraction ? { extraction } : {}, ...pdfCopy ? { pdfCopy } : {}, ...metadataUnread ? { metadataUnread } : {}, ...vision ? { vision } : {}, level: lv.level, levelNote: lv.note, answerLeg: detail.answerLeg, notConfigured: detail.notConfigured, nextLevel: detail.nextLevel, ...neural ? { neural } : {}, ...pool ? { pool } : {}, ...graph ? { graph } : {}, ...graphLeftover ? { graphLeftover } : {}, ...hint ? { sgrep: sg } : {} };
   });
   const levelSummary = summarizeLevels(libraries);
   return { cwd, registered: libraries.length, searchedHere: libraries.filter((l) => l.inScope).length, libraries, ...levelSummary ? { levelSummary } : {}, ...rerank ? { rerank } : {} };
@@ -369,6 +393,7 @@ function formatStatus(r) {
       if (n2.provider === "local" && n2.fix && n2.state !== "ready") lines.push(`      fix: ${n2.fix}`);
       if (n2.local?.runtimeTelemetry) lines.push(`      ${runtimeTelemetryLine(n2.local.runtimeTelemetry)}`);
     }
+    if (l.pool) lines.push(`    ${poolLine(l.pool)}`);
     if (l.graph) lines.push(...formatGraphReport(l.id, l.graph, "    "));
     if (l.graphLeftover) lines.push(`    ${formatLeftoverGraph(l.graphLeftover)}`);
     lines.push(`    ${formatLevel({ level: l.level, note: l.levelNote })}`);
@@ -568,6 +593,7 @@ function checkCorpus(cfg, c, store, env, inScope, local) {
   }
   const rk = cfg.rerank ? rerankReport(cfg, [c], env, local) : void 0;
   const gr = graphReport(cfg, c, store, env, idx.chunks);
+  const pool = poolReport(cfg, c, env);
   const d = derive(cfg, c, engine, folders, neural, env, extractedText, rk ? rk.state === "configured" ? "on" : "not-working" : void 0, graphLegOf(gr));
   const metadata = metaReport(cfg, c, store, idx.reused + idx.reparsed + idx.pending);
   const pdfCopy = pdfCopyReport(cfg, c, store, env, true);
@@ -585,6 +611,7 @@ function checkCorpus(cfg, c, store, env, inScope, local) {
     index: { rebuilt: idx.reparsed > 0 || idx.removed > 0, reused: idx.reused, reparsed: idx.reparsed, removed: idx.removed },
     semantic: c.semantic !== false,
     status: d.status,
+    ...pool ? { pool } : {},
     ...d.degraded ? { degraded: d.degraded } : {},
     folders,
     ...notProbed ? { notProbed } : {},
@@ -732,6 +759,7 @@ function formatDoctor(r) {
       if (c.metadata) lines.push(`  ${formatMetaReport(c.id, c.metadata).split("\n").join("\n  ")}`);
       if (c.pdfCopy) for (const l of formatPdfCopyReport(c.id, c.pdfCopy)) lines.push(`  ${l}`);
       if (c.vision) for (const l of formatVisionReport(c.id, c.vision)) lines.push(`  ${l}`);
+      if (c.pool) lines.push(`  ${poolLine(c.pool)}`);
       if (!c.semantic) {
         lines.push(`  semantic search off for this library`);
         if (c.graph) lines.push(...formatGraphReport(c.id, c.graph, "  "));
@@ -1050,4 +1078,4 @@ export {
   documentsCsv,
   formatDocuments
 };
-//# sourceMappingURL=chunk-YBONWVUQ.js.map
+//# sourceMappingURL=chunk-TCYAO3J7.js.map

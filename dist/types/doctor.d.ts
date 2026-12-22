@@ -1,5 +1,5 @@
 import { type CorpusConfig, type LibrarianConfig } from './config.js';
-import { type AnswerLeg, type LevelSummary } from './levelReport.js';
+import { type AnswerLeg, type LevelSummary, type PoolReport } from './levelReport.js';
 import { type NeuralReport } from './neural.js';
 import type { LocalOpts } from './embed/localEmbedder.js';
 import { type RerankReport } from './rerank.js';
@@ -65,6 +65,8 @@ export interface DoctorCorpus {
     /** one line on how to reach the next level */ nextLevel: string;
     /** only when an `embedding` block applies (or is switched off): the neural leg (state, model, host, passages embedded, the probe that `doctor` ran) */
     neural?: NeuralReport;
+    /** 0.13.1, only when a candidate depth is configured (`wordDepth`, `fusedDepth`, `embedding.depth`): the values in effect */
+    pool?: PoolReport;
     /** only when a `graph` block applies: the entity graph (state, entities, relations, documents, when it was made, whether a cap cut it, whether the passages changed since, patterns that were refused) */
     graph?: GraphReport;
     /** only when this library names its OWN sgrep path (a `semantic.sgrepPath` that differs from the top-level one): the binary in use for it and where it was found */

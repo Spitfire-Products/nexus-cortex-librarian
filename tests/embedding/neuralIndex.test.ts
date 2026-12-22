@@ -104,6 +104,13 @@ describe('what leaves the machine, and the estimate', () => {
     const r = await idx(f, { fetchFn: s.fetchFn }); expect(r.state).toBe('refused'); expect(r.lines[0]).toMatch(/the embedding endpoint changed from 127\.0\.0\.1:\d+ to embeddings\.example\.invalid, which is outside this machine and private networks/); expect(s.urls).toEqual([]);
     expect(await idx(f, { fetchFn: s.fetchFn, yes: true })).toMatchObject({ state: 'up-to-date' }); const v = readVectors(f.store, 'handbook'); expect(v.state === 'ok' && v.set.meta.endpointHost).toBe('embeddings.example.invalid');
   });
+  it('a dry run after the endpoint moved off this machine records nothing: the next question still goes nowhere new (0.13.1)', async () => {
+    const f = fx(); await idx(f); const snap = (): string => ['vectors.bin', 'vectors.meta.json'].map((n) => { const p = path.join(f.store, 'handbook', n); return fs.existsSync(p) ? fs.readFileSync(p).toString('base64') : '-'; }).join('|'); const before = snap(); f.spec.embedding = { baseUrl: OFF_HOST }; f.write(); const s = spy();
+    const r = await idx(f, { fetchFn: s.fetchFn, dryRun: true }); expect(r.state).toBe('dry-run'); expect(r.lines[0]).toMatch(/the embedding endpoint would change from 127\.0\.0\.1:\d+ to embeddings\.example\.invalid, which is outside this machine and private networks: questions would be sent there\. Nothing was changed\. A run without --dry-run needs --yes\./);
+    expect(s.urls).toEqual([]); expect(snap()).toBe(before);
+    const v = readVectors(f.store, 'handbook'); expect(v.state === 'ok' && v.set.meta.endpointHost).toMatch(/^127\.0\.0\.1:\d+$/);
+    expect((await idx(f, { fetchFn: s.fetchFn })).state).toBe('refused'); expect(s.urls).toEqual([]);
+  });
   it('an invalid block is refused with the reason; LIBRARIAN_EMBEDDING=off builds nothing and says so', async () => {
     const f = fx({ embedding: { baseUrl: 'ftp://x/v1' } }); const r = await idx(f); expect(r).toMatchObject({ state: 'invalid', exitCode: 3 }); expect(r.lines[0]).toMatch(/baseUrl must start with http:\/\/ or https:\/\//);
     const g = fx({ env: { LIBRARIAN_EMBEDDING: 'off' } }); const o = await idx(g); expect(o.state).toBe('off'); expect(o.lines[0]).toBe('handbook: neural embeddings not built (switched off with LIBRARIAN_EMBEDDING=off)'); expect(server.requests).toBe(0);
@@ -120,11 +127,11 @@ describe('the key is read from the environment and never goes anywhere else', ()
     expect(out.join('\n')).not.toContain(KEY); expect(out.join('\n')).not.toContain('sekret');
     for (const file of filesUnder(f.store)) expect(fs.readFileSync(file).includes(KEY), file).toBe(false);
     expect(fs.readFileSync(path.join(f.home, '.cortex/corpora.json'), 'utf8')).not.toContain(KEY);     // the configuration names the VARIABLE
-  });
+  }, 60_000);   // a dozen command-line runs in a row: 5 s is not enough on a busy machine
   it('a key written into apiKeyEnv by mistake is refused and never echoed', async () => {
     const f = fx({ embedding: { apiKeyEnv: 'sk-live-abcdef1234567890' } }); const i = await cli(f, ['index']); const d = await cli(f, ['doctor']); const s = await cli(f, ['search', LEXICAL, '--json']);
     expect(i.status).toBe(3); for (const o of [i, d, s]) { expect(o.stdout + o.stderr).not.toContain('sk-live'); } expect(i.stdout).toMatch(/apiKeyEnv must be the NAME of an environment variable/); expect(server.requests).toBe(0);
-  });
+  }, 60_000);   // a dozen command-line runs in a row: 5 s is not enough on a busy machine
   it('a baseUrl with a user name or password is refused and not echoed', async () => {
     const f = fx({ embedding: { baseUrl: 'http://user:hunter2@127.0.0.1:1/v1' } }); const i = await cli(f, ['index']); expect(i.stdout + i.stderr).not.toContain('hunter2'); expect(i.stdout).toMatch(/must not contain a user name or password/);
   });

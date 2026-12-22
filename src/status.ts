@@ -8,7 +8,7 @@ import { loadConfig, sgrepHintOf, storeRoot, type LibrarianConfig } from './conf
 import { engineOf } from './embed.js';
 import { resolveScope } from './library.js';
 import { formatLevel, levelOf, type NeuralLeg } from './level.js';
-import { formatLevelDetails, formatLevelSummary, levelDetails, summarizeLevels, type AnswerLeg, type LevelSummary } from './levelReport.js';
+import { formatLevelDetails, formatLevelSummary, levelDetails, poolLine, poolReport, summarizeLevels, type AnswerLeg, type LevelSummary, type PoolReport } from './levelReport.js';
 import { neuralReport, type NeuralReport } from './neural.js';
 import { formatRerank, rerankReport, type RerankReport } from './rerank.js';
 import { runtimeTelemetryLine } from './embed/runtimeTelemetry.js';
@@ -36,6 +36,7 @@ export interface LibraryStatus {
   /** what is not set up for this library (sgrep, an `embedding` block, an answer model), one short phrase each */ notConfigured: string[];
   /** one line on how to reach the next level */ nextLevel: string;
   /** only when an `embedding` block applies (or is switched off) */ neural?: NeuralReport;
+  /** 0.13.1, only when a candidate depth is configured (`wordDepth`, `fusedDepth`, `embedding.depth`): the values in effect */ pool?: PoolReport;
   /** only when a `metadata` block applies and not zero: files a search finds whose metadata is not read yet (a search never reads it): run `nexus-librarian index <id>` */ metadataUnread?: number;
   /** only when a `pdfCopy` block applies: how many Word files have a PDF copy (nothing is run; `doctor` asks the converter for its version) */ pdfCopy?: PdfCopyReport;
   /** only when a `vision` block applies: reading scanned pages: off / on (not asked here) / refused / invalid, the host and whether it is private, the model, and the pages without a text layer, read, and that the next refresh would send (nothing is run; `doctor` asks the endpoint) */ vision?: VisionReport;
@@ -72,8 +73,9 @@ export function libraryStatus(cwd: string = process.cwd(), o: StatusOptions = {}
     const detail = levelDetails(c, x, { id: x.id, level: lv, semanticOff: x.semantic === false, engine: engineOf(c, x), sgrep: sg.binary ? 'installed' : 'absent', hasEmbeddingBlock: hasBlock, ...(rerankLeg ? { rerank: rerankLeg } : {}), ...(graphLeg ? { graph: graphLeg } : {}), ...(neural ? { neural: { ...(neural.provider === 'local' ? { local: true as const } : {}), state: neural.state as NeuralLeg | 'off', ...(neural.reason ? { reason: neural.reason } : {}), ...(neural.fix ? { fix: neural.fix } : {}) } } : {}) }, env);
     const pdfCopy = o.light ? undefined : pdfCopyReport(c, x, store, env, false);
     const metadataUnread = o.light ? 0 : metaUnread(c, x, store);
+    const pool = poolReport(c, x, env);
     const vision = pageReadReport(c, x, store, env, false, !o.light);   // (light: the state of the block only; the page counts need the stored index)
-    return { id: x.id, title: x.title ?? x.id, ...(x.root ? { root: x.root } : {}), ...(x.builtin ? { builtin: true as const } : {}), inScope: here.has(x.id), everywhere: !x.builtin && (x.everywhere === true || !x.root), files: idx?.files ?? null, passages: idx?.passages ?? null, lastIndexed: idx?.lastIndexed ?? null, ...(otherTypes ? { otherTypes } : {}), ...(extraction ? { extraction } : {}), ...(pdfCopy ? { pdfCopy } : {}), ...(metadataUnread ? { metadataUnread } : {}), ...(vision ? { vision } : {}), level: lv.level, levelNote: lv.note, answerLeg: detail.answerLeg, notConfigured: detail.notConfigured, nextLevel: detail.nextLevel, ...(neural ? { neural } : {}), ...(graph ? { graph } : {}), ...(graphLeftover ? { graphLeftover } : {}), ...(hint ? { sgrep: sg } : {}) };
+    return { id: x.id, title: x.title ?? x.id, ...(x.root ? { root: x.root } : {}), ...(x.builtin ? { builtin: true as const } : {}), inScope: here.has(x.id), everywhere: !x.builtin && (x.everywhere === true || !x.root), files: idx?.files ?? null, passages: idx?.passages ?? null, lastIndexed: idx?.lastIndexed ?? null, ...(otherTypes ? { otherTypes } : {}), ...(extraction ? { extraction } : {}), ...(pdfCopy ? { pdfCopy } : {}), ...(metadataUnread ? { metadataUnread } : {}), ...(vision ? { vision } : {}), level: lv.level, levelNote: lv.note, answerLeg: detail.answerLeg, notConfigured: detail.notConfigured, nextLevel: detail.nextLevel, ...(neural ? { neural } : {}), ...(pool ? { pool } : {}), ...(graph ? { graph } : {}), ...(graphLeftover ? { graphLeftover } : {}), ...(hint ? { sgrep: sg } : {}) };
   });
   const levelSummary = summarizeLevels(libraries);
   return { cwd, registered: libraries.length, searchedHere: libraries.filter((l) => l.inScope).length, libraries, ...(levelSummary ? { levelSummary } : {}), ...(rerank ? { rerank } : {}) };
@@ -99,6 +101,7 @@ export function formatStatus(r: StatusReport): string {
       if (n.provider === 'local' && n.fix && n.state !== 'ready') lines.push(`      fix: ${n.fix}`);
       if (n.local?.runtimeTelemetry) lines.push(`      ${runtimeTelemetryLine(n.local.runtimeTelemetry)}`);
     }
+    if (l.pool) lines.push(`    ${poolLine(l.pool)}`);
     if (l.graph) lines.push(...formatGraphReport(l.id, l.graph, '    '));
     if (l.graphLeftover) lines.push(`    ${formatLeftoverGraph(l.graphLeftover)}`);
     lines.push(`    ${formatLevel({ level: l.level, note: l.levelNote })}`);

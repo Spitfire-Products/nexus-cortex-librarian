@@ -6,7 +6,8 @@
  *  The answer rule is the one `Library.ask` applies (library.ts): a model answer needs an `answer` block with provider openai-compatible, a baseUrl and a model; a library marked `sensitive` never sends a passage to an endpoint that is
  *  not on this machine or a private network. Hosts are shown, never full URLs and never a key. */
 import { answerReads, answerSettings, isPrivateEndpoint, settingsLabel, type AnswerReads } from './answer.js';
-import type { CorpusConfig, LibrarianConfig, SemanticEngine } from './config.js';
+import { DEFAULT_WORD_DEPTH, poolSettings, withPool, type CorpusConfig, type LibrarianConfig, type SemanticEngine } from './config.js';
+import { resolveEmbedding } from './embed.js';
 import type { Level, NeuralLeg, SgrepLeg } from './level.js';
 
 /** How a library's answers are made. `extractive`: the best sentences of the passages, no model, nothing leaves the machine. `model`: a model writes the answer from the passages through `host`. */
@@ -17,6 +18,23 @@ export interface AnswerLeg {
   /** only with `model` and an `apiKeyEnv` that is not set in the environment */ keyMissing?: true;
   /** the sentence the `answer:` line shows */ note: string;
   /** 0.13.0, only with an `answer` block: what an answer reads (the effective values) */ reads?: AnswerReads;
+}
+
+/** 0.13.1: the candidate pool of one library, only when a depth is configured for it (`wordDepth`, `fusedDepth`, `embedding.depth`): the values in effect. */
+export interface PoolReport { wordDepth: number; /** only when an `embedding` block applies to the library and can be used */ neuralDepth?: number; /** null = no cut: each library hands on what the search takes */ fusedDepth: number | null; /** the environment variables that replaced a depth */ env?: string[]; /** settings that cannot be used (the default applies to each) */ problems?: string[] }
+export function poolReport(cfg: LibrarianConfig, corpus: CorpusConfig, env: NodeJS.ProcessEnv = process.env): PoolReport | undefined {
+  const c = withPool(cfg, corpus); const own = typeof c.embedding === 'object' && c.embedding !== null ? c.embedding : undefined;
+  if (c.wordDepth === undefined && c.fusedDepth === undefined && own?.depth === undefined && (cfg.embedding?.depth === undefined || c.embedding === false)) return undefined;
+  const p = poolSettings(c); const r = resolveEmbedding(cfg, c, env); const used: string[] = [];
+  const over = (name: string, v: number): number => { if (env[name] === undefined) return v; used.push(name); return Number(env[name]); };
+  const wordDepth = over('LIBRARIAN_LEX_DEPTH', p.wordDepth ?? DEFAULT_WORD_DEPTH);
+  const neuralDepth = r.kind === 'on' ? over('LIBRARIAN_SEM_DEPTH', r.s.depth) : undefined;
+  return { wordDepth, ...(neuralDepth !== undefined ? { neuralDepth } : {}), fusedDepth: p.fusedDepth ?? null, ...(used.length ? { env: used } : {}), ...(p.problems.length ? { problems: p.problems } : {}) };
+}
+/** The `candidate pool:` line. */
+export function poolLine(p: PoolReport): string {
+  const parts = [`${p.wordDepth} by words`, ...(p.neuralDepth !== undefined ? [`${p.neuralDepth} by meaning (embedding.depth)`] : []), p.fusedDepth === null ? 'no cut of the fused order' : `at most ${p.fusedDepth} of the fused order handed on (a larger k gets k)`];
+  return `candidate pool: ${parts.join(', ')}${p.env ? `; set by ${p.env.join(' and ')}` : ''}${p.problems ? `; ${p.problems.join('; ')} (ignored)` : ''}`;
 }
 
 const hostOf = (baseUrl: string | undefined): string | undefined => { try { return new URL(baseUrl ?? '').hostname.replace(/^\[|\]$/g, ''); } catch { return undefined; } };

@@ -1,11 +1,15 @@
 import type { CorpusConfig, LibrarianConfig } from './config.js';
 import { type LocalOpts } from './embed/localEmbedder.js';
 import { type LocalRerankFacts, type LocalRerankSettings } from './embed/rerankStatus.js';
-import type { Hit } from './retrieve.js';
+import { type Hit } from './retrieve.js';
 export declare const DEFAULT_RERANK_TOP_N = 24;
 export declare const DEFAULT_RERANK_BLEND = 0.5;
 export declare const DEFAULT_RERANK_MAX_CHARS = 2000;
 export declare const DEFAULT_RERANK_TIMEOUT_MS = 6000;
+/** 0.13.1, `provider: "workers-ai"`: the default address, `{accountId}` filled from the block. */
+export declare const WORKERS_AI_BASE_URL = "https://api.cloudflare.com/client/v4/accounts/{accountId}/ai/run";
+/** 0.13.1: the most `keepFused` may be. */
+export declare const MAX_KEEP_FUSED = 20;
 /** The built-in reranker (`provider: "local"`, 0.12.0): the weights file a cross-encoder export is usually called, 2 threads and pairs of at most 256 tokens (measured: 0.6 s for 12 passages of about 200 tokens), the best 12 passages, and a time limit
  *  that is a second more than a rerank takes on a loaded machine. Pairs go through the model 8 at a time (a larger batch only costs memory). */
 export declare const DEFAULT_LOCAL_RERANK_MODEL_FILE = "model_int8.onnx";
@@ -23,7 +27,9 @@ export declare const RERANK_MAX_ADMITTED = 2;
 /** The fewest passages the search DID admit that the reranker's window must hold before any candidate under the floor may be let in (0.12.1). With one or two the bar is a single score and can be very low: in a thin list a passage the reranker scored far below zero came in. */
 export declare const RERANK_MIN_LISTED_TO_ADMIT = 3;
 export interface RerankSettings {
-    provider: 'cohere-compatible' | 'tei' | 'local'; /** only with provider "local" */
+    provider: 'cohere-compatible' | 'tei' | 'local' | 'workers-ai'; /** 0.13.1, only when set to "similarity" */
+    blendBy?: 'similarity'; /** 0.13.1, only when set: in place of RERANK_FUSED_KEEP */
+    keepFused?: number; /** only with provider "local" */
     local?: LocalRerankSettings; /** empty for the built-in reranker */
     baseUrl: string; /** host[:port] of baseUrl: all that is ever stored or printed of it (a URL may carry a path or a token) */
     host: string; /** loopback or private network */
@@ -70,16 +76,21 @@ export interface RerankCall {
 /** One score per document, in the order the documents were sent. Accepts the cohere shape `{ results: [{ index, relevance_score }] }`, the TEI shape `[{ index, score }]` and `{ results: [{ index, score }] }`.
  *  Every document must be scored exactly once with a finite number: anything else is an error (a half-trusted reply would order passages by chance). */
 export declare function parseScores(json: unknown, want: number): number[];
-/** POST {baseUrl}/rerank; returns one score per document, in order. One call, no retry (a search waits for it); redirects are never followed. Throws RerankError. */
+/** The `workers-ai` reply: `{ result: { response: [{ id, score }] } }` (the REST address wraps the model's output) or the bare `{ response: [...] }`; `id` is the position of the context in the request. Held to the same rules as the other shapes. */
+export declare function parseWorkersAiScores(json: unknown, want: number): number[];
+/** POST {baseUrl}/rerank (`workers-ai`: POST {baseUrl}/{model}); returns one score per document, in order. One call, no retry (a search waits for it); redirects are never followed. Throws RerankError. */
 export declare function rerankScores(s: RerankSettings, query: string, docs: string[], o: RerankCall): Promise<number[]>;
 /** The order of the candidates (indices into the fused list, best first) after blending the fused order with the reranker's, BY RANK: the fused score (a reciprocal-rank sum, about 0.03 to 0.05) and a reranker
  *  score (0 to 1, or a logit) are on unrelated scales, so neither is added to the other. Each candidate gets, in each list, `1 - rank / (n - 1)` (1 for the first, 0 for the last; ties of the reranker break
  *  by fused order), and `total = (1 - blend) * fused + blend * reranker`. Best total first; equal totals: the higher reranker score, then the better fused rank. blend 0 = the fused order exactly, 1 = the reranker order. */
 export declare function blendOrder(scores: readonly number[], blend: number): number[];
+/** 0.13.1, `blendBy: "similarity"`: the order (indices, best first) by `(1 - blend) * similarity + blend * score`, both AS THEY COME (no ranks, no scaling), so it means what it says only when the two are on comparable scales
+ *  (a cosine similarity and a score of 0 to 1; a logit outweighs the similarity). Equal totals: the higher reranker score, then the better fused rank. */
+export declare function blendValues(similarities: readonly number[], scores: readonly number[], blend: number): number[];
 /** Which passages, in which order, a search of `k` returns. `order` = the blend order of the reranked head (indices 0..head-1 of the fused list); the fused list continues after it (`pool` passages in all, in fused order).
- *  THE TABLE RULE: the first `min(RERANK_FUSED_KEEP, floor(k / 2), head)` passages of the FUSED order are always in the result, wherever the reranker puts them (a reranker scores a table near zero); the other places are
+ *  THE TABLE RULE: the first `min(keep, floor(k / 2), head)` (`keep` = RERANK_FUSED_KEEP unless the block says otherwise) passages of the FUSED order are always in the result, wherever the reranker puts them (a reranker scores a table near zero); the other places are
  *  filled from the blend order, best first. The result is shown in blend order. So the result is the union of (the top by blend) and (the top by fused rank). */
-export declare function arrangeWindow(order: readonly number[], pool: number, k: number): number[];
+export declare function arrangeWindow(order: readonly number[], pool: number, k: number, keep?: number): number[];
 /** How a search's reranking went (present on a result only when a `rerank` block is configured). `order`: `blend` = the passages are in blend order (the first `candidates` were reranked), `fused` = the fused order, untouched.
  *  The reason names no host and no model. */
 export interface RerankInfo {
@@ -88,7 +99,8 @@ export interface RerankInfo {
     reason?: string; /** 0.12.0, the built-in reranker only, a state that is not ok: the one thing to do about it */
     fix?: string; /** ok only */
     blend?: number; /** ok only: how many passages were sent */
-    candidates?: number;
+    candidates?: number; /** 0.13.1, ok only, when the order is the blend of meaning similarity and reranker score (`blendBy: "similarity"`) */
+    blendBy?: 'similarity';
 }
 export interface Reranked {
     hits: Hit[];
@@ -108,7 +120,9 @@ export type RerankState = 'off' | 'invalid' | 'configured' | 'ok' | 'timeout' | 
 export interface RerankReport {
     state: RerankState;
     reason?: string;
-    provider?: 'cohere-compatible' | 'tei' | 'local';
+    provider?: 'cohere-compatible' | 'tei' | 'local' | 'workers-ai'; /** 0.13.1, only when set to "similarity" */
+    blendBy?: 'similarity'; /** 0.13.1, only when not the default */
+    keepFused?: number;
     host?: string;
     private?: boolean;
     model?: string;

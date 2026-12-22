@@ -598,7 +598,7 @@ function cleanEmbeddingBlock(raw) {
   }
   return out;
 }
-var RERANK_KEYS = ["provider", "baseUrl", "model", "apiKeyEnv", "topN", "blend", "maxChars", "timeoutMs", "private", "modelDir", "modelFile", "runtimeDir", "threads", "maxTokens"];
+var RERANK_KEYS = ["provider", "baseUrl", "model", "apiKeyEnv", "topN", "blend", "maxChars", "timeoutMs", "private", "modelDir", "modelFile", "runtimeDir", "threads", "maxTokens", "accountId", "accountIdEnv", "blendBy", "keepFused"];
 function cleanRerankBlock(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return void 0;
   const out = {};
@@ -701,6 +701,8 @@ function mergeFiles(files, env) {
   let vision;
   let storeDir;
   let builtin;
+  let wordDepth;
+  let fusedDepth;
   for (const f of files) {
     const c = readJson(f);
     if (!c) continue;
@@ -756,10 +758,12 @@ function mergeFiles(files, env) {
     }
     if (c.storeDir) storeDir = c.storeDir;
     if (typeof c.builtin === "boolean") builtin = c.builtin;
+    if (c.wordDepth !== void 0) wordDepth = c.wordDepth;
+    if (c.fusedDepth !== void 0) fusedDepth = c.fusedDepth;
   }
-  return { corpora: byId, ...answer2 ? { answer: answer2 } : {}, ...embedding ? { embedding } : {}, ...rerank ? { rerank } : {}, ...graph ? { graph } : {}, ...semantic ? { semantic } : {}, ...metadata ? { metadata } : {}, ...pdfCopy ? { pdfCopy } : {}, ...vision ? { vision } : {}, ...storeDir ? { storeDir } : {}, ...builtin !== void 0 ? { builtin } : {} };
+  return { corpora: byId, ...answer2 ? { answer: answer2 } : {}, ...embedding ? { embedding } : {}, ...rerank ? { rerank } : {}, ...graph ? { graph } : {}, ...semantic ? { semantic } : {}, ...metadata ? { metadata } : {}, ...pdfCopy ? { pdfCopy } : {}, ...vision ? { vision } : {}, ...storeDir ? { storeDir } : {}, ...builtin !== void 0 ? { builtin } : {}, ...wordDepth !== void 0 ? { wordDepth } : {}, ...fusedDepth !== void 0 ? { fusedDepth } : {} };
 }
-var assemble = (m, corpora) => ({ corpora, ...m.answer ? { answer: m.answer } : {}, ...m.embedding ? { embedding: m.embedding } : {}, ...m.rerank ? { rerank: m.rerank } : {}, ...m.graph ? { graph: m.graph } : {}, ...m.semantic ? { semantic: m.semantic } : {}, ...m.metadata ? { metadata: m.metadata } : {}, ...m.pdfCopy ? { pdfCopy: m.pdfCopy } : {}, ...m.vision ? { vision: m.vision } : {}, ...m.storeDir ? { storeDir: m.storeDir } : {}, ...m.builtin !== void 0 ? { builtin: m.builtin } : {} });
+var assemble = (m, corpora) => ({ corpora, ...m.answer ? { answer: m.answer } : {}, ...m.embedding ? { embedding: m.embedding } : {}, ...m.rerank ? { rerank: m.rerank } : {}, ...m.graph ? { graph: m.graph } : {}, ...m.semantic ? { semantic: m.semantic } : {}, ...m.metadata ? { metadata: m.metadata } : {}, ...m.pdfCopy ? { pdfCopy: m.pdfCopy } : {}, ...m.vision ? { vision: m.vision } : {}, ...m.storeDir ? { storeDir: m.storeDir } : {}, ...m.builtin !== void 0 ? { builtin: m.builtin } : {}, ...m.wordDepth !== void 0 ? { wordDepth: m.wordDepth } : {}, ...m.fusedDepth !== void 0 ? { fusedDepth: m.fusedDepth } : {} });
 function loadConfig(env = process.env, cwd = process.cwd(), builtinDir = void 0, allowedCorpora = void 0) {
   const m = mergeFiles(configFiles(env, cwd), env);
   const dir = m.builtin === false ? null : builtinDir === void 0 ? builtinCorpusDir() : builtinDir;
@@ -791,7 +795,26 @@ function mergeConfigs(base, over) {
   const vision = mergeVisionBlocks(base.vision, over.vision);
   const storeDir = over.storeDir ?? base.storeDir;
   const builtin = over.builtin ?? base.builtin;
-  return { corpora: [...byId.values()], ...answer2 ? { answer: answer2 } : {}, ...embedding ? { embedding } : {}, ...rerank ? { rerank } : {}, ...graph ? { graph } : {}, ...semantic ? { semantic } : {}, ...metadata ? { metadata } : {}, ...pdfCopy ? { pdfCopy } : {}, ...vision ? { vision } : {}, ...storeDir ? { storeDir } : {}, ...builtin !== void 0 ? { builtin } : {} };
+  const wordDepth = over.wordDepth ?? base.wordDepth;
+  const fusedDepth = over.fusedDepth ?? base.fusedDepth;
+  return { corpora: [...byId.values()], ...answer2 ? { answer: answer2 } : {}, ...embedding ? { embedding } : {}, ...rerank ? { rerank } : {}, ...graph ? { graph } : {}, ...semantic ? { semantic } : {}, ...metadata ? { metadata } : {}, ...pdfCopy ? { pdfCopy } : {}, ...vision ? { vision } : {}, ...storeDir ? { storeDir } : {}, ...builtin !== void 0 ? { builtin } : {}, ...wordDepth !== void 0 ? { wordDepth } : {}, ...fusedDepth !== void 0 ? { fusedDepth } : {} };
+}
+var DEFAULT_WORD_DEPTH = 12;
+var MAX_POOL_DEPTH = 200;
+function withPool(cfg, corpus) {
+  const w = corpus.wordDepth === void 0 ? cfg.wordDepth : void 0;
+  const f = corpus.fusedDepth === void 0 ? cfg.fusedDepth : void 0;
+  return w === void 0 && f === void 0 ? corpus : { ...corpus, ...w !== void 0 ? { wordDepth: w } : {}, ...f !== void 0 ? { fusedDepth: f } : {} };
+}
+function poolSettings(c) {
+  const out = { problems: [] };
+  for (const key of ["wordDepth", "fusedDepth"]) {
+    const v = c[key];
+    if (v === void 0) continue;
+    if (typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= MAX_POOL_DEPTH) out[key] = v;
+    else out.problems.push(`"${key}" must be a whole number from 1 to ${MAX_POOL_DEPTH}`);
+  }
+  return out;
 }
 function storeRoot(cfg, env = process.env) {
   return cfg.storeDir ?? path2.join(env.CORTEX_HOME || env.HOME || os2.homedir(), ".cortex", "librarian");
@@ -1816,7 +1839,7 @@ Question: ${query}` }
     const body = await res.json();
     const text2 = body.choices?.[0]?.message?.content?.trim();
     const said = [retried, ignored].filter(Boolean).join("; ");
-    return text2 ? { text: text2, mode: "model", sources: sources(hits), ...said ? { note: said } : {} } : { ...base, note: "answer model returned no text; showing the extracted passages" };
+    return text2 ? { text: text2, mode: "model", sources: sources(hits.slice(0, ctx.length)), ...said ? { note: said } : {} } : { ...base, note: "answer model returned no text; showing the extracted passages" };
   } catch (e) {
     return { ...base, note: `answer model unreachable (${whyUnreachable(e)}); showing the extracted passages` };
   }
@@ -2891,14 +2914,59 @@ function frontMatterTitle(file) {
   }
   return void 0;
 }
-function documentTitles(storeDir, corpusId) {
+function firstMarkdownHeading(file) {
+  if (!isMarkdownExt(path10.extname(file).toLowerCase())) return void 0;
+  let lines;
+  try {
+    lines = fs8.readFileSync(file, "utf8").split(/\r?\n/);
+  } catch {
+    return void 0;
+  }
+  let fence = null;
+  for (const l of markdownLines(lines)) {
+    if (l === null) continue;
+    if (fence !== null) {
+      if (l.trim().startsWith(fence) && /^(`+|~+)$/.test(l.trim())) fence = null;
+      continue;
+    }
+    const open = /^ {0,3}(`{3,}|~{3,})/.exec(l);
+    if (open) {
+      fence = open[1];
+      continue;
+    }
+    const h = /^#[ \t]+(.*)$/.exec(l);
+    if (h) {
+      const t = plainHeading(h[1]);
+      if (t) return t;
+    }
+  }
+  return void 0;
+}
+function plainHeading(h) {
+  return h.replace(/[ \t]+#+[ \t]*$/, "").replace(/<\/?[a-z][^<>]*>/gi, "").replace(/\{#[^{}]*\}/g, "").replace(/!?\[([^\[\]]*)\]\([^()]*\)/g, "$1").replace(/\*\*|`/g, "").replace(/(^|\s)[*_]([^*_]+)[*_](?=\s|$)/g, "$1$2").replace(/\s+/g, " ").trim();
+}
+var UUID_TAIL = /(?:[ \t._-]+|[ \t]*[(\[])[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[)\]]?$/i;
+var HEX_TAIL = /(?:[ \t._-]+|[ \t]*[(\[])(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{8,}[)\]]?$/i;
+function titleFromName(file) {
+  const stem = path10.basename(file, path10.extname(file));
+  const cut2 = (UUID_TAIL.test(stem) ? stem.replace(UUID_TAIL, "") : stem.replace(HEX_TAIL, "")).trim();
+  return cut2 || stem;
+}
+function documentTitles(storeDir, corpusId, chunks = []) {
   const docs = metaView(storeDir, corpusId)?.docs;
   const seen = /* @__PURE__ */ new Map();
+  const headings = /* @__PURE__ */ new Map();
+  for (const c of chunks) {
+    const file = c.loc?.src ?? c.file;
+    if (headings.has(file) || c.loc?.sheet !== void 0) continue;
+    const h = plainHeading(c.loc?.headingPath?.[0] ?? c.heading.split(" \u203A ")[0] ?? "");
+    if (h) headings.set(file, h);
+  }
   return (c) => {
     const file = c.loc?.src ?? c.file;
     let t = seen.get(file);
     if (t === void 0) {
-      t = docs?.get(file)?.title?.trim() || frontMatterTitle(file) || path10.basename(file, path10.extname(file));
+      t = docs?.get(file)?.title?.trim() || frontMatterTitle(file) || firstMarkdownHeading(file) || headings.get(file) || titleFromName(file);
       seen.set(file, t);
     }
     return t;
@@ -3081,7 +3149,7 @@ async function embedIndex(corpus, cfg, store, env, o = {}) {
   } else if (isLocal) found = foundOf(s, o.local);
   const idx = buildIndex(corpus, store);
   const keys = chunkKeys(corpus, store, idx.chunks);
-  const titleOf = s.provider === "gemini" ? documentTitles(store, id) : void 0;
+  const titleOf = s.provider === "gemini" ? documentTitles(store, id, idx.chunks) : void 0;
   const titles = /* @__PURE__ */ new Map();
   const entries = /* @__PURE__ */ new Map();
   idx.chunks.forEach((c, i) => {
@@ -3106,11 +3174,12 @@ async function embedIndex(corpus, cfg, store, env, o = {}) {
   const rows = () => [...entries.keys()].filter((k) => keep.has(k)).map((k) => ({ key: k, raw: keep.get(k) }));
   const info = (dim2) => ({ model: s.model, endpointHost: s.host, dim: dim2, quantize: s.quantize, prefixes: { query: s.queryPrefix, document: s.documentPrefix }, ...taskOf(s) ? { task: taskOf(s) } : {}, ...ident ? { embedder: ident } : {} });
   const where = isLocal ? "the built-in embedder (nothing leaves this machine)" : s.private ? s.host : `${s.host}, which is outside this machine and private networks`;
-  if (priorMeta && priorMeta.endpointHost !== s.host && !s.private && !o.yes && !o.dryRun) {
+  if (priorMeta && priorMeta.endpointHost !== s.host && !s.private && !o.yes) {
+    if (o.dryRun) return out({ state: "dry-run", total: entries.size, reused: keep.size, estimate, lines: [`${id}: the embedding endpoint would change from ${priorMeta.endpointHost} to ${s.host}, which is outside this machine and private networks: questions would be sent there. Nothing was changed. A run without --dry-run needs --yes.`] });
     return out({ state: "refused", exitCode: 3, total: entries.size, reused: keep.size, estimate, lines: [`${id}: the embedding endpoint changed from ${priorMeta.endpointHost} to ${s.host}, which is outside this machine and private networks: questions would be sent there. Nothing was changed. If you agree, run again with --yes.`] });
   }
   if (!todo.length) {
-    if (priorMeta && (priorMeta.count !== keep.size || priorMeta.endpointHost !== s.host || priorMeta.prefixes.query !== s.queryPrefix)) writeVectors(store, id, rows(), info(priorMeta.dim));
+    if (!o.dryRun && priorMeta && (priorMeta.count !== keep.size || priorMeta.endpointHost !== s.host || priorMeta.prefixes.query !== s.queryPrefix)) writeVectors(store, id, rows(), info(priorMeta.dim));
     const meta = readVectors(store, id);
     const dim2 = meta.state === "ok" ? meta.set.dim : 0;
     return out({ state: "up-to-date", total: entries.size, reused: keep.size, lines: [entries.size ? `${id}: neural embeddings up to date (${num(entries.size)} passages${dim2 ? `, ${s.model}, ${dim2}-d, ${s.quantize}` : ""})` : `${id}: no passages to embed`] });
@@ -3228,6 +3297,7 @@ function bm25For(chunks, corpus) {
   perf.bm25Builds++;
   return b;
 }
+var SIMILARITY = Symbol("nexus-librarian.similarity");
 function inFrontMatter(h, first) {
   if (!first || first.loc || h.end >= first.start || !isMarkdownExt(path12.extname(h.file).toLowerCase())) return false;
   try {
@@ -3251,7 +3321,7 @@ function search(corpus, query, k, storeDir, env = process.env, mo) {
   const idx = buildIndex(corpus, storeDir);
   if (!idx.chunks.length) return [];
   const allow = allowOf(mo);
-  const LEX = Number(env["LIBRARIAN_LEX_DEPTH"] ?? 12), SEM = Number(env["LIBRARIAN_SEM_DEPTH"] ?? 8);
+  const LEX = Number(env["LIBRARIAN_LEX_DEPTH"] ?? poolSettings(corpus).wordDepth ?? DEFAULT_WORD_DEPTH), SEM = Number(env["LIBRARIAN_SEM_DEPTH"] ?? 8);
   const lex = bm25For(idx.chunks, corpus).search(stripAnswerInstruction(query), LEX, allow);
   const score = /* @__PURE__ */ new Map();
   const LEXW = corpus.lexWeight ?? Number(env["LIBRARIAN_LEX_W"] ?? 2);
@@ -3342,6 +3412,7 @@ var locFields = (corpus, storeDir, roots, loc) => ({ loc, cite: formatCite(relTo
 async function searchAsync(corpus, cfg, query, k, storeDir, env = process.env, ctx = { queries: /* @__PURE__ */ new Map() }, mo) {
   const r = resolveEmbedding(cfg, corpus, env);
   const engine = engineOf(cfg, corpus);
+  corpus = withPool(cfg, corpus);
   if (r.kind === "none") return { hits: search(corpus, query, k, storeDir, env, mo) };
   if (r.kind === "off") return { hits: search(corpus, query, k, storeDir, env, mo), ...r.killed ? { note: `Neural embeddings are switched off (LIBRARIAN_EMBEDDING=off) for ${corpus.id}; ${fallbackLabel(engine === "embedding" ? "auto" : engine, env, sgrepHintOf(corpus))}.` } : {} };
   if (r.kind === "invalid") return { hits: search(engine === "embedding" ? { ...corpus, semantic: false } : corpus, query, k, storeDir, env, mo), note: `Neural embeddings were not used for ${corpus.id}: ${r.reason}; ${fallbackLabel(engine, env, sgrepHintOf(corpus))}.` };
@@ -3349,7 +3420,7 @@ async function searchAsync(corpus, cfg, query, k, storeDir, env = process.env, c
   const idx = buildIndex(corpus, storeDir);
   if (!idx.chunks.length) return { hits: [] };
   const allow = allowOf(mo);
-  const LEX = Number(env["LIBRARIAN_LEX_DEPTH"] ?? 12), SEM = Number(env["LIBRARIAN_SEM_DEPTH"] ?? 8);
+  const LEX = Number(env["LIBRARIAN_LEX_DEPTH"] ?? poolSettings(corpus).wordDepth ?? DEFAULT_WORD_DEPTH), SEM = Number(env["LIBRARIAN_SEM_DEPTH"] ?? 8);
   const lex = bm25For(idx.chunks, corpus).search(stripAnswerInstruction(query), LEX, allow);
   const score = /* @__PURE__ */ new Map();
   const LEXW = corpus.lexWeight ?? Number(env["LIBRARIAN_LEX_W"] ?? 2);
@@ -3411,7 +3482,9 @@ async function searchAsync(corpus, cfg, query, k, storeDir, env = process.env, c
   const roots = corpus.paths;
   const semOnlyMin = corpus.semanticOnlyMin ?? Number(env["LIBRARIAN_SEM_ONLY_MIN"] ?? 0.5);
   const admitted = [...score.values()].filter((e) => e.via.has("bm25") || e.sem >= semOnlyMin || e.nsem >= s.semanticMin).map((e) => ({ ...e, s: e.s * wt(e.chunk) })).sort((a, b) => b.s - a.s);
+  const sims = cfg.rerank?.blendBy === "similarity" && neural?.outcome.state === "ok" ? new Map(neural.hits.map((h) => [h.chunk.id, h.score])) : null;
   const toHit = (e, i) => ({
+    ...sims ? { [SIMILARITY]: sims.get(e.chunk.id) ?? 0 } : {},
     n: i + 1,
     corpus: corpus.id,
     file: e.chunk.loc?.src ?? e.chunk.file,
@@ -3488,6 +3561,8 @@ var DEFAULT_RERANK_TOP_N = 24;
 var DEFAULT_RERANK_BLEND = 0.5;
 var DEFAULT_RERANK_MAX_CHARS = 2e3;
 var DEFAULT_RERANK_TIMEOUT_MS = 6e3;
+var WORKERS_AI_BASE_URL = "https://api.cloudflare.com/client/v4/accounts/{accountId}/ai/run";
+var MAX_KEEP_FUSED = 20;
 var DEFAULT_LOCAL_RERANK_MODEL_FILE = "model_int8.onnx";
 var DEFAULT_LOCAL_RERANK_THREADS = 2;
 var DEFAULT_LOCAL_RERANK_MAX_TOKENS = 256;
@@ -3511,8 +3586,11 @@ function commonProblem(b) {
   if (b.blend !== void 0 && !isNum2(b.blend, 0, 1)) return "blend must be a number between 0 (the fused order) and 1 (the reranker order)";
   if (b.maxChars !== void 0 && !isInt4(b.maxChars, 100, 2e4)) return "maxChars must be a whole number between 100 and 20000";
   if (b.timeoutMs !== void 0 && !isNum2(b.timeoutMs, 100, 6e5)) return "timeoutMs must be between 100 and 600000";
+  if (b.blendBy !== void 0 && b.blendBy !== "rank" && b.blendBy !== "similarity") return 'blendBy must be "rank" or "similarity"';
+  if (b.keepFused !== void 0 && !isInt4(b.keepFused, 0, MAX_KEEP_FUSED)) return `keepFused must be a whole number between 0 and ${MAX_KEEP_FUSED}`;
   return null;
 }
+var orderSettings = (b) => ({ ...b.blendBy === "similarity" ? { blendBy: "similarity" } : {}, ...b.keepFused !== void 0 && b.keepFused !== RERANK_FUSED_KEEP ? { keepFused: b.keepFused } : {} });
 function resolveLocal(b) {
   const bad2 = (reason) => ({ kind: "invalid", reason });
   if (typeof b.model !== "string" || !b.model.trim()) return bad2('model is required for the "local" provider (a name for the model, shown in the reports, for example "ms-marco-MiniLM-L-12-v2")');
@@ -3526,16 +3604,39 @@ function resolveLocal(b) {
   const common = commonProblem(b);
   if (common) return bad2(common);
   const local = { modelDir: path13.resolve(b.modelDir), modelFile: b.modelFile ?? DEFAULT_LOCAL_RERANK_MODEL_FILE, ...b.runtimeDir ? { runtimeDir: path13.resolve(b.runtimeDir) } : {}, threads: b.threads ?? DEFAULT_LOCAL_RERANK_THREADS, maxTokens: b.maxTokens ?? DEFAULT_LOCAL_RERANK_MAX_TOKENS };
-  return { kind: "on", s: { provider: "local", local, baseUrl: "", host: LOCAL_RERANK_HOST, private: true, model: b.model.trim(), topN: b.topN ?? DEFAULT_LOCAL_RERANK_TOP_N, blend: b.blend ?? DEFAULT_RERANK_BLEND, maxChars: b.maxChars ?? DEFAULT_RERANK_MAX_CHARS, timeoutMs: b.timeoutMs ?? DEFAULT_LOCAL_RERANK_TIMEOUT_MS } };
+  return { kind: "on", s: { provider: "local", local, baseUrl: "", host: LOCAL_RERANK_HOST, private: true, model: b.model.trim(), topN: b.topN ?? DEFAULT_LOCAL_RERANK_TOP_N, blend: b.blend ?? DEFAULT_RERANK_BLEND, maxChars: b.maxChars ?? DEFAULT_RERANK_MAX_CHARS, timeoutMs: b.timeoutMs ?? DEFAULT_LOCAL_RERANK_TIMEOUT_MS, ...orderSettings(b) } };
+}
+var MODEL_PATH = /^@?[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/;
+var ACCOUNT_ID = /^[A-Za-z0-9_-]{1,64}$/;
+function workersAiBlock(b, env) {
+  if (typeof b.model !== "string" || !b.model.trim()) return { problem: 'model is required for the "workers-ai" provider (for example "@cf/baai/bge-reranker-base")' };
+  const model = b.model.trim();
+  if (!MODEL_PATH.test(model) || model.split("/").some((x) => x === "." || x === "..")) return { problem: 'model must be a model name such as "@cf/baai/bge-reranker-base"' };
+  if (b.accountIdEnv !== void 0 && (typeof b.accountIdEnv !== "string" || !ENV_NAME3.test(b.accountIdEnv))) return { problem: "accountIdEnv must be the NAME of an environment variable" };
+  const base = typeof b.baseUrl === "string" && b.baseUrl ? b.baseUrl : WORKERS_AI_BASE_URL;
+  if (!base.includes("{accountId}")) return { block: { ...b, baseUrl: base } };
+  let account = typeof b.accountId === "string" ? b.accountId.trim() : void 0;
+  if (!account && b.accountIdEnv) {
+    account = env[b.accountIdEnv]?.trim();
+    if (!account) return { problem: "the variable named in accountIdEnv is not set" };
+  }
+  if (!account) return { problem: 'accountId (or accountIdEnv, the name of a variable that holds it) is required for the "workers-ai" provider' };
+  if (!ACCOUNT_ID.test(account)) return { problem: 'the account id must be 1 to 64 letters, digits, "-" or "_"' };
+  return { block: { ...b, baseUrl: base.replaceAll("{accountId}", account) } };
 }
 function resolveRerank(cfg, searched, env = process.env) {
-  const b = cfg.rerank;
+  let b = cfg.rerank;
   if (!b) return { kind: "none" };
   if (rerankKilled(env)) return { kind: "off", reason: "switched off with LIBRARIAN_NO_RERANK=1", killed: true };
   const bad2 = (reason) => ({ kind: "invalid", reason });
-  if (b.provider !== void 0 && b.provider !== "cohere-compatible" && b.provider !== "tei" && b.provider !== "local") return bad2('provider must be "cohere-compatible", "tei" or "local"');
+  if (b.provider !== void 0 && b.provider !== "cohere-compatible" && b.provider !== "tei" && b.provider !== "local" && b.provider !== "workers-ai") return bad2('provider must be "cohere-compatible", "tei", "workers-ai" or "local"');
   if (b.provider === "local") return resolveLocal(b);
   const provider = b.provider ?? "cohere-compatible";
+  if (provider === "workers-ai") {
+    const w = workersAiBlock(b, env);
+    if ("problem" in w) return bad2(w.problem);
+    b = w.block;
+  }
   if (typeof b.baseUrl !== "string" || !b.baseUrl) return bad2("baseUrl is required (for example http://127.0.0.1:8080)");
   let url;
   try {
@@ -3548,10 +3649,10 @@ function resolveRerank(cfg, searched, env = process.env) {
   if (provider === "cohere-compatible" && (typeof b.model !== "string" || !b.model.trim())) return bad2('model is required for the "cohere-compatible" provider');
   if (b.model !== void 0 && (typeof b.model !== "string" || b.model.length > 200)) return bad2("model must be a text of at most 200 characters");
   if (b.apiKeyEnv !== void 0 && (typeof b.apiKeyEnv !== "string" || !ENV_NAME3.test(b.apiKeyEnv))) return bad2("apiKeyEnv must be the NAME of an environment variable (the key itself must never be written in a configuration file)");
-  if (b.topN !== void 0 && !isInt4(b.topN, 2, 50)) return bad2("topN must be a whole number between 2 and 50");
-  if (b.blend !== void 0 && !isNum2(b.blend, 0, 1)) return bad2("blend must be a number between 0 (the fused order) and 1 (the reranker order)");
-  if (b.maxChars !== void 0 && !isInt4(b.maxChars, 100, 2e4)) return bad2("maxChars must be a whole number between 100 and 20000");
-  if (b.timeoutMs !== void 0 && !isNum2(b.timeoutMs, 100, 6e5)) return bad2("timeoutMs must be between 100 and 600000");
+  {
+    const common = commonProblem(b);
+    if (common) return bad2(common);
+  }
   if (b.private !== void 0 && typeof b.private !== "boolean") return bad2("private must be true or false");
   const isPrivate = isPrivateEndpoint(b.baseUrl);
   if (!isPrivate) {
@@ -3569,7 +3670,8 @@ function resolveRerank(cfg, searched, env = process.env) {
     topN: b.topN ?? DEFAULT_RERANK_TOP_N,
     blend: b.blend ?? DEFAULT_RERANK_BLEND,
     maxChars: b.maxChars ?? DEFAULT_RERANK_MAX_CHARS,
-    timeoutMs: b.timeoutMs ?? DEFAULT_RERANK_TIMEOUT_MS
+    timeoutMs: b.timeoutMs ?? DEFAULT_RERANK_TIMEOUT_MS,
+    ...orderSettings(b)
   };
   return { kind: "on", s };
 }
@@ -3633,12 +3735,21 @@ function parseScores(json, want) {
   }
   return out;
 }
+function parseWorkersAiScores(json, want) {
+  const j = json;
+  if (j?.success === false) throw new RerankError("error", "the endpoint answered that the request failed");
+  const rows = j?.result?.response ?? j?.response;
+  if (!Array.isArray(rows)) throw new RerankError("error", "the reply holds no list of scores");
+  return parseScores(rows.map((r) => ({ index: r?.id, score: r?.score })), want);
+}
 async function rerankScores(s, query, docs, o) {
   if (s.provider === "local") return localScores(s, query, docs, o);
   const fetchFn = o.fetchFn ?? fetch;
   const key = s.apiKeyEnv ? o.env[s.apiKeyEnv] : void 0;
   const q = query.slice(0, MAX_QUERY_CHARS);
-  const body = JSON.stringify(s.provider === "tei" ? { query: q, texts: docs, truncate: true } : { model: s.model, query: q, documents: docs, top_n: docs.length });
+  const workers = s.provider === "workers-ai";
+  const body = JSON.stringify(workers ? { query: q, contexts: docs.map((text2) => ({ text: text2 })) } : s.provider === "tei" ? { query: q, texts: docs, truncate: true } : { model: s.model, query: q, documents: docs, top_n: docs.length });
+  const url = s.baseUrl + (workers ? `/${s.model}` : "/rerank");
   const timeoutMsg = `the endpoint did not answer within ${secs(s.timeoutMs)}`;
   const ctl = new AbortController();
   let timer;
@@ -3651,7 +3762,7 @@ async function rerankScores(s, query, docs, o) {
   const work = (async () => {
     let res;
     try {
-      res = await fetchFn(s.baseUrl + "/rerank", { method: "POST", redirect: "error", signal: ctl.signal, headers: { "content-type": "application/json", ...key ? { authorization: `Bearer ${key}` } : {} }, body });
+      res = await fetchFn(url, { method: "POST", redirect: "error", signal: ctl.signal, headers: { "content-type": "application/json", ...key ? { authorization: `Bearer ${key}` } : {} }, body });
     } catch (e) {
       if (isAbort2(e)) throw new RerankError("timeout", timeoutMsg);
       const cause = e?.cause;
@@ -3673,7 +3784,7 @@ async function rerankScores(s, query, docs, o) {
       if (isAbort2(e)) throw new RerankError("timeout", timeoutMsg);
       throw new RerankError("error", "the endpoint answered with something that is not JSON");
     }
-    return parseScores(json, docs.length);
+    return workers ? parseWorkersAiScores(json, docs.length) : parseScores(json, docs.length);
   })();
   work.catch(() => void 0);
   try {
@@ -3704,10 +3815,14 @@ function blendOrder(scores, blend) {
   const total = idx.map((i) => (1 - blend) * norm(i) + blend * norm(rr[i]));
   return idx.sort((a, b) => total[b] - total[a] || scores[b] - scores[a] || a - b);
 }
-function arrangeWindow(order, pool, k) {
+function blendValues(similarities, scores, blend) {
+  const total = scores.map((s, i) => (1 - blend) * (similarities[i] ?? 0) + blend * s);
+  return scores.map((_, i) => i).sort((a, b) => total[b] - total[a] || scores[b] - scores[a] || a - b);
+}
+function arrangeWindow(order, pool, k, keep = RERANK_FUSED_KEEP) {
   const head = order.length;
   const full = [...order, ...Array.from({ length: Math.max(0, pool - head) }, (_, i) => head + i)];
-  const g = Math.max(0, Math.min(RERANK_FUSED_KEEP, Math.floor(k / 2), head));
+  const g = Math.max(0, Math.min(keep, Math.floor(k / 2), head));
   const take = /* @__PURE__ */ new Set();
   for (let i = 0; i < g; i++) take.add(i);
   for (const i of full) {
@@ -3741,10 +3856,12 @@ async function rerankHits(resolved, query, pool, k, o) {
     const keep = head.map((_, i) => i).filter((i) => !dropped.has(i));
     const remap = new Map(keep.map((from, to) => [from, to]));
     const items = [...keep.map((i) => head[i]), ...pool.slice(head.length)];
-    const order = blendOrder(scores, s.blend).filter((i) => !dropped.has(i)).map((i) => remap.get(i));
-    const picked = arrangeWindow(order, items.length, k);
+    const bySim = s.blendBy === "similarity" && head.some((h) => h[SIMILARITY] !== void 0);
+    const blended = bySim ? blendValues(head.map((h) => h[SIMILARITY] ?? 0), scores, s.blend) : blendOrder(scores, s.blend);
+    const order = blended.filter((i) => !dropped.has(i)).map((i) => remap.get(i));
+    const picked = arrangeWindow(order, items.length, k, s.keepFused);
     const hits = picked.map((i, pos) => ({ ...items[i], n: pos + 1, ...i < keep.length ? { rerankScore: Math.round(scores[keep[i]] * 1e5) / 1e5 } : {}, ...i < keep.length && keep[i] >= admitted ? { admittedBy: "rerank" } : {} }));
-    return { hits, info: { state: "ok", order: "blend", blend: s.blend, candidates: head.length } };
+    return { hits, info: { state: "ok", order: "blend", blend: s.blend, candidates: head.length, ...bySim ? { blendBy: "similarity" } : {} }, ...s.blendBy === "similarity" && !bySim ? { note: "rerank: no meaning similarity for these passages (no neural embedding leg answered), so the ranks were blended, not the similarity and the score." } : {} };
   } catch (e) {
     const reason = e instanceof RerankError ? e.message : "the reranker failed";
     const fix = e instanceof RerankError ? e.fix : void 0;
@@ -3757,16 +3874,16 @@ function rerankReport(cfg, libraries, env = process.env, local) {
   const b = cfg.rerank;
   const safeHost = (() => {
     try {
-      return new URL(b.baseUrl ?? "").host || void 0;
+      return new URL(b.baseUrl || (b.provider === "workers-ai" ? WORKERS_AI_BASE_URL : "")).host || void 0;
     } catch {
       return void 0;
     }
   })();
-  const named = { ...b.provider === "tei" || b.provider === "cohere-compatible" || b.provider === "local" ? { provider: b.provider } : {}, ...b.provider === "local" ? { host: LOCAL_RERANK_HOST } : safeHost ? { host: safeHost } : {} };
+  const named = { ...b.provider === "tei" || b.provider === "cohere-compatible" || b.provider === "local" || b.provider === "workers-ai" ? { provider: b.provider } : {}, ...b.provider === "local" ? { host: LOCAL_RERANK_HOST } : safeHost ? { host: safeHost } : {} };
   if (r.kind === "off") return { state: "off", reason: r.reason, ...named };
   if (r.kind === "invalid") return { state: "invalid", reason: r.reason, ...named };
   const s = r.s;
-  const base = { provider: s.provider, host: s.host, private: s.private, ...s.model ? { model: s.model } : {}, topN: s.topN, blend: s.blend, maxChars: s.maxChars, timeoutMs: s.timeoutMs };
+  const base = { provider: s.provider, host: s.host, private: s.private, ...s.model ? { model: s.model } : {}, topN: s.topN, blend: s.blend, maxChars: s.maxChars, timeoutMs: s.timeoutMs, ...s.blendBy ? { blendBy: s.blendBy } : {}, ...s.keepFused !== void 0 ? { keepFused: s.keepFused } : {} };
   if (s.provider === "local") {
     const facts = localRerankFacts(s.local, { ...local ? { local } : {} });
     return facts.problem ? { state: "error", reason: facts.problem.reason, fix: facts.problem.fix, ...base, local: facts } : { state: "configured", ...base, local: facts };
@@ -3799,6 +3916,7 @@ async function probeRerank(cfg, libraries, env, report, probeQuery, o = {}) {
     return { ...report, state: timeout ? "timeout" : "error", probe: { state: timeout ? "timeout" : "error", ms: Date.now() - t0, message: ee instanceof RerankError ? ee.message : "the endpoint failed" } };
   }
 }
+var orderLabel = (r) => `${r.blendBy === "similarity" ? " of meaning similarity and reranker score" : ""}${r.keepFused !== void 0 ? `, first ${r.keepFused} of the fused order always kept` : ""}`;
 var mb = (b) => `${Math.round(b / 104857.6) / 10} MB`;
 var hash12 = (h) => h ? h.slice(0, 12) : "not computed";
 function formatLocalRerank(r) {
@@ -3806,7 +3924,7 @@ function formatLocalRerank(r) {
   if (!l) return [];
   const ms = r.probe ? `${String(r.probe.ms).padStart(6)} ms  ` : "";
   const what = `built-in cross-encoder ${r.model ?? ""} (in this process: passages stay inside it)`;
-  const detail = `${l.modelFile} ${l.modelFileFound ? mb(l.modelBytes ?? 0) : "NOT FOUND"}; ${l.threads} threads, top ${r.topN} passages of up to ${l.maxTokens} tokens, blend ${r.blend}`;
+  const detail = `${l.modelFile} ${l.modelFileFound ? mb(l.modelBytes ?? 0) : "NOT FOUND"}; ${l.threads} threads, top ${r.topN} passages of up to ${l.maxTokens} tokens, blend ${r.blend}${orderLabel(r)}`;
   const out = [];
   switch (r.state) {
     case "timeout":
@@ -3839,7 +3957,7 @@ function formatRerank(r) {
     case "error":
       return [`rerank ${r.state}  ${ms}${r.probe?.message ?? "the endpoint did not work"} (${where}): results keep the fused order.`];
     default:
-      return [`rerank ${r.state}  ${ms}${where} (top ${r.topN} passages of at most ${r.maxChars} characters, blend ${r.blend})${r.state === "configured" ? "; the endpoint is not probed here (nexus-librarian doctor)" : ""}${r.keySet === false ? "; the variable named in apiKeyEnv is not set" : ""}`];
+      return [`rerank ${r.state}  ${ms}${where} (top ${r.topN} passages of at most ${r.maxChars} characters, blend ${r.blend}${orderLabel(r)})${r.state === "configured" ? "; the endpoint is not probed here (nexus-librarian doctor)" : ""}${r.keySet === false ? "; the variable named in apiKeyEnv is not set" : ""}`];
   }
 }
 
@@ -4913,6 +5031,10 @@ function openLibrary(cfg = loadConfig(), env = process.env, lo = {}) {
     if (!rm) return filter ? "left-out" : void 0;
     return { docs: metaView(store, c.id)?.docs ?? /* @__PURE__ */ new Map(), ...filter ? { test: compileMetaFilter(filter, rm) } : {} };
   };
+  const handOn = (c, k, take) => {
+    const f = poolSettings(c).fusedDepth;
+    return f === void 0 ? take : Math.max(k, f);
+  };
   const search2 = (query, opts = {}) => {
     const k = Math.max(1, Math.min(opts.k ?? 6, 20));
     const merged = [];
@@ -4920,7 +5042,8 @@ function openLibrary(cfg = loadConfig(), env = process.env, lo = {}) {
     for (const c of pick(opts)) {
       const mo = metaFor(c, opts.meta);
       if (mo === "left-out") continue;
-      merged.push(...search(opts.lexical ? { ...c, semantic: false } : c, query, take, store, env, mo));
+      const p = withPool(cfg, c);
+      merged.push(...search(opts.lexical ? { ...p, semantic: false } : p, query, handOn(p, k, take), store, env, mo));
     }
     const ranked = merged.sort((a, b) => b.score - a.score);
     const sorted = opts.refine ? opts.refine(ranked) : ranked;
@@ -4945,7 +5068,8 @@ function openLibrary(cfg = loadConfig(), env = process.env, lo = {}) {
         continue;
       }
       if (opts.meta && mo && mo.docs.size === 0) unread.push(c.id);
-      const r = await searchAsync(opts.lexical ? { ...c, semantic: false } : c, cfg, query, take, store, env, ctx, mo);
+      const p = withPool(cfg, c);
+      const r = await searchAsync(opts.lexical ? { ...p, semantic: false } : p, cfg, query, handOn(p, k, take), store, env, ctx, mo);
       merged.push(...r.hits);
       if (r.extra) extras.push(...r.extra);
       if (r.note) notes.push(r.note);
@@ -5684,6 +5808,9 @@ export {
   loadConfig,
   loadConfigFile,
   mergeConfigs,
+  DEFAULT_WORD_DEPTH,
+  withPool,
+  poolSettings,
   storeRoot,
   chunkText,
   tokenize,
@@ -5845,4 +5972,4 @@ export {
   formatEntityResult,
   formatRelatedResult
 };
-//# sourceMappingURL=chunk-I6TNPFRJ.js.map
+//# sourceMappingURL=chunk-SNWXW2UD.js.map

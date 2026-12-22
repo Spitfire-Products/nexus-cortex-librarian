@@ -45,7 +45,7 @@ describe('the settings', () => {
     expect(bad({ model: undefined })).toMatch(/model is required for the "local" provider/); expect(bad({ modelDir: undefined })).toMatch(/modelDir is required for the "local" provider/); expect(bad({ modelDir: 'relative/dir' })).toBe('on');   // 0.12.1: taken from the folder of the configuration file (tests/embedding/modelDirPath.test.ts)
     expect(bad({ runtimeDir: 'rel' })).toMatch(/runtimeDir must be an absolute path/); expect(bad({ modelFile: 'sub/model.onnx' })).toMatch(/modelFile must be a file name inside modelDir/); expect(bad({ threads: 0 })).toBe('threads must be a whole number between 1 and 64');
     expect(bad({ maxTokens: 8 })).toBe('maxTokens must be a whole number between 16 and 512'); expect(bad({ maxTokens: 600 })).toMatch(/between 16 and 512/); expect(bad({ topN: 1 })).toBe('topN must be a whole number between 2 and 50'); expect(bad({ blend: 2 })).toMatch(/blend must be a number between 0/); expect(bad({ timeoutMs: 5 })).toBe('timeoutMs must be between 100 and 600000');
-    expect(bad({ provider: 'nope' })).toBe('provider must be "cohere-compatible", "tei" or "local"');
+    expect(bad({ provider: 'nope' })).toBe('provider must be "cohere-compatible", "tei", "workers-ai" or "local"');
   });
   it('the package kill switch switches it off with a note, the settings of an endpoint are untouched by the new keys', () => {
     const f = rx(); expect(resolveRerank(f.cfg(), [], { LIBRARIAN_NO_RERANK: '1' })).toMatchObject({ kind: 'off', killed: true });

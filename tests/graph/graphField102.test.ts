@@ -295,7 +295,7 @@ describe('6. a cut mentions list keeps the true count of documents', () => {
 // ---- 7. rules version 3, the version, and the pin over the fixture corpus ------------------------------------------------------------------------------------------------------------------------------
 
 describe('7. rules version 3 and the version of the package', () => {
-  it('the rules are version 3 (unchanged since 0.10.2) and the package says 0.13.0', () => { expect(GRAPH_RULES_VERSION).toBe(3); expect(VERSION).toBe('0.13.0'); });
+  it('the rules are version 3 (unchanged since 0.10.2) and the package says 0.13.1', () => { expect(GRAPH_RULES_VERSION).toBe(3); expect(VERSION).toBe('0.13.1'); });
   it('a graph.json and a graph.docs.json of the 0.10.1 rules (version 2) are out of date and are made again from every document', async () => {
     const w = world({ 'a.md': '# SOP-114 A\n\nDocument No: SOP-114\n\n## Purpose\n\nThe plant follows ISO 9001:2015 in every line of its work.\n\n**Host**: the machine that serves the page to the reader.\n' }); await w.build({});
     const f = graphPath(w.store, 'handbook'); const g = JSON.parse(fs.readFileSync(f, 'utf8')); g.rulesVersion = 2; g.entities['handbook:term:host'] = { kind: 'term', name: 'Host', n: 1 }; fs.writeFileSync(f, JSON.stringify(g));

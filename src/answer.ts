@@ -14,7 +14,7 @@ export function isPrivateEndpoint(baseUrl: string | undefined): boolean {
   return /^f[cd][0-9a-f]{2}:/.test(h) || /^fe80:/.test(h);
 }
 
-export interface Answer { text: string; mode: 'extractive' | 'model'; sources: Array<{ n: number; rel: string; heading: string; start: number; end: number; /** only for an extracted document: page / sheet range / heading path, and the citation to show */ loc?: ChunkLoc; cite?: string; open?: Hit['open'] }>; note?: string; }
+export interface Answer { text: string; mode: 'extractive' | 'model'; /** the passages the answer was made from; a model's answer lists only those it was sent (0.13.1) */ sources: Array<{ n: number; rel: string; heading: string; start: number; end: number; /** only for an extracted document: page / sheet range / heading path, and the citation to show */ loc?: ChunkLoc; cite?: string; open?: Hit['open'] }>; note?: string; }
 const sources = (hits: Hit[]): Answer['sources'] => hits.map((h) => ({ n: h.n, rel: h.rel, heading: h.heading, start: h.start, end: h.end, ...(h.loc ? { loc: h.loc } : {}), ...(h.cite ? { cite: h.cite } : {}), ...(h.open ? { open: h.open } : {}) }));
 
 /** Where a passage is cut into sentences: at the white space after `.`, `!` or `?`, but not after an abbreviation that is followed by its number or by a bracket (`No. 4`, `no. SOP-101`, `Rev. 3`, `Fig. (a)`, `Sec. 2`) (0.12.1). */
@@ -178,6 +178,7 @@ export async function answer(query: string, hits: Hit[], cfg: AnswerConfig | und
     const body = await res.json() as { choices?: Array<{ message?: { content?: string } }> };
     const text = body.choices?.[0]?.message?.content?.trim();
     const said = [retried, ignored].filter(Boolean).join('; ');
-    return text ? { text, mode: 'model', sources: sources(hits), ...(said ? { note: said } : {}) } : { ...base, note: 'answer model returned no text; showing the extracted passages' };
+    // (0.13.1) `sources` = the passages the model was sent: those `maxContextChars` left out (the last ones, so the numbers stay) were not read and cannot be cited. The passages returned (`hits`) stay whole
+    return text ? { text, mode: 'model', sources: sources(hits.slice(0, ctx.length)), ...(said ? { note: said } : {}) } : { ...base, note: 'answer model returned no text; showing the extracted passages' };
   } catch (e: any) { return { ...base, note: `answer model unreachable (${whyUnreachable(e)}); showing the extracted passages` }; }
 }

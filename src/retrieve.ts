@@ -8,7 +8,7 @@ import { formatCite, openAt, type OpenAt } from './cite.js';
 import { pdfCopyPathFor } from './pdfCopyStore.js';
 import type { Chunk, ChunkLoc } from './chunk.js';
 import { frontMatterLines, isMarkdownExt } from './mdHygiene.js';
-import { sgrepHintOf, type CorpusConfig, type LibrarianConfig } from './config.js';
+import { DEFAULT_WORD_DEPTH, poolSettings, sgrepHintOf, withPool, type CorpusConfig, type LibrarianConfig } from './config.js';
 import { engineOf, resolveEmbedding } from './embed.js';
 import { fallbackLabel, neuralHits, neuralNote, type NeuralCtx } from './neural.js';
 import { sgrepSearch } from './sgrep.js';
@@ -28,7 +28,9 @@ function bm25For(chunks: Chunk[], corpus: CorpusConfig): Bm25 {
   const b = new Bm25(chunks, 1.2, 0.75, corpus.minMass, corpus.stem === true); m.set(k, b); perf.bm25Builds++; return b;
 }
 
-export interface Hit { n: number; corpus: string; file: string; rel: string; heading: string; start: number; end: number; text: string; score: number; via: Array<'bm25' | 'semantic'>; /** share (0..1) of the question's rarity mass the passage's own words cover (0 = found by meaning only) */ cover: number; /** only a passage of an extracted document (docx, xlsx, pdf, csv): page / sheet range / heading path in the original; `file` is then the original and start/end are lines of its extracted text */ loc?: ChunkLoc; /** only with `loc`: the citation to show, e.g. `Quality Manual.pdf, p.7` */ cite?: string; /** only with `loc`: where to open the original (file, page or sheet and range, one sentence for a person) */ open?: OpenAt; /** only set by the programmatic API's dedupe by file-name stem: the relative paths of the sibling files (X.docx / X.pdf) that were folded into this hit */ alsoIn?: string[]; /** only when a `metadata` block applies to the library and the document was read by `index` / `refresh`: its document metadata */ meta?: DocumentMeta; /** only a passage that a reranker let into the list although the 0.11.1 admission rule would not (a neural score under `semanticMin`, or found only by the second word pass): `rerank`. Absent everywhere else. */ admittedBy?: 'rerank'; /** only when a `rerank` block is configured and the passage was one of the fused top passages the reranker scored: the reranker's own score (its scale is the endpoint's: 0 to 1 or a logit; only the order of the scores means something). `score` stays the fused score. */ rerankScore?: number; }
+/** 0.13.1: the meaning similarity the neural leg gave a passage, carried on a hit for a `rerank` block with `blendBy: "similarity"`. A symbol: it is copied with the hit and is in no output. 0 = the leg answered and did not score the passage; absent = no neural leg answered for its library. */
+export const SIMILARITY = Symbol('nexus-librarian.similarity');
+export interface Hit { [SIMILARITY]?: number; n: number; corpus: string; file: string; rel: string; heading: string; start: number; end: number; text: string; score: number; via: Array<'bm25' | 'semantic'>; /** share (0..1) of the question's rarity mass the passage's own words cover (0 = found by meaning only) */ cover: number; /** only a passage of an extracted document (docx, xlsx, pdf, csv): page / sheet range / heading path in the original; `file` is then the original and start/end are lines of its extracted text */ loc?: ChunkLoc; /** only with `loc`: the citation to show, e.g. `Quality Manual.pdf, p.7` */ cite?: string; /** only with `loc`: where to open the original (file, page or sheet and range, one sentence for a person) */ open?: OpenAt; /** only set by the programmatic API's dedupe by file-name stem: the relative paths of the sibling files (X.docx / X.pdf) that were folded into this hit */ alsoIn?: string[]; /** only when a `metadata` block applies to the library and the document was read by `index` / `refresh`: its document metadata */ meta?: DocumentMeta; /** only a passage that a reranker let into the list although the 0.11.1 admission rule would not (a neural score under `semanticMin`, or found only by the second word pass): `rerank`. Absent everywhere else. */ admittedBy?: 'rerank'; /** only when a `rerank` block is configured and the passage was one of the fused top passages the reranker scored: the reranker's own score (its scale is the endpoint's: 0 to 1 or a logit; only the order of the scores means something). `score` stays the fused score. */ rerankScore?: number; }
 
 /** sgrep reads the files as they are on disk, front matter included: a match that lies wholly in the front matter of a Markdown file is no match (it would otherwise stand for the file's first passage). The file is read only for a match that ends before the first passage begins. */
 function inFrontMatter(h: { file: string; end: number }, first: Chunk | undefined): boolean {
@@ -48,7 +50,7 @@ const SECOND_PASS_SCORE = 0.01;
 export function search(corpus: CorpusConfig, query: string, k: number, storeDir: string, env: NodeJS.ProcessEnv = process.env, mo?: SearchMeta): Hit[] {
   const idx = buildIndex(corpus, storeDir); if (!idx.chunks.length) return []; const allow = allowOf(mo);
   // FIXED candidate depth: the fused order must not depend on k (a bigger k used to pull more neighbours into the fusion and could lower hit@1)
-  const LEX = Number(env['LIBRARIAN_LEX_DEPTH'] ?? 12), SEM = Number(env['LIBRARIAN_SEM_DEPTH'] ?? 8);
+  const LEX = Number(env['LIBRARIAN_LEX_DEPTH'] ?? poolSettings(corpus).wordDepth ?? DEFAULT_WORD_DEPTH), SEM = Number(env['LIBRARIAN_SEM_DEPTH'] ?? 8);
   const lex = bm25For(idx.chunks, corpus).search(stripAnswerInstruction(query), LEX, allow);
   const score = new Map<string, { chunk: Chunk; s: number; via: Set<'bm25' | 'semantic'>; sem: number; cover: number }>();
   const LEXW = corpus.lexWeight ?? Number(env['LIBRARIAN_LEX_W'] ?? 2);   // weight of the lexical leg in the fusion (exact words / identifiers); the semantic leg keeps 1
@@ -109,11 +111,12 @@ export interface AsyncSearch { hits: Hit[]; /** 0.12.0, only with a neural leg t
  *  sgrep = the embedding block is ignored. Every fallback is recorded (neuralHealth) and returned as `note`. This function mirrors `search`: keep the two in step (the test "an empty neural leg gives search's result" guards it). */
 export async function searchAsync(corpus: CorpusConfig, cfg: LibrarianConfig, query: string, k: number, storeDir: string, env: NodeJS.ProcessEnv = process.env, ctx: NeuralCtx = { queries: new Map() }, mo?: SearchMeta): Promise<AsyncSearch> {
   const r = resolveEmbedding(cfg, corpus, env); const engine = engineOf(cfg, corpus);
+  corpus = withPool(cfg, corpus);
   if (r.kind === 'none') return { hits: search(corpus, query, k, storeDir, env, mo) };
   if (r.kind === 'off') return { hits: search(corpus, query, k, storeDir, env, mo), ...(r.killed ? { note: `Neural embeddings are switched off (LIBRARIAN_EMBEDDING=off) for ${corpus.id}; ${fallbackLabel(engine === 'embedding' ? 'auto' : engine, env, sgrepHintOf(corpus))}.` } : {}) };
   if (r.kind === 'invalid') return { hits: search(engine === 'embedding' ? { ...corpus, semantic: false } : corpus, query, k, storeDir, env, mo), note: `Neural embeddings were not used for ${corpus.id}: ${r.reason}; ${fallbackLabel(engine, env, sgrepHintOf(corpus))}.` };
   const s = r.s; const idx = buildIndex(corpus, storeDir); if (!idx.chunks.length) return { hits: [] }; const allow = allowOf(mo);
-  const LEX = Number(env['LIBRARIAN_LEX_DEPTH'] ?? 12), SEM = Number(env['LIBRARIAN_SEM_DEPTH'] ?? 8);
+  const LEX = Number(env['LIBRARIAN_LEX_DEPTH'] ?? poolSettings(corpus).wordDepth ?? DEFAULT_WORD_DEPTH), SEM = Number(env['LIBRARIAN_SEM_DEPTH'] ?? 8);
   const lex = bm25For(idx.chunks, corpus).search(stripAnswerInstruction(query), LEX, allow);
   const score = new Map<string, { chunk: Chunk; s: number; via: Set<'bm25' | 'semantic'>; sem: number; nsem: number; cover: number; neu: boolean }>();
   const LEXW = corpus.lexWeight ?? Number(env['LIBRARIAN_LEX_W'] ?? 2);
@@ -148,7 +151,10 @@ export async function searchAsync(corpus: CorpusConfig, cfg: LibrarianConfig, qu
   const roots = corpus.paths;
   const semOnlyMin = corpus.semanticOnlyMin ?? Number(env['LIBRARIAN_SEM_ONLY_MIN'] ?? 0.50);
   const admitted = [...score.values()].filter((e) => e.via.has('bm25') || e.sem >= semOnlyMin || e.nsem >= s.semanticMin).map((e) => ({ ...e, s: e.s * wt(e.chunk) })).sort((a, b) => b.s - a.s);
+  // (0.13.1) only a rerank block that blends by similarity needs it; without one the hits are what they always were
+  const sims = cfg.rerank?.blendBy === 'similarity' && neural?.outcome.state === 'ok' ? new Map(neural.hits.map((h) => [h.chunk.id, h.score] as const)) : null;
   const toHit = (e: (typeof admitted)[number], i: number): Hit => ({
+    ...(sims ? { [SIMILARITY]: sims.get(e.chunk.id) ?? 0 } : {}),
     n: i + 1, corpus: corpus.id, file: e.chunk.loc?.src ?? e.chunk.file, rel: relTo(roots, e.chunk.loc?.src ?? e.chunk.file), heading: e.chunk.heading, start: e.chunk.start, end: e.chunk.end,
     text: e.chunk.text, score: Math.round(e.s * 1e5) / 1e5, via: [...e.via], cover: e.cover,
     ...(e.chunk.loc ? locFields(corpus, storeDir, roots, e.chunk.loc) : {}),

@@ -90,6 +90,15 @@ describe('the passages an answer is made from', () => {
     chat.bodies = []; await openLibrary(config({ ...model(), maxContextChars: 3000, passages: 14, maxPassageChars: 150 }), env).ask(Q);
     expect(whole).toBeLessThan(5); expect(sent(chat.bodies[0]!)).toHaveLength(14);
   });
+  it('sources list only the passages the model was sent when maxContextChars cut the rest; the passages returned stay whole (0.13.1)', async () => {
+    const lib = openLibrary(config({ ...model(), maxContextChars: 3000, passages: 14 }), env); const r = await lib.ask(Q);
+    const got = sent(chat.bodies[0]!).map((p) => p.n); expect(got.length).toBeGreaterThan(0); expect(got.length).toBeLessThan(14);
+    expect(r.hits).toHaveLength(14); expect(r.answer.mode).toBe('model'); expect(r.answer.sources.map((s) => s.n)).toEqual(got);
+    const api = createLibrarian({ config: config({ ...model(), maxContextChars: 3000, passages: 14 }), env }); const a = await api.answer(Q);
+    expect(a.hits).toHaveLength(14); expect(a.sources).toHaveLength(got.length); expect(a.answer.sources).toEqual(a.sources); await api.close();
+    // the extractive answer reads every passage, so it lists every one
+    expect((await openLibrary(config({ maxContextChars: 3000, passages: 14 }), env).ask(Q)).answer.sources).toHaveLength(14);
+  });
   it('an unusable value is said with the model answer and the default applies', async () => {
     const r = await openLibrary(config({ ...model(), passages: 99 }), env).ask(Q);
     expect(r.answer.mode).toBe('model'); expect(r.hits).toHaveLength(6); expect(r.answer.note).toBe('"passages" in the "answer" block must be a whole number from 1 to 20 (ignored)');
@@ -132,6 +141,10 @@ describe('every face honours the setting and takes an explicit value', () => {
     expect(JSON.parse(await run(['ask', Q, '--json'])).hits).toHaveLength(14);
     expect(JSON.parse(await run(['ask', Q, '--json', '-k', '7'])).hits).toHaveLength(7);
     expect(JSON.parse(await run(['search', Q, '--json'])).hits).toHaveLength(6);
+    // (0.13.1) a library that does not exist is said, with exit code 3, and nothing is indexed (before: no output, exit code 0)
+    const exit = (args: string[]): Promise<{ code: number | null; out: string; err: string }> => new Promise((resolve) => { const c = spawn(process.execPath, [cli, ...args], { cwd: home, env, timeout: 30000 }); let out = ''; let err = ''; c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', (d) => { err += d; }); c.on('close', (code) => resolve({ code, out, err })); });
+    for (const args of [['index', 'no-such-library'], ['index', 'no-such-library', '--dry-run']]) expect(await exit(args)).toEqual({ code: 3, out: '', err: 'No library "no-such-library". Known: bench. Nothing was indexed.\n' });
+    expect((await exit(['index', 'bench'])).code).toBe(0);
   }, 60000);
 });
 

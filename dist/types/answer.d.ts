@@ -5,7 +5,7 @@ import type { Hit } from './retrieve.js';
 export declare function isPrivateEndpoint(baseUrl: string | undefined): boolean;
 export interface Answer {
     text: string;
-    mode: 'extractive' | 'model';
+    mode: 'extractive' | 'model'; /** the passages the answer was made from; a model's answer lists only those it was sent (0.13.1) */
     sources: Array<{
         n: number;
         rel: string;

@@ -10,7 +10,7 @@ import { sgrepHintOf, type CorpusConfig, type LibrarianConfig, type SemanticEngi
 import { engineOf } from './embed.js';
 import { isInside, resolveScope } from './library.js';
 import { formatLevel, levelOf, type NeuralLeg, type SgrepLeg } from './level.js';
-import { formatLevelDetails, formatLevelSummary, levelDetails, summarizeLevels, type AnswerLeg, type LevelSummary } from './levelReport.js';
+import { formatLevelDetails, formatLevelSummary, levelDetails, poolLine, poolReport, summarizeLevels, type AnswerLeg, type LevelSummary, type PoolReport } from './levelReport.js';
 import { neuralReport, probeNeural, type NeuralReport } from './neural.js';
 import type { LocalOpts } from './embed/localEmbedder.js';
 import { runtimeTelemetryLine } from './embed/runtimeTelemetry.js';
@@ -68,6 +68,8 @@ export interface DoctorCorpus {
   /** one line on how to reach the next level */ nextLevel: string;
   /** only when an `embedding` block applies (or is switched off): the neural leg (state, model, host, passages embedded, the probe that `doctor` ran) */
   neural?: NeuralReport;
+  /** 0.13.1, only when a candidate depth is configured (`wordDepth`, `fusedDepth`, `embedding.depth`): the values in effect */
+  pool?: PoolReport;
   /** only when a `graph` block applies: the entity graph (state, entities, relations, documents, when it was made, whether a cap cut it, whether the passages changed since, patterns that were refused) */
   graph?: GraphReport;
   /** only when this library names its OWN sgrep path (a `semantic.sgrepPath` that differs from the top-level one): the binary in use for it and where it was found */
@@ -151,13 +153,13 @@ function checkCorpus(cfg: LibrarianConfig, c: CorpusConfig, store: string, env: 
   let otherTypes: Record<string, number> | undefined; if (c.root && !c.builtin) { try { const t = scanDirectory(c.root, { extensions: c.extensions ?? LEGACY_SETUP_EXTENSIONS, exclude: c.exclude ?? [], enforceCaps: true, ...(c.extract ? { extract: c.extract } : {}) }).otherTypes; if (Object.keys(t).length) otherTypes = t; } catch { /* folder gone */ } }
   let extraction: ExtractionCoverage | undefined; try { extraction = extractionCoverage(c, store); } catch { /* none */ }
   const rk = cfg.rerank ? rerankReport(cfg, [c], env, local) : undefined;
-  const gr = graphReport(cfg, c, store, env, idx.chunks);
+  const gr = graphReport(cfg, c, store, env, idx.chunks); const pool = poolReport(cfg, c, env);
   const d = derive(cfg, c, engine, folders, neural, env, extractedText, rk ? (rk.state === 'configured' ? 'on' : 'not-working') : undefined, graphLegOf(gr)); const metadata = metaReport(cfg, c, store, idx.reused + idx.reparsed + idx.pending); const pdfCopy = pdfCopyReport(cfg, c, store, env, true); const vision = pageReadReport(cfg, c, store, env, true);   // (every document: the ones not extracted yet count too)
   const own = ((): SgrepHint | undefined => { const h = sgrepHintOf(c); return h && h.path !== cfg.semantic?.sgrepPath ? h : undefined; })();   // an sgrep path of its own, not the top-level one
   return {
     id: c.id, title: c.title ?? c.id, inScope: inScope.has(c.id),
     files: idx.reused + idx.reparsed, chunks: idx.chunks.length, index: { rebuilt: idx.reparsed > 0 || idx.removed > 0, reused: idx.reused, reparsed: idx.reparsed, removed: idx.removed },
-    semantic: c.semantic !== false, status: d.status, ...(d.degraded ? { degraded: d.degraded } : {}), folders, ...(notProbed ? { notProbed } : {}), ...(extractedText ? { extractedText } : {}), ...(otherTypes ? { otherTypes } : {}), ...(idx.skippedLinks ? { skippedLinks: idx.skippedLinks } : {}), ...(extraction ? { extraction } : {}), level: d.level, levelNote: d.levelNote, answerLeg: d.answerLeg, notConfigured: d.notConfigured, nextLevel: d.nextLevel, ...(neural.state !== 'none' ? { neural } : {}), ...(gr ? { graph: gr } : {}), ...(metadata ? { metadata } : {}), ...(pdfCopy ? { pdfCopy } : {}), ...(vision ? { vision } : {}),
+    semantic: c.semantic !== false, status: d.status, ...(pool ? { pool } : {}), ...(d.degraded ? { degraded: d.degraded } : {}), folders, ...(notProbed ? { notProbed } : {}), ...(extractedText ? { extractedText } : {}), ...(otherTypes ? { otherTypes } : {}), ...(idx.skippedLinks ? { skippedLinks: idx.skippedLinks } : {}), ...(extraction ? { extraction } : {}), level: d.level, levelNote: d.levelNote, answerLeg: d.answerLeg, notConfigured: d.notConfigured, nextLevel: d.nextLevel, ...(neural.state !== 'none' ? { neural } : {}), ...(gr ? { graph: gr } : {}), ...(metadata ? { metadata } : {}), ...(pdfCopy ? { pdfCopy } : {}), ...(vision ? { vision } : {}),
     ...(own ? { sgrep: sgrepResolve(env, own) } : {}),
   };
 }
@@ -271,6 +273,7 @@ export function formatDoctor(r: DoctorReport): string {
       if (c.metadata) lines.push(`  ${formatMetaReport(c.id, c.metadata).split('\n').join('\n  ')}`);
       if (c.pdfCopy) for (const l of formatPdfCopyReport(c.id, c.pdfCopy)) lines.push(`  ${l}`);
       if (c.vision) for (const l of formatVisionReport(c.id, c.vision)) lines.push(`  ${l}`);
+      if (c.pool) lines.push(`  ${poolLine(c.pool)}`);
       if (!c.semantic) { lines.push(`  semantic search off for this library`); if (c.graph) lines.push(...formatGraphReport(c.id, c.graph, '  ')); lines.push(`  ${formatLevel({ level: c.level, note: c.levelNote })}`); lines.push(...formatLevelDetails(c, '  ')); continue; }
       const pathW = Math.max(...c.folders.map((f) => f.path.length));
       for (const f of c.folders) lines.push(`  semantic ${f.state.padEnd(7)} ${String(f.ms).padStart(6)} ms  ${String(f.hits).padStart(3)} hits  ${f.path.padEnd(pathW)}${f.kind ? '  (extracted-text copy)' : ''}`.trimEnd());

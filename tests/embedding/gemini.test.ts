@@ -15,6 +15,8 @@ import { doctorReportAsync, formatDoctor } from '../../src/doctor.js';
 import { embedQuery, embedTexts, resolveEmbedding, retryAfterOf, type EmbeddingSettings } from '../../src/embed.js';
 import { embedIndex, neuralReport, rateLimitLine, type RateLimitWait } from '../../src/neural.js';
 import { openLibrary } from '../../src/library.js';
+import type { Chunk } from '../../src/chunk.js';
+import { documentTitles, firstMarkdownHeading, titleFromName } from '../../src/embedTitle.js';
 import { buildIndex, resetCaches } from '../../src/store.js';
 import { chunkKeys, readVectors } from '../../src/vectors.js';
 import { fakeVector, FakeEmbeddingServer } from './fakeEmbeddingServer.js';
@@ -96,7 +98,7 @@ describe('a library indexed with task types', () => {
     const sent = gem.seen.flatMap((x) => x.body.requests) as Array<{ title: string; taskType: string; content: { parts: Array<{ text: string }> } }>;
     expect(sent.every((x) => x.taskType === 'RETRIEVAL_DOCUMENT')).toBe(true);
     expect(sent.find((x) => x.content.parts[0]!.text.includes('blade guide'))!.title).toBe('Bandsaw checks');   // the front matter's title
-    expect(sent.find((x) => x.content.parts[0]!.text.includes('personal lock'))!.title).toBe('loto');          // else the file's name
+    expect(sent.find((x) => x.content.parts[0]!.text.includes('personal lock'))!.title).toBe('Lockout tagout');   // else the first heading (0.13.1)
     expect(meta(f)).toMatchObject({ provider: 'gemini', task: { document: 'RETRIEVAL_DOCUMENT', query: 'RETRIEVAL_QUERY' }, model: 'gemini-embedding-001' });
     gem.reset(); const got = await openLibrary(f.cfg(), f.env).searchAsync(PARAPHRASE);
     expect(got.note).toBeUndefined(); expect(got.hits[0]!.rel).toBe('fire.md'); expect(got.hits[0]!.via).toContain('semantic'); expect(gem.seen[0]!.body.taskType).toBe('RETRIEVAL_QUERY');
@@ -113,6 +115,48 @@ describe('a library indexed with task types', () => {
     const f = fx(); await index(f); gem.reset();
     const d = formatDoctor(await doctorReportAsync(f.cfg(), { env: f.env, cwd: f.home }));
     expect(d).toContain('task types (provider "gemini"): passages RETRIEVAL_DOCUMENT with the document\'s title, questions RETRIEVAL_QUERY'); expect(d).toContain('neural ok'); expect(gem.seen[0]!.body.taskType).toBe('RETRIEVAL_QUERY'); expect(d).not.toContain(KEY);
+  });
+});
+
+describe('the title of a document without one in its metadata or front matter (0.13.1)', () => {
+  it('a name loses its ending and one trailing hash-like part, and nothing else', () => {
+    for (const [name, title] of [
+      ['pump-manual-597dc95f17206b1b.md', 'pump-manual'], ['Deck crane_9F3A2C1D.pdf', 'Deck crane'], ['Winch notes 1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d.docx', 'Winch notes'], ['valve (5af2147d).txt', 'valve'],
+      ['anchor-550e8400-e29b-41d4-a716-446655440000.md', 'anchor'], ['report-20250131.md', 'report-20250131'], ['the-deadbeef.md', 'the-deadbeef'], ['part-ab12.md', 'part-ab12'], ['597dc95f17206b1b.md', '597dc95f17206b1b'], ['loto.md', 'loto'],
+    ]) expect(titleFromName(`/x/${name}`), name).toBe(title);
+  });
+  it('a Markdown file\'s first # heading, not one in front matter, a comment or a fence', () => {
+    const f = fx(); const file = path.join(f.home, 'h.md');
+    w(file, '---\nowner: x\n# a comment of the header\n---\n<!--\n# hidden\n-->\n## Before\n```sh\n# not a heading\n```\n# The **Real** [Title](http://x.invalid/t) <a id="t"></a> ##\n\n# Second\n');
+    expect(firstMarkdownHeading(file)).toBe('The Real Title');
+    w(file, '```\n# not a heading\n```\n## Only a second level\n'); expect(firstMarkdownHeading(file)).toBeUndefined();
+    expect(firstMarkdownHeading(path.join(f.home, 'h.txt'))).toBeUndefined();
+  });
+  it('else the first heading the chunker recorded; a spreadsheet\'s sheet name is not one', () => {
+    const f = fx(); const chunk = (file: string, heading: string, loc?: Chunk['loc']): Chunk => ({ id: file, file, heading, start: 1, end: 2, text: 't', ...(loc ? { loc } : {}) });
+    const md = path.join(f.home, 'sections-597dc95f17206b1b.md'); w(md, 'Intro text of the page.\n\n## Purpose\nWhy this exists.\n');
+    const chunks = [chunk(md, ''), chunk(md, 'Purpose'), chunk('/m/a.txt', 'Hoist checks', { src: '/d/hoist.docx', headingPath: ['Hoist checks', 'Daily'] }), chunk('/m/b.txt', 'Sheet1', { src: '/d/stock list-9f3a2c1d.xlsx', sheet: 'Sheet1' }), chunk('/d/page.html', 'Page of the north hall › Exits')];
+    const title = documentTitles(f.store, 'handbook', chunks);
+    expect(chunks.map(title)).toEqual(['Purpose', 'Purpose', 'Hoist checks', 'stock list', 'Page of the north hall']);
+  });
+  it('is what index sends', async () => {
+    const f = fx(); w(path.join(f.docs, 'bilge-pump-597dc95f17206b1b.md'), 'Check the float switch of the bilge pump by lifting it once a week.\n');
+    await index(f);
+    const sent = gem.seen.flatMap((x) => x.body.requests) as Array<{ title: string; content: { parts: Array<{ text: string }> } }>;
+    expect(sent.find((x) => x.content.parts[0]!.text.includes('float switch'))!.title).toBe('bilge-pump');
+    expect(sent.find((x) => x.content.parts[0]!.text.includes('nearest marked exit'))!.title).toBe('Fire drill');
+  });
+});
+
+describe('a question and a rate limit (0.13.1: what the README says)', () => {
+  const ask = async (retryAfter: string): Promise<{ waited: number[]; requests: number; error: string }> => {
+    gem.reset(); gem.plan = () => ({ status: 429, headers: { 'retry-after': retryAfter } }); const waited: number[] = [];
+    const error = await embedQuery(settings(fx()), 'q', { env: {} as NodeJS.ProcessEnv, sleep: async (ms) => { waited.push(ms); } }).then(() => '', (e: Error) => e.message);
+    return { waited, requests: gem.seen.length, error };
+  };
+  it('is sent once more after the time asked for when that fits its time limit, else it gives up at once', async () => {
+    expect(await ask('1')).toEqual({ waited: [1000], requests: 2, error: 'HTTP 429 from the endpoint' });
+    expect(await ask('30')).toEqual({ waited: [], requests: 1, error: 'HTTP 429 from the endpoint' });
   });
 });
 
