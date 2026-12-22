@@ -1,0 +1,41 @@
+name: Windows tests
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/windows-tests.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - name: Install (development packages included; no scripts of ours run)
+        run: npm install --no-audit --no-fund
+      - name: The machine
+        shell: pwsh
+        run: |
+          $os = Get-CimInstance Win32_OperatingSystem; "$($os.Caption) $($os.Version)"; node --version; npm --version
+      - name: Build
+        run: node build.mjs
+      - name: Every test file, one process each (a failing file does not stop the rest)
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem -Recurse -Path tests -Filter *.test.ts | Sort-Object FullName
+          $bad = 0; $n = 0
+          foreach ($f in $files) {
+            $n++; $rel = (Resolve-Path -Relative $f.FullName) -replace '\\','/'
+            $out = (& npx vitest run $rel 2>&1 | Out-String); $code = $LASTEXITCODE
+            if ($code -ne 0) { $bad++; "FAIL $rel"; ($out -split "`n" | Select-String -Pattern 'FAIL|Error|expected|received|ENOENT|EPERM|EBUSY|EACCES' | Select-Object -First 12 | ForEach-Object { '    ' + $_.Line.Trim().Substring(0, [Math]::Min(300, $_.Line.Trim().Length)) }) }
+          }
+          "WINDOWS_TESTS files=$n bad=$bad"
+          if ($bad -gt 0) { exit 1 }
