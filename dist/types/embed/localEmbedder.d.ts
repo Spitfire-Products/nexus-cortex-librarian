@@ -2,7 +2,7 @@ import { type BackendFactory } from './localBackend.js';
 import { type EngineInit, type LoadedInfo, type Pooling, type WorkerReply, type WorkerRequest } from './localEngine.js';
 /** A question that finds the model not loaded yet waits at most this long. */
 export declare const COLD_QUERY_WAIT_MS = 3000;
-/** The environment variable with which a command-line run says how many seconds its question waits for a model to load (default DEFAULT_LOAD_TIMEOUT_MS). */
+/** The environment variable with which a command-line run says how many seconds it waits for a model to load: a question, `doctor` and `index` alike (default DEFAULT_LOAD_TIMEOUT_MS). */
 export declare const LOAD_WAIT_ENV = "LIBRARIAN_LOAD_WAIT_SEC";
 /** How long a failed load is remembered (a question does not retry the load before that). */
 export declare const LOAD_FAILURE_MS = 60000;
@@ -21,7 +21,7 @@ export interface LocalOpts {
     runtimeFrom?: string;
     cwd?: string;
     /** Who uses the embedder (a `createLibrarian` instance passes itself): `close()` of the last owner releases it. Not part of the key that picks the embedder. */ owner?: object;
-    /** 0.12.1, for a process that asks and then ends (the command line sets it): a question that finds a model not loaded waits this long for the load (counted from when the load began) instead of COLD_QUERY_WAIT_MS, and a timeout says so instead of promising anything about a later question. Not part of the key that picks the embedder. */ coldWaitMs?: number;
+    /** 0.12.1, for a process that asks and then ends (the command line sets it): a question that finds a model not loaded waits this long for the load (counted from when the load began) instead of COLD_QUERY_WAIT_MS, and a timeout says so instead of promising anything about a later question. From 0.12.2 the same limit is the one for a load made by a probe (`doctor`) or by `prepare()` (`index`), and a limit under COLD_QUERY_WAIT_MS holds for every question, not only the first. Not part of the key that picks the embedder. */ coldWaitMs?: number;
 }
 /** What the embedder needs from the settings of a library. */
 export interface LocalTarget {
@@ -38,6 +38,10 @@ export interface JobOptions {
     timeoutMs: number; /** a question only: see LocalOpts.coldWaitMs */
     coldWaitMs?: number;
 }
+/** `coldWaitMs` of these options as `prepare()` takes it; nothing for a long-lived host. */
+export declare const coldWaitOf: (o: LocalOpts | undefined) => {
+    coldWaitMs?: number;
+};
 /** The dist/embedWorker.js next to this code (this code sits in dist/index.js or a dist/chunk-*.js, the same folder); null in a source checkout. */
 export declare function defaultEmbedWorkerFile(fromUrl?: string): string | null;
 /** `close` asks the engine to release the model (bounded by `waitMs`), then stops the thread; it never rejects. */
@@ -83,10 +87,11 @@ export declare class LocalEmbedder {
     private enqueue;
     private pump;
     private remembered;
-    /** Load the model now (a host calls this at start-up). `retry` forgets a remembered failure first. Resolves with what the engine knows about itself. */
+    /** Load the model now (a host calls this at start-up). `retry` forgets a remembered failure first. `coldWaitMs` (a one-shot process, see LocalOpts) replaces `timeoutMs` as the limit of the load. Resolves with what the engine knows about itself. */
     prepare(o?: {
         timeoutMs?: number;
         retry?: boolean;
+        coldWaitMs?: number;
     }): Promise<LoadedInfo>;
     /** One vector per text, in order, normalised (not yet stored as int8). A question (`priority: 'query'`) goes ahead of queued indexing batches. */
     embed(texts: string[], o: JobOptions): Promise<Float32Array[]>;
@@ -95,6 +100,7 @@ export declare class LocalEmbedder {
     prepareRerank(target: EngineInit, o?: {
         timeoutMs?: number;
         retry?: boolean;
+        coldWaitMs?: number;
     }): Promise<LoadedInfo>;
     /** 0.12.0: one score per passage, in order (raw logits of a cross-encoder). A rerank is a QUESTION: it goes ahead of queued indexing batches, and one that finds the model not loaded waits at most COLD_QUERY_WAIT_MS (or `coldWaitMs`, see LocalOpts). */
     rerank(target: EngineInit, query: string, texts: string[], o: {
@@ -131,6 +137,7 @@ export declare class LocalReranker {
     prepare(o?: {
         timeoutMs?: number;
         retry?: boolean;
+        coldWaitMs?: number;
     }): Promise<LoadedInfo>;
     /** one raw logit per passage, in order */
     score(query: string, texts: string[], o: {

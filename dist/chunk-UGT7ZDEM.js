@@ -1572,6 +1572,7 @@ function coldWaitFromEnv(env = process.env) {
   const sec = Number(env[LOAD_WAIT_ENV] ?? "");
   return Number.isFinite(sec) && sec > 0 ? Math.round(Math.min(sec, MAX_LOAD_WAIT_SEC) * 1e3) : DEFAULT_LOAD_TIMEOUT_MS;
 }
+var coldWaitOf = (o) => o?.coldWaitMs !== void 0 ? { coldWaitMs: o.coldWaitMs } : {};
 function defaultEmbedWorkerFile(fromUrl = import.meta.url) {
   try {
     const f = path6.join(path6.dirname(fileURLToPath2(fromUrl)), "embedWorker.js");
@@ -1722,15 +1723,17 @@ var LocalEmbedder = class {
     return new Promise((resolve, reject) => {
       const id = ++this.seq;
       const warm = !!track.info;
-      const short2 = Math.min(timeoutMs, COLD_QUERY_WAIT_MS);
-      const wait = what !== "question" || warm ? timeoutMs : coldWaitMs === void 0 ? short2 : track.loadStart === null ? coldWaitMs : Math.max(short2, coldWaitMs - (Date.now() - track.loadStart));
+      const short2 = Math.min(what === "load" ? COLD_QUERY_WAIT_MS : timeoutMs, COLD_QUERY_WAIT_MS, coldWaitMs ?? COLD_QUERY_WAIT_MS);
+      const cold = !warm && (what === "question" || what === "load" && coldWaitMs !== void 0);
+      const wait = !cold ? timeoutMs : coldWaitMs === void 0 ? short2 : track.loadStart === null ? coldWaitMs : Math.max(short2, coldWaitMs - (Date.now() - track.loadStart));
       const job = { req: { ...req, id }, priority, track, resolve, reject, state: "queued", timer: setTimeout(() => {
+        const behindLoad = coldWaitMs !== void 0 && !track.info && job.state === "queued" && !!this.current && !this.current.track.info && this.current.track.loadStart !== null;
         if (job.state === "queued") this.queue = this.queue.filter((j) => j !== job);
         else job.state = "abandoned";
         const loading = !track.info && track.loadStart !== null;
         const soFar = loading ? Math.round((Date.now() - track.loadStart) / 100) / 10 : 0;
-        const stillLoading = coldWaitMs === void 0 ? `the ${track.kind} model is still loading (${soFar} s so far); it keeps loading and the next question will find it ready` : `the ${track.kind} model had not finished loading after ${soFar} s, the longest this run waits for it (${LOAD_WAIT_ENV} changes the limit)`;
-        reject(new LocalEmbedError("timeout", loading ? stillLoading : `the local ${track.kind === "reranking" ? "reranker" : "embedder"} did not answer within ${Math.round(wait / 100) / 10} s`));
+        const stillLoading = coldWaitMs === void 0 ? `the ${track.kind} model is still loading (${soFar} s so far); it keeps loading and the next question will find it ready` : `the ${track.kind} model had not finished loading after ${Math.max(soFar, Math.round(wait / 100) / 10)} s, the longest this run waits for it (${LOAD_WAIT_ENV} changes the limit)`;
+        reject(new LocalEmbedError("timeout", loading || behindLoad ? stillLoading : `the local ${track.kind === "reranking" ? "reranker" : "embedder"} did not answer within ${Math.round(wait / 100) / 10} s`));
       }, wait) };
       if (priority === "query") {
         const at = this.queue.findIndex((j) => j.priority === "index");
@@ -1776,20 +1779,24 @@ var LocalEmbedder = class {
     const f = t.failure;
     return f && Date.now() - f.at < LOAD_FAILURE_MS ? f.error : null;
   }
-  /** Load the model now (a host calls this at start-up). `retry` forgets a remembered failure first. Resolves with what the engine knows about itself. */
+  /** Load the model now (a host calls this at start-up). `retry` forgets a remembered failure first. `coldWaitMs` (a one-shot process, see LocalOpts) replaces `timeoutMs` as the limit of the load. Resolves with what the engine knows about itself. */
   async prepare(o = {}) {
     if (o.retry) this.own.failure = null;
     if (this.own.info) return this.own.info;
     const bad2 = this.remembered();
     if (bad2) throw bad2;
-    const r = await this.enqueue({ op: "load" }, "query", o.timeoutMs ?? DEFAULT_LOAD_TIMEOUT_MS, "load");
+    const r = await this.enqueue({ op: "load" }, "query", o.timeoutMs ?? DEFAULT_LOAD_TIMEOUT_MS, "load", this.own, o.coldWaitMs);
     return r.result;
   }
   /** One vector per text, in order, normalised (not yet stored as int8). A question (`priority: 'query'`) goes ahead of queued indexing batches. */
   async embed(texts, o) {
     const bad2 = this.remembered();
     if (bad2 && !this.own.info) throw bad2;
-    const first = !this.own.info && o.priority === "index";
+    let first = !this.own.info && o.priority === "index";
+    if (first && o.coldWaitMs !== void 0) {
+      await this.prepare({ coldWaitMs: o.coldWaitMs });
+      first = false;
+    }
     const r = await this.enqueue({ op: "embed", texts, pooling: o.pooling, maxTokens: o.maxTokens, batch: o.batch }, o.priority, first ? Math.max(o.timeoutMs, DEFAULT_LOAD_TIMEOUT_MS) : o.timeoutMs, o.priority === "query" ? "question" : "batch", this.own, o.coldWaitMs);
     return r.result;
   }
@@ -1809,7 +1816,7 @@ var LocalEmbedder = class {
     if (t.info) return t.info;
     const bad2 = this.remembered(t);
     if (bad2) throw bad2;
-    const r = await this.enqueue({ op: "rerank-load", target }, "query", o.timeoutMs ?? DEFAULT_LOAD_TIMEOUT_MS, "load", t);
+    const r = await this.enqueue({ op: "rerank-load", target }, "query", o.timeoutMs ?? DEFAULT_LOAD_TIMEOUT_MS, "load", t, o.coldWaitMs);
     return r.result;
   }
   /** 0.12.0: one score per passage, in order (raw logits of a cross-encoder). A rerank is a QUESTION: it goes ahead of queued indexing batches, and one that finds the model not loaded waits at most COLD_QUERY_WAIT_MS (or `coldWaitMs`, see LocalOpts). */
@@ -2652,7 +2659,7 @@ async function probeNeural(cfg, corpus, env, report, probeQuery, o = {}) {
 async function probeLocal(id, s, report, probeQuery, local, t0) {
   const em = getLocalEmbedder(s.local, local);
   try {
-    await em.prepare({ retry: true, timeoutMs: DEFAULT_LOAD_TIMEOUT_MS });
+    await em.prepare({ retry: true, timeoutMs: DEFAULT_LOAD_TIMEOUT_MS, ...coldWaitOf(local) });
     const facts = localFacts(s, void 0, { ...local ? { local } : {} });
     const rec = report.local?.recorded;
     const found = foundOf(s, local);
@@ -2685,7 +2692,7 @@ async function embedIndex(corpus, cfg, store, env, o = {}) {
   let ident;
   if (isLocal && !o.dryRun) {
     try {
-      const info2 = await getLocalEmbedder(s.local, o.local).prepare({ retry: true, timeoutMs: DEFAULT_LOAD_TIMEOUT_MS });
+      const info2 = await getLocalEmbedder(s.local, o.local).prepare({ retry: true, timeoutMs: DEFAULT_LOAD_TIMEOUT_MS, ...coldWaitOf(o.local) });
       found = { runtime: info2.runtime, modelSha256: info2.modelSha256, tokenizerSha256: info2.tokenizerSha256 };
       ident = embedderIdentityOf(s, info2);
     } catch (e) {
@@ -3058,7 +3065,7 @@ function localRerankFacts(l, o = {}) {
 }
 async function loadRerankFacts(l, o = {}) {
   const rr = getLocalReranker({ modelDir: l.modelDir, modelFile: l.modelFile, threads: l.threads, ...l.runtimeDir ? { runtimeDir: l.runtimeDir } : {} }, { ...o.local, cwd: o.cwd ?? o.local?.cwd ?? process.cwd() });
-  await rr.prepare({ retry: true, ...o.timeoutMs ? { timeoutMs: o.timeoutMs } : {} });
+  await rr.prepare({ retry: true, ...o.timeoutMs ? { timeoutMs: o.timeoutMs } : {}, ...coldWaitOf(o.local) });
   return localRerankFacts(l, o);
 }
 
@@ -5306,6 +5313,7 @@ export {
   DEFAULT_LOAD_TIMEOUT_MS,
   CLOSE_WAIT_MS,
   coldWaitFromEnv,
+  coldWaitOf,
   defaultEmbedWorkerFile,
   LocalEmbedder,
   getLocalEmbedder,
@@ -5354,6 +5362,8 @@ export {
   vectorCompat,
   neuralHealth,
   resetNeuralHealth,
+  neuralNote,
+  fallbackLabel,
   neuralReport,
   probeNeural,
   embedIndex,
@@ -5414,4 +5424,4 @@ export {
   formatEntityResult,
   formatRelatedResult
 };
-//# sourceMappingURL=chunk-DPHEFOHY.js.map
+//# sourceMappingURL=chunk-UGT7ZDEM.js.map

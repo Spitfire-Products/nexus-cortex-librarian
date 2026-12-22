@@ -30,7 +30,7 @@ import { libraryStatus } from './status.js';
 import { embedIndex, type EmbedIndexResult } from './neural.js';
 import { verifyAdopt, type AdoptResult } from './embed/adopt.js';
 import { embeddingStatusOf, type EmbeddingStatus } from './embed/embeddingStatus.js';
-import { getLocalEmbedder, releaseLocalEmbedders, DEFAULT_LOAD_TIMEOUT_MS, type LocalOpts } from './embed/localEmbedder.js';
+import { coldWaitOf, getLocalEmbedder, releaseLocalEmbedders, DEFAULT_LOAD_TIMEOUT_MS, type LocalOpts } from './embed/localEmbedder.js';
 import { toEmbedError, resolveEmbedding } from './embed.js';
 import { LibraryBusyError, withLibraryLock } from './lock.js';
 import { isReadOnly } from './setup.js';
@@ -628,7 +628,7 @@ export function createLibrarian(opts: LibrarianOptions = {}): Librarian {
       const cfg = current(); const c = cfg.corpora.find((x) => x.id === id); if (!c) throw unknownCorpusError(id, cfg);
       const r = resolveEmbedding(cfg, c, env);
       if (r.kind !== 'on' || r.s.provider !== 'local') throw invalid(`library "${id}" does not use the built-in embedder ("provider": "local"), so there is no model to load.`);
-      try { const info = await getLocalEmbedder(r.s.local!, localOpts).prepare({ retry: true, timeoutMs: DEFAULT_LOAD_TIMEOUT_MS }); return { id, runtime: info.runtime, modelFile: info.modelFile, modelBytes: info.modelBytes, modelSha256: info.modelSha256, tokenizerSha256: info.tokenizerSha256, loadMs: info.loadMs, hashMs: info.hashMs, rssMb: Math.round(process.memoryUsage().rss / 1048576) }; }
+      try { const info = await getLocalEmbedder(r.s.local!, localOpts).prepare({ retry: true, timeoutMs: DEFAULT_LOAD_TIMEOUT_MS, ...coldWaitOf(localOpts) }); return { id, runtime: info.runtime, modelFile: info.modelFile, modelBytes: info.modelBytes, modelSha256: info.modelSha256, tokenizerSha256: info.tokenizerSha256, loadMs: info.loadMs, hashMs: info.hashMs, rssMb: Math.round(process.memoryUsage().rss / 1048576) }; }
       catch (e) { const ee = toEmbedError(e); throw new LibrarianError('failed', `${ee.message}${ee.fix ? `. Fix: ${ee.fix}` : ''}`); }
     }),
 

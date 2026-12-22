@@ -27,4 +27,11 @@ export async function evaluateAsync(cases: EvalCase[], run: (q: string) => Promi
   const answers = new Map<string, Hit[]>(); for (const c of cases) if (!answers.has(c.query)) answers.set(c.query, await run(c.query));
   return evaluate(cases, (q) => answers.get(q) ?? [], k, minScore);
 }
+/** 0.12.2: the one line `eval` prints when some of its cases ran without a leg the configuration asks for (null when every case had them). The maps are keyed by the question and hold the reason; the reason of the first such case is printed once. */
+export function missedLegsNote(cases: EvalCase[], neural: ReadonlyMap<string, string>, rerank: ReadonlyMap<string, string>): string | null {
+  const of = (m: ReadonlyMap<string, string>): { n: number; why: string } => { const hit = cases.filter((c) => m.has(c.query)); return { n: hit.length, why: hit.length ? m.get(hit[0]!.query)! : '' }; };
+  const a = of(neural); const b = of(rerank); if (!a.n && !b.n) return null;
+  const counts = [...(a.n ? [`${a.n} of ${cases.length} cases ran without the neural leg`] : []), ...(b.n ? [`${b.n} of ${cases.length} ${a.n ? '' : 'cases ran '}without the reranker`] : [])].join(' and ');
+  return `NOTE: ${counts}, so the scores above are not those of the configured search.${a.n ? ` ${a.why}` : ''}${b.n ? ` Reranker not used: ${b.why}.` : ''}`;
+}
 export const loadCases = (file: string): EvalCase[] => parseCases(fs.readFileSync(file, 'utf8'));

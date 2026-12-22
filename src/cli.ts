@@ -8,7 +8,7 @@
  *  set up:  add <dir> [--id x] [--title t] [--ext .md,.txt] [--exclude a,b] [--project] [--everywhere] [--dry-run] [--force] [--json] | remove <id> [--delete-index] | refresh [id] [--force] | scope | scope <id> --everywhere|--local
  *  serve [--port N] [--host A] [--cors-origin O] [--log-queries] | key add <library...> | key list | key revoke <id>: the HTTP server and its API keys (src/http/, nexus-librarian serve --help)
  *  exit codes: 0 ok · 1 unexpected error · 2 usage · 3 refused or failed precondition (nothing configured, bad path, over the size cap, corrupt registry, read-only) */
-import { evaluateAsync, loadCases } from './eval.js';
+import { evaluateAsync, loadCases, missedLegsNote } from './eval.js';
 import { DOCUMENTS_HELP, embeddingHelp, graphHelp, HELP, metadataHelp, NO_LIBRARY, visionHelp } from './help.js';
 import { poolFor, refineBy, type DedupeMode } from './perDocument.js';
 import { VERSION } from './version.js';
@@ -17,14 +17,15 @@ import { buildIndex, formatSkippedLinks } from './store.js';
 import { LibraryBusyError, withLibraryLock } from './lock.js';
 import { extractCorpus, formatExtractSummary } from './extractPhase.js';
 import { doctorExitCode, doctorReportAsync, formatDoctor } from './doctor.js';
-import { embedIndex } from './neural.js';
+import { embedIndex, fallbackLabel, neuralHealth, neuralNote, resetNeuralHealth } from './neural.js';
+import { engineOf, resolveEmbedding } from './embed.js';
 import { verifyAdopt } from './embed/adopt.js';
 import { closeLocalEmbedders, coldWaitFromEnv, DEFAULT_LOAD_TIMEOUT_MS } from './embed/localEmbedder.js';
 import { formatGraphSummary, graphCorpus } from './graphBuild.js';
 import { hasGraphBlock, resolveGraph } from './graphConfig.js';
 import { graphActive } from './graphQuery.js';
 import { formatEntityResult, formatGraphView, formatRelatedResult } from './graphReport.js';
-import { loadConfig, storeRoot } from './config.js';
+import { loadConfig, sgrepHintOf, storeRoot } from './config.js';
 import { addCorpus, describeScope, formatRefresh, formatScope, formatScopeChange, formatSetupSummary, refreshCorpus, removeCorpus, scopeNote, setCorpusScope, SetupError } from './setup.js';
 import { formatStatus, libraryStatus } from './status.js';
 import { documentsCsv, formatDocuments, listDocuments, metaFieldsOf } from './documents.js';
@@ -44,7 +45,7 @@ const flag = (n: string): string | undefined => { const i = args.indexOf(n); ret
 const has = (n: string): boolean => args.includes(n);
 const VALUE_FLAGS = ['--corpus', '-k', '--per-file', '--per-document', '--dedupe', '--id', '--title', '--ext', '--exclude', '--meta', '--sort'];
 const positional = args.slice(1).filter((a, i, all) => !a.startsWith('-') && !VALUE_FLAGS.includes(all[i - 1] ?? ''));
-// One command, then this process ends: there is no next question to find a model ready, so a question WAITS for a built-in model to load (LIBRARIAN_LOAD_WAIT_SEC, default 60 s). `serve` left above and keeps the short wait.
+// One command, then this process ends: there is no next question to find a model ready, so a question, `doctor` and `index` WAIT for a built-in model to load (LIBRARIAN_LOAD_WAIT_SEC, default 60 s). `serve` left above and keeps the short wait.
 const local = { coldWaitMs: coldWaitFromEnv() };
 const lib = openLibrary(undefined, undefined, { local }); const k = Number(flag('-k') ?? 6); const perFile = flag('--per-file') ? Number(flag('--per-file')) : undefined;
 // `documents <id>`: the library may be given as the first word after the verb (the same as --corpus <id>); both, or two words, is a mistake
@@ -113,7 +114,7 @@ switch (cmd) {
     // `index <library> --verify-adopt`: keep an index built through an embedding service when the built-in embedder reproduces its rows (a sample is re-embedded and compared byte for byte; only vectors.meta.json is rewritten, or nothing is). Only when asked for.
     if (has('--verify-adopt')) {
       if (!positional[0]) { console.error('nexus-librarian: --verify-adopt needs a library: nexus-librarian index <library> --verify-adopt'); process.exitCode = 3; break; }
-      try { await withLibraryLock(storeRoot(lib.cfg), c.id, async () => { const a = await verifyAdopt(c, lib.cfg, storeRoot(lib.cfg), process.env); for (const l of a.lines) console.log(l); if (a.exitCode) process.exitCode = Math.max(Number(process.exitCode ?? 0), a.exitCode); }, { onWait: (h, sec) => console.error(`nexus-librarian: library "${c.id}" is being indexed by pid ${h?.pid ?? 'unknown'} (started ${h?.started ?? 'unknown'}); waiting up to ${sec} s for it (LIBRARIAN_LOCK_WAIT_SEC)`) }); }
+      try { await withLibraryLock(storeRoot(lib.cfg), c.id, async () => { const a = await verifyAdopt(c, lib.cfg, storeRoot(lib.cfg), process.env, { local }); for (const l of a.lines) console.log(l); if (a.exitCode) process.exitCode = Math.max(Number(process.exitCode ?? 0), a.exitCode); }, { onWait: (h, sec) => console.error(`nexus-librarian: library "${c.id}" is being indexed by pid ${h?.pid ?? 'unknown'} (started ${h?.started ?? 'unknown'}); waiting up to ${sec} s for it (LIBRARIAN_LOCK_WAIT_SEC)`) }); }
       catch (err) { if (err instanceof LibraryBusyError) { console.error(`nexus-librarian: ${err.message}`); process.exitCode = 3; } else throw err; }
       continue;
     }
@@ -134,7 +135,7 @@ switch (cmd) {
     // the entity graph (only for a library with a `graph` block that is not switched off): the rules read the passages of changed documents HERE, never a search; no model, no network; one summary line
     const gx = await graphCorpus(c, lib.cfg, storeRoot(lib.cfg), process.env, has('--force') ? { force: true } : {}); if (gx) { console.log(formatGraphSummary(c.id, gx)); if (gx.state === 'invalid' || gx.state === 'failed') process.exitCode = Math.max(Number(process.exitCode ?? 0), 3); }
     // the neural embeddings (only when an `embedding` block applies to this library; nothing is printed and nothing is sent otherwise)
-    const e = await embedIndex(c, lib.cfg, storeRoot(lib.cfg), process.env, { ...(has('--yes') ? { yes: true } : {}), ...(has('--dry-run') ? { dryRun: true } : {}), ...(has('--force') ? { force: true } : {}), onProgress: (p) => console.error(`  embedding [${p.done}/${p.total}] passages (${p.ms} ms)`) });
+    const e = await embedIndex(c, lib.cfg, storeRoot(lib.cfg), process.env, { local, ...(has('--yes') ? { yes: true } : {}), ...(has('--dry-run') ? { dryRun: true } : {}), ...(has('--force') ? { force: true } : {}), onProgress: (p) => console.error(`  embedding [${p.done}/${p.total}] passages (${p.ms} ms)`) });
     for (const l of e.lines) console.log(l);
     if (e.exitCode) process.exitCode = Math.max(Number(process.exitCode ?? 0), e.exitCode);
     }, { onWait: (h, sec) => console.error(`nexus-librarian: library "${c.id}" is being indexed by pid ${h?.pid ?? 'unknown'} (started ${h?.started ?? 'unknown'}); waiting up to ${sec} s for it (LIBRARIAN_LOCK_WAIT_SEC)`) }); }
@@ -144,8 +145,20 @@ switch (cmd) {
     // --json: ONE object (0.1.2; 0.1.0/0.1.1 printed a bare array of hits): the passages plus which libraries were and were not read, the same keys `ask --json` and the corpus_search tool carry
     console.log(has('--json') ? JSON.stringify({ hits: refine ? hits.map((h) => ({ ...h, docKey: h.rel })) : hits, ...planJson(plan), ...(pend.length ? { notExtracted: pend } : {}), ...(better ? { better: { corpus: better.corpus, file: better.rel } } : {}), ...(found.note ? { note: found.note } : {}), ...(found.rerank ? { rerank: found.rerank } : {}), ...(gv ? { graph: gv.graph, related: gv.related, ...(gv.note ? { graphNote: gv.note } : {}) } : {}) }, null, 2) : `${hits.map((h) => `[${h.n}] ${h.cite ?? `${h.rel}${h.heading ? ' › ' + h.heading : ''}:${h.start}-${h.end}`}  (${h.score}, ${h.via.join('+')}${h.rerankScore !== undefined ? `, rerank ${h.rerankScore}` : ''})\n    ${h.text.replace(/\s+/g, ' ').slice(0, 200)}`).join('\n') || 'No matches.'}\n\n${describePlan(plan, 'cli', better, pend).join('\n')}${found.note ? `\n${found.note}` : ''}${found.rerank?.state === 'ok' ? `\nOrdered by the reranker blended with the fused order (blend ${found.rerank.blend}; the first ${found.rerank.candidates} passages were reranked).` : ''}${gv ? `\n${formatGraphView(gv).join('\n')}` : ''}`); break; }
   case 'ask': { const q = positional.join(' '); if (!q) usage(); unknownCorpus(); const r = await lib.ask(q, { ...(corpus ? { corpus } : {}), k, ...(all ? { all } : {}) }); const gv = graphOn ? lib.graph(r.hits, r.plan) : null; console.log(has('--json') ? JSON.stringify({ answer: r.answer, sources: r.answer.sources, hits: r.hits, ...planJson(r.plan), ...(lib.pending(r.plan).length ? { notExtracted: lib.pending(r.plan) } : {}), ...(r.better ? { better: { corpus: r.better.corpus, file: r.better.rel } } : {}), ...(r.note ? { note: r.note } : {}), ...(r.rerank ? { rerank: r.rerank } : {}), ...(gv ? { graph: gv.graph, related: gv.related, ...(gv.note ? { graphNote: gv.note } : {}) } : {}) }, null, 2) : `${formatAnswer(r.answer)}\n\n${describePlan(r.plan, 'cli', r.better, lib.pending(r.plan)).join('\n')}${r.note ? `\n${r.note}` : ''}${gv ? `\n${formatGraphView(gv).join('\n')}` : ''}`); break; }
-  case 'eval': { const f = positional[0]; if (!f) usage(); const r = await evaluateAsync(loadCases(f!), async (q) => (await lib.searchAsync(q, { ...(corpus ? { corpus } : {}), k, ...(perFile ? { perFile } : {}) })).hits, k);
-    console.log(`cases=${r.cases} positives=${r.positives} hit@1=${r.hitAt1}/${r.positives} hit@${k}=${r.hitAtK}/${r.positives} negatives-that-fired=${r.negFire}/${r.negatives}`); for (const m of r.misses) console.log('MISS', m.query.slice(0, 70), '| want', m.expected.join('|'), '| got', m.got.join(', ')); break; }
+  case 'eval': { const f = positional[0]; if (!f) usage(); const cases = loadCases(f!);
+    // the cases that ran without a leg the configuration asks for are counted and named (0.12.2): their scores say nothing about the library
+    const searched = lib.plan({ ...(corpus ? { corpus } : {}) }).searched.map((e) => e.id); const libs = lib.cfg.corpora.filter((c) => searched.includes(c.id));
+    const neuralMissed = new Map<string, string>(); const rerankMissed = new Map<string, string>();
+    const neuralWhy = (): string | undefined => {
+      for (const c of libs) {
+        const o = neuralHealth()[c.id]; if (o && o.state !== 'ok') return neuralNote(c.id, o, fallbackLabel(engineOf(lib.cfg, c), process.env, sgrepHintOf(c)))!;
+        const e = resolveEmbedding(lib.cfg, c, process.env); if (e.kind === 'invalid' || (e.kind === 'off' && e.killed && engineOf(lib.cfg, c) !== 'sgrep')) return `Neural embeddings were not used for ${c.id}: ${e.reason}.`;
+      }
+      return undefined;
+    };
+    const r = await evaluateAsync(cases, async (q) => { resetNeuralHealth(); const found = await lib.searchAsync(q, { ...(corpus ? { corpus } : {}), k, ...(perFile ? { perFile } : {}) }); const why = neuralWhy(); if (why) neuralMissed.set(q, why); if (found.rerank?.state === 'failed' || found.rerank?.state === 'off') rerankMissed.set(q, found.rerank.reason ?? 'no reason given'); return found.hits; }, k);
+    const note = missedLegsNote(cases, neuralMissed, rerankMissed);
+    console.log(`cases=${r.cases} positives=${r.positives} hit@1=${r.hitAt1}/${r.positives} hit@${k}=${r.hitAtK}/${r.positives} negatives-that-fired=${r.negFire}/${r.negatives}`); if (note) console.log(note); for (const m of r.misses) console.log('MISS', m.query.slice(0, 70), '| want', m.expected.join('|'), '| got', m.got.join(', ')); break; }
   case 'doctor': {
     if (corpus && !lib.cfg.corpora.some((c) => c.id === corpus)) { console.error(`No corpus "${corpus}". Known: ${lib.cfg.corpora.map((c) => c.id).join(', ')}.`); process.exit(3); }
     const r = await doctorReportAsync(lib.cfg, { ...(corpus ? { corpus } : {}), ...(all ? { all } : {}), local });

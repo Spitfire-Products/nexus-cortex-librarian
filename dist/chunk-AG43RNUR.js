@@ -8,13 +8,14 @@ import {
   pageReadReport,
   pdfCopyReport,
   probeVisionReport
-} from "./chunk-CQ4YECZO.js";
+} from "./chunk-MHZ4NTDH.js";
 import {
   DEFAULT_LOAD_TIMEOUT_MS,
   LibrarianError,
   answerSettings,
   buildIndex,
   chunkKeys,
+  coldWaitOf,
   compileMetaFilter,
   configFiles,
   copyNameFor,
@@ -60,7 +61,7 @@ import {
   sgrepTimeoutMs,
   storeRoot,
   toEmbedError
-} from "./chunk-DPHEFOHY.js";
+} from "./chunk-UGT7ZDEM.js";
 import {
   DEFAULT_FIELD_NAMES,
   LEGACY_SETUP_EXTENSIONS,
@@ -817,7 +818,7 @@ async function verifyAdopt(corpus, cfg, store, env, o = {}) {
   const em = getLocalEmbedder(s.local, o.local);
   let info;
   try {
-    info = await em.prepare({ retry: true, timeoutMs: DEFAULT_LOAD_TIMEOUT_MS });
+    info = await em.prepare({ retry: true, timeoutMs: DEFAULT_LOAD_TIMEOUT_MS, ...coldWaitOf(o.local) });
   } catch (e) {
     const ee = toEmbedError(e);
     return res({ state: "unusable", rows, exitCode: 1, lines: [`${id}: the built-in embedder could not load: ${ee.message}.`, ...ee.fix ? [`  Fix: ${ee.fix}.`] : [], "Nothing was changed."] });
@@ -1024,4 +1025,4 @@ export {
   documentsCsv,
   formatDocuments
 };
-//# sourceMappingURL=chunk-WYWSKGDS.js.map
+//# sourceMappingURL=chunk-AG43RNUR.js.map

@@ -29,12 +29,24 @@ async function evaluateAsync(cases, run, k, minScore = 0) {
   for (const c of cases) if (!answers.has(c.query)) answers.set(c.query, await run(c.query));
   return evaluate(cases, (q) => answers.get(q) ?? [], k, minScore);
 }
+function missedLegsNote(cases, neural, rerank) {
+  const of = (m) => {
+    const hit = cases.filter((c) => m.has(c.query));
+    return { n: hit.length, why: hit.length ? m.get(hit[0].query) : "" };
+  };
+  const a = of(neural);
+  const b = of(rerank);
+  if (!a.n && !b.n) return null;
+  const counts = [...a.n ? [`${a.n} of ${cases.length} cases ran without the neural leg`] : [], ...b.n ? [`${b.n} of ${cases.length} ${a.n ? "" : "cases ran "}without the reranker`] : []].join(" and ");
+  return `NOTE: ${counts}, so the scores above are not those of the configured search.${a.n ? ` ${a.why}` : ""}${b.n ? ` Reranker not used: ${b.why}.` : ""}`;
+}
 var loadCases = (file) => parseCases(fs.readFileSync(file, "utf8"));
 
 export {
   parseCases,
   evaluate,
   evaluateAsync,
+  missedLegsNote,
   loadCases
 };
-//# sourceMappingURL=chunk-TUKEOVB4.js.map
+//# sourceMappingURL=chunk-DGU2V26V.js.map

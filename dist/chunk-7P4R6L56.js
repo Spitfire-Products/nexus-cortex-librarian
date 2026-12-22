@@ -5,18 +5,19 @@ import {
   listDocuments,
   metaFieldsOf,
   verifyAdopt
-} from "./chunk-WYWSKGDS.js";
+} from "./chunk-AG43RNUR.js";
 import {
   LibraryBusyError,
   SetupError,
   isReadOnly,
   refreshCorpus,
   withLibraryLock
-} from "./chunk-CQ4YECZO.js";
+} from "./chunk-MHZ4NTDH.js";
 import {
   DEFAULT_LOAD_TIMEOUT_MS,
   LibrarianError,
   applySgrepPath,
+  coldWaitOf,
   configFiles,
   embedIndex,
   getLocalEmbedder,
@@ -45,7 +46,7 @@ import {
   unknownCorpusError,
   validateMetaFilter,
   vectorCompat
-} from "./chunk-DPHEFOHY.js";
+} from "./chunk-UGT7ZDEM.js";
 import {
   resolveMetadata
 } from "./chunk-GWO4SI2K.js";
@@ -406,7 +407,7 @@ function createLibrarian(opts = {}) {
       const r = resolveEmbedding(cfg, c, env);
       if (r.kind !== "on" || r.s.provider !== "local") throw invalid(`library "${id}" does not use the built-in embedder ("provider": "local"), so there is no model to load.`);
       try {
-        const info = await getLocalEmbedder(r.s.local, localOpts).prepare({ retry: true, timeoutMs: DEFAULT_LOAD_TIMEOUT_MS });
+        const info = await getLocalEmbedder(r.s.local, localOpts).prepare({ retry: true, timeoutMs: DEFAULT_LOAD_TIMEOUT_MS, ...coldWaitOf(localOpts) });
         return { id, runtime: info.runtime, modelFile: info.modelFile, modelBytes: info.modelBytes, modelSha256: info.modelSha256, tokenizerSha256: info.tokenizerSha256, loadMs: info.loadMs, hashMs: info.hashMs, rssMb: Math.round(process.memoryUsage().rss / 1048576) };
       } catch (e) {
         const ee = toEmbedError(e);
@@ -465,4 +466,4 @@ export {
   CONTRACT_VERSION,
   createLibrarian
 };
-//# sourceMappingURL=chunk-NTIE4SU2.js.map
+//# sourceMappingURL=chunk-7P4R6L56.js.map

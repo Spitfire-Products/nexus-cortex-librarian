@@ -6,7 +6,7 @@
 import type { Chunk } from './chunk.js';
 import type { CorpusConfig, LibrarianConfig, SemanticEngine } from './config.js';
 import { embedQuery, embedTexts, EmbedError, engineOf, resolveEmbedding, toEmbedError, type EmbeddingSettings } from './embed.js';
-import { getLocalEmbedder, DEFAULT_LOAD_TIMEOUT_MS, type LocalOpts } from './embed/localEmbedder.js';
+import { coldWaitOf, getLocalEmbedder, DEFAULT_LOAD_TIMEOUT_MS, type LocalOpts } from './embed/localEmbedder.js';
 import { localFacts, localProblem, type LocalFacts } from './embed/localStatus.js';
 import { embedderIdentityOf } from './embed/identity.js';
 import { sgrepBinary, type SgrepHint } from './sgrep.js';
@@ -133,7 +133,7 @@ export async function probeNeural(cfg: LibrarianConfig, corpus: CorpusConfig, en
 async function probeLocal(id: string, s: EmbeddingSettings, report: NeuralReport, probeQuery: string, local: LocalOpts | undefined, t0: number): Promise<NeuralReport> {
   const em = getLocalEmbedder(s.local!, local);
   try {
-    await em.prepare({ retry: true, timeoutMs: DEFAULT_LOAD_TIMEOUT_MS });
+    await em.prepare({ retry: true, timeoutMs: DEFAULT_LOAD_TIMEOUT_MS, ...coldWaitOf(local) });
     const facts = localFacts(s, undefined, { ...(local ? { local } : {}) }); const rec = report.local?.recorded; const found = foundOf(s, local);
     const why = rec ? localIdentityMismatch({ ...(rec.pooling ? { pooling: rec.pooling as 'cls' | 'mean' } : {}), ...(rec.maxTokens !== undefined ? { maxTokens: rec.maxTokens } : {}), ...(rec.precision ? { precision: rec.precision } : {}), ...(rec.modelSha256 ? { modelSha256: rec.modelSha256 } : {}), ...(rec.tokenizerSha256 ? { tokenizerSha256: rec.tokenizerSha256 } : {}), ...(rec.runtime ? { runtime: rec.runtime } : {}) }, s, found) : null;
     const withFacts = { ...report, local: { ...facts, ...(report.local?.recorded ? { recorded: report.local.recorded } : {}) } };
@@ -171,7 +171,7 @@ export async function embedIndex(corpus: CorpusConfig, cfg: LibrarianConfig, sto
   const s = r.s; const isLocal = s.provider === 'local'; let found: FoundIdentity | undefined; let ident: EmbedderIdentity | undefined;
   if (isLocal && !o.dryRun) {
     // the built-in embedder: load it first (an explicit `index` pays for it), so a missing runtime or file is reported before any work, and so the vectors can record which weights made them
-    try { const info = await getLocalEmbedder(s.local!, o.local).prepare({ retry: true, timeoutMs: DEFAULT_LOAD_TIMEOUT_MS }); found = { runtime: info.runtime, modelSha256: info.modelSha256, tokenizerSha256: info.tokenizerSha256 }; ident = embedderIdentityOf(s, info); }
+    try { const info = await getLocalEmbedder(s.local!, o.local).prepare({ retry: true, timeoutMs: DEFAULT_LOAD_TIMEOUT_MS, ...coldWaitOf(o.local) }); found = { runtime: info.runtime, modelSha256: info.modelSha256, tokenizerSha256: info.tokenizerSha256 }; ident = embedderIdentityOf(s, info); }
     catch (e) { const ee = toEmbedError(e); return out({ state: 'failed', exitCode: 1, lines: [`${id}: neural embeddings not built: ${ee.message}.`, ...(ee.fix ? [`  Fix: ${ee.fix}.`] : [])] }); }
   } else if (isLocal) found = foundOf(s, o.local);
   const idx = buildIndex(corpus, store); const keys = chunkKeys(corpus, store, idx.chunks);

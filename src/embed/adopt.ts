@@ -11,7 +11,7 @@ import type { Chunk } from '../chunk.js';
 import type { CorpusConfig, LibrarianConfig } from '../config.js';
 import { buildIndex } from '../store.js';
 import { chunkKeys, embedInput, encodeRow, readVectors, rewriteMeta, type VectorMeta } from '../vectors.js';
-import { getLocalEmbedder, DEFAULT_LOAD_TIMEOUT_MS, type LocalOpts } from './localEmbedder.js';
+import { coldWaitOf, getLocalEmbedder, DEFAULT_LOAD_TIMEOUT_MS, type LocalOpts } from './localEmbedder.js';
 import { embedderIdentityOf } from './identity.js';
 
 export const ADOPT_SAMPLE = 20;
@@ -63,7 +63,7 @@ export async function verifyAdopt(corpus: CorpusConfig, cfg: LibrarianConfig, st
   const sample = sampleKeys([...text.keys()].filter((k) => set.rowOf.has(k)), o.sample ?? ADOPT_SAMPLE);
   if (!sample.length) return res({ state: 'nothing', rows, lines: [`${id}: no stored row belongs to a passage that is in the library now, so there is nothing to compare. Run nexus-librarian index ${id}.`] });
 
-  const em = getLocalEmbedder(s.local!, o.local); let info; try { info = await em.prepare({ retry: true, timeoutMs: DEFAULT_LOAD_TIMEOUT_MS }); } catch (e) { const ee = toEmbedError(e); return res({ state: 'unusable', rows, exitCode: 1, lines: [`${id}: the built-in embedder could not load: ${ee.message}.`, ...(ee.fix ? [`  Fix: ${ee.fix}.`] : []), 'Nothing was changed.'] }); }
+  const em = getLocalEmbedder(s.local!, o.local); let info; try { info = await em.prepare({ retry: true, timeoutMs: DEFAULT_LOAD_TIMEOUT_MS, ...coldWaitOf(o.local) }); } catch (e) { const ee = toEmbedError(e); return res({ state: 'unusable', rows, exitCode: 1, lines: [`${id}: the built-in embedder could not load: ${ee.message}.`, ...(ee.fix ? [`  Fix: ${ee.fix}.`] : []), 'Nothing was changed.'] }); }
   let identical = 0; let minCos = 1; let wrongDim = 0;
   try {
     for (let i = 0; i < sample.length; i += s.batch) {

@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 import {
   evaluateAsync,
-  loadCases
-} from "./chunk-TUKEOVB4.js";
+  loadCases,
+  missedLegsNote
+} from "./chunk-DGU2V26V.js";
 import {
   DOCUMENTS_HELP,
   HELP,
@@ -21,7 +22,7 @@ import {
   metadataHelp,
   verifyAdopt,
   visionHelp
-} from "./chunk-WYWSKGDS.js";
+} from "./chunk-AG43RNUR.js";
 import {
   LibraryBusyError,
   SetupError,
@@ -47,7 +48,7 @@ import {
   scopeNote,
   setCorpusScope,
   withLibraryLock
-} from "./chunk-CQ4YECZO.js";
+} from "./chunk-MHZ4NTDH.js";
 import "./chunk-OLXVLXZK.js";
 import {
   DEFAULT_LOAD_TIMEOUT_MS,
@@ -56,6 +57,8 @@ import {
   coldWaitFromEnv,
   describePlan,
   embedIndex,
+  engineOf,
+  fallbackLabel,
   formatAnswer,
   formatEntityResult,
   formatGraphSummary,
@@ -66,15 +69,20 @@ import {
   graphCorpus,
   hasGraphBlock,
   loadConfig,
+  neuralHealth,
+  neuralNote,
   openLibrary,
   parseMetaFlags,
   planJson,
   poolFor,
   refineBy,
+  resetNeuralHealth,
+  resolveEmbedding,
   resolveGraph,
+  sgrepHintOf,
   storeRoot,
   validateMetaFilter
-} from "./chunk-DPHEFOHY.js";
+} from "./chunk-UGT7ZDEM.js";
 import "./chunk-RRHMZRWC.js";
 import "./chunk-GWO4SI2K.js";
 import "./chunk-WDWIPNK7.js";
@@ -98,7 +106,7 @@ if (cmd === "documents" && (args.includes("--help") || args.includes("-h"))) {
   process.exit(0);
 }
 if (cmd === "serve" || cmd === "key") {
-  const { runHttpCommand } = await import("./command-33QT5BYM.js");
+  const { runHttpCommand } = await import("./command-UHSEUZXH.js");
   process.exit(await runHttpCommand(args));
 }
 if (cmd === void 0 || args.includes("--help") || args.includes("-h") || cmd === "help") {
@@ -269,7 +277,7 @@ try {
           }
           try {
             await withLibraryLock(storeRoot(lib.cfg), c.id, async () => {
-              const a = await verifyAdopt(c, lib.cfg, storeRoot(lib.cfg), process.env);
+              const a = await verifyAdopt(c, lib.cfg, storeRoot(lib.cfg), process.env, { local });
               for (const l of a.lines) console.log(l);
               if (a.exitCode) process.exitCode = Math.max(Number(process.exitCode ?? 0), a.exitCode);
             }, { onWait: (h, sec) => console.error(`nexus-librarian: library "${c.id}" is being indexed by pid ${h?.pid ?? "unknown"} (started ${h?.started ?? "unknown"}); waiting up to ${sec} s for it (LIBRARIAN_LOCK_WAIT_SEC)`) });
@@ -312,7 +320,7 @@ try {
               console.log(formatGraphSummary(c.id, gx));
               if (gx.state === "invalid" || gx.state === "failed") process.exitCode = Math.max(Number(process.exitCode ?? 0), 3);
             }
-            const e = await embedIndex(c, lib.cfg, storeRoot(lib.cfg), process.env, { ...has("--yes") ? { yes: true } : {}, ...has("--dry-run") ? { dryRun: true } : {}, ...has("--force") ? { force: true } : {}, onProgress: (p) => console.error(`  embedding [${p.done}/${p.total}] passages (${p.ms} ms)`) });
+            const e = await embedIndex(c, lib.cfg, storeRoot(lib.cfg), process.env, { local, ...has("--yes") ? { yes: true } : {}, ...has("--dry-run") ? { dryRun: true } : {}, ...has("--force") ? { force: true } : {}, onProgress: (p) => console.error(`  embedding [${p.done}/${p.total}] passages (${p.ms} ms)`) });
             for (const l of e.lines) console.log(l);
             if (e.exitCode) process.exitCode = Math.max(Number(process.exitCode ?? 0), e.exitCode);
           }, { onWait: (h, sec) => console.error(`nexus-librarian: library "${c.id}" is being indexed by pid ${h?.pid ?? "unknown"} (started ${h?.started ?? "unknown"}); waiting up to ${sec} s for it (LIBRARIAN_LOCK_WAIT_SEC)`) });
@@ -361,8 +369,31 @@ ${formatGraphView(gv).join("\n")}` : ""}`);
     case "eval": {
       const f = positional[0];
       if (!f) usage();
-      const r = await evaluateAsync(loadCases(f), async (q) => (await lib.searchAsync(q, { ...corpus ? { corpus } : {}, k, ...perFile ? { perFile } : {} })).hits, k);
+      const cases = loadCases(f);
+      const searched = lib.plan({ ...corpus ? { corpus } : {} }).searched.map((e) => e.id);
+      const libs = lib.cfg.corpora.filter((c) => searched.includes(c.id));
+      const neuralMissed = /* @__PURE__ */ new Map();
+      const rerankMissed = /* @__PURE__ */ new Map();
+      const neuralWhy = () => {
+        for (const c of libs) {
+          const o = neuralHealth()[c.id];
+          if (o && o.state !== "ok") return neuralNote(c.id, o, fallbackLabel(engineOf(lib.cfg, c), process.env, sgrepHintOf(c)));
+          const e = resolveEmbedding(lib.cfg, c, process.env);
+          if (e.kind === "invalid" || e.kind === "off" && e.killed && engineOf(lib.cfg, c) !== "sgrep") return `Neural embeddings were not used for ${c.id}: ${e.reason}.`;
+        }
+        return void 0;
+      };
+      const r = await evaluateAsync(cases, async (q) => {
+        resetNeuralHealth();
+        const found = await lib.searchAsync(q, { ...corpus ? { corpus } : {}, k, ...perFile ? { perFile } : {} });
+        const why = neuralWhy();
+        if (why) neuralMissed.set(q, why);
+        if (found.rerank?.state === "failed" || found.rerank?.state === "off") rerankMissed.set(q, found.rerank.reason ?? "no reason given");
+        return found.hits;
+      }, k);
+      const note = missedLegsNote(cases, neuralMissed, rerankMissed);
       console.log(`cases=${r.cases} positives=${r.positives} hit@1=${r.hitAt1}/${r.positives} hit@${k}=${r.hitAtK}/${r.positives} negatives-that-fired=${r.negFire}/${r.negatives}`);
+      if (note) console.log(note);
       for (const m of r.misses) console.log("MISS", m.query.slice(0, 70), "| want", m.expected.join("|"), "| got", m.got.join(", "));
       break;
     }

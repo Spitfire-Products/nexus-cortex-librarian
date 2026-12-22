@@ -2,7 +2,7 @@
 // Copyright (c) 2025-2026 Spitfire Products. See LICENSE and LICENSE-COMMERCIAL.md.
 /** What `status`, `doctor` and the level report say about the built-in RERANKER (0.12.0), the way localStatus.ts does for the embedder: which files and which runtime were found, what is loaded, and for each problem ONE line
  *  that says how to fix it. Reading the facts stats two files and one package.json: it loads nothing, hashes nothing and starts no thread (a worker that already runs is only asked what it holds). */
-import { getLocalReranker, peekLocalReranker, type LocalOpts } from './localEmbedder.js';
+import { coldWaitOf, getLocalReranker, peekLocalReranker, type LocalOpts } from './localEmbedder.js';
 import { locateRuntime, modelFacts } from './localFiles.js';
 import { localProblem } from './localStatus.js';
 
@@ -36,5 +36,5 @@ export function localRerankFacts(l: LocalRerankSettings, o: { cwd?: string; loca
 /** Load the model (the one slow step, paid here so `doctor` shows what a first question would wait for) and return the facts with the hashes and the load time. Throws what the reranker throws. */
 export async function loadRerankFacts(l: LocalRerankSettings, o: { cwd?: string; local?: LocalOpts; timeoutMs?: number } = {}): Promise<LocalRerankFacts> {
   const rr = getLocalReranker({ modelDir: l.modelDir, modelFile: l.modelFile, threads: l.threads, ...(l.runtimeDir ? { runtimeDir: l.runtimeDir } : {}) }, { ...o.local, cwd: o.cwd ?? o.local?.cwd ?? process.cwd() });
-  await rr.prepare({ retry: true, ...(o.timeoutMs ? { timeoutMs: o.timeoutMs } : {}) }); return localRerankFacts(l, o);
+  await rr.prepare({ retry: true, ...(o.timeoutMs ? { timeoutMs: o.timeoutMs } : {}), ...coldWaitOf(o.local) }); return localRerankFacts(l, o);
 }

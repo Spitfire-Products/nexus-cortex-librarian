@@ -8,7 +8,8 @@
  *  The queue puts a QUESTION ahead of every queued indexing batch, so a search waits for at most the batch that is running, never for the whole index.
  *  A question that arrives before the model has loaded waits at most COLD_QUERY_WAIT_MS: then the search goes on with words (and sgrep) and says so, the model keeps loading, and the next question finds it ready;
  *  `prepare()` pays the load up front. A failed load is remembered for a minute so that each question does not repeat it.
- *  A process that asks once and ends (the command line) has no next question: it sets `coldWaitMs` (LocalOpts) and its question waits that long for the load instead (0.12.1).
+ *  A process that asks once and ends (the command line) has no next question: it sets `coldWaitMs` (LocalOpts) and its question waits that long for the load instead (0.12.1); so does its `prepare()` (what `doctor` and `index` call), and no
+ *  question of that process waits longer than it for a load (0.12.2).
  *
  *  Without a worker file (a source checkout, or a package whose dist/ lacks dist/embedWorker.js) the same engine runs inline in the calling thread: correct, but it blocks that thread while it runs. */
 import fs from 'node:fs';
@@ -21,7 +22,7 @@ import { RerankEngines } from './rerankEngine.js';
 
 /** A question that finds the model not loaded yet waits at most this long. */
 export const COLD_QUERY_WAIT_MS = 3000;
-/** The environment variable with which a command-line run says how many seconds its question waits for a model to load (default DEFAULT_LOAD_TIMEOUT_MS). */
+/** The environment variable with which a command-line run says how many seconds it waits for a model to load: a question, `doctor` and `index` alike (default DEFAULT_LOAD_TIMEOUT_MS). */
 export const LOAD_WAIT_ENV = 'LIBRARIAN_LOAD_WAIT_SEC';
 /** How long a failed load is remembered (a question does not retry the load before that). */
 export const LOAD_FAILURE_MS = 60_000;
@@ -41,10 +42,13 @@ export function coldWaitFromEnv(env: NodeJS.ProcessEnv = process.env): number {
  *  `runtimeFrom` is the file the "where the librarian is installed" lookup starts from. */
 export interface LocalOpts { workerFile?: string | null; backend?: BackendFactory; backendModule?: string; runtimeFrom?: string; cwd?: string;
   /** Who uses the embedder (a `createLibrarian` instance passes itself): `close()` of the last owner releases it. Not part of the key that picks the embedder. */ owner?: object;
-  /** 0.12.1, for a process that asks and then ends (the command line sets it): a question that finds a model not loaded waits this long for the load (counted from when the load began) instead of COLD_QUERY_WAIT_MS, and a timeout says so instead of promising anything about a later question. Not part of the key that picks the embedder. */ coldWaitMs?: number }
+  /** 0.12.1, for a process that asks and then ends (the command line sets it): a question that finds a model not loaded waits this long for the load (counted from when the load began) instead of COLD_QUERY_WAIT_MS, and a timeout says so instead of promising anything about a later question. From 0.12.2 the same limit is the one for a load made by a probe (`doctor`) or by `prepare()` (`index`), and a limit under COLD_QUERY_WAIT_MS holds for every question, not only the first. Not part of the key that picks the embedder. */ coldWaitMs?: number }
 /** What the embedder needs from the settings of a library. */
 export interface LocalTarget { modelDir: string; modelFile: string; threads: number; runtimeDir?: string }
 export interface JobOptions { priority: 'query' | 'index'; pooling: Pooling; maxTokens: number; batch: number; timeoutMs: number; /** a question only: see LocalOpts.coldWaitMs */ coldWaitMs?: number }
+
+/** `coldWaitMs` of these options as `prepare()` takes it; nothing for a long-lived host. */
+export const coldWaitOf = (o: LocalOpts | undefined): { coldWaitMs?: number } => (o?.coldWaitMs !== undefined ? { coldWaitMs: o.coldWaitMs } : {});
 
 /** The dist/embedWorker.js next to this code (this code sits in dist/index.js or a dist/chunk-*.js, the same folder); null in a source checkout. */
 export function defaultEmbedWorkerFile(fromUrl: string = import.meta.url): string | null {
@@ -130,15 +134,19 @@ export class LocalEmbedder {
     if (this.closed) return Promise.reject(new LocalEmbedError('stopped', track.kind === 'reranking' ? 'the reranker was closed' : 'the embedder was closed'));
     return new Promise((resolve, reject) => {
       const id = ++this.seq; const warm = !!track.info;
-      // a question that finds the model cold: a long-lived host gives up after a short wait (a later question finds the model ready); a one-shot process (`coldWaitMs`) waits for the load itself, its limit counted from when the load began
-      const short = Math.min(timeoutMs, COLD_QUERY_WAIT_MS);
-      const wait = what !== 'question' || warm ? timeoutMs : coldWaitMs === undefined ? short : track.loadStart === null ? coldWaitMs : Math.max(short, coldWaitMs - (Date.now() - track.loadStart));
+      // a question that finds the model cold: a long-lived host gives up after a short wait (a later question finds the model ready); a one-shot process (`coldWaitMs`) waits for the load itself, its limit counted from when the load began,
+      // and so does its `prepare()` (a 'load' job). Once that limit is used up a later job still gets a short wait, never longer than the limit itself
+      const short = Math.min(what === 'load' ? COLD_QUERY_WAIT_MS : timeoutMs, COLD_QUERY_WAIT_MS, coldWaitMs ?? COLD_QUERY_WAIT_MS);
+      const cold = !warm && (what === 'question' || (what === 'load' && coldWaitMs !== undefined));
+      const wait = !cold ? timeoutMs : coldWaitMs === undefined ? short : track.loadStart === null ? coldWaitMs : Math.max(short, coldWaitMs - (Date.now() - track.loadStart));
       const job: Job = { req: { ...req, id } as WorkerRequest, priority, track, resolve, reject, state: 'queued', timer: setTimeout(() => {
+        // a one-shot job that is still queued behind the load of ANOTHER model (the reranker's, say) is also waiting for a load
+        const behindLoad = coldWaitMs !== undefined && !track.info && job.state === 'queued' && !!this.current && !this.current.track.info && this.current.track.loadStart !== null;
         if (job.state === 'queued') this.queue = this.queue.filter((j) => j !== job); else job.state = 'abandoned';
         const loading = !track.info && track.loadStart !== null;
         const soFar = loading ? Math.round((Date.now() - track.loadStart!) / 100) / 10 : 0;
-        const stillLoading = coldWaitMs === undefined ? `the ${track.kind} model is still loading (${soFar} s so far); it keeps loading and the next question will find it ready` : `the ${track.kind} model had not finished loading after ${soFar} s, the longest this run waits for it (${LOAD_WAIT_ENV} changes the limit)`;
-        reject(new LocalEmbedError('timeout', loading ? stillLoading : `the local ${track.kind === 'reranking' ? 'reranker' : 'embedder'} did not answer within ${Math.round(wait / 100) / 10} s`));
+        const stillLoading = coldWaitMs === undefined ? `the ${track.kind} model is still loading (${soFar} s so far); it keeps loading and the next question will find it ready` : `the ${track.kind} model had not finished loading after ${Math.max(soFar, Math.round(wait / 100) / 10)} s, the longest this run waits for it (${LOAD_WAIT_ENV} changes the limit)`;
+        reject(new LocalEmbedError('timeout', loading || behindLoad ? stillLoading : `the local ${track.kind === 'reranking' ? 'reranker' : 'embedder'} did not answer within ${Math.round(wait / 100) / 10} s`));
       }, wait) };
       // a question goes ahead of every queued indexing job (and behind the other questions); an indexing job goes to the back
       if (priority === 'query') { const at = this.queue.findIndex((j) => j.priority === 'index'); if (at < 0) this.queue.push(job); else this.queue.splice(at, 0, job); } else this.queue.push(job);
@@ -167,16 +175,18 @@ export class LocalEmbedder {
 
   private remembered(t: Track = this.own): LocalEmbedError | null { const f = t.failure; return f && Date.now() - f.at < LOAD_FAILURE_MS ? f.error : null; }
 
-  /** Load the model now (a host calls this at start-up). `retry` forgets a remembered failure first. Resolves with what the engine knows about itself. */
-  async prepare(o: { timeoutMs?: number; retry?: boolean } = {}): Promise<LoadedInfo> {
+  /** Load the model now (a host calls this at start-up). `retry` forgets a remembered failure first. `coldWaitMs` (a one-shot process, see LocalOpts) replaces `timeoutMs` as the limit of the load. Resolves with what the engine knows about itself. */
+  async prepare(o: { timeoutMs?: number; retry?: boolean; coldWaitMs?: number } = {}): Promise<LoadedInfo> {
     if (o.retry) this.own.failure = null; if (this.own.info) return this.own.info; const bad = this.remembered(); if (bad) throw bad;
-    const r = await this.enqueue({ op: 'load' }, 'query', o.timeoutMs ?? DEFAULT_LOAD_TIMEOUT_MS, 'load'); return r.result as LoadedInfo;
+    const r = await this.enqueue({ op: 'load' }, 'query', o.timeoutMs ?? DEFAULT_LOAD_TIMEOUT_MS, 'load', this.own, o.coldWaitMs); return r.result as LoadedInfo;
   }
 
   /** One vector per text, in order, normalised (not yet stored as int8). A question (`priority: 'query'`) goes ahead of queued indexing batches. */
   async embed(texts: string[], o: JobOptions): Promise<Float32Array[]> {
     const bad = this.remembered(); if (bad && !this.own.info) throw bad;
-    const first = !this.own.info && o.priority === 'index';   // the first indexing batch pays for the load
+    let first = !this.own.info && o.priority === 'index';   // the first indexing batch pays for the load
+    // a one-shot process: the load has its own limit (coldWaitMs), and the batch then has its own
+    if (first && o.coldWaitMs !== undefined) { await this.prepare({ coldWaitMs: o.coldWaitMs }); first = false; }
     const r = await this.enqueue({ op: 'embed', texts, pooling: o.pooling, maxTokens: o.maxTokens, batch: o.batch }, o.priority, first ? Math.max(o.timeoutMs, DEFAULT_LOAD_TIMEOUT_MS) : o.timeoutMs, o.priority === 'query' ? 'question' : 'batch', this.own, o.coldWaitMs);
     return r.result as Float32Array[];
   }
@@ -184,9 +194,9 @@ export class LocalEmbedder {
   private rerankTrack(target: EngineInit): Track { const k = rerankKey(target); let t = this.rr.get(k); if (!t) { t = newTrack('reranking'); this.rr.set(k, t); } return t; }
 
   /** 0.12.0: load a reranker (one more session in this worker) now; `retry` forgets a remembered failure first. */
-  async prepareRerank(target: EngineInit, o: { timeoutMs?: number; retry?: boolean } = {}): Promise<LoadedInfo> {
+  async prepareRerank(target: EngineInit, o: { timeoutMs?: number; retry?: boolean; coldWaitMs?: number } = {}): Promise<LoadedInfo> {
     const t = this.rerankTrack(target); if (o.retry) t.failure = null; if (t.info) return t.info; const bad = this.remembered(t); if (bad) throw bad;
-    const r = await this.enqueue({ op: 'rerank-load', target }, 'query', o.timeoutMs ?? DEFAULT_LOAD_TIMEOUT_MS, 'load', t); return r.result as LoadedInfo;
+    const r = await this.enqueue({ op: 'rerank-load', target }, 'query', o.timeoutMs ?? DEFAULT_LOAD_TIMEOUT_MS, 'load', t, o.coldWaitMs); return r.result as LoadedInfo;
   }
 
   /** 0.12.0: one score per passage, in order (raw logits of a cross-encoder). A rerank is a QUESTION: it goes ahead of queued indexing batches, and one that finds the model not loaded waits at most COLD_QUERY_WAIT_MS (or `coldWaitMs`, see LocalOpts). */
@@ -256,7 +266,7 @@ export async function closeLocalEmbedders(o: { loadWaitMs?: number } = {}): Prom
 export class LocalReranker {
   constructor(readonly host: LocalEmbedder, readonly init: EngineInit) {}
   /** load the model now; resolves with the hashes and the load time */
-  prepare(o: { timeoutMs?: number; retry?: boolean } = {}): Promise<LoadedInfo> { return this.host.prepareRerank(this.init, o); }
+  prepare(o: { timeoutMs?: number; retry?: boolean; coldWaitMs?: number } = {}): Promise<LoadedInfo> { return this.host.prepareRerank(this.init, o); }
   /** one raw logit per passage, in order */
   score(query: string, texts: string[], o: { maxTokens: number; batch: number; timeoutMs: number; coldWaitMs?: number }): Promise<number[]> { return this.host.rerank(this.init, query, texts, o); }
   state(): EmbedderState { return this.host.rerankState(this.init); }

@@ -2,13 +2,13 @@ import {
   CONTRACT_VERSION,
   createLibrarian,
   embeddingStatusOf
-} from "./chunk-NTIE4SU2.js";
+} from "./chunk-7P4R6L56.js";
 import {
   evaluate,
   evaluateAsync,
   loadCases,
   parseCases
-} from "./chunk-TUKEOVB4.js";
+} from "./chunk-DGU2V26V.js";
 import {
   ADOPT_SAMPLE,
   PROBE_QUERY,
@@ -34,10 +34,10 @@ import {
   sortDocuments,
   summarizeLevels,
   verifyAdopt
-} from "./chunk-WYWSKGDS.js";
+} from "./chunk-AG43RNUR.js";
 import {
   createLibrarianMCP
-} from "./chunk-YLXU4JFA.js";
+} from "./chunk-2BQNNE5W.js";
 import {
   BATCH_MAX,
   DEFAULT_LOCK_WAIT_SEC,
@@ -120,9 +120,9 @@ import {
   tokenize as tokenize2,
   validateRoot,
   withLibraryLock
-} from "./chunk-CQ4YECZO.js";
+} from "./chunk-MHZ4NTDH.js";
 import "./chunk-OLXVLXZK.js";
-import "./chunk-LDJPTF4A.js";
+import "./chunk-I5YD6COD.js";
 import {
   BUILTIN_CORPUS_ID,
   Bm25,
@@ -281,7 +281,7 @@ import {
   validateMetaFilter,
   vectorCompat,
   writeVectors
-} from "./chunk-DPHEFOHY.js";
+} from "./chunk-UGT7ZDEM.js";
 import "./chunk-RRHMZRWC.js";
 import {
   DEFAULT_CLASS_MAP,
