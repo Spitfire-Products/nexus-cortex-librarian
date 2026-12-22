@@ -21,7 +21,7 @@ export interface SearchOptions {
     lexical?: boolean; /** search every corpus the default rule would reach, whatever the directory */
     all?: boolean; /** the working directory to scope from (default: process.cwd() at call time) */
     cwd?: string; /** (programmatic API) take this many passages per library, at most 60, before `refine` and the cut to `k` (default: k) */
-    pool?: number; /** (programmatic API) applied to the merged candidates, best first, BEFORE the cut to `k` (the dedupe by document); returns the ones to keep, in the same order, and may set `alsoIn` */
+    pool?: number; /** (programmatic API) applied to the merged candidates, best first, BEFORE the cut to `k` (the dedupe by document); returns the ones to keep, in the same order, and may set `alsoIn`. With a reranker that answers (`searchAsync` / `ask`) it is applied to the reranked order (0.13.2) */
     refine?: (hits: Hit[]) => Hit[]; /** only passages of documents whose metadata matches (a library without a `metadata` block has none: it is left out, and `note` says so); the field names are NOT checked here (the faces check them) */
     meta?: MetaFilter;
 }

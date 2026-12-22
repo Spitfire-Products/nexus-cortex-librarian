@@ -100,7 +100,8 @@ export interface RerankInfo {
     fix?: string; /** ok only */
     blend?: number; /** ok only: how many passages were sent */
     candidates?: number; /** 0.13.1, ok only, when the order is the blend of meaning similarity and reranker score (`blendBy: "similarity"`) */
-    blendBy?: 'similarity';
+    blendBy?: 'similarity'; /** 0.13.2, ok only, when the search asked for the per-document step (`perDocument` / `dedupe`): that step ran AFTER the reranker, on the reranked order (without the field it ran on the fused order) */
+    perDocumentAfter?: true;
 }
 export interface Reranked {
     hits: Hit[];
@@ -110,10 +111,16 @@ export interface Reranked {
 /** Rerank the fused top of `pool` (all passages, best first, already deduplicated) and return at most `k`. Never throws: every failure keeps the fused order and is reported in `info` and `note`.
  *  `o.extra` (0.12.0): candidates the admission rule of the search did NOT let into `pool` (a neural score under `semanticMin`, a passage only the second word pass found), best first. They join the window behind the pool as
  *  candidates only, and after the blend one is shown ONLY when the window holds at least RERANK_MIN_LISTED_TO_ADMIT pool passages (0.12.1) and the reranker's own score puts it above their median, and at most RERANK_MAX_ADMITTED (the two it scores highest); the others are dropped. A shown one
- *  carries `admittedBy: 'rerank'`. Whenever the reranker is not used or does not answer, the result is `pool` alone, as the search admitted it. */
+ *  carries `admittedBy: 'rerank'`. Whenever the reranker is not used or does not answer, the result is `pool` alone, as the search admitted it.
+ *  `o.perDocument` (0.13.2): the per-document step of the search. `candidates` = the passages before that step (best first; `pool` is what the step made of them). The window is then the top `topN` of `candidates`, and the step runs
+ *  on the reranked order (`reduceReranked`). Every path on which the reranker is not used or does not answer still returns `pool`. */
 export declare function rerankHits(resolved: ResolvedRerank, query: string, pool: Hit[], k: number, o: RerankCall & {
     lexical?: boolean;
     extra?: Hit[];
+    perDocument?: {
+        candidates: Hit[];
+        reduce: (hits: Hit[]) => Hit[];
+    };
 }): Promise<Reranked>;
 /** off = switched off (reason); invalid = the block cannot be used (reason); configured = settings are valid (the endpoint is not probed: `status`); ok | timeout | error = the endpoint answered a probe or not (`doctor`). The built-in reranker is also `error` (with `fix`) when a file or the runtime is missing, which `status` can see without loading anything. */
 export type RerankState = 'off' | 'invalid' | 'configured' | 'ok' | 'timeout' | 'error';

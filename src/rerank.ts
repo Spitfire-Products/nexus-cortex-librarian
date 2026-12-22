@@ -253,25 +253,40 @@ export function arrangeWindow(order: readonly number[], pool: number, k: number,
 
 /** How a search's reranking went (present on a result only when a `rerank` block is configured). `order`: `blend` = the passages are in blend order (the first `candidates` were reranked), `fused` = the fused order, untouched.
  *  The reason names no host and no model. */
-export interface RerankInfo { state: 'ok' | 'failed' | 'off' | 'skipped'; order: 'blend' | 'fused'; /** why, for a state that is not ok */ reason?: string; /** 0.12.0, the built-in reranker only, a state that is not ok: the one thing to do about it */ fix?: string; /** ok only */ blend?: number; /** ok only: how many passages were sent */ candidates?: number; /** 0.13.1, ok only, when the order is the blend of meaning similarity and reranker score (`blendBy: "similarity"`) */ blendBy?: 'similarity' }
+export interface RerankInfo { state: 'ok' | 'failed' | 'off' | 'skipped'; order: 'blend' | 'fused'; /** why, for a state that is not ok */ reason?: string; /** 0.12.0, the built-in reranker only, a state that is not ok: the one thing to do about it */ fix?: string; /** ok only */ blend?: number; /** ok only: how many passages were sent */ candidates?: number; /** 0.13.1, ok only, when the order is the blend of meaning similarity and reranker score (`blendBy: "similarity"`) */ blendBy?: 'similarity'; /** 0.13.2, ok only, when the search asked for the per-document step (`perDocument` / `dedupe`): that step ran AFTER the reranker, on the reranked order (without the field it ran on the fused order) */ perDocumentAfter?: true }
 export interface Reranked { hits: Hit[]; info: RerankInfo; /** only when the reranker is configured and did not answer (or is switched off): the sentence for the result's `note` */ note?: string }
 
 const textOf = (h: Hit, maxChars: number): string => (h.heading ? `${h.heading}\n${h.text}` : h.text).slice(0, maxChars);
 const cut = (pool: Hit[], k: number): Hit[] => pool.slice(0, k).map((h, i) => ({ ...h, n: i + 1 }));
 const fusedKept = (reason: string, state: RerankInfo['state'], hits: Hit[], k: number, note?: string, fix?: string): Reranked => ({ hits: cut(hits, k), info: { state, order: 'fused', reason, ...(fix ? { fix } : {}) }, ...(note ? { note } : {}) });
 
+/** 0.13.2: the per-document step on a RERANKED list, then the cut to `k` with the table rule. `ordered` = every passage, the reranked ones in blend order and the rest behind them in fused order; `window` = the reranked
+ *  passages in FUSED order. A document is represented by the passages of it that stand highest in `ordered`. The table rule protects what it protected before the step moved: the places the first
+ *  `min(keep, floor(k / 2))` passages of the REDUCED fused window have. A protected passage that the step kept is taken itself, else the best kept passage of its document (or of its twin) takes the place. */
+function reduceReranked(reduce: (hits: Hit[]) => Hit[], ordered: Hit[], window: Hit[], k: number, keep: number): Hit[] {
+  const kept = reduce(ordered); const take = new Set<number>();
+  const claim = (is: (h: Hit) => boolean): boolean => { const i = kept.findIndex((h, at) => !take.has(at) && is(h)); if (i >= 0) take.add(i); return i >= 0; };
+  const moved = reduce(window).slice(0, Math.max(0, Math.min(keep, Math.floor(k / 2)))).filter((p) => !claim((h) => h.corpus === p.corpus && h.rel === p.rel && h.start === p.start && h.end === p.end));
+  for (const p of moved) claim((h) => h.corpus === p.corpus && (h.rel === p.rel || h.alsoIn?.includes(p.rel) === true));
+  for (let i = 0; i < kept.length && take.size < k; i++) take.add(i);
+  return kept.filter((_, i) => take.has(i));
+}
+
 /** Rerank the fused top of `pool` (all passages, best first, already deduplicated) and return at most `k`. Never throws: every failure keeps the fused order and is reported in `info` and `note`.
  *  `o.extra` (0.12.0): candidates the admission rule of the search did NOT let into `pool` (a neural score under `semanticMin`, a passage only the second word pass found), best first. They join the window behind the pool as
  *  candidates only, and after the blend one is shown ONLY when the window holds at least RERANK_MIN_LISTED_TO_ADMIT pool passages (0.12.1) and the reranker's own score puts it above their median, and at most RERANK_MAX_ADMITTED (the two it scores highest); the others are dropped. A shown one
- *  carries `admittedBy: 'rerank'`. Whenever the reranker is not used or does not answer, the result is `pool` alone, as the search admitted it. */
-export async function rerankHits(resolved: ResolvedRerank, query: string, pool: Hit[], k: number, o: RerankCall & { lexical?: boolean; extra?: Hit[] }): Promise<Reranked> {
+ *  carries `admittedBy: 'rerank'`. Whenever the reranker is not used or does not answer, the result is `pool` alone, as the search admitted it.
+ *  `o.perDocument` (0.13.2): the per-document step of the search. `candidates` = the passages before that step (best first; `pool` is what the step made of them). The window is then the top `topN` of `candidates`, and the step runs
+ *  on the reranked order (`reduceReranked`). Every path on which the reranker is not used or does not answer still returns `pool`. */
+export async function rerankHits(resolved: ResolvedRerank, query: string, pool: Hit[], k: number, o: RerankCall & { lexical?: boolean; extra?: Hit[]; perDocument?: { candidates: Hit[]; reduce: (hits: Hit[]) => Hit[] } }): Promise<Reranked> {
   if (resolved.kind === 'none') return { hits: cut(pool, k), info: { state: 'skipped', order: 'fused' } };
   if (resolved.kind === 'off') return fusedKept(resolved.reason, 'off', pool, k, `rerank: off (${resolved.reason}); the fused order is kept.`);
   if (resolved.kind === 'invalid') return fusedKept(resolved.reason, 'failed', pool, k, `rerank: failed (${resolved.refusal ? 'refused: ' : 'settings: '}${resolved.reason}); the fused order is kept.`);
   const s = resolved.s;
   if (o.lexical) return fusedKept('words-only search', 'skipped', pool, k);
-  const extra = pool.length ? (o.extra ?? []) : [];   // nothing admitted = nothing to rerank, and no candidate is let in on its own
-  const head = [...pool, ...extra].slice(0, s.topN); const admitted = Math.min(pool.length, head.length);
+  const list = o.perDocument?.candidates ?? pool;   // the passages the window is cut from: with a per-document step, those BEFORE it (topN passages, not topN documents)
+  const extra = list.length ? (o.extra ?? []) : [];   // nothing admitted = nothing to rerank, and no candidate is let in on its own
+  const head = [...list, ...extra].slice(0, s.topN); const admitted = Math.min(list.length, head.length);
   if (head.length < 2 || admitted < 1) return fusedKept('fewer than two passages', 'skipped', pool, k);
   try {
     const scores = await rerankScores(s, query, head.map((h) => textOf(h, s.maxChars)), o);
@@ -282,13 +297,17 @@ export async function rerankHits(resolved: ResolvedRerank, query: string, pool: 
     const passing = Array.from({ length: head.length - admitted }, (_, j) => admitted + j).filter((i) => scores[i]! > bar).sort((a, b) => scores[b]! - scores[a]! || a - b).slice(0, RERANK_MAX_ADMITTED);
     const dropped = new Set<number>(); for (let i = admitted; i < head.length; i++) if (!passing.includes(i)) dropped.add(i);
     const keep = head.map((_, i) => i).filter((i) => !dropped.has(i)); const remap = new Map(keep.map((from, to) => [from, to]));
-    const items = [...keep.map((i) => head[i]!), ...pool.slice(head.length)];
+    const items = [...keep.map((i) => head[i]!), ...list.slice(head.length)];
     // (0.13.1) by similarity only when the neural leg said something about these passages; without that (no embedding block, the leg did not answer) the ranks are blended as always, and that is said
     const bySim = s.blendBy === 'similarity' && head.some((h) => h[SIMILARITY] !== undefined);
     const blended = bySim ? blendValues(head.map((h) => h[SIMILARITY] ?? 0), scores, s.blend) : blendOrder(scores, s.blend);
-    const order = blended.filter((i) => !dropped.has(i)).map((i) => remap.get(i)!); const picked = arrangeWindow(order, items.length, k, s.keepFused);
-    const hits = picked.map((i, pos): Hit => ({ ...items[i]!, n: pos + 1, ...(i < keep.length ? { rerankScore: Math.round(scores[keep[i]!]! * 1e5) / 1e5 } : {}), ...(i < keep.length && keep[i]! >= admitted ? { admittedBy: 'rerank' as const } : {}) }));
-    return { hits, info: { state: 'ok', order: 'blend', blend: s.blend, candidates: head.length, ...(bySim ? { blendBy: 'similarity' as const } : {}) }, ...(s.blendBy === 'similarity' && !bySim ? { note: 'rerank: no meaning similarity for these passages (no neural embedding leg answered), so the ranks were blended, not the similarity and the score.' } : {}) };
+    const order = blended.filter((i) => !dropped.has(i)).map((i) => remap.get(i)!);
+    const scored = (i: number): Hit => ({ ...items[i]!, ...(i < keep.length ? { rerankScore: Math.round(scores[keep[i]!]! * 1e5) / 1e5 } : {}), ...(i < keep.length && keep[i]! >= admitted ? { admittedBy: 'rerank' as const } : {}) });
+    const picked = o.perDocument
+      ? reduceReranked(o.perDocument.reduce, [...order, ...items.map((_, i) => i).slice(order.length)].map(scored), keep.map((_, i) => scored(i)), k, s.keepFused ?? RERANK_FUSED_KEEP)
+      : arrangeWindow(order, items.length, k, s.keepFused).map(scored);
+    const hits = picked.map((h, pos): Hit => ({ ...h, n: pos + 1 }));
+    return { hits, info: { state: 'ok', order: 'blend', blend: s.blend, candidates: head.length, ...(bySim ? { blendBy: 'similarity' as const } : {}), ...(o.perDocument ? { perDocumentAfter: true as const } : {}) }, ...(s.blendBy === 'similarity' && !bySim ? { note: 'rerank: no meaning similarity for these passages (no neural embedding leg answered), so the ranks were blended, not the similarity and the score.' } : {}) };
   } catch (e) {
     const reason = e instanceof RerankError ? e.message : 'the reranker failed'; const fix = e instanceof RerankError ? e.fix : undefined;
     return fusedKept(reason, 'failed', pool, k, `rerank: failed (${reason}); the fused order is kept.${fix ? ` fix: ${fix}` : ''}`, fix);

@@ -3835,15 +3835,29 @@ var textOf = (h, maxChars) => (h.heading ? `${h.heading}
 ${h.text}` : h.text).slice(0, maxChars);
 var cut = (pool, k) => pool.slice(0, k).map((h, i) => ({ ...h, n: i + 1 }));
 var fusedKept = (reason, state, hits, k, note, fix) => ({ hits: cut(hits, k), info: { state, order: "fused", reason, ...fix ? { fix } : {} }, ...note ? { note } : {} });
+function reduceReranked(reduce, ordered, window, k, keep) {
+  const kept = reduce(ordered);
+  const take = /* @__PURE__ */ new Set();
+  const claim = (is) => {
+    const i = kept.findIndex((h, at) => !take.has(at) && is(h));
+    if (i >= 0) take.add(i);
+    return i >= 0;
+  };
+  const moved = reduce(window).slice(0, Math.max(0, Math.min(keep, Math.floor(k / 2)))).filter((p) => !claim((h) => h.corpus === p.corpus && h.rel === p.rel && h.start === p.start && h.end === p.end));
+  for (const p of moved) claim((h) => h.corpus === p.corpus && (h.rel === p.rel || h.alsoIn?.includes(p.rel) === true));
+  for (let i = 0; i < kept.length && take.size < k; i++) take.add(i);
+  return kept.filter((_, i) => take.has(i));
+}
 async function rerankHits(resolved, query, pool, k, o) {
   if (resolved.kind === "none") return { hits: cut(pool, k), info: { state: "skipped", order: "fused" } };
   if (resolved.kind === "off") return fusedKept(resolved.reason, "off", pool, k, `rerank: off (${resolved.reason}); the fused order is kept.`);
   if (resolved.kind === "invalid") return fusedKept(resolved.reason, "failed", pool, k, `rerank: failed (${resolved.refusal ? "refused: " : "settings: "}${resolved.reason}); the fused order is kept.`);
   const s = resolved.s;
   if (o.lexical) return fusedKept("words-only search", "skipped", pool, k);
-  const extra = pool.length ? o.extra ?? [] : [];
-  const head = [...pool, ...extra].slice(0, s.topN);
-  const admitted = Math.min(pool.length, head.length);
+  const list = o.perDocument?.candidates ?? pool;
+  const extra = list.length ? o.extra ?? [] : [];
+  const head = [...list, ...extra].slice(0, s.topN);
+  const admitted = Math.min(list.length, head.length);
   if (head.length < 2 || admitted < 1) return fusedKept("fewer than two passages", "skipped", pool, k);
   try {
     const scores = await rerankScores(s, query, head.map((h) => textOf(h, s.maxChars)), o);
@@ -3855,13 +3869,14 @@ async function rerankHits(resolved, query, pool, k, o) {
     for (let i = admitted; i < head.length; i++) if (!passing.includes(i)) dropped.add(i);
     const keep = head.map((_, i) => i).filter((i) => !dropped.has(i));
     const remap = new Map(keep.map((from, to) => [from, to]));
-    const items = [...keep.map((i) => head[i]), ...pool.slice(head.length)];
+    const items = [...keep.map((i) => head[i]), ...list.slice(head.length)];
     const bySim = s.blendBy === "similarity" && head.some((h) => h[SIMILARITY] !== void 0);
     const blended = bySim ? blendValues(head.map((h) => h[SIMILARITY] ?? 0), scores, s.blend) : blendOrder(scores, s.blend);
     const order = blended.filter((i) => !dropped.has(i)).map((i) => remap.get(i));
-    const picked = arrangeWindow(order, items.length, k, s.keepFused);
-    const hits = picked.map((i, pos) => ({ ...items[i], n: pos + 1, ...i < keep.length ? { rerankScore: Math.round(scores[keep[i]] * 1e5) / 1e5 } : {}, ...i < keep.length && keep[i] >= admitted ? { admittedBy: "rerank" } : {} }));
-    return { hits, info: { state: "ok", order: "blend", blend: s.blend, candidates: head.length, ...bySim ? { blendBy: "similarity" } : {} }, ...s.blendBy === "similarity" && !bySim ? { note: "rerank: no meaning similarity for these passages (no neural embedding leg answered), so the ranks were blended, not the similarity and the score." } : {} };
+    const scored = (i) => ({ ...items[i], ...i < keep.length ? { rerankScore: Math.round(scores[keep[i]] * 1e5) / 1e5 } : {}, ...i < keep.length && keep[i] >= admitted ? { admittedBy: "rerank" } : {} });
+    const picked = o.perDocument ? reduceReranked(o.perDocument.reduce, [...order, ...items.map((_, i) => i).slice(order.length)].map(scored), keep.map((_, i) => scored(i)), k, s.keepFused ?? RERANK_FUSED_KEEP) : arrangeWindow(order, items.length, k, s.keepFused).map(scored);
+    const hits = picked.map((h, pos) => ({ ...h, n: pos + 1 }));
+    return { hits, info: { state: "ok", order: "blend", blend: s.blend, candidates: head.length, ...bySim ? { blendBy: "similarity" } : {}, ...o.perDocument ? { perDocumentAfter: true } : {} }, ...s.blendBy === "similarity" && !bySim ? { note: "rerank: no meaning similarity for these passages (no neural embedding leg answered), so the ranks were blended, not the similarity and the score." } : {} };
   } catch (e) {
     const reason = e instanceof RerankError ? e.message : "the reranker failed";
     const fix = e instanceof RerankError ? e.fix : void 0;
@@ -5078,9 +5093,10 @@ function openLibrary(cfg = loadConfig(), env = process.env, lo = {}) {
     if (unread.length) notes.push(`No document of ${unread.join(", ")} has its metadata read yet, so the metadata filter matched nothing there: run nexus-librarian index.`);
     const ranked = merged.sort((a, b) => b.score - a.score);
     const sorted = opts.refine ? opts.refine(ranked) : ranked;
-    const kept = opts.perFile ? sorted.filter((h, i) => sorted.slice(0, i).filter((x) => x.file === h.file).length < opts.perFile) : sorted;
+    const perFileCut = (list) => opts.perFile ? list.filter((h, i) => list.slice(0, i).filter((x) => x.file === h.file).length < opts.perFile) : list;
+    const kept = perFileCut(sorted);
     if (rr.kind === "none") return { hits: kept.slice(0, k).map((h, i) => ({ ...h, n: i + 1 })), ...notes.length ? { note: notes.join(" ") } : {} };
-    const rk = await rerankHits(rr, query, kept, k, { env, ...opts.lexical ? { lexical: true } : {}, ...extras.length ? { extra: extras.sort((a, b) => b.score - a.score) } : {}, ...lo.rerankFetch ? { fetchFn: lo.rerankFetch } : {}, ...lo.local ? { local: lo.local } : {} });
+    const rk = await rerankHits(rr, query, kept, k, { env, ...opts.refine ? { perDocument: { candidates: perFileCut(ranked), reduce: opts.refine } } : {}, ...opts.lexical ? { lexical: true } : {}, ...extras.length ? { extra: extras.sort((a, b) => b.score - a.score) } : {}, ...lo.rerankFetch ? { fetchFn: lo.rerankFetch } : {}, ...lo.local ? { local: lo.local } : {} });
     if (rk.note) notes.push(rk.note);
     return { hits: rk.hits, ...notes.length ? { note: notes.join(" ") } : {}, rerank: rk.info };
   };
@@ -5972,4 +5988,4 @@ export {
   formatEntityResult,
   formatRelatedResult
 };
-//# sourceMappingURL=chunk-SNWXW2UD.js.map
+//# sourceMappingURL=chunk-VTWZ3IT4.js.map
