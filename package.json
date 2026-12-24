@@ -1,6 +1,6 @@
 {
   "name": "@nexus-cortex/librarian",
-  "version": "0.13.4",
+  "version": "0.14.0",
   "description": "Cited answers over a corpus for AI agents and people: point it at the nexus-cortex docs, a company SOP folder or any document set. MCP server (corpus_list / corpus_search / corpus_answer), CLI (`nexus-librarian ask`), and the `/ask` verb. Local by default; extractive answers need no model.",
   "type": "module",
   "main": "./dist/index.js",
@@ -34,7 +34,9 @@
     "clean": "rm -rf dist",
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p .",
-    "verify:types": "node scripts/verify-types.mjs"
+    "verify:types": "node scripts/verify-types.mjs",
+    "redact:sync": "node scripts/sync-redact.mjs",
+    "redact:check": "node scripts/sync-redact.mjs --check"
   },
   "license": "(AGPL-3.0-only OR LicenseRef-Spitfire-Commercial)",
   "engines": {
@@ -52,7 +54,7 @@
   },
   "devDependencies": {
     "esbuild": "0.25.12",
-    "vitest": "^1.6.1",
+    "vitest": "^4.1.12",
     "typescript": "^5.9.3",
     "@types/node": "^20.19.25"
   },

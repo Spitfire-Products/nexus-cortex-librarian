@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Spitfire-Commercial
 // Copyright (c) 2025-2026 Spitfire Products. See LICENSE and LICENSE-COMMERCIAL.md.
 /** Answers: extractive (no model, no network — the best sentences with [n] citations) or any OpenAI-compatible /chat/completions endpoint (Ollama, vLLM, llama.cpp, hosted). Provider failure falls back to extractive. */
+import { createTokenMap, Tally, type RedactionNotice, type ScanContext } from './redact/index.js';
 import { tokenize } from './bm25.js';
 import type { ChunkLoc } from './chunk.js';
 import type { AnswerConfig } from './config.js';
+import { forModel, guardedCite, guarding, hitContext, maskPassage, noticeOf, sourceKey, type Guarding, type Reader } from './redaction.js';
 import type { Hit } from './retrieve.js';
 
 /** loopback, link-local or private-network host (RFC 1918 / ULA): the only endpoints a `sensitive` library may send passages to. */
@@ -14,7 +16,7 @@ export function isPrivateEndpoint(baseUrl: string | undefined): boolean {
   return /^f[cd][0-9a-f]{2}:/.test(h) || /^fe80:/.test(h);
 }
 
-export interface Answer { text: string; mode: 'extractive' | 'model'; /** the passages the answer was made from; a model's answer lists only those it was sent (0.13.1) */ sources: Array<{ n: number; rel: string; heading: string; start: number; end: number; /** only for an extracted document: page / sheet range / heading path, and the citation to show */ loc?: ChunkLoc; cite?: string; open?: Hit['open'] }>; note?: string; }
+export interface Answer { text: string; mode: 'extractive' | 'model'; /** the passages the answer was made from; a model's answer lists only those it was sent (0.13.1) */ sources: Array<{ n: number; rel: string; heading: string; start: number; end: number; /** only for an extracted document: page / sheet range / heading path, and the citation to show */ loc?: ChunkLoc; cite?: string; open?: Hit['open'] }>; note?: string; /** only when something was masked or withheld */ redaction?: RedactionNotice; }
 const sources = (hits: Hit[]): Answer['sources'] => hits.map((h) => ({ n: h.n, rel: h.rel, heading: h.heading, start: h.start, end: h.end, ...(h.loc ? { loc: h.loc } : {}), ...(h.cite ? { cite: h.cite } : {}), ...(h.open ? { open: h.open } : {}) }));
 
 /** Where a passage is cut into sentences: at the white space after `.`, `!` or `?`, but not after an abbreviation that is followed by its number or by a bracket (`No. 4`, `no. SOP-101`, `Rev. 3`, `Fig. (a)`, `Sec. 2`) (0.12.1). */
@@ -148,18 +150,39 @@ function refusedSettings(body: string, sent: string[]): string[] {
   const lower = body.toLowerCase(); const hit = sent.filter((k) => k === named || new RegExp(`(^|[^a-z_])${k}([^a-z_]|$)`).test(lower)); return hit;
 }
 
-export async function answer(query: string, hits: Hit[], cfg: AnswerConfig | undefined, env: NodeJS.ProcessEnv = process.env, fetchFn: typeof fetch = fetch, searched?: string[]): Promise<Answer> {
+/** How the request to the answer model is guarded. Without it the policy of `env` applies and the context of a passage is what the passage itself says. */
+export interface AnswerGuard { guarding: Guarding; contextFor?: (h: Hit) => ScanContext; /** when `hits` are a reader's copies: the passage as it is stored (the model's copy is masked from THAT, never from a masked one) and who the reader is */ storedFor?: (h: Hit) => Hit; reader?: Reader; /** the reader may see personal details: they are sent as placeholders with letters and mapped back in the model's answer */ mapBack?: boolean; /** false = what stands in the question gets no way back (a network caller: its passages were masked for its role already, its question was not) */ ownQuestion?: boolean }
+
+export async function answer(query: string, hits: Hit[], cfg: AnswerConfig | undefined, env: NodeJS.ProcessEnv = process.env, fetchFn: typeof fetch = fetch, searched?: string[], guard?: AnswerGuard): Promise<Answer> {
   const base = extractiveAnswer(query, hits, searched);
   if (!hits.length || cfg?.provider !== 'openai-compatible' || !cfg.baseUrl || !cfg.model) return base;
   const reads = answerReads(cfg); const max = reads.maxContextChars; const cut = reads.maxPassageChars; let used = 0; const ctx: string[] = [];
-  for (const h of hits) { const block = `[${h.n}] ${h.cite ?? `${h.rel}${h.heading ? ' › ' + h.heading : ''}`}\n${cut === null ? h.text : h.text.slice(0, cut)}`; if (used + block.length > max) break; ctx.push(block); used += block.length; }
   const ignored = reads.problems.length ? `${reads.problems.join('; ')} (ignored)` : undefined;
   const set = answerSettings(cfg); if (set.problem) return { ...base, note: `the answer model is not used: ${set.problem}; showing the extracted passages` };
+  // Everything that goes to the answer model passes the policy first (redaction.ts): a secret never goes, personal details go as placeholders, a withheld passage does not go at all. The text is guarded WHOLE and cut afterwards.
+  const rg = guard?.guarding ?? guarding(env); const g: Guarding = { get policy() { return rg.policy; }, tally: new Tally() }; const to = { url: cfg.baseUrl }; const tokens = guard?.mapBack ? createTokenMap() : undefined;
+  const told = (a: Answer): Answer => { const n = noticeOf(g); rg.tally.merge(g.tally); return n ? { ...a, redaction: n } : a; };
+  const fallBack = (why: string): Answer => told({ ...base, note: why });
+  const question = forModel(g, to, query, {}, 'query', guard?.ownQuestion === false ? undefined : tokens);
+  if (question.refused) return fallBack(`the answer model is not used: ${question.refused}; showing the extracted passages`);
+  if (question.blocked) return fallBack('the answer model is not used: the question itself may not be sent to it; showing the extracted passages');
+  const sent: Hit[] = [];
+  for (const h of hits) {
+    const s = guard?.storedFor?.(h) ?? h; const context = guard?.contextFor?.(s) ?? hitContext(s); const source = sourceKey(s);
+    const body = maskPassage(g, { model: to }, { heading: s.heading, text: s.text, ...(guard?.reader ? { reader: guard.reader } : {}) }, context, source, tokens);
+    const cited = guardedCite(g, { model: to }, s, context, source, tokens);
+    // (the head is composed from guarded parts: the path on its own, the heading trail as headings)
+    const head = cited ? cited.cite : `${maskPassage(g, { model: to }, { text: s.rel }, {}, source, tokens).text}${s.heading ? ' › ' + body.heading : ''}`;
+    if (body.refused) return fallBack(`the answer model is not used: ${body.refused}; showing the extracted passages`);
+    if (body.blocked) continue;
+    const block = `[${h.n}] ${head}\n${cut === null ? body.text : body.text.slice(0, cut)}`; if (used + block.length > max) break; ctx.push(block); sent.push(h); used += block.length;
+  }
+  if (!sent.length && g.tally.counts().blocked) return fallBack('no passage may be sent to the answer model (the redaction policy or a library marked sensitive); showing the extracted passages');
   try {
     const key = cfg.apiKeyEnv ? env[cfg.apiKeyEnv] : undefined; const url = cfg.baseUrl.replace(/\/+$/, '') + '/chat/completions';
     const messages = [
       { role: 'system', content: 'Answer the question using ONLY the numbered passages. Cite every claim as [n]. If the passages do not contain the answer, say so. Be brief.' },
-      { role: 'user', content: `Passages:\n\n${ctx.join('\n\n')}\n\nQuestion: ${query}` } ];
+      { role: 'user', content: `Passages:\n\n${ctx.join('\n\n')}\n\nQuestion: ${question.text}` } ];
     const names = [...(set.temperature !== undefined ? ['temperature'] : []), ...Object.keys(set.params)];
     const send = (withSettings: boolean): Promise<Response> => fetchFn(url, {
       method: 'POST', signal: AbortSignal.timeout(60_000), redirect: 'error',   // (a redirect is never followed: the passages go to the endpoint that was configured and judged private, never to the host it points to)
@@ -174,11 +197,11 @@ export async function answer(query: string, hits: Hit[], cfg: AnswerConfig | und
       res = await send(false);
       if (res.ok) retried = `the answer model refused the setting${(named.length ? named : names).length === 1 ? '' : 's'} ${which}; remove ${(named.length ? named : names).slice(0, 3).map((k) => `"${k}"`).join(', ')} from the answer block (this answer was made without ${(named.length ? named : names).length === 1 ? 'it' : 'them'})`.slice(0, 220);
     }
-    if (!res.ok) return { ...base, note: `answer model returned HTTP ${res.status}; showing the extracted passages` };
+    if (!res.ok) return fallBack(`answer model returned HTTP ${res.status}; showing the extracted passages`);
     const body = await res.json() as { choices?: Array<{ message?: { content?: string } }> };
     const text = body.choices?.[0]?.message?.content?.trim();
     const said = [retried, ignored].filter(Boolean).join('; ');
     // (0.13.1) `sources` = the passages the model was sent: those `maxContextChars` left out (the last ones, so the numbers stay) were not read and cannot be cited. The passages returned (`hits`) stay whole
-    return text ? { text, mode: 'model', sources: sources(hits.slice(0, ctx.length)), ...(said ? { note: said } : {}) } : { ...base, note: 'answer model returned no text; showing the extracted passages' };
-  } catch (e: any) { return { ...base, note: `answer model unreachable (${whyUnreachable(e)}); showing the extracted passages` }; }
+    return text ? told({ text: tokens ? tokens.restore(text) : text, mode: 'model', sources: sources(sent), ...(said ? { note: said } : {}) }) : fallBack('answer model returned no text; showing the extracted passages');
+  } catch (e: any) { return fallBack(`answer model unreachable (${whyUnreachable(e)}); showing the extracted passages`); }
 }

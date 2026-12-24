@@ -11,7 +11,8 @@ export interface LibraryStatus {
     id: string;
     title: string; /** the folder it was made from (absent for a hand-written entry) */
     root?: string;
-    builtin?: true;
+    builtin?: true; /** only for an agent: a library marked sensitive; its folder, and everything that would name a path, is left out */
+    sensitive?: true;
     /** searched by a question asked from the working directory (no --corpus, no --all) */ inScope: boolean;
     /** searched from every directory: added with --everywhere, or a hand-written entry with no folder */ everywhere: boolean;
     /** files and passages in the stored index; null = not indexed yet (it is built on the first search) */ files: number | null;

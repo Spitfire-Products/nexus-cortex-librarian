@@ -1152,6 +1152,7 @@ Options:
 
 - `--source <name>` — which configured data source to ask
 - `--choose <key=value>` — answer an earlier "ambiguous" result (repeatable)
+- `--allow-partial` — answer even when some words of the question are not used by any definition (the answer is marked partial and names them); without it ontology 0.2.1 and later gives no figure and says NOT ANSWERED
 - `--json` — print the ontology's raw JSON answer instead of the rendered text
 
 ### cortex setup

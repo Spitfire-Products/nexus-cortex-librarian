@@ -6,11 +6,12 @@
  *  and each new row is compared, byte for byte, with the stored row. When EVERY sampled row is identical, ONLY vectors.meta.json is rewritten (the rows and the build id stay as they are): the vectors now
  *  say the built-in embedder made them, with the hashes of the weights and the tokenizer it used, and `adoptedFrom` keeps the service host and the result of the check. When any row differs, nothing is
  *  changed and the answer says how many rows differed and the lowest cosine; the way forward is `index --force`. This never runs by itself: only when it is asked for. */
-import { embedTexts, resolveEmbedding, toEmbedError, type EmbeddingSettings } from '../embed.js';
+import { embedTexts, resolveEmbedding, toEmbedError, type EmbedPassage, type EmbeddingSettings } from '../embed.js';
+import { passageContexts } from '../neural.js';
 import type { Chunk } from '../chunk.js';
 import type { CorpusConfig, LibrarianConfig } from '../config.js';
 import { buildIndex } from '../store.js';
-import { chunkKeys, embedInput, encodeRow, readVectors, rewriteMeta, type VectorMeta } from '../vectors.js';
+import { chunkKeys, embedParts, encodeRow, readVectors, rewriteMeta, type VectorMeta } from '../vectors.js';
 import { coldWaitOf, getLocalEmbedder, DEFAULT_LOAD_TIMEOUT_MS, type LocalOpts } from './localEmbedder.js';
 import { embedderIdentityOf } from './identity.js';
 
@@ -59,8 +60,10 @@ export async function verifyAdopt(corpus: CorpusConfig, cfg: LibrarianConfig, st
   if (meta.quantize !== s.quantize) return res({ state: 'unusable', rows, lines: [`${id}: the stored rows are ${meta.quantize} and the settings say ${s.quantize}. ${rebuild}`] });
   if (s.dimensions && meta.dim !== s.dimensions) return res({ state: 'unusable', rows, lines: [`${id}: the stored rows have ${meta.dim} numbers and the settings say ${s.dimensions}. ${rebuild}`] });
 
-  const idx = buildIndex(corpus, store); const keys = chunkKeys(corpus, store, idx.chunks); const text = new Map<string, string>();
-  idx.chunks.forEach((c: Chunk, i: number) => { if (!text.has(keys[i]!)) text.set(keys[i]!, embedInput(c, s.documentPrefix)); });
+  const idx = buildIndex(corpus, store); const keys = chunkKeys(corpus, store, idx.chunks); const text = new Map<string, EmbedPassage>();
+  idx.chunks.forEach((c: Chunk, i: number) => { if (!text.has(keys[i]!)) text.set(keys[i]!, embedParts(c, s.documentPrefix)); });
+  // (the same parts and the same context as `index`, so a passage is masked the same way and its row can be the same)
+  const contexts = passageContexts(corpus, store, idx.chunks, keys);
   const sample = sampleKeys([...text.keys()].filter((k) => set.rowOf.has(k)), o.sample ?? ADOPT_SAMPLE);
   if (!sample.length) return res({ state: 'nothing', rows, lines: [`${id}: no stored row belongs to a passage that is in the library now, so there is nothing to compare. Run nexus-librarian index ${id}.`] });
 
@@ -68,7 +71,7 @@ export async function verifyAdopt(corpus: CorpusConfig, cfg: LibrarianConfig, st
   let identical = 0; let minCos = 1; let wrongDim = 0;
   try {
     for (let i = 0; i < sample.length; i += s.batch) {
-      const part = sample.slice(i, i + s.batch); const vecs = await embedTexts(s, part.map((k) => text.get(k)!), { env, timeoutMs: s.indexTimeoutMs, priority: 'index', ...(o.local ? { local: o.local } : {}) });
+      const part = sample.slice(i, i + s.batch); const vecs = await embedTexts(s, part.map((k) => text.get(k)!), { env, contexts: part.map((k) => contexts.get(k)), timeoutMs: s.indexTimeoutMs, priority: 'index', ...(o.local ? { local: o.local } : {}) });
       part.forEach((k, j) => {
         const v = vecs[j]!; if (v.length !== meta.dim) { wrongDim++; minCos = 0; return; }
         const fresh = encodeRow(v, meta.quantize); const stored = set.raw(set.rowOf.get(k)!);

@@ -3,18 +3,23 @@
 /** The neural leg, three faces: the QUERY side (embed the question, scan the stored vectors; the outcome of every call is recorded per library, like sgrep's), the REPORT side (what `status` and `doctor`
  *  say about it, with and without probing the endpoint) and the INDEX side (`nexus-librarian index` embeds incrementally, shows an estimate and refuses to send passages off this machine without --yes).
  *  Everything here is reached only when an `embedding` block applies to the library; without one no function of this file runs. */
+import path from 'node:path';
 import type { Chunk } from './chunk.js';
 import type { CorpusConfig, LibrarianConfig, SemanticEngine } from './config.js';
-import { DEFAULT_RATE_LIMIT_WAIT_MS, embedQuery, embedTexts, EmbedError, engineOf, resolveEmbedding, toEmbedError, type EmbeddingSettings } from './embed.js';
+import { DEFAULT_RATE_LIMIT_WAIT_MS, embedQuery, embedTexts, EmbedError, engineOf, resolveEmbedding, safeToEmbed, toEmbedError, joinedInput, type EmbedPassage, type EmbeddingSettings } from './embed.js';
+import type { RedactionNotice, ScanContext } from './redact/index.js';
+import { aboveOf } from './carry.js';
+import { guarding, noticeOf, passageContext, type Guarding } from './redaction.js';
+import { metaView } from './metaStore.js';
 import { coldWaitOf, getLocalEmbedder, DEFAULT_LOAD_TIMEOUT_MS, type LocalOpts } from './embed/localEmbedder.js';
 import { localFacts, localProblem, type LocalFacts } from './embed/localStatus.js';
 import { embedderIdentityOf } from './embed/identity.js';
 import { sgrepBinary, type SgrepHint } from './sgrep.js';
 import { buildIndex } from './store.js';
-import { alignChunks, chunkKeys, embedInput, encodeRow, localIdentityMismatch, readVectors, taskOf, topK, vectorCompat, vectorReusable, writeVectors, type EmbedderIdentity, type FoundIdentity, type VectorMeta, type VectorRow, type VectorTask } from './vectors.js';
+import { alignChunks, chunkKeys, embedParts, encodeRow, localIdentityMismatch, readVectors, taskOf, topK, vectorCompat, vectorReusable, writeVectors, type EmbedderIdentity, type FoundIdentity, type VectorMeta, type VectorRow, type VectorTask } from './vectors.js';
 import { documentTitles } from './embedTitle.js';
 
-export interface NeuralCtx { /** one question is embedded once per search, whatever the number of libraries that share the endpoint */ queries: Map<string, Promise<Float32Array>>; fetchFn?: typeof fetch; sleep?: (ms: number) => Promise<void>; /** how the built-in embedder is run (tests, hosts) */ local?: LocalOpts; }
+export interface NeuralCtx { /** the redaction policy and tally of this search (default: read from the environment) */ guarding?: Guarding; /** one question is embedded once per search, whatever the number of libraries that share the endpoint */ queries: Map<string, Promise<Float32Array>>; fetchFn?: typeof fetch; sleep?: (ms: number) => Promise<void>; /** how the built-in embedder is run (tests, hosts) */ local?: LocalOpts; }
 
 /** How the last neural call for a library went. `absent` = no vector for any current passage (run `index`); `reindex` = vectors exist but cannot answer (model, dimension, prefix or endpoint changed, or the file is damaged). */
 export type NeuralOutcomeState = 'ok' | 'absent' | 'reindex' | 'timeout' | 'error';
@@ -30,6 +35,19 @@ function record(id: string, o: Omit<NeuralOutcome, 'at'>): NeuralOutcome {
 export function neuralHealth(): Record<string, NeuralOutcome> { return Object.fromEntries([...health].map(([k, v]) => [k, { ...v }])); }
 export function resetNeuralHealth(): void { health.clear(); }
 
+/** The context of every passage to be embedded, by content key: `passageContext`, the same parts every other route builds it from. The same words under two lead-ins are one passage to the embedder: any label above one of
+ *  them counts. */
+export function passageContexts(corpus: CorpusConfig, store: string, chunks: Chunk[], keys: readonly string[]): Map<string, ScanContext> {
+  const meta = metaView(store, corpus.id)?.docs; const out = new Map<string, ScanContext>();
+  chunks.forEach((c, i) => {
+    const above = aboveOf(chunks, c); const have = out.get(keys[i]!);
+    if (have) { if (above !== undefined && have.above === undefined) out.set(keys[i]!, { ...have, above }); return; }
+    const file = c.loc?.src ?? c.file; const m = meta?.get(file);
+    out.set(keys[i]!, passageContext({ library: corpus.id, path: corpus.paths.map((r) => path.relative(r, file)).find((x) => !x.startsWith('..')) ?? file, heading: c.heading, ...(c.loc?.headingPath ? { headingPath: c.loc.headingPath } : {}), ...(m?.department ? { department: m.department } : {}), ...(m?.class ? { documentClass: m.class } : {}), ...(corpus.sensitive === true ? { sensitive: true } : {}), ...(above !== undefined ? { above } : {}) }));
+  });
+  return out;
+}
+
 /** The passages the neural leg proposes for a question (best first) and how the call went. The best `depth` by similarity are candidates; those under `semanticMin` carry `fill`: retrieve.ts keeps them out of the list and out of the fusion and offers them to a reranker; they are returned only when at least one passage cleared the floor (a question the library has nothing on gets nothing). `outcome.hits` counts the passages that cleared the floor. Never throws: every failure is an outcome. */
 export async function neuralHits(corpus: CorpusConfig, s: EmbeddingSettings, query: string, chunks: Chunk[], store: string, env: NodeJS.ProcessEnv, ctx: NeuralCtx, depth: number, allow?: (c: Chunk) => boolean): Promise<{ hits: Array<{ chunk: Chunk; score: number; /** under `semanticMin`: a candidate that only fills the pool */ fill?: true }>; outcome: NeuralOutcome }> {
   const t0 = Date.now(); const done = (state: NeuralOutcomeState, hits: number, extra: Partial<NeuralOutcome> = {}): NeuralOutcome => record(corpus.id, { state, ms: Date.now() - t0, hits, ...extra });
@@ -39,8 +57,12 @@ export async function neuralHits(corpus: CorpusConfig, s: EmbeddingSettings, que
   const set = rd.set; const why = vectorCompat(set.meta, s); if (why) return { hits: [], outcome: done('reindex', 0, { message: why, ...(s.provider === 'local' ? { provider: 'local' as const, fix: reindexFix(corpus.id, why) } : {}) }) };
   const al = alignChunks(set, corpus, store, chunks); if (al.embedded === 0) return { hits: [], outcome: done('absent', 0, { message: 'no stored vector matches a current passage' }) };
   const local = s.provider === 'local'; const mark: Partial<NeuralOutcome> = local ? { provider: 'local' } : {};
-  const id = `${s.provider ?? ''}|${s.baseUrl}|${s.model}|${s.dimensions ?? ''}|${s.queryPrefix}|${local ? `${s.local!.modelDir}|${s.local!.modelFile}|${s.local!.pooling}|${s.local!.maxTokens}|` : ''}${query}`;
-  const p = ctx.queries.get(id) ?? (() => { const q = embedQuery(s, query, { env, ...(ctx.fetchFn ? { fetchFn: ctx.fetchFn } : {}), ...(ctx.sleep ? { sleep: ctx.sleep } : {}), ...(ctx.local ? { local: ctx.local } : {}) }); q.catch(() => undefined); ctx.queries.set(id, q); return q; })();
+  // the question passes the policy before it is embedded, for the library that is being searched
+  const g = ctx.guarding ?? guarding(env); const context = { library: corpus.id, ...(corpus.sensitive === true ? { librarySensitive: true } : {}) };
+  const asked = safeToEmbed(s, query, g, context, 'query');
+  if (asked.refused || asked.blocked) return { hits: [], outcome: done('error', 0, { ...mark, message: asked.refused ?? 'the question may not be sent to this endpoint (redaction policy)' }) };
+  const id = `${s.provider ?? ''}|${s.baseUrl}|${s.model}|${s.dimensions ?? ''}|${s.queryPrefix}|${local ? `${s.local!.modelDir}|${s.local!.modelFile}|${s.local!.pooling}|${s.local!.maxTokens}|` : ''}${asked.text}`;
+  const p = ctx.queries.get(id) ?? (() => { const q = embedQuery(s, query, { env, guarding: g, context, ...(ctx.fetchFn ? { fetchFn: ctx.fetchFn } : {}), ...(ctx.sleep ? { sleep: ctx.sleep } : {}), ...(ctx.local ? { local: ctx.local } : {}) }); q.catch(() => undefined); ctx.queries.set(id, q); return q; })();
   let qv: Float32Array;
   try { qv = await p; } catch (e) { const ee = e as EmbedError; return { hits: [], outcome: done(ee.state === 'timeout' ? 'timeout' : 'error', 0, { ...mark, message: ee instanceof EmbedError ? ee.message : local ? 'the local embedder failed' : 'the endpoint failed', ...(ee instanceof EmbedError && ee.fix ? { fix: ee.fix } : {}) }) }; }
   // the weights, the tokenizer and the runtime are known once the model has loaded: rows made by another embedder are never searched, even when the model name is the same
@@ -166,7 +188,7 @@ export const rateLimitLine = (w: RateLimitWait): string => `  embedding: HTTP ${
 const secondsOf = (ms: number): string => `${Math.round(ms / 100) / 10} s`;
 export interface EmbedIndexResult {
   corpus: string; state: 'none' | 'off' | 'invalid' | 'up-to-date' | 'dry-run' | 'refused' | 'embedded' | 'failed'; /** unique passages (by content key) */ total: number; reused: number; embedded: number; estimate?: EmbedEstimate;
-  /** the lines `index` prints (nothing at all when no embedding block applies) */ lines: string[]; /** 0 ok; 1 the endpoint failed; 3 refused, or the settings are unusable */ exitCode: number; ms: number;
+  /** the lines `index` prints (nothing at all when no embedding block applies) */ lines: string[]; /** 0 ok; 1 the endpoint failed; 3 refused, or the settings are unusable */ exitCode: number; ms: number; /** only when something was masked before it was embedded, or withheld from the embedder */ redaction?: RedactionNotice;
 }
 const num = (n: number): string => n.toLocaleString('en-US');
 
@@ -186,10 +208,19 @@ export async function embedIndex(corpus: CorpusConfig, cfg: LibrarianConfig, sto
   } else if (isLocal) found = foundOf(s, o.local);
   const idx = buildIndex(corpus, store); const keys = chunkKeys(corpus, store, idx.chunks);
   const titleOf = s.provider === 'gemini' ? documentTitles(store, id, idx.chunks) : undefined; const titles = new Map<string, string>();
-  const entries = new Map<string, string>(); idx.chunks.forEach((c, i) => { if (!entries.has(keys[i]!)) { entries.set(keys[i]!, embedInput(c, s.documentPrefix)); if (titleOf) titles.set(keys[i]!, titleOf(c)); } });
+  const entries = new Map<string, EmbedPassage>(); idx.chunks.forEach((c, i) => { if (!entries.has(keys[i]!)) { entries.set(keys[i]!, embedParts(c, s.documentPrefix)); if (titleOf) titles.set(keys[i]!, titleOf(c)); } });
   const prior = readVectors(store, id); const keep = new Map<string, Uint8Array>(); let priorMeta: VectorMeta | null = null;
   if (prior.state === 'ok' && !o.force && vectorReusable(prior.set.meta, s, found)) { priorMeta = prior.set.meta; for (const k of entries.keys()) { const row = prior.set.rowOf.get(k); if (row !== undefined) keep.set(k, prior.set.raw(row).slice()); } }
-  const todo = [...entries].filter(([k]) => !keep.has(k)); const chars = todo.reduce((n, [, t]) => n + t.length, 0); const estimate: EmbedEstimate = { passages: todo.length, chars, tokens: Math.ceil(chars / 4) };
+  // what may go to the embedder (redaction.ts): a withheld passage gets no vector (it is still found by its words); masking itself happens in embedTexts, on every request
+  const g = guarding(env); const contexts = passageContexts(corpus, store, idx.chunks, keys);
+  let withheld = 0; let refusal: string | undefined;
+  const todo = [...entries].filter(([k]) => !keep.has(k)).filter(([k, t]) => { const r = safeToEmbed(s, t, g, contexts.get(k)!, `embed:${k}`); if (r.refused) refusal = r.refused; if (r.blocked) withheld++; return !r.refused && !r.blocked; });
+  const guarded = (lines: string[]): { lines: string[]; redaction?: RedactionNotice } => {
+    const n = noticeOf(g);
+    return { lines: [...lines, ...(withheld ? [`${id}: ${num(withheld)} passages are not sent to this embedder (redaction policy); they are found by words only.`] : []), ...(n ? [`${id}: ${n.sentence}`] : [])], ...(n ? { redaction: n } : {}) };
+  };
+  if (refusal !== undefined) return out({ state: 'refused', exitCode: 3, total: entries.size, reused: keep.size, lines: [`${id}: not embedded: ${refusal}. Nothing was sent.`] });
+  const chars = todo.reduce((n, [, t]) => n + joinedInput(t).length, 0); const estimate: EmbedEstimate = { passages: todo.length, chars, tokens: Math.ceil(chars / 4) };
   const rows = (): VectorRow[] => [...entries.keys()].filter((k) => keep.has(k)).map((k) => ({ key: k, raw: keep.get(k)! }));
   const info = (dim: number) => ({ model: s.model, endpointHost: s.host, dim, quantize: s.quantize, prefixes: { query: s.queryPrefix, document: s.documentPrefix }, ...(taskOf(s) ? { task: taskOf(s)! } : {}), ...(ident ? { embedder: ident } : {}) });
   const where = isLocal ? 'the built-in embedder (nothing leaves this machine)' : s.private ? s.host : `${s.host}, which is outside this machine and private networks`;
@@ -203,7 +234,7 @@ export async function embedIndex(corpus: CorpusConfig, cfg: LibrarianConfig, sto
     // nothing to send; rewrite only when the stored file no longer matches (passages left the library, or the endpoint host or settings were updated)
     if (!o.dryRun && priorMeta && (priorMeta.count !== keep.size || priorMeta.endpointHost !== s.host || priorMeta.prefixes.query !== s.queryPrefix)) writeVectors(store, id, rows(), info(priorMeta.dim));
     const meta = readVectors(store, id); const dim = meta.state === 'ok' ? meta.set.dim : 0;
-    return out({ state: 'up-to-date', total: entries.size, reused: keep.size, lines: [entries.size ? `${id}: neural embeddings up to date (${num(entries.size)} passages${dim ? `, ${s.model}, ${dim}-d, ${s.quantize}` : ''})` : `${id}: no passages to embed`] });
+    return out({ state: 'up-to-date', total: entries.size, reused: keep.size, ...guarded([entries.size ? `${id}: neural embeddings up to date (${num(entries.size - withheld)} passages${dim ? `, ${s.model}, ${dim}-d, ${s.quantize}` : ''})` : `${id}: no passages to embed`]) });
   }
   const est = `${num(todo.length)} of ${num(entries.size)} passages (${num(keep.size)} reused): about ${num(chars)} characters, roughly ${num(estimate.tokens)} tokens, to ${where}`;
   if (o.dryRun) return out({ state: 'dry-run', total: entries.size, reused: keep.size, estimate, lines: [`${id}: would embed ${est}. Nothing was sent.`] });
@@ -212,10 +243,10 @@ export async function embedIndex(corpus: CorpusConfig, cfg: LibrarianConfig, sto
   const flush = (): void => { if (dim) writeVectors(store, id, rows(), info(dim)); };
   const limitMs = isLocal ? 0 : s.rateLimitWaitMs ?? DEFAULT_RATE_LIMIT_WAIT_MS; let waited = 0; const sleep = o.sleep ?? ((ms: number) => new Promise<void>((res) => setTimeout(res, ms)));
   /** One batch, waiting out a rate limit (429, or 503 with a time) for as long as the run's limit allows; what is embedded is written before every wait. */
-  const embedBatch = async (batch: Array<[string, string]>): Promise<Float32Array[]> => {
+  const embedBatch = async (batch: Array<[string, EmbedPassage]>): Promise<Float32Array[]> => {
     for (let step = 0; ; step++) {
       try {
-        return await embedTexts(s, batch.map(([, t]) => t), { env, timeoutMs: s.indexTimeoutMs, retries: 3, backoffMs: 400, priority: 'index', ...(titleOf ? { task: 'document' as const, titles: batch.map(([k]) => titles.get(k)) } : {}), ...(limitMs > 0 ? { deferRateLimit: true } : {}), ...(o.fetchFn ? { fetchFn: o.fetchFn } : {}), ...(o.sleep ? { sleep: o.sleep } : {}), ...(o.local ? { local: o.local } : {}) });
+        return await embedTexts(s, batch.map(([, t]) => t), { env, guarding: g, contexts: batch.map(([k]) => contexts.get(k)), sources: batch.map(([k]) => `embed:${k}`), timeoutMs: s.indexTimeoutMs, retries: 3, backoffMs: 400, priority: 'index', ...(titleOf ? { task: 'document' as const, titles: batch.map(([k]) => titles.get(k)) } : {}), ...(limitMs > 0 ? { deferRateLimit: true } : {}), ...(o.fetchFn ? { fetchFn: o.fetchFn } : {}), ...(o.sleep ? { sleep: o.sleep } : {}), ...(o.local ? { local: o.local } : {}) });
       } catch (e) {
         if (limitMs <= 0 || !(e instanceof EmbedError) || !e.rateLimited) throw e;
         const asked = e.retryAfterMs ?? 0; const left = limitMs - waited;
@@ -241,5 +272,5 @@ export async function embedIndex(corpus: CorpusConfig, cfg: LibrarianConfig, sto
     return out({ state: 'failed', exitCode: 1, total: entries.size, reused: keep.size - done, embedded: done, estimate, lines: [`${id}: embedding stopped after ${num(done)} of ${num(todo.length)} passages: ${msg}. What was embedded is kept; run nexus-librarian index ${id} again to continue.`, ...(e instanceof EmbedError && e.fix ? [`  Fix: ${e.fix}.`] : [])] });
   }
   flush();
-  return out({ state: 'embedded', total: entries.size, reused: keep.size - done, embedded: done, estimate, lines: [`${id}: embedded ${num(done)} passages (${num(keep.size - done)} reused) with ${s.model}, ${dim}-d ${s.quantize}, ${Date.now() - t0} ms`] });
+  return out({ state: 'embedded', total: entries.size, reused: keep.size - done, embedded: done, estimate, ...guarded([`${id}: embedded ${num(done)} passages (${num(keep.size - done)} reused) with ${s.model}, ${dim}-d ${s.quantize}, ${Date.now() - t0} ms`]) });
 }

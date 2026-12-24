@@ -22,7 +22,7 @@ import {
   metadataHelp,
   verifyAdopt,
   visionHelp
-} from "./chunk-4DMOZ4GC.js";
+} from "./chunk-CAM7YXQC.js";
 import {
   LibraryBusyError,
   SetupError,
@@ -48,48 +48,61 @@ import {
   scopeNote,
   setCorpusScope,
   withLibraryLock
-} from "./chunk-KY2D36JR.js";
-import "./chunk-OLXVLXZK.js";
+} from "./chunk-DCT5T4MM.js";
+import "./chunk-3X6XY3NN.js";
 import {
   DEFAULT_LOAD_TIMEOUT_MS,
+  answerForReader,
   answerReads,
   buildIndex,
   closeLocalEmbedders,
   coldWaitFromEnv,
+  composed,
   describePlan,
   embedIndex,
   engineOf,
   fallbackLabel,
-  formatAnswer,
+  forReader,
   formatEntityResult,
   formatGraphSummary,
   formatGraphView,
+  formatPolicyInForce,
   formatRelatedResult,
   formatSkippedLinks,
   graphActive,
   graphCorpus,
+  guardDocuments,
+  guardPrinted,
+  guarding,
   hasGraphBlock,
+  hiddenLibraries,
   loadConfig,
   neuralHealth,
   neuralNote,
+  noticeOf,
   openLibrary,
+  openToReader,
   parseMetaFlags,
   planJson,
+  policyInForce,
   poolFor,
   rateLimitLine,
+  redactStrings,
   refineBy,
   resetNeuralHealth,
   resolveEmbedding,
   resolveGraph,
   sgrepHintOf,
   storeRoot,
-  validateMetaFilter
-} from "./chunk-A42HJC2G.js";
+  validateMetaFilter,
+  withheldSentence,
+  withoutFolders
+} from "./chunk-O776MWHL.js";
 import "./chunk-RRHMZRWC.js";
 import "./chunk-GWO4SI2K.js";
 import "./chunk-DX5GXZY6.js";
-import "./chunk-5N6NSZWG.js";
-import "./chunk-7KO66BL4.js";
+import "./chunk-6AC6YFER.js";
+import "./chunk-6L7YXRPE.js";
 import "./chunk-B3UDNYKL.js";
 import "./chunk-5BM2ABLE.js";
 import "./chunk-KZNICVLK.js";
@@ -108,7 +121,7 @@ if (cmd === "documents" && (args.includes("--help") || args.includes("-h"))) {
   process.exit(0);
 }
 if (cmd === "serve" || cmd === "key") {
-  const { runHttpCommand } = await import("./command-P3XQD7ZH.js");
+  const { runHttpCommand } = await import("./command-75TSKVYZ.js");
   process.exit(await runHttpCommand(args));
 }
 if (cmd === void 0 || args.includes("--help") || args.includes("-h") || cmd === "help") {
@@ -121,9 +134,37 @@ var flag = (n) => {
   return i >= 0 ? args[i + 1] : void 0;
 };
 var has = (n) => args.includes(n);
-var VALUE_FLAGS = ["--corpus", "-k", "--per-file", "--per-document", "--dedupe", "--id", "--title", "--ext", "--exclude", "--meta", "--sort"];
+var VALUE_FLAGS = ["--corpus", "-k", "--per-file", "--per-document", "--dedupe", "--id", "--title", "--ext", "--exclude", "--meta", "--sort", "--reader"];
 var positional = args.slice(1).filter((a, i, all2) => !a.startsWith("-") && !VALUE_FLAGS.includes(all2[i - 1] ?? ""));
 var local = { coldWaitMs: coldWaitFromEnv() };
+var readerOptions = args.flatMap((a, i) => /^-{1,2}reader/i.test(a) ? [a === "--reader" ? args[i + 1] ?? "" : a.startsWith("--reader=") ? a.slice("--reader=".length) : null] : []);
+var readerEnv = process.env["NEXUS_LIBRARIAN_READER"]?.trim() || void 0;
+if (readerOptions.some((v) => v === null || !["agent", "person"].includes(v.toLowerCase()))) {
+  console.error("nexus-librarian: --reader must be agent or person (--reader agent, or --reader=agent)");
+  process.exit(2);
+}
+if (readerEnv !== void 0 && !["agent", "person"].includes(readerEnv.toLowerCase())) {
+  console.error("nexus-librarian: NEXUS_LIBRARIAN_READER must be agent or person");
+  process.exit(2);
+}
+var readerOption = readerOptions.some((v) => v.toLowerCase() === "agent") ? "agent" : readerOptions[0] ?? void 0;
+var byHarness = !!process.env["CORTEX_TOOL_PARENT_DEPTH"];
+var reader = { point: byHarness || (readerOption ?? readerEnv)?.toLowerCase() === "agent" ? "agent" : "terminal" };
+var shield = guarding();
+var safeText = (text, parts = []) => guardPrinted(shield, reader, text, parts);
+var printedHits = (hits) => {
+  const cites = hits.map((h) => composed(shield, reader, h.cite ?? `${forReader(shield, reader, h.rel) ?? "[WITHHELD]"}${h.heading ? " \u203A " + h.heading : ""}:${h.start}-${h.end}`));
+  const lines = hits.map((h) => h.text.replace(/\s+/g, " ").slice(0, 200));
+  for (const h of hits) {
+    if (h.cite) composed(shield, reader, h.cite);
+    if (h.open) composed(shield, reader, h.open.hint);
+  }
+  return { cites, lines, parts: [...cites, ...lines] };
+};
+var sayShield = () => {
+  const n = noticeOf(shield);
+  if (n) console.error(n.sentence);
+};
 var lib = openLibrary(void 0, void 0, { local });
 var k = Number(flag("-k") ?? 6);
 var perFile = flag("--per-file") ? Number(flag("--per-file")) : void 0;
@@ -168,9 +209,11 @@ var usage = () => {
   console.error("(nexus-librarian --help shows every command with an example)\nusage: nexus-librarian list | index [corpus] [--force] [--count-pages] | search <query> | ask <query> | eval <cases.tsv> [-k N] [--corpus ID] [--all] [--json]\n       nexus-librarian documents [<id>] [--meta key=value] [--sort field] [--json | --csv]   (one row per document of a library)\n       nexus-librarian doctor [--corpus ID] [--all] [--json]   (is semantic search answering? exit 0 = ok or off by choice, 1 = degraded: word matching only)\n       nexus-librarian add <dir> [--id x] [--title t] [--ext .md,.txt] [--exclude a,b] [--project] [--everywhere] [--dry-run] [--force] [--json] | remove <id> [--delete-index] | refresh [id] [--force] | scope | scope <id> --everywhere|--local\n       nexus-librarian status [--json]   (every registered library: root, in scope here, everywhere, files, last indexed)");
   return process.exit(2);
 };
+var hidden = hiddenLibraries(lib.cfg, reader);
+var named = (x, keep) => hidden.has(x.id) ? { ...Object.fromEntries(keep.map((k2) => [k2, x[k2]])), sensitive: true } : x;
 async function setupCommand() {
   const json = has("--json");
-  const say = (human, data) => console.log(json ? JSON.stringify(data, null, 2) : human);
+  const say = (human, data) => console.log(withoutFolders(json ? JSON.stringify(data, null, 2) : human, lib.cfg, hidden));
   try {
     switch (cmd) {
       case "add": {
@@ -224,13 +267,17 @@ async function setupCommand() {
           say(formatScopeChange(r), r);
           return true;
         }
-        const d = describeScope();
+        const all0 = describeScope();
+        const d = { ...all0, corpora: all0.corpora.map((c) => named(c, ["id", "title", "inScope"])) };
         say(formatScope(d), d);
         return true;
       }
       case "status": {
-        const r = libraryStatus();
-        say(formatStatus(r), r);
+        const found = libraryStatus();
+        const r = { ...found, libraries: found.libraries.map((l) => named(l, ["id", "title", "inScope", "everywhere", "files", "passages", "lastIndexed"])) };
+        const redaction = policyInForce();
+        say(`${formatStatus(r)}
+${formatPolicyInForce(redaction)}`, { ...r, redaction });
         return true;
       }
       default:
@@ -267,7 +314,7 @@ var unknownCorpus = () => {
 try {
   switch (cmd) {
     case "list":
-      console.log(JSON.stringify(lib.list(), null, 2));
+      console.log(withoutFolders(JSON.stringify(lib.list().map((c) => named(c, ["id", "title", "inScope", "everywhere"])), null, 2), lib.cfg, hidden));
       break;
     case "index":
       if (positional[0] && !lib.cfg.corpora.some((c) => c.id === positional[0])) {
@@ -345,18 +392,22 @@ try {
       const plan = lib.plan({ ...corpus ? { corpus } : {}, ...all ? { all } : {} });
       const meta = metaFilter(plan.searched.map((e) => e.id));
       const refine = refineBy(dedupe, perDocument);
-      const found = await lib.searchAsync(q, { ...corpus ? { corpus } : {}, k, ...perFile ? { perFile } : {}, ...all ? { all } : {}, ...meta ? { meta } : {}, ...refine ? { pool: poolFor(k, perDocument), refine } : {} });
+      const found = await lib.searchAsync(q, { ...corpus ? { corpus } : {}, k, ...perFile ? { perFile } : {}, ...all ? { all } : {}, ...meta ? { meta } : {}, ...refine ? { pool: poolFor(k, perDocument), refine } : {}, reader });
       const hits = found.hits;
-      const better = lib.better(q, hits, plan);
+      let better = lib.better(q, hits, plan);
+      if (better && !openToReader(lib.cfg, [better.corpus], reader).length) better = null;
       const pend = lib.pending(plan);
-      const gv = graphOn ? lib.graph(hits, plan) : null;
-      console.log(has("--json") ? JSON.stringify({ hits: refine ? hits.map((h) => ({ ...h, docKey: h.rel })) : hits, ...planJson(plan), ...pend.length ? { notExtracted: pend } : {}, ...better ? { better: { corpus: better.corpus, file: better.rel } } : {}, ...found.note ? { note: found.note } : {}, ...found.rerank ? { rerank: found.rerank } : {}, ...gv ? { graph: gv.graph, related: gv.related, ...gv.note ? { graphNote: gv.note } : {} } : {} }, null, 2) : `${hits.map((h) => `[${h.n}] ${h.cite ?? `${h.rel}${h.heading ? " \u203A " + h.heading : ""}:${h.start}-${h.end}`}  (${h.score}, ${h.via.join("+")}${h.rerankScore !== void 0 ? `, rerank ${h.rerankScore}` : ""})
-    ${h.text.replace(/\s+/g, " ").slice(0, 200)}`).join("\n") || "No matches."}
+      const open = openToReader(lib.cfg, plan.searched.map((e) => e.id), reader);
+      const gv = graphOn ? lib.graph(hits, { ...plan, searched: plan.searched.filter((e) => open.includes(e.id)) }, { g: shield, reader }) : null;
+      const printed = printedHits(hits);
+      console.log(has("--json") ? JSON.stringify(redactStrings({ hits: refine ? hits.map((h) => ({ ...h, docKey: h.rel })) : hits, ...planJson(plan, hidden), ...pend.length ? { notExtracted: pend } : {}, ...better ? { better: { corpus: better.corpus, file: better.rel } } : {}, ...found.note ? { note: found.note } : {}, ...found.rerank ? { rerank: found.rerank } : {}, ...found.redaction ? { redaction: found.redaction } : {}, ...gv ? { graph: gv.graph, related: gv.related, ...gv.note ? { graphNote: gv.note } : {} } : {} }, shield, reader), null, 2) : safeText(`${hits.map((h, i) => `[${h.n}] ${printed.cites[i]}  (${h.score}, ${h.via.join("+")}${h.rerankScore !== void 0 ? `, rerank ${h.rerankScore}` : ""})
+    ${printed.lines[i]}`).join("\n") || (found.redaction?.blocked ? withheldSentence(shield) : "No matches.")}
 
 ${describePlan(plan, "cli", better, pend).join("\n")}${found.note ? `
 ${found.note}` : ""}${found.rerank?.state === "ok" ? `
-Ordered by the reranker blended with the ${found.rerank.blendBy === "similarity" ? "meaning similarity" : "fused order"} (blend ${found.rerank.blend}; the first ${found.rerank.candidates} passages were reranked).` : ""}${gv ? `
-${formatGraphView(gv).join("\n")}` : ""}`);
+Ordered by the reranker blended with the ${found.rerank.blendBy === "similarity" ? "meaning similarity" : "fused order"} (blend ${found.rerank.blend}; the first ${found.rerank.candidates} passages were reranked).` : ""}${found.redaction ? `
+${found.redaction.sentence}` : ""}${gv ? `
+${formatGraphView(gv).join("\n")}` : ""}`, printed.parts));
       break;
     }
     // (without -k the configuration's `answer.passages` applies, else 6)
@@ -367,13 +418,16 @@ ${formatGraphView(gv).join("\n")}` : ""}`);
       const refine = refineBy(dedupe, perDocument);
       const reads = answerReads(lib.cfg.answer);
       const askK = flag("-k") !== void 0 ? k : reads.passagesSet ? reads.passages : 6;
-      const r = await lib.ask(q, { ...corpus ? { corpus } : {}, ...flag("-k") !== void 0 ? { k } : {}, ...all ? { all } : {}, ...refine ? { pool: poolFor(askK, perDocument), refine } : {} });
-      const gv = graphOn ? lib.graph(r.hits, r.plan) : null;
-      console.log(has("--json") ? JSON.stringify({ answer: r.answer, sources: r.answer.sources, hits: refine ? r.hits.map((h) => ({ ...h, docKey: h.rel })) : r.hits, ...planJson(r.plan), ...lib.pending(r.plan).length ? { notExtracted: lib.pending(r.plan) } : {}, ...r.better ? { better: { corpus: r.better.corpus, file: r.better.rel } } : {}, ...r.note ? { note: r.note } : {}, ...r.rerank ? { rerank: r.rerank } : {}, ...gv ? { graph: gv.graph, related: gv.related, ...gv.note ? { graphNote: gv.note } : {} } : {} }, null, 2) : `${formatAnswer(r.answer)}
+      const r = await lib.ask(q, { ...corpus ? { corpus } : {}, ...flag("-k") !== void 0 ? { k } : {}, ...all ? { all } : {}, ...refine ? { pool: poolFor(askK, perDocument), refine } : {}, reader });
+      const open = openToReader(lib.cfg, r.plan.searched.map((e) => e.id), reader);
+      const gv = graphOn ? lib.graph(r.hits, { ...r.plan, searched: r.plan.searched.filter((e) => open.includes(e.id)) }, { g: shield, reader }) : null;
+      printedHits(r.hits);
+      const printed = answerForReader(r.answer, shield, reader);
+      console.log(has("--json") ? JSON.stringify(redactStrings({ answer: r.answer, sources: r.answer.sources, hits: refine ? r.hits.map((h) => ({ ...h, docKey: h.rel })) : r.hits, ...planJson(r.plan, hidden), ...lib.pending(r.plan).length ? { notExtracted: lib.pending(r.plan) } : {}, ...r.better ? { better: { corpus: r.better.corpus, file: r.better.rel } } : {}, ...r.note ? { note: r.note } : {}, ...r.rerank ? { rerank: r.rerank } : {}, ...r.redaction ? { redaction: r.redaction } : {}, ...gv ? { graph: gv.graph, related: gv.related, ...gv.note ? { graphNote: gv.note } : {} } : {} }, shield, reader), null, 2) : safeText(`${printed.text}
 
 ${describePlan(r.plan, "cli", r.better, lib.pending(r.plan)).join("\n")}${r.note ? `
 ${r.note}` : ""}${gv ? `
-${formatGraphView(gv).join("\n")}` : ""}`);
+${formatGraphView(gv).join("\n")}` : ""}`, printed.parts));
       break;
     }
     case "eval": {
@@ -413,7 +467,10 @@ ${formatGraphView(gv).join("\n")}` : ""}`);
         process.exit(3);
       }
       const r = await doctorReportAsync(lib.cfg, { ...corpus ? { corpus } : {}, ...all ? { all } : {}, local });
-      console.log(has("--json") ? JSON.stringify(r, null, 2) : formatDoctor(r));
+      const redaction = policyInForce();
+      const shown = { ...r, corpora: r.corpora.map((c) => named(c, ["id", "title", "inScope", "files", "chunks"])) };
+      console.log(withoutFolders(has("--json") ? JSON.stringify({ ...shown, redaction }, null, 2) : `${formatDoctor(shown)}
+${formatPolicyInForce(redaction)}`, lib.cfg, hidden));
       process.exitCode = doctorExitCode(r);
       break;
     }
@@ -431,22 +488,27 @@ ${formatGraphView(gv).join("\n")}` : ""}`);
       }
       unknownCorpus();
       const plan = lib.plan({ ...corpus ? { corpus } : {}, ...all ? { all } : {} });
-      const ids = plan.searched.map((e) => e.id);
+      const ids = openToReader(lib.cfg, plan.searched.map((e) => e.id), reader);
+      const every = openToReader(lib.cfg, lib.cfg.corpora.map((c) => c.id), reader);
       if (cmd === "entity") {
-        let r = ref.includes(":") ? lib.entity(ref, corpus ? [corpus] : void 0) : lib.entity(ref, ids);
-        if (ref.includes(":") && !r.entity && !r.matches) r = lib.entity(ref, ids);
-        console.log(has("--json") ? JSON.stringify(r, null, 2) : formatEntityResult(ref, r));
+        const view = { g: shield, reader };
+        let r = ref.includes(":") ? lib.entity(ref, openToReader(lib.cfg, corpus ? [corpus] : every, reader), view) : lib.entity(ref, ids, view);
+        if (ref.includes(":") && !r.entity && !r.matches && !r.withheld) r = lib.entity(ref, ids, view);
+        console.log(has("--json") ? JSON.stringify(redactStrings(r, shield, reader), null, 2) : safeText(formatEntityResult(ref, redactStrings(r, shield, reader))));
       } else {
-        let r = lib.related(ref, ids);
-        if (!r.found && !corpus) r = lib.related(ref);
-        console.log(has("--json") ? JSON.stringify(r, null, 2) : formatRelatedResult(ref, r));
+        const view = { g: shield, reader };
+        let r = lib.related(ref, ids, view);
+        if (!r.found && !corpus) r = lib.related(ref, every, view);
+        console.log(has("--json") ? JSON.stringify(redactStrings(r, shield, reader), null, 2) : safeText(formatRelatedResult(ref, redactStrings(r, shield, reader))));
       }
+      sayShield();
       break;
     }
     case "documents": {
       unknownCorpus();
       const plan = lib.plan({ ...corpus ? { corpus } : {}, ...all ? { all } : {} });
-      const libs = lib.cfg.corpora.filter((c) => plan.searched.some((e) => e.id === c.id));
+      const readable = openToReader(lib.cfg, plan.searched.map((e) => e.id), reader);
+      const libs = lib.cfg.corpora.filter((c) => readable.includes(c.id));
       const meta = metaFilter(plan.searched.map((e) => e.id));
       const sort = flag("--sort");
       let rows;
@@ -456,9 +518,11 @@ ${formatGraphView(gv).join("\n")}` : ""}`);
         console.error(`nexus-librarian: ${e.message}`);
         process.exit(2);
       }
-      if (has("--json")) console.log(JSON.stringify(rows, null, 2));
-      else if (has("--csv")) process.stdout.write(documentsCsv(rows));
-      else console.log(formatDocuments(rows));
+      const shown = guardDocuments(rows, lib.cfg, shield, reader);
+      if (has("--json")) console.log(JSON.stringify(shown, null, 2));
+      else if (has("--csv")) process.stdout.write(documentsCsv(shown));
+      else console.log(formatDocuments(shown));
+      sayShield();
       if (!libs.length) console.error(describePlan(plan, "cli").join("\n"));
       break;
     }

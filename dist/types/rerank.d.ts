@@ -2,6 +2,8 @@ import type { CorpusConfig, LibrarianConfig } from './config.js';
 import { type LocalOpts } from './embed/localEmbedder.js';
 import { type LocalRerankFacts, type LocalRerankSettings } from './embed/rerankStatus.js';
 import { type Hit } from './retrieve.js';
+import type { ScanContext } from './redact/index.js';
+import { type Guarding, type PassageParts } from './redaction.js';
 export declare const DEFAULT_RERANK_TOP_N = 24;
 export declare const DEFAULT_RERANK_BLEND = 0.5;
 export declare const DEFAULT_RERANK_MAX_CHARS = 2000;
@@ -80,7 +82,12 @@ export declare class RerankError extends Error {
 export interface RerankCall {
     env: NodeJS.ProcessEnv;
     fetchFn?: typeof fetch; /** the built-in reranker: how the worker is run (tests, hosts: where its worker file is, a stand-in runtime) */
-    local?: LocalOpts;
+    local?: LocalOpts; /** the redaction policy and tally of this search (default: read from `env`) */
+    guarding?: Guarding; /** what is known about each passage (same order) and its name in the tally */
+    contexts?: ReadonlyArray<ScanContext | undefined>;
+    sources?: ReadonlyArray<string>; /** cut each passage to this many characters AFTER it passed the policy */
+    maxChars?: number; /** filled with the positions of the passages that were not sent (the policy withholds them): their score is the lowest of the others */
+    withheld?: Set<number>;
 }
 /** One score per document, in the order the documents were sent. Accepts the cohere shape `{ results: [{ index, relevance_score }] }`, the TEI shape `[{ index, score }]` and `{ results: [{ index, score }] }`.
  *  Every document must be scored exactly once with a finite number: anything else is an error (a half-trusted reply would order passages by chance). */
@@ -88,7 +95,7 @@ export declare function parseScores(json: unknown, want: number): number[];
 /** The `workers-ai` reply: `{ result: { response: [{ id, score }] } }` (the REST address wraps the model's output) or the bare `{ response: [...] }`; `id` is the position of the context in the request. Held to the same rules as the other shapes. */
 export declare function parseWorkersAiScores(json: unknown, want: number): number[];
 /** POST {baseUrl}/rerank (`workers-ai`: POST {baseUrl}/{model}); returns one score per document, in order. One call, no retry (a search waits for it); redirects are never followed. Throws RerankError. */
-export declare function rerankScores(s: RerankSettings, query: string, docs: string[], o: RerankCall): Promise<number[]>;
+export declare function rerankScores(s: RerankSettings, query: string, unsafe: Array<string | PassageParts>, o: RerankCall): Promise<number[]>;
 /** The order of the candidates (indices into the fused list, best first) after blending the fused order with the reranker's, BY RANK: the fused score (a reciprocal-rank sum, about 0.03 to 0.05) and a reranker
  *  score (0 to 1, or a logit) are on unrelated scales, so neither is added to the other. Each candidate gets, in each list, `1 - rank / (n - 1)` (1 for the first, 0 for the last; ties of the reranker break
  *  by fused order), and `total = (1 - blend) * fused + blend * reranker`. Best total first; equal totals: the higher reranker score, then the better fused rank. blend 0 = the fused order exactly, 1 = the reranker order. */

@@ -10,6 +10,8 @@ import { LocalEmbedError } from './embed/localBackend.js';
 import { DEFAULT_MODEL_FILE } from './embed/localFiles.js';
 import { getLocalEmbedder, type LocalOpts } from './embed/localEmbedder.js';
 import { l2normalize } from './embed/vecmath.js';
+import type { ScanContext } from './redact/index.js';
+import { beside, forModel, guarding, maskPassage, type Guarding, type PassageParts } from './redaction.js';
 
 export const DEFAULT_QUERY_TIMEOUT_MS = 4000;
 export const DEFAULT_INDEX_TIMEOUT_MS = 30000;
@@ -138,6 +140,7 @@ export interface EmbedCall {
   fetchFn?: typeof fetch; sleep?: (ms: number) => Promise<void>;
   /** 0.13.0, `provider: "gemini"`: what the texts are (default: passages of documents) and, for passages, the title of the document each one is from */ task?: 'query' | 'document'; titles?: ReadonlyArray<string | undefined>;
   /** 0.13.0: hand a rate limit (429, or 503 with a time to come back) back at once, with `retryAfterMs`, instead of retrying it here (`index` waits those out itself) */ deferRateLimit?: boolean;
+  /** the redaction policy and tally of this operation (default: read from `env`), and what is known about each text (same order) and its name in the tally */ guarding?: Guarding; contexts?: ReadonlyArray<ScanContext | undefined>; sources?: ReadonlyArray<string>;
 }
 
 export { l2normalize } from './embed/vecmath.js';
@@ -168,9 +171,40 @@ function fromGemini(json: unknown, single: boolean): unknown {
   return { data: Array.isArray(rows) ? rows.map((r) => ({ embedding: (r as { values?: unknown } | undefined)?.values })) : undefined };
 }
 
+/** Where the texts of these settings go (the built-in embedder: nowhere). */
+export const embeddingDestination = (s: EmbeddingSettings): { url?: string; inProcess?: boolean } => (s.provider === 'local' ? { inProcess: true } : { url: s.baseUrl });
+/** A passage to embed: the configured prefix, its heading trail and its text, apart. */
+export interface EmbedPassage extends PassageParts { prefix: string }
+/** The one string a passage is sent as: the prefix, the heading trail, then the text (vectors.ts `embedInput`). */
+export const joinedInput = (p: EmbedPassage): string => p.prefix + (p.heading ? p.heading + '\n' : '') + p.text;
+/** One text (a question) or passage as it may be embedded. A passage is guarded by parts, with its context, and joined afterwards. The configured prefix is not part of the document (a table header must stay at the start of
+ *  its line), so it is put back after the guard. */
+export function safeToEmbed(s: EmbeddingSettings, text: string | EmbedPassage, g: Guarding, context: ScanContext, source: string): { text: string; blocked?: true; refused?: string } {
+  if (typeof text !== 'string') {
+    const r = maskPassage(g, { model: embeddingDestination(s) }, text, context, source);
+    return r.blocked || r.refused !== undefined ? { text: '', ...(r.blocked ? { blocked: true as const } : {}), ...(r.refused !== undefined ? { refused: r.refused } : {}) } : { text: joinedInput({ prefix: text.prefix, heading: r.heading, text: r.text }) };
+  }
+  const prefix = [s.documentPrefix, s.queryPrefix].filter((p) => p && text.startsWith(p)).sort((a, b) => b.length - a.length)[0] ?? '';
+  const r = forModel(g, embeddingDestination(s), text.slice(prefix.length), context, source);
+  return r.blocked || r.refused ? r : { text: prefix + r.text };
+}
+/** The hard line in front of every embedding request: what is sent has passed the policy; a text that may not be sent makes the call fail, and nothing of it is sent. */
+function safeTexts(s: EmbeddingSettings, unsafe: Array<string | EmbedPassage>, o: EmbedCall): { texts: string[]; o: EmbedCall } {
+  const g = o.guarding ?? guarding(o.env);
+  const texts = unsafe.map((t, i) => {
+    const r = safeToEmbed(s, t, g, o.contexts?.[i] ?? {}, o.sources?.[i] ?? `embed:${i}`);
+    if (r.refused) throw new EmbedError('error', r.refused);
+    if (r.blocked) throw new EmbedError('error', 'a text may not be sent to this embedding endpoint (the redaction policy or a library marked sensitive)');
+    return r.text;
+  });
+  const titles = o.titles?.map((t, i) => { if (t === undefined) return t; const r = forModel(g, embeddingDestination(s), t, beside(o.contexts?.[i] ?? {}), o.sources?.[i] ?? `embed:${i}`); return r.blocked || r.refused ? undefined : r.text; });
+  return { texts, o: titles ? { ...o, titles } : o };
+}
+
 /** POST {baseUrl}/embeddings with `{ model, input: [...], dimensions? }` (provider `gemini`: Google's own shape, see `requestOf`); returns one L2-normalised vector per input, in order. 429 and 5xx are retried with a doubling wait (bounded by the call's time limit and `retries`);
  *  nothing else is retried. Throws EmbedError. */
-export async function embedTexts(s: EmbeddingSettings, texts: string[], o: EmbedCall): Promise<Float32Array[]> {
+export async function embedTexts(s: EmbeddingSettings, unsafe: Array<string | EmbedPassage>, call: EmbedCall): Promise<Float32Array[]> {
+  const { texts, o } = safeTexts(s, unsafe, call);
   if (s.provider === 'local') return embedLocal(s, texts, o);
   const fetchFn = o.fetchFn ?? fetch; const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const retries = o.retries ?? 2; const backoff = o.backoffMs ?? 400; const key = s.apiKeyEnv ? o.env[s.apiKeyEnv] : undefined;
@@ -235,7 +269,7 @@ function parseEmbeddings(s: EmbeddingSettings, json: unknown, want: number): Flo
 }
 
 /** The query side: the query prefix, then one embedding; short time limit and one retry (a search waits for it). */
-export async function embedQuery(s: EmbeddingSettings, query: string, o: { env: NodeJS.ProcessEnv; fetchFn?: typeof fetch; sleep?: (ms: number) => Promise<void>; local?: LocalOpts }): Promise<Float32Array> {
-  const [v] = await embedTexts(s, [s.queryPrefix + query], { env: o.env, timeoutMs: s.queryTimeoutMs, retries: 1, backoffMs: 150, priority: 'query', task: 'query', ...(o.fetchFn ? { fetchFn: o.fetchFn } : {}), ...(o.sleep ? { sleep: o.sleep } : {}), ...(o.local ? { local: o.local } : {}) });
+export async function embedQuery(s: EmbeddingSettings, query: string, o: { env: NodeJS.ProcessEnv; fetchFn?: typeof fetch; sleep?: (ms: number) => Promise<void>; local?: LocalOpts; guarding?: Guarding; context?: ScanContext }): Promise<Float32Array> {
+  const [v] = await embedTexts(s, [s.queryPrefix + query], { env: o.env, timeoutMs: s.queryTimeoutMs, retries: 1, backoffMs: 150, priority: 'query', task: 'query', sources: ['query'], ...(o.guarding ? { guarding: o.guarding } : {}), ...(o.context ? { contexts: [o.context] } : {}), ...(o.fetchFn ? { fetchFn: o.fetchFn } : {}), ...(o.sleep ? { sleep: o.sleep } : {}), ...(o.local ? { local: o.local } : {}) });
   return v!;
 }

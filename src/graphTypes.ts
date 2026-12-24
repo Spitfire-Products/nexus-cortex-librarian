@@ -31,6 +31,7 @@ export interface EntityResult {
   /** the passages that mention it (at most 20), without their text: the document, the heading trail and the lines */ passages?: Array<{ documentId: string; heading: string; lines: string }>;
   /** only when a name matched several entities: the candidates (give one id) */ matches?: Array<{ id: string; kind: string; name: string }>;
   /** only when the graph of the library is older than its documents or made by other rules */ note?: string;
+  /** only for an opaque id: the entity is withheld from this reader (graphShield.ts) */ withheld?: true;
 }
 /** What `related` returns for a document or a passage. */
 export interface RelatedResult { found: boolean; target?: { library: string; documentId: string; passage?: string }; graph: { nodes: GraphNode[]; edges: GraphEdge[] }; related: RelatedDoc[]; /** only when a bare file name matched several documents: the candidates (give one path) */ matches?: Array<{ id: string; drivePath: string }>; note?: string }

@@ -5,7 +5,7 @@ import { XMLParser } from 'fast-xml-parser';
 
 export function bytesToText(b: Uint8Array): string {
   if (b.length >= 2 && b[0] === 0xff && b[1] === 0xfe) return new TextDecoder('utf-16le').decode(b.subarray(2));
-  return new TextDecoder('utf-8').decode(b).replace(/^﻿/, '');
+  return new TextDecoder('utf-8').decode(b).replace(/^\uFEFF/, '');
 }
 
 /** Remove a DOCTYPE declaration (with any internal subset). Returns the text and whether something was removed. */

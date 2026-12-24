@@ -77,6 +77,7 @@ export function formatEntityResult(ref: string, r: EntityResult): string {
   const q = oneLine(ref, 100);
   if (r.matches?.length) return [`Several things match "${q}": give the id of one.`, ...r.matches.map((m) => `  ${oneLine(m.kind, 30)}  ${oneLine(m.name, 100)}  (${oneLine(m.id, 200)})`), ...(r.note ? [oneLine(r.note, 300)] : [])].join('\n');
   const e = r.entity;
+  if (r.withheld) return oneLine(r.note ?? '', 300);
   if (!e) return [`No entity "${q}" in the libraries searched.`, ...(r.note ? [oneLine(r.note, 300)] : [])].join('\n');
   const nameOf = new Map(r.nodes.map((x) => [x.id, `${oneLine(x.kind, 30)} ${oneLine(x.name, 80)}`]));
   const lines = [`${oneLine(e.kind, 30)}  ${oneLine(e.name, 100)}  (${oneLine(e.id, 200)})`];

@@ -25,7 +25,7 @@ export function sniffFormat(head: Uint8Array): SniffedFormat {
   if (startsWith(head, OLE2)) return 'ole2';
   if (startsWith(head, [0x50, 0x4b, 0x03, 0x04])) return indexOfBytes(head, ascii('[Content_Types].xml')) >= 0 ? 'ooxml' : 'zip';
   if (indexOfBytes(head.subarray(0, 1024), ascii('%PDF-')) >= 0) return 'pdf';
-  const s = new TextDecoder('utf-8').decode(head.subarray(0, 256)).replace(/^﻿/, '').trimStart().toLowerCase();
+  const s = new TextDecoder('utf-8').decode(head.subarray(0, 256)).replace(/^\uFEFF/, '').trimStart().toLowerCase();
   if (s.startsWith('<!doctype html') || s.startsWith('<html')) return 'html';
   return 'unknown';
 }

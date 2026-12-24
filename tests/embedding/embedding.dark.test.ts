@@ -11,13 +11,14 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { VERSION } from '../../src/version.js';
 import { captureDark, withoutLevel, type Capture } from './darkCapture.js';
+import { withoutPolicy } from '../redaction/withoutPolicy.js';
 
 const pkg = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 let scratch: string; let now: Capture; let golden: Capture;
 beforeAll(async () => {
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'lib-dark-'));
   golden = (JSON.parse(fs.readFileSync(path.join(pkg, 'tests/golden/dark-identity-0.2.8.json'), 'utf8')) as { output: Capture }).output;
-  now = await captureDark(pkg, scratch, VERSION);
+  now = withoutPolicy(await captureDark(pkg, scratch, VERSION));
 }, 120000);
 afterAll(() => fs.rmSync(scratch, { recursive: true, force: true }));
 

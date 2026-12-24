@@ -371,7 +371,7 @@ export async function refreshCorpus(id?: string, o: RefreshCorpusOptions = {}): 
   return out;
 }
 
-export interface ScopeDescription { cwd: string; reason: Scope['reason']; corpora: Array<{ id: string; title: string; root?: string; builtin?: true; everywhere?: true; inScope: boolean }>; message: string; }
+export interface ScopeDescription { cwd: string; reason: Scope['reason']; corpora: Array<{ id: string; title: string; root?: string; builtin?: true; everywhere?: true; inScope: boolean; /** only for an agent: a library marked sensitive, whose folder is not told */ sensitive?: true }>; message: string; }
 
 /** What a question asked from `cwd` (no --corpus, no --all) would search. Read-only: allowed even under LIBRARIAN_READONLY. */
 export function describeScope(cwd: string = process.cwd(), o: Common = {}): ScopeDescription {
@@ -456,6 +456,6 @@ export function scopeNote(s: Pick<SetupSummary, 'id' | 'root' | 'scope' | 'every
 }
 export function formatRefresh(r: RefreshSummary): string { const ot = formatOtherTypes(r.otherTypes, SETUP_DEFAULT_EXTENSIONS); return r.error ? `${r.id}: FAILED — ${r.error}` : `${r.id}: ${r.chunks} passages in ${r.files} files (${r.reparsed} re-read, ${r.reused} unchanged, ${r.removed} gone) in ${r.ms} ms${r.extraction ? `\n  ${formatExtractSummary(r.extraction)}` : ''}${r.metadata ? `\n  ${formatMetaSummary(r.metadata).split('\n').join('\n  ')}` : ''}${r.pdfCopy ? `\n  ${formatPdfCopySummary(r.pdfCopy).split('\n').join('\n  ')}` : ''}${r.pageRead ? `\n  ${formatPageReadSummary(r.pageRead).split('\n').join('\n  ')}` : ''}${r.graph ? `\n  ${formatGraphSummary(r.id, r.graph).split('\n').join('\n  ')}` : ''}${ot ? `\n  ${ot}` : ''}`; }
 export function formatScope(d: ScopeDescription): string {
-  return [d.message, ...d.corpora.map((c) => `  ${c.inScope ? '*' : ' '} ${c.id}${c.builtin ? ' (built-in)' : ''}${c.root ? `  ${c.root}` : ''}${c.everywhere ? '  (searched from every directory)' : c.root && !c.builtin ? '  (only from inside that folder)' : !c.root && !c.builtin ? '  (hand-written entry: searched from every directory)' : ''}`)].join('\n');
+  return [d.message, ...d.corpora.map((c) => (c.sensitive ? `  ${c.inScope ? '*' : ' '} ${c.id}  sensitive` : `  ${c.inScope ? '*' : ' '} ${c.id}${c.builtin ? ' (built-in)' : ''}${c.root ? `  ${c.root}` : ''}${c.everywhere ? '  (searched from every directory)' : c.root && !c.builtin ? '  (only from inside that folder)' : !c.root && !c.builtin ? '  (hand-written entry: searched from every directory)' : ''}`))].join('\n');
 }
 export function formatScopeChange(r: ScopeChange): string { return r.message + (r.registry.length ? `\n  registry: ${r.registry.join(', ')}` : ''); }

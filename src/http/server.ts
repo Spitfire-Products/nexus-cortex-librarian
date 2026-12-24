@@ -16,6 +16,7 @@ import type { AddressInfo } from 'node:net';
 import { createLibrarian, CONTRACT_VERSION, type AnswerResult, type Librarian, type LibrarianHit, type LibrarianSearchOptions, type SearchResult } from '../api.js';
 import { loadConfig, storeRoot, type LibrarianConfig } from '../config.js';
 import { graphActive } from '../graphQuery.js';
+import { guarding, noticeOf, redactStrings, type Reader } from '../redaction.js';
 import { LibrarianError } from '../errors.js';
 import { libraryStatus } from '../status.js';
 import { VERSION } from '../version.js';
@@ -73,6 +74,9 @@ function parseHostHeader(h: string | undefined): { name: string; port: number | 
   const m = /^(\[[0-9a-fA-F:.]+\]|[A-Za-z0-9][A-Za-z0-9.-]*)(?::(\d{1,5}))?$/.exec(h.trim()); if (!m) return null;
   return { name: m[1]!.toLowerCase(), port: m[2] !== undefined ? Number(m[2]) : null };
 }
+
+/** Who reads what this server sends: a key holder, in the role `serve`. A network caller may be a program or an agent: it sees no more than the policy grants that role (`roles.serve`), and without that nothing. */
+const SERVE_READER: Reader = { point: 'person', role: 'serve' };
 
 // ---- the open tokens --------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
@@ -149,7 +153,7 @@ export function createHttpServer(o: HttpServerOptions): LibrarianHttpServer {
   const config = (): LibrarianConfig => o.config ?? loadConfig(env, o.cwd ?? process.cwd());
   const librarianFor = (key: AuthKey, extractiveOnly = false): { lib: Librarian; cfg: LibrarianConfig } => {
     const cfg0 = config(); let cfg = cfg0; if (extractiveOnly) { const { answer: a, ...rest } = cfg0; cfg = a?.passages !== undefined ? { ...rest, answer: { provider: 'extractive', passages: a.passages } } : rest; }   // (no model, but the number of passages still holds)
-    return { lib: createLibrarian({ config: cfg, env, allowedCorpora: key.libraries, ...(o.cwd ? { cwd: o.cwd } : {}) }), cfg: cfg0 };
+    return { lib: createLibrarian({ config: cfg, env, allowedCorpora: key.libraries, reader: SERVE_READER, ...(o.cwd ? { cwd: o.cwd } : {}) }), cfg: cfg0 };
   };
 
   /** a path on this server, as the text of a note or an error would show it, made harmless */
@@ -182,8 +186,16 @@ export function createHttpServer(o: HttpServerOptions): LibrarianHttpServer {
     const rel = String(h['rel']); const name = rel.split('/').pop() ?? rel; const dot = name.lastIndexOf('.'); const loc = h['loc'] as { page?: number } | undefined;
     return { chunkId: `${String(h['library'])}:${rel}:${String(h['start'])}-${String(h['end'])}`, documentId: `${String(h['library'])}:${rel}`, title: dot > 0 ? name.slice(0, dot) : name, kind: dot > 0 ? name.slice(dot + 1).toLowerCase() : '', ...(loc?.page !== undefined ? { page: loc.page } : {}), heading: h['heading'], passage: h['text'], drivePath: rel, score: h['score'], cite: h['cite'], ...(h['rerankScore'] !== undefined ? { rerank: h['rerankScore'] } : {}) };
   };
-  const notes = (r: { note?: string; rerank?: { state: string; order: string; reason?: string; blend?: number; candidates?: number }; notExtracted?: Array<{ corpus: string; pending: number; total: number }> }, cfg: LibrarianConfig): Record<string, unknown> => ({ ...(r.note ? { note: scrub(r.note, cfg) } : {}), ...(r.rerank ? { rerank: { ...r.rerank } } : {}), ...(r.notExtracted?.length ? { notExtracted: r.notExtracted.map((x) => ({ library: x.corpus, pending: x.pending, total: x.total })) } : {}) });
+  const notes = (r: { note?: string; redaction?: object; rerank?: { state: string; order: string; reason?: string; blend?: number; candidates?: number }; notExtracted?: Array<{ corpus: string; pending: number; total: number }> }, cfg: LibrarianConfig): Record<string, unknown> => ({ ...(r.note ? { note: scrub(r.note, cfg) } : {}), ...(r.redaction ? { redaction: r.redaction } : {}), ...(r.rerank ? { rerank: { ...r.rerank } } : {}), ...(r.notExtracted?.length ? { notExtracted: r.notExtracted.map((x) => ({ library: x.corpus, pending: x.pending, total: x.total })) } : {}) });
 
+  /** Everything that goes out to a key holder passes the policy once more, string by string (paths, titles, hints, entity names; the passages were masked with their library known). The open token is ours and is left as it is. */
+  const forPerson = <T extends object>(body: T): T => {
+    const g = guarding(env, o.cwd ?? process.cwd()); const tokens: unknown[] = [];
+    const hold = (v: unknown): unknown => (Array.isArray(v) ? v.map(hold) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === 'token' && typeof x === 'string' ? tokens.push(x) - 1 : hold(x)])) : v);
+    const back = (v: unknown): unknown => (Array.isArray(v) ? v.map(back) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === 'token' && typeof x === 'number' ? tokens[x] : back(x)])) : v);
+    const out = back(redactStrings(hold(body), g, SERVE_READER)) as T & { redaction?: unknown }; const redaction = noticeOf(g);
+    return redaction && !out.redaction ? { ...out, redaction } : out;
+  };
   const graphFields = (r: { graph?: unknown; related?: unknown; graphNote?: string }): Record<string, unknown> => (r.graph ? { graph: r.graph, related: r.related ?? [], ...(r.graphNote ? { graphNote: r.graphNote } : {}) } : {});
   const doSearch = async (key: AuthKey, p: Params, withAnswer: boolean): Promise<Record<string, unknown>> => {
     const t0 = now(); const { lib, cfg } = librarianFor(key, p.extractive);
@@ -271,8 +283,8 @@ export function createHttpServer(o: HttpServerOptions): LibrarianHttpServer {
         let id = ''; try { id = decodeURIComponent(entityId); } catch { return send(404, NO_ENTITY); }
         if (!id || id.length > 300 || /[\u0000-\u001f\u007f]/.test(id)) return send(404, NO_ENTITY);
         const r = await librarianFor(key).lib.entity(id);   // (through the key's own allow-list: an entity of another library does not exist for it)
-        if (!r.entity && !r.matches) return send(404, NO_ENTITY);
-        const { note, ...rest } = r; return send(200, { ...rest, ...(note ? { note: scrub(note, config()) } : {}) });
+        if (!r.entity && !r.matches && !r.withheld) return send(404, NO_ENTITY);
+        const { note, ...rest } = r; return send(200, forPerson({ ...rest, ...(note ? { note: scrub(note, config()) } : {}) }));
       }
       // /v1/search and /v1/answer: the parameters come from the query string (GET) or a JSON body (POST)
       let src: Record<string, unknown>;
@@ -285,7 +297,7 @@ export function createHttpServer(o: HttpServerOptions): LibrarianHttpServer {
         src = j as Record<string, unknown>;
       }
       const p = parseParams(src, limits, route === '/v1/answer'); if (o.logQueries) ctx.query = p.query;
-      return send(200, await doSearch(key, p, p.answer));
+      return send(200, forPerson(await doSearch(key, p, p.answer)));
     } catch (e) {
       if (e instanceof HttpError) return send(e.status, { error: e.code, message: e.message }, e.status === 413 ? { Connection: 'close' } : {});
       if (e instanceof LibrarianError && e.code === 'unknown_corpus') return send(404, { error: 'unknown_library', message: scrub(e.message, config()) });

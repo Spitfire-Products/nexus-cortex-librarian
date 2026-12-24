@@ -63,6 +63,12 @@ export declare function keyFile(corpus: CorpusConfig, storeDir: string, file: st
 export declare function chunkKeys(corpus: CorpusConfig, storeDir: string, chunks: Chunk[]): string[];
 /** What is sent to the endpoint for a passage: the document prefix, the heading trail, then the text. */
 export declare const embedInput: (c: Chunk, documentPrefix: string) => string;
+/** The same passage with its parts apart: what goes to the guard (they are joined afterwards). */
+export declare const embedParts: (c: Chunk, documentPrefix: string) => {
+    prefix: string;
+    heading: string;
+    text: string;
+};
 export interface VectorSet {
     meta: VectorMeta;
     dim: number;

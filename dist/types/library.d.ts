@@ -3,8 +3,14 @@ import { type CorpusConfig, type LibrarianConfig } from './config.js';
 import type { LocalOpts } from './embed/localEmbedder.js';
 import { type Hit } from './retrieve.js';
 import { type RerankInfo } from './rerank.js';
+import type { RedactionNotice } from './redact/index.js';
+import { type Guarding, type Reader, type Viewer } from './redaction.js';
 import type { EntityResult, GraphView, RelatedResult } from './graphTypes.js';
 import type { MetaFilter } from './metaTypes.js';
+/** The libraries whose names, entities and file names may be shown to this reader: a library marked `sensitive` is nothing for an agent (its reader is a hosted model). */
+export declare function openToReader(cfg: LibrarianConfig, ids: readonly string[], reader: Reader | undefined): string[];
+/** The passages as this reader may see them, numbered again; withheld ones are not in the list (the tally counts them). */
+export declare function shownTo(cfg: LibrarianConfig, hits: readonly Hit[], g: Guarding, reader: Reader): Hit[];
 export interface ListedCorpus {
     id: string;
     title: string;
@@ -23,7 +29,9 @@ export interface SearchOptions {
     cwd?: string; /** (programmatic API) take this many passages per library, at most 60, before `refine` and the cut to `k` (default: k) */
     pool?: number; /** (programmatic API) applied to the merged candidates, best first, BEFORE the cut to `k` (the dedupe by document); returns the ones to keep, in the same order, and may set `alsoIn`. With a reranker that answers (`searchAsync` / `ask`) it is applied to the reranked order (0.13.2) */
     refine?: (hits: Hit[]) => Hit[]; /** only passages of documents whose metadata matches (a library without a `metadata` block has none: it is left out, and `note` says so); the field names are NOT checked here (the faces check them) */
-    meta?: MetaFilter;
+    meta?: MetaFilter; /** (`search`, `searchAsync` and `ask`) who reads the result: the passages are then masked or withheld by the redaction policy for that reader. Absent = the caller is this program and gets the passages as they are (requests to models are guarded either way) */
+    reader?: Reader; /** internal: the policy and tally of the operation that called */
+    guarding?: Guarding;
 }
 export interface Better {
     corpus: string;
@@ -40,7 +48,8 @@ export interface Library {
     search(query: string, opts?: SearchOptions): Hit[]; /** the same search for a caller that can await, with the neural embedding leg when an `embedding` block applies to a library (see retrieve.ts searchAsync); without one the passages are exactly those of `search`. `note` is present only when a block applies and its leg did not fully answer. */
     searchAsync(query: string, opts?: SearchOptions): Promise<{
         hits: Hit[];
-        note?: string; /** only when a top-level `rerank` block is configured: how the reranking went (see rerank.ts); the passages are then in blend order when `order` is `blend` */
+        note?: string; /** only when something was masked or withheld */
+        redaction?: RedactionNotice; /** only when a top-level `rerank` block is configured: how the reranking went (see rerank.ts); the passages are then in blend order when `order` is `blend` */
         rerank?: RerankInfo;
     }>; /** which libraries a search with these options reads, and which registered ones it does not (scope) */
     plan(opts?: {
@@ -50,14 +59,15 @@ export interface Library {
     }): SearchPlan; /** when the passages found are weak and a library that was NOT searched here (the built-in docs included) matches the question clearly better: where to ask instead */
     better(query: string, hits: Hit[], plan: SearchPlan): Better | null; /** the searched libraries that hold document files (docx, xlsx, pdf, csv) with no up-to-date extraction yet: a search never extracts them, `nexus-librarian index` does */
     pending(plan: SearchPlan): PendingExtraction[]; /** the small graph and the related documents of passages a search returned (only for a library with a usable `graph` block; null = none of the searched libraries has one: no graph field is shown) */
-    graph(hits: Hit[], plan: SearchPlan): GraphView | null; /** one entity of the libraries with a `graph` block, by id or by name (README: "Optional entity graph (rules)"); `only` limits it to these library ids */
-    entity(ref: string, only?: readonly string[]): EntityResult; /** the entities and related documents of a document (`<library>:<path>` or the path) or of one passage of it (`...:<line>` or `...:<first>-<last>`) */
-    related(target: string, only?: readonly string[]): RelatedResult;
+    graph(hits: Hit[], plan: SearchPlan, viewer?: Viewer): GraphView | null; /** one entity of the libraries with a `graph` block, by id or by name (README: "Optional entity graph (rules)"); `only` limits it to these library ids */
+    entity(ref: string, only?: readonly string[], viewer?: Viewer): EntityResult; /** the entities and related documents of a document (`<library>:<path>` or the path) or of one passage of it (`...:<line>` or `...:<first>-<last>`) */
+    related(target: string, only?: readonly string[], viewer?: Viewer): RelatedResult;
     ask(query: string, opts?: Omit<SearchOptions, 'perFile'>): Promise<{
         answer: Answer;
         hits: Hit[];
         plan: SearchPlan;
-        better: Better | null; /** only when an `embedding` block applies and its leg did not fully answer, or a configured reranker did not answer */
+        better: Better | null; /** only when something was masked or withheld */
+        redaction?: RedactionNotice; /** only when an `embedding` block applies and its leg did not fully answer, or a configured reranker did not answer */
         note?: string; /** only when a top-level `rerank` block is configured */
         rerank?: RerankInfo;
     }>;
@@ -103,12 +113,13 @@ export declare function planSearch(cfg: LibrarianConfig, opts?: {
 /** The plain lines that say what a search read and what it did not, in the wording of the face that shows them ('cli' = flags, 'tool' = the MCP arguments). Nothing to say about libraries that were not left out: one line. */
 export declare function describePlan(plan: SearchPlan, how?: 'cli' | 'tool', better?: Better | null, pending?: PendingExtraction[]): string[];
 /** The machine-readable form of a plan, shared by the CLI --json output and the MCP tools: which libraries were read and which registered ones were not (built-in marked). */
-export declare function planJson(plan: SearchPlan): {
+export declare function planJson(plan: SearchPlan, hidden?: ReadonlySet<string>): {
     searched: string[];
     notSearched: Array<{
         id: string;
         root?: string;
         builtin?: true;
+        sensitive?: true;
     }>;
 };
 /** `rerankFetch`: the `fetch` the reranker call uses (tests inject a fake; default: the global one). */
@@ -117,4 +128,10 @@ export interface OpenLibraryOptions {
     local?: LocalOpts;
 }
 export declare function openLibrary(cfg?: LibrarianConfig, env?: NodeJS.ProcessEnv, lo?: OpenLibraryOptions): Library;
+/** The text of an answer as this reader may see it, and the parts of it that are composed from guarded text (a face that checks the printed whole leaves those alone). The sources' paths are checked on their own, then the
+ *  lines are composed from the checked parts. */
+export declare function answerForReader(a: Answer, g: Guarding, reader: Reader): {
+    text: string;
+    parts: string[];
+};
 export declare function formatAnswer(a: Answer): string;

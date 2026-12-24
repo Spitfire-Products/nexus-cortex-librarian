@@ -21,7 +21,8 @@ export interface DoctorFolder {
 export interface DoctorCorpus {
     id: string;
     title: string;
-    inScope: boolean;
+    inScope: boolean; /** only for an agent: a library marked sensitive; nothing that would name a path is said about it */
+    sensitive?: true;
     /** files in the index and how this call found it */
     files: number;
     chunks: number;

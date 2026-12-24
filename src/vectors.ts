@@ -54,6 +54,8 @@ export function chunkKeys(corpus: CorpusConfig, storeDir: string, chunks: Chunk[
 }
 /** What is sent to the endpoint for a passage: the document prefix, the heading trail, then the text. */
 export const embedInput = (c: Chunk, documentPrefix: string): string => documentPrefix + (c.heading ? c.heading + '\n' : '') + c.text;
+/** The same passage with its parts apart: what goes to the guard (they are joined afterwards). */
+export const embedParts = (c: Chunk, documentPrefix: string): { prefix: string; heading: string; text: string } => ({ prefix: documentPrefix, heading: c.heading, text: c.text });
 
 export interface VectorSet {
   meta: VectorMeta; dim: number; count: number; quantize: 'int8' | 'float32'; rowOf: Map<string, number>;

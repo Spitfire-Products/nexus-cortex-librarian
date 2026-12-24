@@ -35,7 +35,7 @@ export const PROBE_QUERY = 'overview of the main topics';
 
 export interface DoctorFolder { path: string; state: SemanticState; ms: number; hits: number; /** only the extracted-text copy of the library's Word / Excel / PDF / CSV files */ kind?: 'extracted-text'; }
 export interface DoctorCorpus {
-  id: string; title: string; inScope: boolean;
+  id: string; title: string; inScope: boolean; /** only for an agent: a library marked sensitive; nothing that would name a path is said about it */ sensitive?: true;
   /** files in the index and how this call found it */
   files: number; chunks: number; index: { rebuilt: boolean; reused: number; reparsed: number; removed: number };
   /** the corpus asks for the semantic leg (false = `"semantic": false`, off by choice) */
@@ -264,6 +264,7 @@ export function formatDoctor(r: DoctorReport): string {
   if (r.corpora.length) {
     const idW = Math.max(...r.corpora.map((c) => c.id.length)); const filesW = Math.max(...r.corpora.map((c) => String(c.files).length));
     for (const c of r.corpora) {
+      if (c.sensitive) { lines.push('', `${c.id.padEnd(idW)}  sensitive`); continue; }
       const idx = c.index.rebuilt ? `rebuilt now (${c.index.reparsed} re-read, ${c.index.reused} reused, ${c.index.removed} gone)` : `reused (${c.index.reused} files unchanged)`;
       lines.push('', `${c.id.padEnd(idW)}  ${String(c.files).padStart(filesW)} files  index ${idx}`);
       if (c.sgrep) lines.push(`  ${formatSgrep(c.sgrep)}`);

@@ -9,6 +9,8 @@ import type { NeuralCtx } from './neural.js';
 import type { LocalOpts } from './embed/localEmbedder.js';
 import { search as searchCorpus, searchAsync as searchCorpusAsync, type Hit, type SearchMeta } from './retrieve.js';
 import { rerankHits, resolveRerank, type RerankInfo } from './rerank.js';
+import type { RedactionNotice } from './redact/index.js';
+import { composed, fieldLabels, forReader, guardHit, guarding, hitContext, noticeOf, sourceKey, withheldSentence, type Guarding, type Reader, type Viewer } from './redaction.js';
 import { buildIndex } from './store.js';
 import { entityOf, graphForHits, relatedOf } from './graphQuery.js';
 import type { EntityResult, GraphView, RelatedResult } from './graphTypes.js';
@@ -17,10 +19,19 @@ import { compileMetaFilter } from './metaFilter.js';
 import { metaView } from './metaStore.js';
 import type { MetaFilter } from './metaTypes.js';
 
+/** The libraries whose names, entities and file names may be shown to this reader: a library marked `sensitive` is nothing for an agent (its reader is a hosted model). */
+export function openToReader(cfg: LibrarianConfig, ids: readonly string[], reader: Reader | undefined): string[] {
+  return reader?.point === 'agent' ? ids.filter((id) => cfg.corpora.find((c) => c.id === id)?.sensitive !== true) : [...ids];
+}
+/** The passages as this reader may see them, numbered again; withheld ones are not in the list (the tally counts them). */
+export function shownTo(cfg: LibrarianConfig, hits: readonly Hit[], g: Guarding, reader: Reader): Hit[] {
+  return hits.flatMap((h) => { const c = cfg.corpora.find((x) => x.id === h.corpus); const safe = guardHit(h, g, reader, c, h.meta ? fieldLabels(cfg, c) : undefined); return safe ? [safe] : []; }).map((h, i) => ({ ...h, n: i + 1 }));
+}
+
 export interface ListedCorpus { id: string; title: string; paths: string[]; builtin?: true; /** only when the configuration has set-up corpora (any `root`): the directory this corpus was made from */ root?: string; /** only when the configuration has set-up corpora: is it searched by default from the current directory? */ inScope?: boolean; /** only when the configuration has set-up corpora: true = searched from every directory (added with --everywhere / `scope <id> --everywhere`) */ everywhere?: boolean; }
-export interface SearchOptions { corpus?: string; k?: number; perFile?: number; /** words only: no semantic leg, no sgrep process (fast, deterministic) */ lexical?: boolean; /** search every corpus the default rule would reach, whatever the directory */ all?: boolean; /** the working directory to scope from (default: process.cwd() at call time) */ cwd?: string; /** (programmatic API) take this many passages per library, at most 60, before `refine` and the cut to `k` (default: k) */ pool?: number; /** (programmatic API) applied to the merged candidates, best first, BEFORE the cut to `k` (the dedupe by document); returns the ones to keep, in the same order, and may set `alsoIn`. With a reranker that answers (`searchAsync` / `ask`) it is applied to the reranked order (0.13.2) */ refine?: (hits: Hit[]) => Hit[]; /** only passages of documents whose metadata matches (a library without a `metadata` block has none: it is left out, and `note` says so); the field names are NOT checked here (the faces check them) */ meta?: MetaFilter; }
+export interface SearchOptions { corpus?: string; k?: number; perFile?: number; /** words only: no semantic leg, no sgrep process (fast, deterministic) */ lexical?: boolean; /** search every corpus the default rule would reach, whatever the directory */ all?: boolean; /** the working directory to scope from (default: process.cwd() at call time) */ cwd?: string; /** (programmatic API) take this many passages per library, at most 60, before `refine` and the cut to `k` (default: k) */ pool?: number; /** (programmatic API) applied to the merged candidates, best first, BEFORE the cut to `k` (the dedupe by document); returns the ones to keep, in the same order, and may set `alsoIn`. With a reranker that answers (`searchAsync` / `ask`) it is applied to the reranked order (0.13.2) */ refine?: (hits: Hit[]) => Hit[]; /** only passages of documents whose metadata matches (a library without a `metadata` block has none: it is left out, and `note` says so); the field names are NOT checked here (the faces check them) */ meta?: MetaFilter; /** (`search`, `searchAsync` and `ask`) who reads the result: the passages are then masked or withheld by the redaction policy for that reader. Absent = the caller is this program and gets the passages as they are (requests to models are guarded either way) */ reader?: Reader; /** internal: the policy and tally of the operation that called */ guarding?: Guarding; }
 export interface Better { corpus: string; title: string; rel: string; /** share of the question's rarity mass its words cover there */ cover: number; /** true = not a BETTER match: the out-of-scope built-in docs match the question about as well as what was searched (named so a user library never hides them) */ also?: true }
-export interface Library { cfg: LibrarianConfig; list(opts?: { cwd?: string }): ListedCorpus[]; search(query: string, opts?: SearchOptions): Hit[]; /** the same search for a caller that can await, with the neural embedding leg when an `embedding` block applies to a library (see retrieve.ts searchAsync); without one the passages are exactly those of `search`. `note` is present only when a block applies and its leg did not fully answer. */ searchAsync(query: string, opts?: SearchOptions): Promise<{ hits: Hit[]; note?: string; /** only when a top-level `rerank` block is configured: how the reranking went (see rerank.ts); the passages are then in blend order when `order` is `blend` */ rerank?: RerankInfo }>; /** which libraries a search with these options reads, and which registered ones it does not (scope) */ plan(opts?: { corpus?: string; all?: boolean; cwd?: string }): SearchPlan; /** when the passages found are weak and a library that was NOT searched here (the built-in docs included) matches the question clearly better: where to ask instead */ better(query: string, hits: Hit[], plan: SearchPlan): Better | null; /** the searched libraries that hold document files (docx, xlsx, pdf, csv) with no up-to-date extraction yet: a search never extracts them, `nexus-librarian index` does */ pending(plan: SearchPlan): PendingExtraction[]; /** the small graph and the related documents of passages a search returned (only for a library with a usable `graph` block; null = none of the searched libraries has one: no graph field is shown) */ graph(hits: Hit[], plan: SearchPlan): GraphView | null; /** one entity of the libraries with a `graph` block, by id or by name (README: "Optional entity graph (rules)"); `only` limits it to these library ids */ entity(ref: string, only?: readonly string[]): EntityResult; /** the entities and related documents of a document (`<library>:<path>` or the path) or of one passage of it (`...:<line>` or `...:<first>-<last>`) */ related(target: string, only?: readonly string[]): RelatedResult; ask(query: string, opts?: Omit<SearchOptions, 'perFile'>): Promise<{ answer: Answer; hits: Hit[]; plan: SearchPlan; better: Better | null; /** only when an `embedding` block applies and its leg did not fully answer, or a configured reranker did not answer */ note?: string; /** only when a top-level `rerank` block is configured */ rerank?: RerankInfo }>; }
+export interface Library { cfg: LibrarianConfig; list(opts?: { cwd?: string }): ListedCorpus[]; search(query: string, opts?: SearchOptions): Hit[]; /** the same search for a caller that can await, with the neural embedding leg when an `embedding` block applies to a library (see retrieve.ts searchAsync); without one the passages are exactly those of `search`. `note` is present only when a block applies and its leg did not fully answer. */ searchAsync(query: string, opts?: SearchOptions): Promise<{ hits: Hit[]; note?: string; /** only when something was masked or withheld */ redaction?: RedactionNotice; /** only when a top-level `rerank` block is configured: how the reranking went (see rerank.ts); the passages are then in blend order when `order` is `blend` */ rerank?: RerankInfo }>; /** which libraries a search with these options reads, and which registered ones it does not (scope) */ plan(opts?: { corpus?: string; all?: boolean; cwd?: string }): SearchPlan; /** when the passages found are weak and a library that was NOT searched here (the built-in docs included) matches the question clearly better: where to ask instead */ better(query: string, hits: Hit[], plan: SearchPlan): Better | null; /** the searched libraries that hold document files (docx, xlsx, pdf, csv) with no up-to-date extraction yet: a search never extracts them, `nexus-librarian index` does */ pending(plan: SearchPlan): PendingExtraction[]; /** the small graph and the related documents of passages a search returned (only for a library with a usable `graph` block; null = none of the searched libraries has one: no graph field is shown) */ graph(hits: Hit[], plan: SearchPlan, viewer?: Viewer): GraphView | null; /** one entity of the libraries with a `graph` block, by id or by name (README: "Optional entity graph (rules)"); `only` limits it to these library ids */ entity(ref: string, only?: readonly string[], viewer?: Viewer): EntityResult; /** the entities and related documents of a document (`<library>:<path>` or the path) or of one passage of it (`...:<line>` or `...:<first>-<last>`) */ related(target: string, only?: readonly string[], viewer?: Viewer): RelatedResult; ask(query: string, opts?: Omit<SearchOptions, 'perFile'>): Promise<{ answer: Answer; hits: Hit[]; plan: SearchPlan; better: Better | null; /** only when something was masked or withheld */ redaction?: RedactionNotice; /** only when an `embedding` block applies and its leg did not fully answer, or a configured reranker did not answer */ note?: string; /** only when a top-level `rerank` block is configured */ rerank?: RerankInfo }>; }
 
 /** The real path when it can be resolved, else the lexical one (a vanished root must not throw). */
 const canon = (p: string): string => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
@@ -80,8 +91,8 @@ export function describePlan(plan: SearchPlan, how: 'cli' | 'tool' = 'cli', bett
 }
 
 /** The machine-readable form of a plan, shared by the CLI --json output and the MCP tools: which libraries were read and which registered ones were not (built-in marked). */
-export function planJson(plan: SearchPlan): { searched: string[]; notSearched: Array<{ id: string; root?: string; builtin?: true }> } {
-  return { searched: plan.searched.map((c) => c.id), notSearched: plan.notSearched.map((c) => ({ id: c.id, ...(c.root ? { root: c.root } : {}), ...(c.builtin ? { builtin: true as const } : {}) })) };
+export function planJson(plan: SearchPlan, hidden: ReadonlySet<string> = new Set()): { searched: string[]; notSearched: Array<{ id: string; root?: string; builtin?: true; sensitive?: true }> } {
+  return { searched: plan.searched.map((c) => c.id), notSearched: plan.notSearched.map((c) => ({ id: c.id, ...(hidden.has(c.id) ? { sensitive: true as const } : c.root ? { root: c.root } : {}), ...(c.builtin ? { builtin: true as const } : {}) })) };
 }
 
 /** Below this share of the question's words matched, the passages found are "weak": another library may fit better. */
@@ -131,11 +142,19 @@ export function openLibrary(cfg: LibrarianConfig = loadConfig(), env: NodeJS.Pro
     for (const c of pick(opts)) { const mo = metaFor(c, opts.meta); if (mo === 'left-out') continue; const p = withPool(cfg, c); merged.push(...searchCorpus(opts.lexical ? { ...p, semantic: false } : p, query, handOn(p, k, take), store, env, mo)); }
     const ranked = merged.sort((a, b) => b.score - a.score); const sorted = opts.refine ? opts.refine(ranked) : ranked;
     const kept = opts.perFile ? sorted.filter((h, i) => sorted.slice(0, i).filter((x) => x.file === h.file).length < opts.perFile!) : sorted;
-    return kept.slice(0, k).map((h, i) => ({ ...h, n: i + 1 }));
+    const found = kept.slice(0, k).map((h, i) => ({ ...h, n: i + 1 }));
+    // a caller that names a reader never gets the passages as they are: the same step as `searchAsync`'s
+    return opts.reader ? shownTo(cfg, found, opts.guarding ?? guarding(env, opts.cwd), opts.reader) : found;
   };
   // The same search with the neural leg. It mirrors `search` above (the per-library result comes from retrieve.ts searchAsync, which IS the synchronous search when no embedding block applies); one question is embedded once, however many libraries are read.
-  const searchAsync = async (query: string, opts: SearchOptions = {}): Promise<{ hits: Hit[]; note?: string; rerank?: RerankInfo }> => {
-    const k = Math.max(1, Math.min(opts.k ?? 6, 20)); const merged: Hit[] = []; const extras: Hit[] = []; const notes: string[] = []; const ctx: NeuralCtx = { queries: new Map(), ...(lo.local ? { local: lo.local } : {}) };
+  const searchAsync = async (query: string, opts: SearchOptions = {}): Promise<{ hits: Hit[]; note?: string; rerank?: RerankInfo; redaction?: RedactionNotice }> => {
+    const g = opts.guarding ?? guarding(env, opts.cwd);
+    /** the result as the reader may see it, with what was done said (nothing changes when there was no finding) */
+    const out = (r: { hits: Hit[]; note?: string; rerank?: RerankInfo }): { hits: Hit[]; note?: string; rerank?: RerankInfo; redaction?: RedactionNotice } => {
+      const hits = opts.reader ? shownTo(cfg, r.hits, g, opts.reader) : r.hits; const redaction = noticeOf(g);
+      return { ...r, hits, ...(redaction ? { redaction } : {}) };
+    };
+    const k = Math.max(1, Math.min(opts.k ?? 6, 20)); const merged: Hit[] = []; const extras: Hit[] = []; const notes: string[] = []; const ctx: NeuralCtx = { queries: new Map(), guarding: g, ...(lo.local ? { local: lo.local } : {}) };
     const picked = pick(opts);
     // a top-level `rerank` block (and only then): the fused top passages are reranked, so the candidate list must be at least that long. Without a block `rr` is `none` and nothing below differs from before.
     const rr = cfg.rerank ? resolveRerank(cfg, picked, env) : ({ kind: 'none' } as const);
@@ -150,10 +169,10 @@ export function openLibrary(cfg: LibrarianConfig = loadConfig(), env: NodeJS.Pro
     const ranked = merged.sort((a, b) => b.score - a.score); const sorted = opts.refine ? opts.refine(ranked) : ranked;
     const perFileCut = (list: Hit[]): Hit[] => (opts.perFile ? list.filter((h, i) => list.slice(0, i).filter((x) => x.file === h.file).length < opts.perFile!) : list);
     const kept = perFileCut(sorted);
-    if (rr.kind === 'none') return { hits: kept.slice(0, k).map((h, i) => ({ ...h, n: i + 1 })), ...(notes.length ? { note: notes.join(' ') } : {}) };
+    if (rr.kind === 'none') return out({ hits: kept.slice(0, k).map((h, i) => ({ ...h, n: i + 1 })), ...(notes.length ? { note: notes.join(' ') } : {}) });
     // (0.13.2) with a reranker the per-document step (`refine`) runs AFTER it, so the reranker's window is cut from the passages before the step; `kept` (the step first) stays what a skipped or failed reranker returns
-    const rk = await rerankHits(rr, query, kept, k, { env, ...(opts.refine ? { perDocument: { candidates: perFileCut(ranked), reduce: opts.refine } } : {}), ...(opts.lexical ? { lexical: true } : {}), ...(extras.length ? { extra: extras.sort((a, b) => b.score - a.score) } : {}), ...(lo.rerankFetch ? { fetchFn: lo.rerankFetch } : {}), ...(lo.local ? { local: lo.local } : {}) }); if (rk.note) notes.push(rk.note);
-    return { hits: rk.hits, ...(notes.length ? { note: notes.join(' ') } : {}), rerank: rk.info };
+    const rk = await rerankHits(rr, query, kept, k, { env, guarding: g, ...(opts.refine ? { perDocument: { candidates: perFileCut(ranked), reduce: opts.refine } } : {}), ...(opts.lexical ? { lexical: true } : {}), ...(extras.length ? { extra: extras.sort((a, b) => b.score - a.score) } : {}), ...(lo.rerankFetch ? { fetchFn: lo.rerankFetch } : {}), ...(lo.local ? { local: lo.local } : {}) }); if (rk.note) notes.push(rk.note);
+    return out({ hits: rk.hits, ...(notes.length ? { note: notes.join(' ') } : {}), rerank: rk.info });
   };
   return {
     cfg,
@@ -164,21 +183,39 @@ export function openLibrary(cfg: LibrarianConfig = loadConfig(), env: NodeJS.Pro
     },
     search,
     searchAsync,
-    graph: (hits, plan) => graphForHits(cfg, store, env, hits, plan.searched.map((e) => e.id)),
-    entity: (ref, only) => entityOf(cfg, store, env, ref, only),
-    related: (target, only) => relatedOf(cfg, store, env, target, only),
+    graph: (hits, plan, viewer) => graphForHits(cfg, store, env, hits, plan.searched.map((e) => e.id), viewer),
+    entity: (ref, only, viewer) => entityOf(cfg, store, env, ref, only, viewer),
+    related: (target, only, viewer) => relatedOf(cfg, store, env, target, only, viewer),
     plan: (opts = {}) => planSearch(cfg, opts),
     better: (query, hits, plan) => betterElsewhere(cfg, store, env, query, hits, plan),
     pending: (plan) => plan.searched.flatMap((p) => { const c = cfg.corpora.find((x) => x.id === p.id); if (!c) return []; const idx = buildIndex(c, store); return idx.pending > 0 ? [{ corpus: c.id, pending: idx.pending, total: idx.extractTotal }] : []; }),
     // (0.13.0) a caller that names no `k` gets `answer.passages` passages; without that setting nothing changes
-    ask: async (query, o) => { const reads = answerReads(cfg.answer); const opts = o?.k === undefined && reads.passagesSet ? { ...o, k: reads.passages } : o; const found = await searchAsync(query, opts); const hits = found.hits; const plan = planSearch(cfg, opts ?? {}); const better = betterElsewhere(cfg, store, env, query, hits, plan); // a library marked `sensitive` never sends a passage to an answer model that is not on this machine or a private network: the answer stays extractive and says so
+    ask: async (query, o) => { const reads = answerReads(cfg.answer); const asked = o?.k === undefined && reads.passagesSet ? { ...o, k: reads.passages } : o;
+      const { reader, ...opts } = (asked ?? {}) as Omit<SearchOptions, 'perFile'>; const g = opts.guarding ?? guarding(env, opts.cwd);
+      const found = await searchAsync(query, { ...opts, guarding: g }); const hits = reader ? shownTo(cfg, found.hits, g, reader) : found.hits; const plan = planSearch(cfg, opts);
+      let better = betterElsewhere(cfg, store, env, query, found.hits, plan); if (better && !openToReader(cfg, [better.corpus], reader).length) better = null;
+      // a library marked `sensitive` never sends a passage to an answer model that is not on this machine or a private network: the answer stays extractive and says so
       const sens = plan.searched.some((p) => cfg.corpora.find((c) => c.id === p.id)?.sensitive === true); const blocked = sens && cfg.answer?.provider === 'openai-compatible' && !isPrivateEndpoint(cfg.answer.baseUrl);
-      const answer = await makeAnswer(query, hits, blocked ? { ...cfg.answer, provider: 'extractive' } : cfg.answer, env, fetch, plan.searched.map((c) => c.id));
-      return { hits, plan, better, ...(found.note ? { note: found.note } : {}), ...(found.rerank ? { rerank: found.rerank } : {}), answer: blocked ? { ...answer, note: 'a library searched here is marked sensitive and the answer model is not on this machine or a private network, so no passage was sent to it; showing the extracted passages' } : answer }; },
+      // (the answer model's copy of a passage is masked from the stored one, with the reader's limits on top: never from the reader's copy)
+      const stored = new Map(found.hits.map((h) => [sourceKey(h), h]));
+      let answer = await makeAnswer(query, hits, blocked ? { ...cfg.answer, provider: 'extractive' } : cfg.answer, env, fetch, plan.searched.map((c) => c.id), { guarding: g, contextFor: (h) => hitContext(h, cfg.corpora.find((c) => c.id === h.corpus)), storedFor: (h) => stored.get(sourceKey(h)) ?? h, ...(reader ? { reader } : {}), ...(reader?.point === 'agent' ? {} : { mapBack: true }), ...(reader?.point === 'person' ? { ownQuestion: false } : {}) });
+      // (an extractive answer is sentences of passages that have passed the guard above, with their context: it is composed, not source text. A model's words are checked)
+      if (reader) answer = found.hits.length && !hits.length ? { text: withheldSentence(g), mode: 'extractive', sources: [] } : answer.mode === 'extractive' ? { ...answer, text: composed(g, reader, answer.text) } : { ...answer, text: forReader(g, reader, answer.text, {}, 'answer') ?? withheldSentence(g) };
+      if (blocked) answer = { ...answer, note: 'a library searched here is marked sensitive and the answer model is not on this machine or a private network, so no passage was sent to it; showing the extracted passages' };
+      const redaction = noticeOf(g);
+      return { hits, plan, better, ...(found.note ? { note: found.note } : {}), ...(found.rerank ? { rerank: found.rerank } : {}), answer: redaction ? { ...answer, redaction } : answer, ...(redaction ? { redaction } : {}) }; },
   };
 }
 
+/** One line of an answer's list of sources. */
+const sourceLine = (s: Answer['sources'][number]): string => (s.cite ? `[${s.n}] ${s.cite}` : `[${s.n}] ${s.rel}${s.heading ? ' › ' + s.heading : ''}:${s.start}-${s.end}`);
+/** The text of an answer as this reader may see it, and the parts of it that are composed from guarded text (a face that checks the printed whole leaves those alone). The sources' paths are checked on their own, then the
+ *  lines are composed from the checked parts. */
+export function answerForReader(a: Answer, g: Guarding, reader: Reader): { text: string; parts: string[] } {
+  const sources = a.sources.map((s) => ({ ...s, rel: forReader(g, reader, s.rel) ?? '[WITHHELD]' }));
+  return { text: formatAnswer({ ...a, sources }), parts: [...(a.mode === 'extractive' ? a.text.split('\n') : []), ...sources.map((s) => sourceLine(s))] };
+}
 export function formatAnswer(a: Answer): string {
-  const src = a.sources.map((s) => (s.cite ? `[${s.n}] ${s.cite}` : `[${s.n}] ${s.rel}${s.heading ? ' › ' + s.heading : ''}:${s.start}-${s.end}`)).join('\n');
-  return `${a.text}${a.note ? `\n\n(${a.note})` : ''}${src ? `\n\nSources\n${src}` : ''}`;
+  const src = a.sources.map((s) => sourceLine(s)).join('\n');
+  return `${a.text}${a.note ? `\n\n(${a.note})` : ''}${a.redaction ? `\n\n(${a.redaction.sentence})` : ''}${src ? `\n\nSources\n${src}` : ''}`;
 }

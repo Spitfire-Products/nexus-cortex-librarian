@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Spitfire-Commercial
 // Copyright (c) 2025-2026 Spitfire Products. See LICENSE and LICENSE-COMMERCIAL.md.
 /** 0.12.4: the ONNX runtime's own usage telemetry is off for the process before the runtime can load (it reads ORT_DISABLE_TELEMETRY from the environment of the PROCESS when its native library loads), and where that
- *  cannot be done (a worker thread of a host) the runtime is not loaded. The runner's own threads are worker threads, so everything that needs a main thread runs as a child process: a bundle of the command line and of a
+ *  cannot be done (a worker thread of a host) the runtime is not loaded. The runner runs each test file in a forked process, on its main thread, so everything that needs a particular thread runs as a child process: a bundle of the command line and of a
  *  small harness, with a stub `onnxruntime-node` that writes down, at the moment it is loaded, what the environment of the process holds. Nothing native is loaded and nothing uses the network. */
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { spawn } from 'node:child_process';
@@ -42,10 +42,11 @@ describe('the runtime telemetry switch', () => {
     expect(ask({ ORT_DISABLE_TELEMETRY: '1' }, false, undefined)).not.toBeNull();   // (written into the thread's own copy)
     expect(ask({ ORT_DISABLE_TELEMETRY: '1' }, false, '0')).not.toBeNull();
   });
-  it('the value of the process is read from any thread, not the copy of the thread (this test runs in a worker thread of the runner, whose main process has it set)', () => {
-    process.env[RUNTIME_TELEMETRY_ENV] = '0'; const seen = processEnvironmentValue();
-    if (seen !== null) expect(seen).toBe('1');   // (null: a Node too old to say)
-  });
+  it('the value of the process is read from any thread, not the copy of the thread (run in a worker thread of a child process whose environment has it set)', async () => {
+    const out = await harness(world(), 'processValue', { hostWorker: true }, { [RUNTIME_TELEMETRY_ENV]: '1' });
+    expect(out).toMatchObject({ mainThread: false, copy: '0' });   // (a worker thread, whose own copy says otherwise)
+    if (out['seen'] !== null) expect(out['seen']).toBe('1');   // (null: a Node too old to say)
+  }, 60000);
   it('a runtime given by the host is not refused, whatever the environment holds', async () => {
     delete process.env[RUNTIME_TELEMETRY_ENV];
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lib-telemetry-')); writeModelDir(dir, ['bolt', 'torque']);
@@ -62,6 +63,7 @@ import { Worker, isMainThread, workerData, parentPort } from 'node:worker_thread
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { closeLocalEmbedders, getLocalEmbedder, getLocalReranker } from './src/embed/localEmbedder.ts';
+import { processEnvironmentValue } from './src/embed/runtimeTelemetry.ts';
 import { createLibrarianMCP } from './src/mcp.ts';
 import { openLibrary } from './src/library.ts';
 import { loadConfig } from './src/config.ts';
@@ -88,6 +90,7 @@ async function act(name, o) {
     const raw = (await client.callTool({ name: 'corpus_search', arguments: { query: o.query } })).content[0].text; const r = JSON.parse(raw); await client.close(); await server.close();
     return { note: r.note ?? null, file: r.hits[0]?.file ?? null };
   }
+  if (name === 'processValue') { process.env.ORT_DISABLE_TELEMETRY = '0'; return { mainThread: isMainThread, copy: process.env.ORT_DISABLE_TELEMETRY, seen: processEnvironmentValue() }; }
   throw new Error('unknown scenario ' + name);
 }
 

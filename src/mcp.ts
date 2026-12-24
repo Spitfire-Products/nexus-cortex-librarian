@@ -7,6 +7,7 @@ import { loadConfig, type LibrarianConfig } from './config.js';
 import { graphActive } from './graphQuery.js';
 import { VERSION } from './version.js';
 import { openLibrary, type Library } from './library.js';
+import { guarding, noticeOf, redactStrings } from './redaction.js';
 import { runConfigured, runReadOp, type ReadArgs, type ReadOp } from './ops.js';
 import { acquireWorkerClient, workerDisabled, workerTimeoutMs, WorkerUnavailableError } from './workerClient.js';
 import { addCorpus, formatRefresh, formatSetupSummary, isReadOnly, refreshCorpus, removeCorpus, scopeNote, setCorpusScope, SetupError } from './setup.js';
@@ -37,7 +38,7 @@ export function createLibrarianMCP(lib?: Library, opts: LibrarianMcpOptions = {}
   // for seconds). Not with an explicit `lib` (an instance cannot cross threads) nor with LIBRARIAN_NO_WORKER=1, and any call a worker cannot serve runs inline as before.
   let handle: ReturnType<typeof acquireWorkerClient> | null = null;
   const readOp = async (op: ReadOp, a: ReadArgs): Promise<unknown> => {
-    if (scoped) return runReadOp(scoped, op, a);
+    if (scoped) return runReadOp(scoped, op, a, env);
     const cwd = a.cwd ?? process.cwd();
     if (workerDisabled(env)) return runConfigured(op, a, env, cwd, allowed);
     handle ??= acquireWorkerClient(opts.workerFile);
@@ -45,12 +46,20 @@ export function createLibrarianMCP(lib?: Library, opts: LibrarianMcpOptions = {}
     catch (e) { if (e instanceof WorkerUnavailableError) return runConfigured(op, a, env, cwd, allowed); throw e; }
   };
   const invalidate = (): void => { handle?.client.invalidate(); };
+  /** What a tool other than corpus_search / corpus_answer returns (lists, set-up summaries) is read by a hosted model too: it passes the policy, string by string (the two read tools do it in ops.ts, where the library of each passage is known). */
+  const safe = (v: unknown) => {
+    const g = guarding(env);
+    if (g.policy.invalid !== undefined) return json(`Nothing is returned: the redaction policy cannot be used (${g.policy.invalid}).`);
+    const out = redactStrings(v, g, { point: 'agent' }); const redaction = noticeOf(g);
+    return json(redaction && out && typeof out === 'object' && !Array.isArray(out) ? { ...out, redaction } : out);
+  };
   const prevClose = server.server.onclose;
   server.server.onclose = () => { handle?.release(); handle = null; prevClose?.(); };
   const cwdField = z.string().optional().describe('Directory to scope the search from (default: the current working directory)');
   const allField = z.boolean().optional().describe('Search every corpus the user has set up, not just those that cover the working directory');
   server.registerTool('corpus_list', { description: 'List the document libraries the user has set up and which of them are searched from the working directory: id, title, root, everywhere, inScope. A library is searched by default only when the user works inside its root (unless everywhere is true); out-of-scope ones carry a reach hint. Use it to see what exists, and when a search found nothing: the library you need may be out of scope (pass all: true or corpus: "<id>").', inputSchema: { cwd: cwdField } },
-    async ({ cwd }) => json(library(cwd).list(cwd ? { cwd } : {}).map((c) => (c.inScope === false && !c.builtin ? { ...c, reach: `Not searched from here. Pass corpus: "${c.id}" for one search, all: true to include every library, or corpus_scope with everywhere: true to search it from every directory (ask the user first).` } : c))));
+    // a library marked `sensitive` is named and said to be so: where it lies on disk is not told to a hosted model
+    async ({ cwd }) => { const lib = library(cwd); const secret = new Set(lib.cfg.corpora.filter((c) => c.sensitive === true).map((c) => c.id)); return safe(lib.list(cwd ? { cwd } : {}).map((c) => { if (!secret.has(c.id)) return c; const { paths: _p, root: _r, ...rest } = c; void _p; void _r; return { ...rest, sensitive: true }; }).map((c: { id: string; inScope?: boolean; builtin?: true }) => (c.inScope === false && !c.builtin ? { ...c, reach: `Not searched from here. Pass corpus: "${c.id}" for one search, all: true to include every library, or corpus_scope with everywhere: true to search it from every directory (ask the user first).` } : c))); });
   server.registerTool('corpus_search', {
     description: 'Find the passages (file, heading, line range, score) in the user\'s document libraries that cover a topic. A passage from a Word, Excel, PDF or CSV file also carries cite (for example "Manual.pdf, p.7" or "Parts.xlsx › Parts!A12:F18"), loc (page, sheet, cell range, heading path) and open (the original file and where to open it); cite the page or sheet range, not the line range, for those. Use for "where is X documented / which file says Y", or when you want the raw passages to read yourself; use corpus_answer instead when the user wants a cited answer. Searches the libraries that cover the working directory by default. The result is { searched, notSearched, note, hits }: notSearched names registered libraries that were out of scope here (pass all: true, or corpus: "<id>", to reach them). Quote the file and lines you rely on.',
     inputSchema: { query: z.string().min(2), corpus: z.string().optional(), k: z.number().int().min(1).max(20).optional(), all: allField, cwd: cwdField, lexical: z.boolean().optional().describe('Match on words only (faster; skips the semantic search). Default false') },
@@ -90,20 +99,20 @@ export function createLibrarianMCP(lib?: Library, opts: LibrarianMcpOptions = {}
   }, async ({ path: p, id, title, dry_run, force, project, everywhere }) => {
     try {
       const s = await addCorpus({ path: p, env, ...(id ? { id } : {}), ...(title ? { title } : {}), ...(dry_run ? { dryRun: true } : {}), ...(force ? { force: true } : {}), ...(project ? { scope: 'project' as const } : {}), ...(everywhere ? { everywhere: true } : {}) });
-      return json({ ...s, summary: formatSetupSummary(s), scopeNote: scopeNote(s).map((l) => l.trim()), next: s.dryRun ? (s.overCap ? 'Over the size limit: ask the user whether to narrow the directory or confirm with force: true.' : 'Show these counts to the user and ask before adding it for real (call corpus_add again without dry_run).') : (s.everywhere ? 'The corpus is ready and is searched from every directory.' : 'The corpus is ready, but it is searched by default only from inside that directory: tell the user, and offer corpus_scope with everywhere: true if they want it searched from anywhere (all: true / corpus: "<id>" also reach it).') });
+      return safe({ ...s, summary: formatSetupSummary(s), scopeNote: scopeNote(s).map((l) => l.trim()), next: s.dryRun ? (s.overCap ? 'Over the size limit: ask the user whether to narrow the directory or confirm with force: true.' : 'Show these counts to the user and ask before adding it for real (call corpus_add again without dry_run).') : (s.everywhere ? 'The corpus is ready and is searched from every directory.' : 'The corpus is ready, but it is searched by default only from inside that directory: tell the user, and offer corpus_scope with everywhere: true if they want it searched from anywhere (all: true / corpus: "<id>" also reach it).') });
     } catch (e) { return fail(e); } finally { if (!dry_run) invalidate(); }
   });
   if (!allowed) server.registerTool('corpus_remove', {
     description: 'Remove a corpus from the library. It never deletes the user\'s documents; delete_index also deletes the librarian\'s own index for it. Ask the user before removing. The built-in docs cannot be removed.',
     inputSchema: { id: z.string().min(1), delete_index: z.boolean().optional() },
-  }, async ({ id, delete_index }) => { try { return json(await removeCorpus(id, { env, ...(delete_index ? { deleteIndex: true } : {}) })); } catch (e) { return fail(e); } finally { invalidate(); } });
+  }, async ({ id, delete_index }) => { try { return safe(await removeCorpus(id, { env, ...(delete_index ? { deleteIndex: true } : {}) })); } catch (e) { return fail(e); } finally { invalidate(); } });
   server.registerTool('corpus_refresh', {
     description: 'Re-index one corpus (or every corpus when id is omitted) after its documents changed; only changed files are re-read, and new or changed Word, Excel, PDF and CSV files are extracted (a search never extracts them; this can take minutes on a large folder). It only reads documents and writes the librarian\'s own index.',
     inputSchema: { id: z.string().optional() },
-  }, async ({ id }) => { try { const r = await refreshCorpus(id, { env, ...(allowed ? { allowedCorpora: allowed } : {}) }); return json({ refreshed: r, summary: r.map(formatRefresh).join('\n') }); } catch (e) { return fail(e); } finally { invalidate(); } });
+  }, async ({ id }) => { try { const r = await refreshCorpus(id, { env, ...(allowed ? { allowedCorpora: allowed } : {}) }); return safe({ refreshed: r, summary: r.map(formatRefresh).join('\n') }); } catch (e) { return fail(e); } finally { invalidate(); } });
   if (!allowed) server.registerTool('corpus_scope', {
     description: 'Change where an EXISTING library is searched from (its scope), without removing and re-adding it: everywhere: true = from every directory (a company-wide library); everywhere: false = only from inside its own folder. Ask the user first. Only the librarian\'s own config changes.',
     inputSchema: { id: z.string().min(1), everywhere: z.boolean() },
-  }, async ({ id, everywhere }) => { try { return json(await setCorpusScope(id, everywhere, { env })); } catch (e) { return fail(e); } finally { invalidate(); } });
+  }, async ({ id, everywhere }) => { try { return safe(await setCorpusScope(id, everywhere, { env })); } catch (e) { return fail(e); } finally { invalidate(); } });
   return server;
 }

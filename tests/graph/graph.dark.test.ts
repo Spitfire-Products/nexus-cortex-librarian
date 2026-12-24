@@ -17,12 +17,14 @@ import { VERSION } from '../../src/version.js';
 import type { Capture } from '../embedding/darkCapture.js';
 import { captureAllGraph } from './darkCaptureGraph.js';
 import { makeGWorld, type GWorld } from './fixture.js';
+import { withoutPolicy } from '../redaction/withoutPolicy.js';
 
 const pkg = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+// 2026-12-22: MCP SDK 1.32.x adds execution.taskSupport, $schema and additionalProperties:false to every tool; the hashes below include them.
 export const PINNED: Record<string, string> = {
-  corpus_list: '22f8877cff1f72e94bea104eb5050b3f8d8c95d769c0ff13cb0615ac65e68e0c',
-  corpus_search: '090690c9a80fcd493bc441bfdd3027ad5aee1b9a3bcdf77362f9826b095c2a79',
-  corpus_answer: 'c93b3c47ecc471ffade035dec6a0158b08359a0e5de077c91bfee6338a03a4ee',
+  corpus_list: '1126f7f2fee21fab9539ce70489ceba52130e7cfe84e7aa6f5ef2cf649c12fa8',
+  corpus_search: '1653e4bb660b066429c88fda601a8ea2b63adb374c7581ad590a1fbaaf1cf974',
+  corpus_answer: 'f8de98c93d2a2b85ae03bedddc0b00238fb3ed8e7f6b1fcc54b3673ad3c6ed42',
 };
 const canon = (x: unknown): unknown => (Array.isArray(x) ? x.map(canon) : x && typeof x === 'object' ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, canon((x as Record<string, unknown>)[k])])) : x);
 const hash = (x: unknown): string => crypto.createHash('sha256').update(JSON.stringify(canon(x))).digest('hex');
@@ -32,7 +34,7 @@ beforeAll(async () => {
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'lib-gr-dark-'));
   golden = (JSON.parse(fs.readFileSync(path.join(pkg, 'tests/golden/dark-identity-graph-0.9.0.json'), 'utf8')) as { output: Capture }).output;
   globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => { const u = String(input instanceof Request ? input.url : input); if (!u.startsWith('http://127.0.0.1:')) strayCalls.push(u); return realFetch(input, init); }) as typeof fetch;
-  now = await captureAllGraph(pkg, scratch, VERSION);
+  now = withoutPolicy(await captureAllGraph(pkg, scratch, VERSION));
 }, 240000);
 afterAll(() => { globalThis.fetch = realFetch; fs.rmSync(scratch, { recursive: true, force: true }); });
 

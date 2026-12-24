@@ -12,6 +12,8 @@ import { getLocalReranker, type LocalOpts } from './embed/localEmbedder.js';
 import { loadRerankFacts, localRerankFacts, type LocalRerankFacts, type LocalRerankSettings } from './embed/rerankStatus.js';
 import { runtimeTelemetryLine } from './embed/runtimeTelemetry.js';
 import { SIMILARITY, type Hit } from './retrieve.js';
+import type { ScanContext } from './redact/index.js';
+import { forModel, guarding, hitContext, maskPassage, sourceKey, type Guarding, type PassageParts } from './redaction.js';
 
 export const DEFAULT_RERANK_TOP_N = 24;
 export const DEFAULT_RERANK_BLEND = 0.5;
@@ -162,7 +164,7 @@ export function resolveRerank(cfg: LibrarianConfig, searched: readonly Searched[
 /** timeout = the endpoint did not answer in time; error = anything else (refused, HTTP error, a reply that is not a list of scores for these passages). The message never contains the key. */
 export class RerankError extends Error { constructor(readonly state: 'timeout' | 'error', message: string, readonly status?: number, /** the one thing to do about it (the built-in reranker: an install line, the files to copy) */ readonly fix?: string) { super(message); this.name = 'RerankError'; } }
 
-export interface RerankCall { env: NodeJS.ProcessEnv; fetchFn?: typeof fetch; /** the built-in reranker: how the worker is run (tests, hosts: where its worker file is, a stand-in runtime) */ local?: LocalOpts }
+export interface RerankCall { env: NodeJS.ProcessEnv; fetchFn?: typeof fetch; /** the built-in reranker: how the worker is run (tests, hosts: where its worker file is, a stand-in runtime) */ local?: LocalOpts; /** the redaction policy and tally of this search (default: read from `env`) */ guarding?: Guarding; /** what is known about each passage (same order) and its name in the tally */ contexts?: ReadonlyArray<ScanContext | undefined>; sources?: ReadonlyArray<string>; /** cut each passage to this many characters AFTER it passed the policy */ maxChars?: number; /** filled with the positions of the passages that were not sent (the policy withholds them): their score is the lowest of the others */ withheld?: Set<number> }
 
 const redact = (msg: string, key: string | undefined): string => { let m = msg; if (key && key.length >= 4) m = m.split(key).join('***'); return m.replace(/Bearer\s+\S+/gi, 'Bearer ***').slice(0, 160); };
 const isAbort = (e: unknown): boolean => { const n = (e as { name?: string } | null)?.name; return n === 'TimeoutError' || n === 'AbortError'; };
@@ -204,7 +206,27 @@ export function parseWorkersAiScores(json: unknown, want: number): number[] {
 }
 
 /** POST {baseUrl}/rerank (`workers-ai`: POST {baseUrl}/{model}); returns one score per document, in order. One call, no retry (a search waits for it); redirects are never followed. Throws RerankError. */
-export async function rerankScores(s: RerankSettings, query: string, docs: string[], o: RerankCall): Promise<number[]> {
+export async function rerankScores(s: RerankSettings, query: string, unsafe: Array<string | PassageParts>, o: RerankCall): Promise<number[]> {
+  // the hard line: the question and every passage pass the policy before anything is sent; a passage is guarded WHOLE and cut afterwards
+  const g = o.guarding ?? guarding(o.env); const to = s.provider === 'local' ? { inProcess: true } : { url: s.baseUrl };
+  const asked = forModel(g, to, query, {}, 'query');
+  if (asked.refused || asked.blocked) throw new RerankError('error', asked.refused ?? 'the question may not be sent to this reranker (redaction policy)');
+  const sent: number[] = []; const docs: string[] = [];
+  unsafe.forEach((text, i) => {
+    const r = maskPassage(g, { model: to }, typeof text === 'string' ? { text } : text, o.contexts?.[i] ?? {}, o.sources?.[i] ?? `rerank:${i}`);
+    if (r.refused) throw new RerankError('error', r.refused);
+    if (r.blocked) { o.withheld?.add(i); return; }
+    const doc = r.heading ? `${r.heading}\n${r.text}` : r.text;   // (joined after the guard)
+    sent.push(i); docs.push(o.maxChars === undefined ? doc : doc.slice(0, o.maxChars));
+  });
+  if (!docs.length && unsafe.length) throw new RerankError('error', 'no passage may be sent to this reranker (the redaction policy or a library marked sensitive)');
+  const scores = await sendScores(s, asked.text, docs, o);
+  if (docs.length === unsafe.length) return scores;
+  const out = new Array<number>(unsafe.length).fill(Math.min(...scores)); sent.forEach((from, at) => { out[from] = scores[at]!; });
+  return out;
+}
+
+async function sendScores(s: RerankSettings, query: string, docs: string[], o: RerankCall): Promise<number[]> {
   if (s.provider === 'local') return localScores(s, query, docs, o);
   const fetchFn = o.fetchFn ?? fetch; const key = s.apiKeyEnv ? o.env[s.apiKeyEnv] : undefined; const q = query.slice(0, MAX_QUERY_CHARS);
   const workers = s.provider === 'workers-ai';
@@ -277,7 +299,6 @@ export function arrangeWindow(order: readonly number[], pool: number, k: number,
 export interface RerankInfo { state: 'ok' | 'failed' | 'off' | 'skipped'; order: 'blend' | 'fused'; /** why, for a state that is not ok */ reason?: string; /** 0.12.0, the built-in reranker only, a state that is not ok: the one thing to do about it */ fix?: string; /** ok only */ blend?: number; /** ok only: how many passages were sent */ candidates?: number; /** 0.13.1, ok only, when the order is the blend of meaning similarity and reranker score (`blendBy: "similarity"`) */ blendBy?: 'similarity'; /** 0.13.2, ok only, when the search asked for the per-document step (`perDocument` / `dedupe`): that step ran AFTER the reranker, on the reranked order (without the field it ran on the fused order) */ perDocumentAfter?: true; /** 0.13.3, ok only, with the per-document step: how many of the first `documentSlots` documents of the list have their best passage in the window; absent when none */ documentSlots?: number }
 export interface Reranked { hits: Hit[]; info: RerankInfo; /** only when the reranker is configured and did not answer (or is switched off): the sentence for the result's `note` */ note?: string }
 
-const textOf = (h: Hit, maxChars: number): string => (h.heading ? `${h.heading}\n${h.text}` : h.text).slice(0, maxChars);
 const cut = (pool: Hit[], k: number): Hit[] => pool.slice(0, k).map((h, i) => ({ ...h, n: i + 1 }));
 const fusedKept = (reason: string, state: RerankInfo['state'], hits: Hit[], k: number, note?: string, fix?: string): Reranked => ({ hits: cut(hits, k), info: { state, order: 'fused', reason, ...(fix ? { fix } : {}) }, ...(note ? { note } : {}) });
 
@@ -350,7 +371,8 @@ export async function rerankHits(resolved: ResolvedRerank, query: string, pool: 
   const head = window.picked.map((i) => all[i]!); const admitted = window.picked.filter((i) => i < list.length).length;   // (the list's passages come first in the window, the candidates behind them)
   if (head.length < 2 || admitted < 1) return fusedKept('fewer than two passages', 'skipped', pool, k);
   try {
-    const scores = await rerankScores(s, query, head.map((h) => textOf(h, s.maxChars)), o);
+    const withheld = new Set<number>();
+    const scores = await rerankScores(s, query, head.map((h) => ({ heading: h.heading, text: h.text })), { ...o, maxChars: s.maxChars, contexts: head.map((h) => hitContext(h)), sources: head.map(sourceKey), withheld });
     // a candidate the search did not admit stays only when at least RERANK_MIN_LISTED_TO_ADMIT passages of the list are in the window and the reranker's own score puts it above their MEDIAN,
     // and only the RERANK_MAX_ADMITTED the reranker scores highest stay
     const own = scores.slice(0, admitted).sort((a, b) => a - b); const mid = Math.floor(own.length / 2);
@@ -364,7 +386,7 @@ export async function rerankHits(resolved: ResolvedRerank, query: string, pool: 
     const bySim = s.blendBy === 'similarity' && head.some((h) => h[SIMILARITY] !== undefined);
     const blended = bySim ? blendValues(head.map((h) => h[SIMILARITY] ?? 0), scores, s.blend) : blendOrder(scores, s.blend);
     const order = blended.filter((i) => !dropped.has(i)).map((i) => remap.get(i)!);
-    const scored = (i: number): Hit => ({ ...items[i]!, ...(i < keep.length ? { rerankScore: Math.round(scores[keep[i]!]! * 1e5) / 1e5 } : {}), ...(i < keep.length && keep[i]! >= admitted ? { admittedBy: 'rerank' as const } : {}) });
+    const scored = (i: number): Hit => ({ ...items[i]!, ...(i < keep.length && !withheld.has(keep[i]!) ? { rerankScore: Math.round(scores[keep[i]!]! * 1e5) / 1e5 } : {}), ...(i < keep.length && keep[i]! >= admitted ? { admittedBy: 'rerank' as const } : {}) });
     const picked = o.perDocument
       ? reduceReranked(o.perDocument.reduce, [...order, ...items.map((_, i) => i).slice(order.length)].map(scored), keep.map((_, i) => scored(i)), k, s.keepFused ?? RERANK_FUSED_KEEP)
       : arrangeWindow(order, items.length, k, s.keepFused).map(scored);

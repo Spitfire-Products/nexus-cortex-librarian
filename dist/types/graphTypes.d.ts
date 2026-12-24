@@ -68,6 +68,7 @@ export interface EntityResult {
         name: string;
     }>;
     /** only when the graph of the library is older than its documents or made by other rules */ note?: string;
+    /** only for an opaque id: the entity is withheld from this reader (graphShield.ts) */ withheld?: true;
 }
 /** What `related` returns for a document or a passage. */
 export interface RelatedResult {

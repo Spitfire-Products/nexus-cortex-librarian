@@ -98,7 +98,9 @@ describe('HTTP', () => {
 });
 
 describe('command line', () => {
-  it('--corpus keeps entity, related, search and ask inside that library; the other library is not named', async () => {
+  // about ten command-line starts in one test: 3 s on a quiet machine, over the default 5 s on a loaded one (the release script runs the whole suite). The
+  // limit is 20 s so that load cannot fail a release; what a command costs is measured by the validation loop's speed battery, not here.
+  it('--corpus keeps entity, related, search and ask inside that library; the other library is not named', { timeout: 20_000 }, async () => {
     const cli = path.join(wd.tmp, 'cli-allow.mjs'); await esbuild.build({ entryPoints: [path.join(pkg, 'src/cli.ts')], outfile: cli, bundle: true, platform: 'node', format: 'esm', target: 'node20', logLevel: 'silent', banner: { js: 'import { createRequire as __cr } from "node:module"; const require = __cr(import.meta.url);' } });
     const run = (args: string[]): string => { const r = spawnSync(process.execPath, [cli, ...args], { cwd: wd.home, env: wd.env as NodeJS.ProcessEnv, encoding: 'utf8', timeout: 60000 }); return r.stdout + r.stderr; };
     const outs = [run(['entity', 'quokka coupling', '--corpus', 'handbook']), run(['entity', 'vault:term:quokka-coupling', '--corpus', 'handbook']), run(['entity', 'SOP-900', '--corpus', 'handbook', '--json']), run(['related', 'sop-900-secret-process.md', '--corpus', 'handbook']), run(['related', 'vault:sop-900-secret-process.md', '--corpus', 'handbook', '--json']),

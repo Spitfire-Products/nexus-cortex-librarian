@@ -38,7 +38,7 @@ export function sniffImage(b: Uint8Array): ImageInfo {
     return { mediaType: 'image/webp' };
   }
   if (b.length >= 26 && b[0] === 0x42 && b[1] === 0x4d) return { mediaType: 'image/bmp', ...size(Math.abs(i32le(b, 18)), Math.abs(i32le(b, 22))) };
-  const head = new TextDecoder('utf-8').decode(b.subarray(0, 512)).replace(/^﻿/, '');
+  const head = new TextDecoder('utf-8').decode(b.subarray(0, 512)).replace(/^\uFEFF/, '');
   if (/<svg[\s>]/i.test(head)) return { mediaType: 'image/svg+xml' };
   return {};
 }

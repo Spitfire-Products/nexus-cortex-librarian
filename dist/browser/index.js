@@ -1,6 +1,6 @@
 import {
   sniffImage
-} from "./chunks/chunk-IFK7VEAS.js";
+} from "./chunks/chunk-6XRMZG7W.js";
 import {
   sha256Hex
 } from "./chunks/chunk-L4HUR2IH.js";
@@ -557,7 +557,7 @@ function sniffFormat(head) {
   if (startsWith(head, OLE2)) return "ole2";
   if (startsWith(head, [80, 75, 3, 4])) return indexOfBytes(head, ascii("[Content_Types].xml")) >= 0 ? "ooxml" : "zip";
   if (indexOfBytes(head.subarray(0, 1024), ascii("%PDF-")) >= 0) return "pdf";
-  const s = new TextDecoder("utf-8").decode(head.subarray(0, 256)).replace(/^﻿/, "").trimStart().toLowerCase();
+  const s = new TextDecoder("utf-8").decode(head.subarray(0, 256)).replace(/^\uFEFF/, "").trimStart().toLowerCase();
   if (s.startsWith("<!doctype html") || s.startsWith("<html")) return "html";
   return "unknown";
 }
@@ -721,10 +721,10 @@ async function runExtractor(x, notes, file, bytes, sha256, cfg, base, known) {
 
 // src/extract/browser.ts
 var LOADERS = {
-  "docx-mammoth": async () => (await import("./chunks/docx-7RXVELP5.js")).docxExtractor,
-  "xlsx-own": async () => (await import("./chunks/xlsx-QLGZWO5Z.js")).xlsxExtractor,
+  "docx-mammoth": async () => (await import("./chunks/docx-2RVVFR3K.js")).docxExtractor,
+  "xlsx-own": async () => (await import("./chunks/xlsx-T664FV7B.js")).xlsxExtractor,
   "pdf-pdfjs": async () => (await import("./chunks/pdf-CQHG6UQQ.js")).pdfExtractor,
-  "csv-table": async () => (await import("./chunks/csv-LAZVIS3A.js")).csvExtractor
+  "csv-table": async () => (await import("./chunks/csv-ISQJQJXU.js")).csvExtractor
 };
 async function extractBytes(input, opts = {}) {
   const cfg = { ...DEFAULT_EXTRACT_CONFIG, ...opts };

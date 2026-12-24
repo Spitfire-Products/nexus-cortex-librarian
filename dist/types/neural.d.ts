@@ -1,14 +1,14 @@
-/** The neural leg, three faces: the QUERY side (embed the question, scan the stored vectors; the outcome of every call is recorded per library, like sgrep's), the REPORT side (what `status` and `doctor`
- *  say about it, with and without probing the endpoint) and the INDEX side (`nexus-librarian index` embeds incrementally, shows an estimate and refuses to send passages off this machine without --yes).
- *  Everything here is reached only when an `embedding` block applies to the library; without one no function of this file runs. */
 import type { Chunk } from './chunk.js';
 import type { CorpusConfig, LibrarianConfig, SemanticEngine } from './config.js';
 import { type EmbeddingSettings } from './embed.js';
+import type { RedactionNotice, ScanContext } from './redact/index.js';
+import { type Guarding } from './redaction.js';
 import { type LocalOpts } from './embed/localEmbedder.js';
 import { type LocalFacts } from './embed/localStatus.js';
 import { type SgrepHint } from './sgrep.js';
 import { type FoundIdentity, type VectorTask } from './vectors.js';
 export interface NeuralCtx {
+    guarding?: Guarding; /** one question is embedded once per search, whatever the number of libraries that share the endpoint */
     queries: Map<string, Promise<Float32Array>>;
     fetchFn?: typeof fetch;
     sleep?: (ms: number) => Promise<void>; /** how the built-in embedder is run (tests, hosts) */
@@ -30,6 +30,9 @@ export interface NeuralOutcome {
 /** The recorded outcome of the last neural call per library (a copy). Per process and per worker thread. */
 export declare function neuralHealth(): Record<string, NeuralOutcome>;
 export declare function resetNeuralHealth(): void;
+/** The context of every passage to be embedded, by content key: `passageContext`, the same parts every other route builds it from. The same words under two lead-ins are one passage to the embedder: any label above one of
+ *  them counts. */
+export declare function passageContexts(corpus: CorpusConfig, store: string, chunks: Chunk[], keys: readonly string[]): Map<string, ScanContext>;
 /** The passages the neural leg proposes for a question (best first) and how the call went. The best `depth` by similarity are candidates; those under `semanticMin` carry `fill`: retrieve.ts keeps them out of the list and out of the fusion and offers them to a reranker; they are returned only when at least one passage cleared the floor (a question the library has nothing on gets nothing). `outcome.hits` counts the passages that cleared the floor. Never throws: every failure is an outcome. */
 export declare function neuralHits(corpus: CorpusConfig, s: EmbeddingSettings, query: string, chunks: Chunk[], store: string, env: NodeJS.ProcessEnv, ctx: NeuralCtx, depth: number, allow?: (c: Chunk) => boolean): Promise<{
     hits: Array<{
@@ -120,7 +123,8 @@ export interface EmbedIndexResult {
     estimate?: EmbedEstimate;
     /** the lines `index` prints (nothing at all when no embedding block applies) */ lines: string[]; /** 0 ok; 1 the endpoint failed; 3 refused, or the settings are unusable */
     exitCode: number;
-    ms: number;
+    ms: number; /** only when something was masked before it was embedded, or withheld from the embedder */
+    redaction?: RedactionNotice;
 }
 /** Embed the passages of one library that have no stored vector, in batches, reusing every vector whose content key is unchanged. A first run against an endpoint outside this machine and private networks prints
  *  the estimate and stops unless `yes`; a `sensitive` library never sends anything to such an endpoint. */

@@ -1,5 +1,7 @@
 import type { CorpusConfig, LibrarianConfig, SemanticEngine } from './config.js';
 import { type LocalOpts } from './embed/localEmbedder.js';
+import type { ScanContext } from './redact/index.js';
+import { type Guarding, type PassageParts } from './redaction.js';
 export declare const DEFAULT_QUERY_TIMEOUT_MS = 4000;
 export declare const DEFAULT_INDEX_TIMEOUT_MS = 30000;
 export declare const DEFAULT_BATCH = 32;
@@ -96,13 +98,34 @@ export interface EmbedCall {
     /** 0.13.0, `provider: "gemini"`: what the texts are (default: passages of documents) and, for passages, the title of the document each one is from */ task?: 'query' | 'document';
     titles?: ReadonlyArray<string | undefined>;
     /** 0.13.0: hand a rate limit (429, or 503 with a time to come back) back at once, with `retryAfterMs`, instead of retrying it here (`index` waits those out itself) */ deferRateLimit?: boolean;
+    /** the redaction policy and tally of this operation (default: read from `env`), and what is known about each text (same order) and its name in the tally */ guarding?: Guarding;
+    contexts?: ReadonlyArray<ScanContext | undefined>;
+    sources?: ReadonlyArray<string>;
 }
 export { l2normalize } from './embed/vecmath.js';
 /** How long a 429 / 503 asks to be left alone, in ms (undefined = it did not say): the `Retry-After` header (seconds or a date), else the `retryDelay` of a Google error body. Only that number is ever taken from the body. */
 export declare function retryAfterOf(header: string | null, body: string, now?: number): number | undefined;
+/** Where the texts of these settings go (the built-in embedder: nowhere). */
+export declare const embeddingDestination: (s: EmbeddingSettings) => {
+    url?: string;
+    inProcess?: boolean;
+};
+/** A passage to embed: the configured prefix, its heading trail and its text, apart. */
+export interface EmbedPassage extends PassageParts {
+    prefix: string;
+}
+/** The one string a passage is sent as: the prefix, the heading trail, then the text (vectors.ts `embedInput`). */
+export declare const joinedInput: (p: EmbedPassage) => string;
+/** One text (a question) or passage as it may be embedded. A passage is guarded by parts, with its context, and joined afterwards. The configured prefix is not part of the document (a table header must stay at the start of
+ *  its line), so it is put back after the guard. */
+export declare function safeToEmbed(s: EmbeddingSettings, text: string | EmbedPassage, g: Guarding, context: ScanContext, source: string): {
+    text: string;
+    blocked?: true;
+    refused?: string;
+};
 /** POST {baseUrl}/embeddings with `{ model, input: [...], dimensions? }` (provider `gemini`: Google's own shape, see `requestOf`); returns one L2-normalised vector per input, in order. 429 and 5xx are retried with a doubling wait (bounded by the call's time limit and `retries`);
  *  nothing else is retried. Throws EmbedError. */
-export declare function embedTexts(s: EmbeddingSettings, texts: string[], o: EmbedCall): Promise<Float32Array[]>;
+export declare function embedTexts(s: EmbeddingSettings, unsafe: Array<string | EmbedPassage>, call: EmbedCall): Promise<Float32Array[]>;
 /** A failure of the built-in embedder as the error the rest of the package already knows: a timeout stays a timeout, everything else is an error, and the one-line fix travels with it. */
 export declare function toEmbedError(e: unknown): EmbedError;
 /** The query side: the query prefix, then one embedding; short time limit and one retry (a search waits for it). */
@@ -111,4 +134,6 @@ export declare function embedQuery(s: EmbeddingSettings, query: string, o: {
     fetchFn?: typeof fetch;
     sleep?: (ms: number) => Promise<void>;
     local?: LocalOpts;
+    guarding?: Guarding;
+    context?: ScanContext;
 }): Promise<Float32Array>;

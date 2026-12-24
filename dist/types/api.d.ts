@@ -1,5 +1,7 @@
 import { type LibrarianConfig } from './config.js';
 import { type DoctorReport } from './doctor.js';
+import { type Reader } from './redaction.js';
+import type { RedactionNotice } from './redact/index.js';
 import type { RerankInfo } from './rerank.js';
 import type { EntityResult, GraphEdge, GraphNode, RelatedDoc, RelatedResult } from './graphTypes.js';
 import { type EmbedIndexResult, type RateLimitWait } from './neural.js';
@@ -81,6 +83,7 @@ export interface SearchResult {
     /** present only when a configured neural embedding leg did not fully answer, or a configured reranker did not answer: what happened and what answered instead */ note?: string;
     /** present only when a top-level `rerank` block is configured: how the reranking went and the order the hits are in (`blend` = the fused top passages reordered by the reranker blended with the fused order, or, with `blendBy: "similarity"`, with their meaning similarity; `fused` = untouched, with `reason`) */ rerank?: RerankInfo;
     /** present only when document files in the searched libraries are not extracted yet (their text cannot be found until `refresh`) */ notExtracted?: NotExtracted[];
+    /** present only when something was masked or withheld by the redaction policy: counts by class and kind and one sentence, never a value */ redaction?: RedactionNotice;
     /** present only when a library that was not read matches the question clearly better: `{ corpus, file }` */ better?: {
         corpus: string;
         file: string;
@@ -120,6 +123,8 @@ export interface AnswerBody {
 }
 /** The answer of `answer()`: the same as `nexus-librarian ask --json`, plus `query`. */
 export interface AnswerResult {
+    /** present only when something was masked or withheld by the redaction policy */
+    redaction?: RedactionNotice;
     /** the question as given */
     query: string;
     /** the answer text and how it was made */
@@ -404,6 +409,8 @@ export interface PrepareResult {
 }
 /** The options of `createLibrarian()`. */
 export interface LibrarianOptions {
+    /** Who reads what `search()` and `answer()` return. With it the passages are masked or withheld by the redaction policy for that reader (`person` = a key holder over HTTP, `agent` = a hosted model). Without it the passages are returned as they are: the caller is a program of this install. Requests to models are guarded either way. */
+    reader?: Reader;
     /** Advanced, for `"provider": "local"` (the built-in embedder): `workerFile` = where `embedWorker.js` is when the package's dist folder is not beside the running code (a bundled host); `runtimeFrom` = the file the "where the librarian is installed" lookup of onnxruntime-node starts from. The defaults are right for an installed package. */
     localEmbedder?: LocalOpts;
     /** The library ids this Librarian may see (exact equality: no patterns, no prefixes, no case folding). Every other library does not exist for it: it cannot be named, listed, searched, answered from,

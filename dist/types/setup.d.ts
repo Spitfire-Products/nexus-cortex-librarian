@@ -136,7 +136,8 @@ export interface ScopeDescription {
         root?: string;
         builtin?: true;
         everywhere?: true;
-        inScope: boolean;
+        inScope: boolean; /** only for an agent: a library marked sensitive, whose folder is not told */
+        sensitive?: true;
     }>;
     message: string;
 }

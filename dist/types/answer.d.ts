@@ -1,5 +1,8 @@
+/** Answers: extractive (no model, no network — the best sentences with [n] citations) or any OpenAI-compatible /chat/completions endpoint (Ollama, vLLM, llama.cpp, hosted). Provider failure falls back to extractive. */
+import { type RedactionNotice, type ScanContext } from './redact/index.js';
 import type { ChunkLoc } from './chunk.js';
 import type { AnswerConfig } from './config.js';
+import { type Guarding, type Reader } from './redaction.js';
 import type { Hit } from './retrieve.js';
 /** loopback, link-local or private-network host (RFC 1918 / ULA): the only endpoints a `sensitive` library may send passages to. */
 export declare function isPrivateEndpoint(baseUrl: string | undefined): boolean;
@@ -16,7 +19,8 @@ export interface Answer {
         cite?: string;
         open?: Hit['open'];
     }>;
-    note?: string;
+    note?: string; /** only when something was masked or withheld */
+    redaction?: RedactionNotice;
 }
 /** True when a passage is mostly a HEADER BLOCK: a document number, a revision, an owner, dates, an approver (`Document no. SOP-101 | Revision B | Owner: Quality office | Issued 2025-01-15 | ...`), with little or no prose.
  *  The title line is not counted. At least three short fields (up to six words, set apart by `|` or by line breaks) that name a label (`Owner: ...`, `Revision`, `Approved`, `Issued`, ...) or hold a digit, and these fields are at
@@ -55,4 +59,13 @@ export interface AnswerSettings {
 export declare function answerSettings(cfg: Pick<AnswerConfig, 'temperature' | 'params'> | undefined): AnswerSettings;
 /** Names only, never values: what the doctor and status lines say about the optional settings, ` (temperature 0.2; extra settings: reasoning_effort)`, or nothing. */
 export declare function settingsLabel(s: AnswerSettings): string;
-export declare function answer(query: string, hits: Hit[], cfg: AnswerConfig | undefined, env?: NodeJS.ProcessEnv, fetchFn?: typeof fetch, searched?: string[]): Promise<Answer>;
+/** How the request to the answer model is guarded. Without it the policy of `env` applies and the context of a passage is what the passage itself says. */
+export interface AnswerGuard {
+    guarding: Guarding;
+    contextFor?: (h: Hit) => ScanContext; /** when `hits` are a reader's copies: the passage as it is stored (the model's copy is masked from THAT, never from a masked one) and who the reader is */
+    storedFor?: (h: Hit) => Hit;
+    reader?: Reader; /** the reader may see personal details: they are sent as placeholders with letters and mapped back in the model's answer */
+    mapBack?: boolean; /** false = what stands in the question gets no way back (a network caller: its passages were masked for its role already, its question was not) */
+    ownQuestion?: boolean;
+}
+export declare function answer(query: string, hits: Hit[], cfg: AnswerConfig | undefined, env?: NodeJS.ProcessEnv, fetchFn?: typeof fetch, searched?: string[], guard?: AnswerGuard): Promise<Answer>;

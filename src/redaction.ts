@@ -1,0 +1,240 @@
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Spitfire-Commercial
+// Copyright (c) 2025-2026 Spitfire Products. See LICENSE and LICENSE-COMMERCIAL.md.
+/** Where the librarian applies its redaction rules (README: "Secrets, personal and sensitive information"): before a request to a model (answer, embeddings, rerank) and before passages reach a reader
+ *  (an agent through MCP, a person at a terminal, a key holder over HTTP). One policy is read per operation; one tally says what was masked or withheld. Nothing here changes a text that holds no finding. */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {
+  actionFor, defaultPolicy, guard, headerClass, isQuiet, normalizeHeader, notice, Tally,
+  type DataClass, type Destination, type GuardResult, type Point, type Policy, type RedactionNotice, type ScanContext, type TokenMap,
+} from './redact/index.js';
+import { loadPolicy } from './redact/node.js';
+import { resolveMetadata } from './metaConfig.js';
+import { isPrivateEndpoint } from './answer.js';
+import { formatCite, openAt } from './cite.js';
+import type { CorpusConfig, LibrarianConfig } from './config.js';
+import type { Hit } from './retrieve.js';
+import { ABOVE } from './carry.js';
+
+/** Who reads a result. `agent` = a program that hands it to a hosted model (MCP, or the command line run by an agent); `terminal` = a person's command line (a terminal, a pipe or a script); `person` = a key holder over HTTP, with no more rights than the policy's `role` gives. */
+export interface Reader { point: 'agent' | 'terminal' | 'person'; role?: string }
+
+export interface Guarding { policy: Policy; tally: Tally }
+/** One operation's guard and who reads what it returns. */
+export interface Viewer { g: Guarding; reader: Reader }
+
+let off = false;
+/** FOR TESTS ONLY (the dark control: it shows that the tests can see a planted value). Not part of the package's exports; no environment variable and no file reaches it. */
+export function redactionOffForTests(value: boolean): void { off = value; }
+
+let kept: Map<string, { stamp: string; policy: Policy }> | undefined;
+/** The policy files are read once in a process, on the first need; after that they are only looked at (their time and size), and read again when one of them changed (a server must notice an edit). */
+function policyOf(env: NodeJS.ProcessEnv, cwd: string): Policy {
+  const home = env.CORTEX_HOME || env.HOME || os.homedir(); const named = env['NEXUS_REDACTION_POLICY']?.trim() || '';
+  const key = `${home}\u0000${cwd}\u0000${named}`;
+  const stamp = [named ? path.resolve(cwd, named) : path.join(home, '.cortex', 'redaction.policy.json'), path.join(cwd, '.cortex', 'redaction.policy.json')]
+    .map((f) => { try { const s = fs.statSync(f); return `${s.mtimeMs}:${s.ctimeMs}:${s.size}`; } catch (e) { return (e as NodeJS.ErrnoException).code ?? '-'; } }).join('|');
+  const have = (kept ??= new Map()).get(key); if (have && have.stamp === stamp) return have.policy;
+  const policy = loadPolicy({ home, cwd, env }); if (kept.size >= 50) kept.clear(); kept.set(key, { stamp, policy }); return policy;
+}
+
+/** The policy in force (`NEXUS_REDACTION_POLICY`, else `<home>/.cortex/redaction.policy.json`, else built in; the project file of `cwd` may tighten) and an empty tally. The home is the one the index store uses.
+ *  The policy is not looked for until something asks for it: a command that prints no library text never touches the file. */
+export function guarding(env: NodeJS.ProcessEnv = process.env, cwd: string = process.cwd()): Guarding {
+  let policy: Policy | undefined;
+  return { get policy(): Policy { return off ? defaultPolicy() : (policy ??= policyOf(env, cwd)); }, tally: new Tally() };
+}
+
+const run = (g: Guarding, point: Point, destination: Destination | undefined, role: string | undefined, text: string, context: ScanContext, source: string, tokens?: TokenMap, reader?: Reader): GuardResult => {
+  if (off) return { text, action: 'allow', point: 'local', counts: { masked: {}, blocked: 0 }, findings: [], restore: (a) => a };
+  const r = guard(text, point, destination, role, context, { policy: g.policy, ...(tokens ? { tokens } : {}), ...(reader ? { reader: { point: reader.point, ...(reader.role !== undefined ? { role: reader.role } : {}) } } : {}) });
+  g.tally.add(source, r.counts);
+  return r;
+};
+
+/** A text on its way to a model. `refused` = no request may be made at all (the sentence says why); `blocked` = this text may not go.
+ *  A library's own `sensitive` flag is the librarian's rule and is what it was: its text may go to this process, this machine or a private network (`isPrivateEndpoint`), never beyond. Whether an endpoint is LISTED in the policy's
+ *  `localModels` says only HOW MUCH is masked: an unlisted one is masked like a hosted model (it can be a forwarder), a listed one gets personal details as they are. */
+export function forModel(g: Guarding, destination: Destination, text: string, context: ScanContext, source: string, tokens?: TokenMap, reader?: Reader): { text: string; blocked?: true; refused?: string } {
+  const { librarySensitive, ...rest } = context;
+  const within = destination.inProcess === true || isPrivateEndpoint(destination.url);
+  const r = run(g, 'model', destination, undefined, text, librarySensitive && !within ? context : rest, source, tokens, reader);
+  if (r.action === 'refuse') return { text: '', refused: r.reason ?? 'the redaction policy refuses this request' };
+  if (r.action === 'block') return { text: '', blocked: true };
+  return { text: r.text };
+}
+
+const cleanStrings = new WeakMap<Policy, Set<string>>();
+const cleanOf = (policy: Policy): Set<string> => { let c = cleanStrings.get(policy); if (!c) cleanStrings.set(policy, (c = new Set())); return c; };
+const cleanId = (reader: Reader, text: string): string => `${reader.point}\0${reader.role ?? ''}\0${text}`;
+/** PASSAGES AS A READER GETS THEM. What is masked in a passage is decided once, on the stored text with its context (`maskPassage`). The result is never read by the rules again: without its context, and with placeholders where
+ *  values stood, the rules see another text and would decide something else than what the models were given. */
+const passed = new WeakMap<Policy, Set<string>>();
+const PASSED_KEPT = 5_000;
+export function alreadyMasked(g: Guarding, reader: Reader, text: string): string {
+  if (!off) { let kept = passed.get(g.policy); if (!kept) passed.set(g.policy, (kept = new Set())); if (kept.size >= PASSED_KEPT) kept.delete(kept.values().next().value!); kept.add(cleanId(reader, text)); }
+  return text;
+}
+/** A STRING THE LIBRARIAN COMPOSED from parts that have passed the guard (a citation, a "file, page" reference, a hint) is not source text and is not guarded again: read as a line of a document, "Password policy:3-5" would be
+ *  a label and its value. Remembered for this reader under the policy in force, so every face that walks a result leaves it as it was composed. */
+export function composed(g: Guarding, reader: Reader, text: string): string {
+  if (!off) { const clean = cleanOf(g.policy); if (clean.size >= 20_000) clean.clear(); clean.add(cleanId(reader, text)); }
+  return text;
+}
+/** A printed text, line by line, as this reader may see it. `parts` = what stands in it that has passed the guard already (citations, headings, passage lines): it is set aside and not read again; the rest (paths, notes,
+ *  names) is checked. */
+export function guardPrinted(g: Guarding, reader: Reader, text: string, parts: readonly string[] = []): string {
+  const aside = [...new Set(parts)].filter((p) => p.length > 1).sort((a, b) => b.length - a.length);
+  return text.split('\n').map((line) => {
+    const taken: string[] = []; let shown = line;
+    for (const p of aside) if (shown.includes(p)) { shown = shown.split(p).join(`\uE000${taken.length}\uE001`); taken.push(p); }
+    const safe = forReader(g, reader, shown) ?? '[WITHHELD]';
+    return taken.length ? safe.replace(/\uE000(\d+)\uE001/g, (m, i) => taken[Number(i)] ?? m) : safe;
+  }).join('\n');
+}
+/** A text on its way to a reader; null = it may not be shown to this reader. */
+export function forReader(g: Guarding, reader: Reader, text: string, context: ScanContext = {}, source = 'output'): string | null {
+  // the same short string stands many times in one result (kinds, ids, names): one found clean for this reader, with nothing known about it, is not scanned again
+  let clean: Set<string> | undefined; let id = '';
+  if (!off && !Object.keys(context).length) { clean = cleanOf(g.policy); id = cleanId(reader, text); if (clean.has(id) || passed.get(g.policy)?.has(id)) return text; if (text.length > 200) clean = undefined; }
+  const r = run(g, reader.point, undefined, reader.role, text, context, source);
+  if (clean && r.action === 'allow' && !r.findings.length) { if (clean.size >= 20_000) clean.clear(); clean.add(id); }
+  return r.action === 'block' || r.action === 'refuse' ? null : r.text;
+}
+
+/** Every string of a result (keys and numbers untouched). For what carries no table and no label: paths, titles, notes, entity names. A string that may not be shown becomes `[WITHHELD]`. */
+export function redactStrings<T>(value: T, g: Guarding, reader: Reader, source = 'out'): T {
+  if (typeof value === 'string') return (forReader(g, reader, value, {}, `${source}:${value.length}`) ?? '[WITHHELD]') as T;
+  if (Array.isArray(value)) return value.map((v, i) => redactStrings(v, g, reader, `${source}.${i}`)) as T;
+  if (!value || typeof value !== 'object') return value;
+  const out: Record<string | symbol, unknown> = { ...(value as Record<string, unknown>) };
+  for (const [k, v] of Object.entries(out as Record<string, unknown>)) out[k] = redactStrings(v, g, reader, `${source}.${k}`);
+  return out as T;
+}
+
+/** What of a text this reader is not shown, with its class: what a name or an id derived from the text must not repeat. Not counted. */
+export function maskedSpans(g: Guarding, reader: Reader, text: string, context: ScanContext = {}): Array<{ start: number; end: number; value: string; class: DataClass; kind: string }> {
+  if (off || !text) return [];
+  const r = guard(text, reader.point, undefined, reader.role, context, { policy: g.policy });
+  if (r.action === 'refuse') return [{ start: 0, end: text.length, value: text, class: 'secret', kind: 'withheld' }];
+  return r.findings.filter((f) => actionFor(g.policy, reader.point, f, context, reader.role) !== 'allow').map((f) => ({ start: f.start, end: f.end, value: text.slice(f.start, f.end), class: f.class, kind: f.kind }));
+}
+
+/** The labels a metadata field is read under, by its name. */
+export type FieldLabels = (field: string) => readonly string[];
+export function fieldLabels(cfg: LibrarianConfig, corpus: CorpusConfig | undefined): FieldLabels {
+  const fields = corpus ? resolveMetadata(cfg, corpus)?.fields : undefined;
+  return (name) => fields?.find((f) => f.name === name)?.labels ?? [];
+}
+/** A metadata field is a DECLARED COLUMN: its name is the header, or else a label it is read under ("wifi", read after "Wifi password"). */
+function headerOf(g: Guarding, field: string, labels: FieldLabels): string {
+  const names = [field, field.replace(/_/g, ' '), ...labels(field)].map(normalizeHeader);
+  const columns = new Set(g.policy.labels.flatMap((l) => (l.match.column === undefined ? [] : [l.match.column].flat())).map(normalizeHeader));
+  const declared = names.filter((h) => columns.has(h) || !!headerClass(h));
+  return declared.find((h) => headerClass(h)?.rule !== 'secret.code') ?? declared[0] ?? normalizeHeader(field);   // (the strictest of them)
+}
+/** The metadata of a document as this reader may see it: every value is guarded under its field's header. The names of fields and the sources are left as they are. */
+export function guardMeta<T extends object>(meta: T, g: Guarding, reader: Reader, labels: FieldLabels, context: ScanContext, source: string): T {
+  const value = (field: string, v: string): string => forReader(g, reader, v, { ...context, column: headerOf(g, field, labels) }, `${source}:meta.${field}`) ?? '[WITHHELD]';
+  return Object.fromEntries(Object.entries(meta).map(([k, v]) => [k,
+    k === 'provenance' || k === 'placeholders' || k === 'patternMiss' ? v
+      : k === 'raw' && v && typeof v === 'object' ? Object.fromEntries(Object.entries(v as Record<string, string>).map(([f, x]) => [f, value(f, x)]))
+        : typeof v === 'string' ? value(k, v) : v])) as T;
+}
+
+/** The rows of `documents` as this reader may see them: metadata under its fields' names, then every string. */
+export function guardDocuments<T extends { corpus: string; meta?: object }>(rows: readonly T[], cfg: LibrarianConfig, g: Guarding, reader: Reader): T[] {
+  if (off) return [...rows];
+  const labels = new Map<string, FieldLabels>();
+  const of = (id: string): FieldLabels => { let l = labels.get(id); if (!l) labels.set(id, (l = fieldLabels(cfg, cfg.corpora.find((c) => c.id === id)))); return l; };
+  return redactStrings(rows.map((r, i) => (r.meta ? { ...r, meta: guardMeta(r.meta, g, reader, of(r.corpus), { library: r.corpus }, `documents.${i}`) } : r)), g, reader, 'documents');
+}
+
+/** The policy in force, for `status` and `doctor`: the file (or `built in`), its revision, the rule set, and why it cannot be used when it cannot. */
+export interface PolicyInForce { policy: string; revision: number | null; rules: string; projectFile?: string; projectRevision?: number; problem?: string }
+export function policyInForce(env: NodeJS.ProcessEnv = process.env, cwd: string = process.cwd()): PolicyInForce {
+  const home = env.CORTEX_HOME || env.HOME || os.homedir(); const p = loadPolicy({ home, cwd, env });
+  const project = path.resolve(cwd, '.cortex', 'redaction.policy.json'); const files = p.files.map((f) => path.resolve(f));
+  const user = files.find((f) => f !== project || p.projectRevision === undefined);
+  return { policy: user ?? 'built in', revision: p.revision, rules: p.rules, ...(p.projectRevision !== undefined ? { projectFile: project, projectRevision: p.projectRevision } : {}), ...(p.invalid !== undefined ? { problem: p.invalid } : {}) };
+}
+export const formatPolicyInForce = (p: PolicyInForce): string => (p.problem !== undefined
+  ? `redaction policy: NOT USABLE (${p.problem}): nothing is sent to a hosted model or returned to an agent until it is fixed; rule set ${p.rules}`
+  : `redaction policy: ${p.policy}${p.revision === null ? '' : `, revision ${p.revision}`}${p.projectFile ? `; tightened by the project file ${p.projectFile}, revision ${p.projectRevision}` : ''}; rule set ${p.rules}`);
+
+/** The libraries whose folders this reader is not told: an agent's reader is a hosted model, and a library marked `sensitive` is named to it and said to be so, no more. Empty for a person. */
+export function hiddenLibraries(cfg: LibrarianConfig, reader: Reader): ReadonlySet<string> {
+  return new Set(reader.point === 'agent' ? cfg.corpora.filter((c) => c.sensitive === true).map((c) => c.id) : []);
+}
+/** A printed text without the folders of those libraries, wherever one still stands (a configuration file inside the folder, a note). */
+export function withoutFolders(text: string, cfg: LibrarianConfig, hidden: ReadonlySet<string>): string {
+  const folders = cfg.corpora.filter((c) => hidden.has(c.id)).flatMap((c) => [c.root, ...c.paths]).filter((x): x is string => typeof x === 'string' && x.length > 3).sort((a, b) => b.length - a.length);
+  return folders.reduce((t, f) => t.split(f).join('<sensitive library>'), text);
+}
+
+export const sourceKey = (h: Pick<Hit, 'corpus' | 'rel' | 'start'>): string => `${h.corpus}|${h.rel}|${h.start}`;
+
+/** What is known about ONE passage. Every route builds it here, from the same parts: its library (and whether that is marked sensitive), its path, the FULL heading path with every ancestor, its metadata, and what stood above it. */
+export function passageContext(p: { library: string; path: string; heading?: string; headingPath?: string[]; department?: string; documentClass?: string; sensitive?: boolean; above?: string }): ScanContext {
+  const headings = p.headingPath ?? (p.heading ? p.heading.split(' › ') : []);
+  return { library: p.library, path: p.path, ...(headings.length ? { headings } : {}), ...(p.department ? { department: p.department } : {}), ...(p.documentClass ? { documentClass: p.documentClass } : {}), ...(p.sensitive === true ? { librarySensitive: true } : {}), ...(p.above !== undefined ? { above: p.above } : {}) };
+}
+
+/** What is known about a passage: its library (and whether that library is marked sensitive), its path, headings and metadata. */
+export function hitContext(h: Pick<Hit, 'corpus' | 'rel' | 'heading' | 'loc' | 'meta'> & { [ABOVE]?: string }, corpus?: Pick<CorpusConfig, 'sensitive'>): ScanContext {
+  return passageContext({ library: h.corpus, path: h.rel, heading: h.heading, ...(h.loc?.headingPath ? { headingPath: h.loc.headingPath } : {}), ...(h.meta?.department ? { department: h.meta.department } : {}), ...(h.meta?.class ? { documentClass: h.meta.class } : {}), ...(corpus?.sensitive === true ? { sensitive: true } : {}), ...(h[ABOVE] !== undefined ? { above: h[ABOVE] } : {}) });
+}
+/** The context of what stands BESIDE a passage (its heading, citation, title): the labels above the passage are not labels over these. */
+export const beside = ({ headings: _h, above: _a, ...c }: ScanContext): ScanContext => c;
+
+/** Who a passage goes to: a reader, or a model at a destination. */
+export type Who = Reader | { model: Destination };
+/** A passage as a route holds it: its heading trail and its text, APART. A route that sends them as one string joins them after the guard, never before (the guard would read the trail as the passage's first line). */
+export interface PassageParts { heading?: string; text: string; /** (to a model) who reads what comes back: what they may not see has no way back */ reader?: Reader }
+export interface MaskedPassage { heading: string; text: string; /** it may not go there */ blocked?: true; /** no request may be made at all, and why */ refused?: string }
+/** WHAT IS MASKED IN A PASSAGE, for a reader or for a model: the ONE function every route calls (index-time embedding, rerank, the answer model, MCP, HTTP, the command line), with the context of `passageContext`. The text is
+ *  guarded with everything that stands above it; the heading is guarded as a heading, its own words only, one trail part at a time. */
+export function maskPassage(g: Guarding, who: Who, passage: PassageParts, context: ScanContext, source: string, tokens?: TokenMap): MaskedPassage {
+  let blocked: true | undefined; let refused: string | undefined;
+  const one = (text: string, c: ScanContext): string => {
+    if ('model' in who) { const r = forModel(g, who.model, text, c, source, tokens, passage.reader); refused ??= r.refused; blocked ||= r.blocked; return r.text; }
+    const r = forReader(g, who, text, c, source); if (r === null) { blocked = true; return ''; } return r;
+  };
+  const text = one(passage.text, context);
+  const heading = passage.heading ? passage.heading.split(' › ').map((part) => one(part, beside(context))).join(' › ') : '';
+  return { heading, text, ...(blocked ? { blocked } : {}), ...(refused !== undefined ? { refused } : {}) };
+}
+
+/** The citation of an extracted document, composed from parts that have passed the guard (the file's path, the heading trail, the sheet): undefined for a passage without one. */
+export function guardedCite(g: Guarding, who: Who, h: Pick<Hit, 'rel' | 'loc' | 'cite'>, context: ScanContext, source: string, tokens?: TokenMap): { cite: string; rel: string; loc: NonNullable<Hit['loc']> } | undefined {
+  if (h.cite === undefined || !h.loc) return undefined;
+  const part = (text: string): string => maskPassage(g, who, { text }, beside(context), source, tokens).text || '[WITHHELD]';
+  const rel = part(h.rel); const loc = { ...h.loc, ...(h.loc.headingPath ? { headingPath: h.loc.headingPath.map(part) } : {}), ...(h.loc.sheet !== undefined ? { sheet: part(h.loc.sheet) } : {}) };
+  return { cite: formatCite(rel, loc), rel, loc };
+}
+
+/** The passage as this reader may see it (text, heading, citation, metadata), or null when it is withheld. `rel` and `file` stay as they are, so the original can still be opened; the faces mask them in what they print. */
+export function guardHit(h: Hit, g: Guarding, reader: Reader, corpus?: Pick<CorpusConfig, 'sensitive'>, labels: FieldLabels = () => []): Hit | null {
+  if (off) return h;
+  const context = hitContext(h, corpus); const source = sourceKey(h);
+  const m = maskPassage(g, reader, { heading: h.heading, text: h.text }, context, source); if (m.blocked) return null;
+  const cited = guardedCite(g, reader, h, context, source);
+  const cite = cited ? composed(g, reader, cited.cite) : h.cite;
+  // the heading trail of an extracted document is text of the document too (it goes into hints and `open` records)
+  let open = h.open ? redactStrings(h.open, g, reader, source) : undefined;
+  if (open && cited) { const hint = openAt(cited.loc).hint; if (openAt(h.loc!).hint === h.open!.hint) open = { ...open, hint: composed(g, reader, hint) }; }
+  const kept = <T>(v: T): T => (typeof v === 'string' ? (alreadyMasked(g, reader, v) as T) : v && typeof v === 'object' ? (Object.values(v).forEach(kept), v) : v);
+  const meta = h.meta ? guardMeta(h.meta, g, reader, labels, context, source) : undefined;
+  // (provenance, placeholders and patternMiss are not guarded by field: the later string pass still reads them)
+  if (meta) for (const [k, v] of Object.entries(meta as Record<string, unknown>)) if (k !== 'provenance' && k !== 'placeholders' && k !== 'patternMiss') kept(v);
+  return { ...h, text: kept(m.text), heading: h.heading ? kept(m.heading) : h.heading, ...(cite !== undefined ? { cite } : {}), ...(h.loc && cited ? { loc: { ...h.loc, ...(cited.loc.headingPath ? { headingPath: cited.loc.headingPath } : {}) } } : {}), ...(open ? { open } : {}), ...(meta ? { meta } : {}) };
+}
+
+/** What was masked or withheld so far, or undefined when nothing was. */
+export const noticeOf = (g: Guarding): RedactionNotice | undefined => { const counts = g.tally.counts(); return isQuiet(counts) ? undefined : notice(counts, g.policy); };
+
+/** What the reader is told when every passage found was withheld. */
+export const withheldSentence = (g: Guarding): string => (g.policy.invalid !== undefined
+  ? `The passages found are withheld: the redaction policy cannot be used (${g.policy.invalid}).`
+  : 'The passages found are withheld from this reader (a library marked sensitive, or the redaction policy): an agent does not get them; a person gets them from the nexus-librarian command line.');

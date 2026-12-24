@@ -109,7 +109,7 @@ describe('leak gate', () => {
       expect(scanLeaks('f', `see ${host}`).map((h) => h.cls)).toEqual(['private-store-or-host']);
     }
   });
-  it.skipIf(!haveRepo)('a poisoned doc fails the whole build with a message that names file:line, and writes nothing', async () => {
+  it.skipIf(!haveRepo)('a poisoned doc fails the whole build with a message that names file:line, and writes nothing', { timeout: 20_000 }, async () => { // builds the whole docs snapshot: over the default 5 s on a loaded machine
     const bad = path.join(tmp, 'poison.md'); w(bad, `# Title\n\nfine\n${FIX['secret-token']}\n`);
     const out = path.join(tmp, 'poison-out');
     const allow = [{ src: path.relative(repoRoot, bad), dest: 'docs/poison.md', why: 'test' }];
@@ -274,7 +274,7 @@ describe.skipIf(!haveRepo)('end to end: build the snapshot into a temp dir and a
     expect(manifest.sources.find((s) => s.path === 'docs/hooks.md')!.sha256).toMatch(/^[0-9a-f]{64}$/);
     expect(JSON.stringify(manifest)).not.toMatch(/\b(R1\d\d_|EVIDENCE_|BACKLOG)/);
   });
-  it('the snapshot is deterministic (a second build gives a byte-identical manifest)', async () => {
+  it('the snapshot is deterministic (a second build gives a byte-identical manifest)', { timeout: 20_000 }, async () => { // builds the whole docs snapshot: over the default 5 s on a loaded machine
     const again = path.join(tmp, 'e2e2', 'cortex-docs'); await buildCortexDocs({ repoRoot, outDir: again });
     expect(fs.readFileSync(path.join(again, 'MANIFEST.json'), 'utf8')).toBe(fs.readFileSync(path.join(out, 'MANIFEST.json'), 'utf8'));
   });

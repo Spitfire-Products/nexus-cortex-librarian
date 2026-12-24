@@ -24,7 +24,7 @@ import { formatUnread, metaUnread } from './metaPhase.js';
 import { formatVisionReport, pageReadReport, type VisionReport } from './pageReadPhase.js';
 
 export interface LibraryStatus {
-  id: string; title: string; /** the folder it was made from (absent for a hand-written entry) */ root?: string; builtin?: true;
+  id: string; title: string; /** the folder it was made from (absent for a hand-written entry) */ root?: string; builtin?: true; /** only for an agent: a library marked sensitive; its folder, and everything that would name a path, is left out */ sensitive?: true;
   /** searched by a question asked from the working directory (no --corpus, no --all) */ inScope: boolean;
   /** searched from every directory: added with --everywhere, or a hand-written entry with no folder */ everywhere: boolean;
   /** files and passages in the stored index; null = not indexed yet (it is built on the first search) */ files: number | null; passages: number | null;
@@ -86,6 +86,7 @@ export function formatStatus(r: StatusReport): string {
   const n = r.registered; const idW = Math.max(...r.libraries.map((l) => l.id.length));
   const lines = [`${n} ${n === 1 ? 'library' : 'libraries'} registered; a question from ${r.cwd} searches ${r.searchedHere} of them.`];
   for (const l of r.libraries) {
+    if (l.sensitive) { lines.push(`  ${l.id.padEnd(idW)}  sensitive  in scope here: ${l.inScope ? 'yes' : 'no '}`); continue; }
     const where = l.builtin ? 'built-in docs' : l.root ? `root ${l.root}` : 'hand-written entry (no root)';
     const idx = l.files === null ? 'not indexed yet (built on the first search)' : `${l.files} files, ${l.passages} passages, indexed ${l.lastIndexed}`;
     const ot = formatOtherTypes(l.otherTypes);

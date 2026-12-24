@@ -18,7 +18,9 @@ import { applySgrepPath, configFiles, loadConfig, loadConfigFile, mergeConfigs, 
 import os from 'node:os';
 import { doctorReportAsync, type DoctorReport } from './doctor.js';
 import { LibrarianError } from './errors.js';
-import { isInside, openLibrary } from './library.js';
+import { isInside, openLibrary, openToReader } from './library.js';
+import { guardDocuments, guarding, type Reader, type Viewer } from './redaction.js';
+import type { RedactionNotice } from './redact/index.js';
 import { poolFor, refineBy } from './perDocument.js';
 import type { Hit } from './retrieve.js';
 import type { RerankInfo } from './rerank.js';
@@ -118,6 +120,7 @@ export interface SearchResult {
   /** present only when a configured neural embedding leg did not fully answer, or a configured reranker did not answer: what happened and what answered instead */ note?: string;
   /** present only when a top-level `rerank` block is configured: how the reranking went and the order the hits are in (`blend` = the fused top passages reordered by the reranker blended with the fused order, or, with `blendBy: "similarity"`, with their meaning similarity; `fused` = untouched, with `reason`) */ rerank?: RerankInfo;
   /** present only when document files in the searched libraries are not extracted yet (their text cannot be found until `refresh`) */ notExtracted?: NotExtracted[];
+  /** present only when something was masked or withheld by the redaction policy: counts by class and kind and one sentence, never a value */ redaction?: RedactionNotice;
   /** present only when a library that was not read matches the question clearly better: `{ corpus, file }` */ better?: { corpus: string; file: string };
   /** present only when a searched library has a `graph` block that is not switched off: the small graph of the things named in the passages (nodes found in a passage have `hit: true`) */ graph?: { nodes: GraphNode[]; edges: GraphEdge[] };
   /** present only with `graph`: the other documents that share the most things with the passages, best first (at most 8) */ related?: RelatedDoc[];
@@ -152,6 +155,8 @@ export interface AnswerBody {
 }
 /** The answer of `answer()`: the same as `nexus-librarian ask --json`, plus `query`. */
 export interface AnswerResult {
+  /** present only when something was masked or withheld by the redaction policy */
+  redaction?: RedactionNotice;
   /** the question as given */
   query: string;
   /** the answer text and how it was made */
@@ -343,6 +348,8 @@ export interface PrepareResult { id: string; /** runtime and version, `onnxrunti
 
 /** The options of `createLibrarian()`. */
 export interface LibrarianOptions {
+  /** Who reads what `search()` and `answer()` return. With it the passages are masked or withheld by the redaction policy for that reader (`person` = a key holder over HTTP, `agent` = a hosted model). Without it the passages are returned as they are: the caller is a program of this install. Requests to models are guarded either way. */
+  reader?: Reader;
   /** Advanced, for `"provider": "local"` (the built-in embedder): `workerFile` = where `embedWorker.js` is when the package's dist folder is not beside the running code (a bundled host); `runtimeFrom` = the file the "where the librarian is installed" lookup of onnxruntime-node starts from. The defaults are right for an installed package. */
   localEmbedder?: LocalOpts;
   /** The library ids this Librarian may see (exact equality: no patterns, no prefixes, no case folding). Every other library does not exist for it: it cannot be named, listed, searched, answered from,
@@ -494,8 +501,10 @@ export function createLibrarian(opts: LibrarianOptions = {}): Librarian {
   };
   /** The configuration this caller may see, at this moment (THE choke point: allow.ts). */
   const current = (): LibrarianConfig => restrictConfig(base(), allowed);
+  /** Who the graph is shown to, when a reader was named: its ids are derived from text (graphShield.ts). */
+  const viewer = (): Viewer | undefined => (opts.reader ? { g: guarding(env, here()), reader: opts.reader } : undefined);
   /** The options for the engine: scope, k, and (with `dedupe`) a wider candidate list and the dedupe step. */
-  const engine = (p: Parsed, scope: { all?: boolean; cwd?: string }, meta?: MetaFilter) => { const refine = refineBy(p.dedupe, p.perDocument); return { ...scope, ...(p.k ? { k: p.k } : {}), ...(p.lexical ? { lexical: true } : {}), ...(meta ? { meta } : {}), ...(refine ? { pool: poolFor(p.k ?? 6, p.perDocument), refine } : {}) }; };
+  const engine = (p: Parsed, scope: { all?: boolean; cwd?: string }, meta?: MetaFilter) => { const refine = refineBy(p.dedupe, p.perDocument); return { ...scope, ...(p.k ? { k: p.k } : {}), ...(p.lexical ? { lexical: true } : {}), ...(meta ? { meta } : {}), ...(refine ? { pool: poolFor(p.k ?? 6, p.perDocument), refine } : {}), ...(opts.reader ? { reader: opts.reader } : {}) }; };
 
   /** The libraries one call reads: everything visible by default (see the scope rule of the options), or the ones named by `corpus` / `filter.corpora`. A name that is not visible is `unknown_corpus`, denied or never registered alike. */
   const target = (cfg: LibrarianConfig, p: Parsed): LibrarianConfig => {
@@ -526,18 +535,19 @@ export function createLibrarian(opts: LibrarianOptions = {}): Librarian {
       const q = checkQuery(query); const p = parseOptions(o); const cfg = current(); const scoped = target(cfg, p);
       const lib = openLibrary(scoped, env, lo()); const scope = scopeOf(p); const plan = lib.plan(scope); const meta = metaOf(scoped, plan.searched.map((e) => e.id), p);
       const found = await lib.searchAsync(q, engine(p, scope, meta));
-      const better = p.lexical ? null : lib.better(q, found.hits, plan); const searched = plan.searched.map((e) => e.id);
-      const gv = lib.graph(found.hits, plan);   // (null without a usable `graph` block: no graph field at all)
-      return { query, hits: found.hits.map(toHit), searched, notSearched: plan.notSearched.map((e) => e.id), ...(found.note ? { note: found.note } : {}), ...(found.rerank ? { rerank: { ...found.rerank } } : {}), ...toNotExtracted(lib.pending(plan)), ...(better ? { better: { corpus: better.corpus, file: better.rel } } : {}), ...(gv ? { graph: gv.graph, related: gv.related, ...(gv.note ? { graphNote: gv.note } : {}) } : {}) };
+      let better = p.lexical ? null : lib.better(q, found.hits, plan); const searched = plan.searched.map((e) => e.id); const open = openToReader(scoped, searched, opts.reader);
+      if (better && !openToReader(scoped, [better.corpus], opts.reader).length) better = null;
+      const gv = lib.graph(found.hits, { ...plan, searched: plan.searched.filter((e) => open.includes(e.id)) }, viewer());   // (null without a usable `graph` block: no graph field at all)
+      return { query, hits: found.hits.map(toHit), searched, notSearched: plan.notSearched.map((e) => e.id), ...(found.note ? { note: found.note } : {}), ...(found.rerank ? { rerank: { ...found.rerank } } : {}), ...(found.redaction ? { redaction: found.redaction } : {}), ...toNotExtracted(lib.pending(plan)), ...(better ? { better: { corpus: better.corpus, file: better.rel } } : {}), ...(gv ? { graph: gv.graph, related: gv.related, ...(gv.note ? { graphNote: gv.note } : {}) } : {}) };
     }),
 
     answer: (query, o) => guard(async () => {
       const q = checkQuery(query); const p = parseOptions(o); const cfg = current(); const scoped = target(cfg, p);
       const lib = openLibrary(scoped, env, lo()); const scope = scopeOf(p); const meta = metaOf(scoped, lib.plan(scope).searched.map((e) => e.id), p);
       const reads = answerReads(scoped.answer); if (p.k === undefined && reads.passagesSet) p.k = reads.passages;   // (before `engine`: a dedupe widens its candidate list by the number of passages kept)
-      const r = await lib.ask(q, engine(p, scope, meta)); const gv = lib.graph(r.hits, r.plan);
+      const r = await lib.ask(q, engine(p, scope, meta)); const open = openToReader(scoped, r.plan.searched.map((e) => e.id), opts.reader); const gv = lib.graph(r.hits, { ...r.plan, searched: r.plan.searched.filter((e) => open.includes(e.id)) }, viewer());
       const searched = r.plan.searched.map((e) => e.id); const sources = r.answer.sources.map(toSource);
-      return { query, answer: { text: r.answer.text, mode: r.answer.mode, sources: r.answer.sources.map(toSource), ...(r.answer.note ? { note: r.answer.note } : {}) }, sources, hits: r.hits.map(toHit), searched, notSearched: r.plan.notSearched.map((e) => e.id), ...toNotExtracted(lib.pending(r.plan)), ...(r.better ? { better: { corpus: r.better.corpus, file: r.better.rel } } : {}), ...(r.note ? { note: r.note } : {}), ...(r.rerank ? { rerank: { ...r.rerank } } : {}), ...(gv ? { graph: gv.graph, related: gv.related, ...(gv.note ? { graphNote: gv.note } : {}) } : {}) };
+      return { query, answer: { text: r.answer.text, mode: r.answer.mode, sources: r.answer.sources.map(toSource), ...(r.answer.note ? { note: r.answer.note } : {}) }, sources, hits: r.hits.map(toHit), searched, notSearched: r.plan.notSearched.map((e) => e.id), ...toNotExtracted(lib.pending(r.plan)), ...(r.better ? { better: { corpus: r.better.corpus, file: r.better.rel } } : {}), ...(r.note ? { note: r.note } : {}), ...(r.rerank ? { rerank: { ...r.rerank } } : {}), ...(r.redaction ? { redaction: r.redaction } : {}), ...(gv ? { graph: gv.graph, related: gv.related, ...(gv.note ? { graphNote: gv.note } : {}) } : {}) };
     }),
 
     open: (hit) => guardSync((): OpenTarget => {
@@ -639,7 +649,7 @@ export function createLibrarian(opts: LibrarianOptions = {}): Librarian {
       const corpus = (o as { corpus?: unknown } | undefined)?.corpus; if (corpus !== undefined && (typeof corpus !== 'string' || corpus === '')) throw invalid('corpus must be a library id (a non-empty string).');
       const cfg = current(); if (corpus !== undefined && !cfg.corpora.some((c) => c.id === corpus)) throw unknownCorpusError(corpus, cfg);   // outside the allow-list or never registered: the same error
       const lib = openLibrary(cfg, env); if (!graphActive(cfg, env)) return { nodes: [], edges: [], documents: [], note: 'No entity graph is configured: add a "graph" block to the configuration and run refresh.' };
-      return lib.entity(ref.trim(), corpus !== undefined ? [corpus] : undefined);
+      return lib.entity(ref.trim(), corpus !== undefined ? [corpus] : undefined, viewer());
     }),
 
     related: (target, o) => guard(() => {
@@ -648,7 +658,7 @@ export function createLibrarian(opts: LibrarianOptions = {}): Librarian {
       const corpus = (o as { corpus?: unknown } | undefined)?.corpus; if (corpus !== undefined && (typeof corpus !== 'string' || corpus === '')) throw invalid('corpus must be a library id (a non-empty string).');
       const cfg = current(); if (corpus !== undefined && !cfg.corpora.some((c) => c.id === corpus)) throw unknownCorpusError(corpus, cfg);
       const lib = openLibrary(cfg, env); if (!graphActive(cfg, env)) return { found: false, graph: { nodes: [], edges: [] }, related: [], note: 'No entity graph is configured: add a "graph" block to the configuration and run refresh.' };
-      return lib.related(target.trim(), corpus !== undefined ? [corpus] : undefined);
+      return lib.related(target.trim(), corpus !== undefined ? [corpus] : undefined, viewer());
     }),
 
     close: () => guard(() => releaseLocalEmbedders(owner)),
@@ -666,7 +676,8 @@ export function createLibrarian(opts: LibrarianOptions = {}): Librarian {
         if ((fr as Record<string, unknown>)['meta'] !== undefined) filter = { meta: validateMetaFilter((fr as Record<string, unknown>)['meta'], f.names, 'filter.meta', f.dates) };
       }
       const sort = opt['sort']; if (sort !== undefined && typeof sort !== 'string' && (typeof sort !== 'object' || sort === null || Array.isArray(sort))) throw invalid('sort must be a field name or { by, dir }.');
-      return listDocuments(cfg, libs, env, { ...(filter ? { filter } : {}), ...(sort !== undefined ? { sort: sort as string | { by: string; dir?: 'asc' | 'desc' } } : {}) });
+      const rows = listDocuments(cfg, libs, env, { ...(filter ? { filter } : {}), ...(sort !== undefined ? { sort: sort as string | { by: string; dir?: 'asc' | 'desc' } } : {}) });
+      return opts.reader ? guardDocuments(rows, cfg, guarding(env, here()), opts.reader) : rows;
     }),
   };
 }

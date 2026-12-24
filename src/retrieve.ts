@@ -14,6 +14,7 @@ import { fallbackLabel, neuralHits, neuralNote, type NeuralCtx } from './neural.
 import { sgrepSearch } from './sgrep.js';
 import { buildIndex, indexPath, perf } from './store.js';
 import type { DocumentMeta } from './metaTypes.js';
+import { ABOVE, aboveOf } from './carry.js';
 
 const headCache = new Map<string, boolean>();
 function headerMatches(file: string, pattern: string): boolean {
@@ -30,7 +31,9 @@ function bm25For(chunks: Chunk[], corpus: CorpusConfig): Bm25 {
 
 /** 0.13.1: the meaning similarity the neural leg gave a passage, carried on a hit for a `rerank` block with `blendBy: "similarity"`. A symbol: it is copied with the hit and is in no output. 0 = the leg answered and did not score the passage; absent = no neural leg answered for its library. */
 export const SIMILARITY = Symbol('nexus-librarian.similarity');
-export interface Hit { [SIMILARITY]?: number; n: number; corpus: string; file: string; rel: string; heading: string; start: number; end: number; text: string; score: number; via: Array<'bm25' | 'semantic'>; /** share (0..1) of the question's rarity mass the passage's own words cover (0 = found by meaning only) */ cover: number; /** only a passage of an extracted document (docx, xlsx, pdf, csv): page / sheet range / heading path in the original; `file` is then the original and start/end are lines of its extracted text */ loc?: ChunkLoc; /** only with `loc`: the citation to show, e.g. `Quality Manual.pdf, p.7` */ cite?: string; /** only with `loc`: where to open the original (file, page or sheet and range, one sentence for a person) */ open?: OpenAt; /** only set by the programmatic API's dedupe by file-name stem: the relative paths of the sibling files (X.docx / X.pdf) that were folded into this hit */ alsoIn?: string[]; /** only when a `metadata` block applies to the library and the document was read by `index` / `refresh`: its document metadata */ meta?: DocumentMeta; /** only a passage that a reranker let into the list although the 0.11.1 admission rule would not (a neural score under `semanticMin`, or found only by the second word pass): `rerank`. Absent everywhere else. */ admittedBy?: 'rerank'; /** only when a `rerank` block is configured and the passage was one of the fused top passages the reranker scored: the reranker's own score (its scale is the endpoint's: 0 to 1 or a logit; only the order of the scores means something). `score` stays the fused score. */ rerankScore?: number; }
+/** a passage's hit carries what stood above it in its document (carry.ts), for the redaction rules */
+const carried = (chunks: Chunk[], c: Chunk): { [ABOVE]?: string } => { const above = aboveOf(chunks, c); return above === undefined ? {} : { [ABOVE]: above }; };
+export interface Hit { [SIMILARITY]?: number; [ABOVE]?: string; n: number; corpus: string; file: string; rel: string; heading: string; start: number; end: number; text: string; score: number; via: Array<'bm25' | 'semantic'>; /** share (0..1) of the question's rarity mass the passage's own words cover (0 = found by meaning only) */ cover: number; /** only a passage of an extracted document (docx, xlsx, pdf, csv): page / sheet range / heading path in the original; `file` is then the original and start/end are lines of its extracted text */ loc?: ChunkLoc; /** only with `loc`: the citation to show, e.g. `Quality Manual.pdf, p.7` */ cite?: string; /** only with `loc`: where to open the original (file, page or sheet and range, one sentence for a person) */ open?: OpenAt; /** only set by the programmatic API's dedupe by file-name stem: the relative paths of the sibling files (X.docx / X.pdf) that were folded into this hit */ alsoIn?: string[]; /** only when a `metadata` block applies to the library and the document was read by `index` / `refresh`: its document metadata */ meta?: DocumentMeta; /** only a passage that a reranker let into the list although the 0.11.1 admission rule would not (a neural score under `semanticMin`, or found only by the second word pass): `rerank`. Absent everywhere else. */ admittedBy?: 'rerank'; /** only when a `rerank` block is configured and the passage was one of the fused top passages the reranker scored: the reranker's own score (its scale is the endpoint's: 0 to 1 or a logit; only the order of the scores means something). `score` stays the fused score. */ rerankScore?: number; }
 
 /** sgrep reads the files as they are on disk, front matter included: a match that lies wholly in the front matter of a Markdown file is no match (it would otherwise stand for the file's first passage). The file is read only for a match that ends before the first passage begins. */
 function inFrontMatter(h: { file: string; end: number }, first: Chunk | undefined): boolean {
@@ -84,7 +87,7 @@ export function search(corpus: CorpusConfig, query: string, k: number, storeDir:
   const semOnlyMin = corpus.semanticOnlyMin ?? Number(env['LIBRARIAN_SEM_ONLY_MIN'] ?? 0.50);   // a neighbour the words do not also support must clear a higher bar (off-topic questions topped out at 0.325 on the lever reference)
   return [...score.values()].filter((e) => e.via.has('bm25') || e.sem >= semOnlyMin).map((e) => ({ ...e, s: e.s * wt(e.chunk) })).sort((a, b) => b.s - a.s).slice(0, k).map((e, i) => ({
     n: i + 1, corpus: corpus.id, file: e.chunk.loc?.src ?? e.chunk.file, rel: relTo(roots, e.chunk.loc?.src ?? e.chunk.file), heading: e.chunk.heading, start: e.chunk.start, end: e.chunk.end,
-    text: e.chunk.text, score: Math.round(e.s * 1e5) / 1e5, via: [...e.via], cover: e.cover,
+    ...carried(idx.chunks, e.chunk), text: e.chunk.text, score: Math.round(e.s * 1e5) / 1e5, via: [...e.via], cover: e.cover,
     ...(e.chunk.loc ? locFields(corpus, storeDir, roots, e.chunk.loc) : {}),
     ...metaOf(mo, e.chunk),
   }));
@@ -155,6 +158,7 @@ export async function searchAsync(corpus: CorpusConfig, cfg: LibrarianConfig, qu
   const sims = cfg.rerank?.blendBy === 'similarity' && neural?.outcome.state === 'ok' ? new Map(neural.hits.map((h) => [h.chunk.id, h.score] as const)) : null;
   const toHit = (e: (typeof admitted)[number], i: number): Hit => ({
     ...(sims ? { [SIMILARITY]: sims.get(e.chunk.id) ?? 0 } : {}),
+    ...carried(idx.chunks, e.chunk),
     n: i + 1, corpus: corpus.id, file: e.chunk.loc?.src ?? e.chunk.file, rel: relTo(roots, e.chunk.loc?.src ?? e.chunk.file), heading: e.chunk.heading, start: e.chunk.start, end: e.chunk.end,
     text: e.chunk.text, score: Math.round(e.s * 1e5) / 1e5, via: [...e.via], cover: e.cover,
     ...(e.chunk.loc ? locFields(corpus, storeDir, roots, e.chunk.loc) : {}),

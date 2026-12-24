@@ -1,4 +1,5 @@
 import type { CorpusConfig, LibrarianConfig } from './config.js';
+import type { Viewer } from './redaction.js';
 import { type EntityResult, type GraphView, type RelatedResult } from './graphTypes.js';
 import type { Hit } from './retrieve.js';
 export declare const VIEW_HIT_NODES = 24;
@@ -15,8 +16,8 @@ export declare function graphLibraries(cfg: LibrarianConfig, env: NodeJS.Process
 }>;
 export declare const graphActive: (cfg: LibrarianConfig, env?: NodeJS.ProcessEnv) => boolean;
 /** The graph and related documents for the passages a search returned. null = no searched library has a usable `graph` block (the result carries no graph fields at all). A searched library with a block but no usable graph adds a `note`. */
-export declare function graphForHits(cfg: LibrarianConfig, store: string, env: NodeJS.ProcessEnv, hits: readonly Hit[], searched: readonly string[]): GraphView | null;
+export declare function graphForHits(cfg: LibrarianConfig, store: string, env: NodeJS.ProcessEnv, hits: readonly Hit[], searched: readonly string[], viewer?: Viewer): GraphView | null;
 /** One entity of the libraries in `libs`, by id (`<library>:<kind>:<name>`) or by name (a name, an alias, an abbreviation). Several candidates: `matches`, no `entity`. Nothing found (or an id of a library not in `libs`): the empty result. */
-export declare function entityOf(cfg: LibrarianConfig, store: string, env: NodeJS.ProcessEnv, ref: string, only?: readonly string[]): EntityResult;
+export declare function entityOf(cfg: LibrarianConfig, store: string, env: NodeJS.ProcessEnv, ref: string, only?: readonly string[], viewer?: Viewer): EntityResult;
 /** What `related` was given: a document (`<library>:<path inside the library>`, or the path alone), optionally followed by `:<line>` or `:<first>-<last>` to name one passage. */
-export declare function relatedOf(cfg: LibrarianConfig, store: string, env: NodeJS.ProcessEnv, target: string, only?: readonly string[]): RelatedResult;
+export declare function relatedOf(cfg: LibrarianConfig, store: string, env: NodeJS.ProcessEnv, target: string, only?: readonly string[], viewer?: Viewer): RelatedResult;
