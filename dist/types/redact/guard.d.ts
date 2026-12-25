@@ -1,5 +1,5 @@
-/** `guard`: what may pass from a text to a point, and the notice that says what was done. A result holds the safe text, counts and positions; never a matched value. */
 import { type Policy } from './policy.js';
+import { type Clearance, type Cleared, type Opener } from './openers.js';
 import type { Action, ClassCounts, Counts, DataClass, Destination, Finding, Point, PointName, ScanContext } from './types.js';
 /** Placeholders this process can map back, `[PERSONAL:phone:A]` or `[SECRET:access-code:A]` (letters, never digits): personal details and the short codes a person may see. A sure secret never gets one. The map lives in memory only: it is not serialised. */
 export interface TokenMap {
@@ -23,7 +23,10 @@ export interface RedactionNotice {
     rulesVersion: string;
     masked: ClassCounts;
     blocked: number;
-    sentence: string;
+    sentence: string; /** the lead-ins that opened a list (redactText) */
+    openers?: Opener[]; /** what a named person's clearance lifted (redactText) */
+    cleared?: Cleared[]; /** only where a policy handed over by the caller cannot be used: why, naming its field */
+    problem?: string;
 }
 /** The sentence and the machine object; undefined when nothing was masked or withheld. */
 export declare function notice(counts: Counts, policy?: Policy): RedactionNotice | undefined;
@@ -35,6 +38,10 @@ export interface GuardOptions {
         point: Point;
         role?: string;
     };
+    /** say which lead-ins opened a list (`openers`), and do not apply what exists only because of a sentence a named person cleared. Only a caller who renders a text asks for this: no route of the librarian does */ openers?: {
+        cleared?: readonly Clearance[];
+    };
+    /** the lines that stand directly above the text in its document. READ FOR SCOPE ONLY: never returned, never counted, and the places of the findings are places in the text */ before?: string;
 }
 export interface GuardResult {
     /** the text that may pass */ text: string;
@@ -44,6 +51,8 @@ export interface GuardResult {
     /** places and rule names, never values */ findings: Finding[];
     /** only for `refuse`: what and why, never a value */ reason?: string;
     restore(answer: string): string;
+    openers?: Opener[];
+    cleared?: Cleared[];
 }
 /** Which row of the table a call means. `model` (and `hosted` / `local`) are decided by the destination: only an in-process engine or a listed host:port is local. */
 export declare function resolvePoint(policy: Policy, point: Point, destination: Destination | undefined): PointName;

@@ -15,7 +15,7 @@ const MAX = 1200;
 const MD_HEADING = /^(#{1,6})\s+(.*\S)\s*#*\s*$/;
 const ADOC_HEADING = /^(={1,6})\s+(.*\S)\s*$/;   // AsciiDoc `= Title`, `== Section` (a set-up corpus can hold .adoc files)
 
-function stripHtml(src: string): string {
+export function stripHtml(src: string): string {
   return src.replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<style[\s\S]*?<\/style>/gi, ' ')
     .replace(/<h([1-6])[^>]*>([\s\S]*?)<\/h\1>/gi, (_m, l, t) => '\n' + '#'.repeat(Number(l)) + ' ' + String(t).replace(/<[^>]+>/g, '') + '\n')
     .replace(/<\/(p|div|li|tr|br)>/gi, '\n').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/[ \t]+/g, ' ');

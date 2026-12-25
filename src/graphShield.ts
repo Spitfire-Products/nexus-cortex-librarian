@@ -13,6 +13,7 @@ import { relTo } from './retrieve.js';
 import { indexPath, readIndexFile } from './store.js';
 import { chunkKeys } from './vectors.js';
 import { aboveOf } from './carry.js';
+import { withinOf } from './wholeDocument.js';
 
 /** The form of an opaque id; a stored id has three parts (`<library>:<kind>:<name>`). */
 export const OPAQUE_ID = /^(?:[^:]+:)?entity-[0-9a-f]{12}$/;
@@ -51,8 +52,8 @@ export function shieldOf(L: ShieldedGraph, store: string, viewer: Viewer, known?
   const context = (p?: Chunk) => { if (!p) return { library: L.c.id }; let c = contexts.get(p); if (!c) contexts.set(p, (c = contextOf(p))); return c; };
   const contextOf = (p: Chunk) => {
     const file = p.loc?.src ?? p.file; const m = (meta === undefined ? (meta = metaView(store, L.c.id)) : meta)?.docs.get(file);
-    all(); const above = aboveOf(inOrder, p);
-    return passageContext({ library: L.c.id, path: relTo(L.c.paths, file), heading: p.heading, ...(p.loc?.headingPath ? { headingPath: p.loc.headingPath } : {}), ...(m?.department ? { department: m.department } : {}), ...(m?.class ? { documentClass: m.class } : {}), ...(above !== undefined ? { above } : {}) });
+    all(); const above = aboveOf(inOrder, p); const within = withinOf(inOrder, p);
+    return passageContext({ library: L.c.id, path: relTo(L.c.paths, file), heading: p.heading, ...(p.loc?.headingPath ? { headingPath: p.loc.headingPath } : {}), ...(m?.department ? { department: m.department } : {}), ...(m?.class ? { documentClass: m.class } : {}), ...(above !== undefined ? { above } : {}), ...(within ? { within } : {}) });
   };
   type Spans = ReturnType<typeof maskedSpans>;
   let keyOfPassage: Map<Chunk, string> | undefined;

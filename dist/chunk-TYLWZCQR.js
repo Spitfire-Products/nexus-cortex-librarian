@@ -682,10 +682,10 @@ function applySgrepPath(cfg, explicit) {
     if (c.semantic === false) return c;
     const own = typeof c.semantic === "object" && c.semantic ? c.semantic : {};
     const ownHint = sgrepHintOf(c);
-    const path22 = explicit ?? ownHint?.path ?? top;
-    if (!path22) return c;
+    const path23 = explicit ?? ownHint?.path ?? top;
+    if (!path23) return c;
     const from = explicit ? "option" : ownHint ? ownHint.from : topFrom;
-    return { ...c, semantic: { ...own, sgrepPath: path22, sgrepFrom: from } };
+    return { ...c, semantic: { ...own, sgrepPath: path23, sgrepFrom: from } };
   });
   return { ...cfg, corpora, ...top ? { semantic: { ...cfg.semantic, sgrepPath: top, sgrepFrom: topFrom } } : {} };
 }
@@ -772,13 +772,13 @@ function loadConfig(env = process.env, cwd = process.cwd(), builtinDir = void 0,
   return restrictConfig(applySgrepPath(assemble(m, corpora)), allowedCorpora);
 }
 function loadConfigFile(file, env = process.env, allowedCorpora = void 0) {
-  let doc;
+  let doc2;
   try {
-    doc = JSON.parse(fs.readFileSync(file, "utf8"));
+    doc2 = JSON.parse(fs.readFileSync(file, "utf8"));
   } catch (e) {
     throw new LibrarianError("failed", `Cannot read the configuration file ${file} (${e.code === "ENOENT" ? "not found" : e instanceof SyntaxError ? "not valid JSON" : e.code ?? "unreadable"}).`);
   }
-  if (!doc || typeof doc !== "object" || Array.isArray(doc)) throw new LibrarianError("failed", `Cannot read the configuration file ${file} (not a JSON object).`);
+  if (!doc2 || typeof doc2 !== "object" || Array.isArray(doc2)) throw new LibrarianError("failed", `Cannot read the configuration file ${file} (not a JSON object).`);
   const m = mergeFiles([file], env);
   return restrictConfig(applySgrepPath(assemble(m, [...m.corpora.values()])), allowedCorpora);
 }
@@ -1624,9 +1624,9 @@ var forgetPdfCopyView = (storeDir, corpusId) => {
 };
 
 // src/redaction.ts
-import fs6 from "node:fs";
+import fs7 from "node:fs";
 import os3 from "node:os";
-import path8 from "node:path";
+import path9 from "node:path";
 
 // src/redact/rules.ts
 var RULES_VERSION = "nexus.redact.rules/1";
@@ -1857,6 +1857,19 @@ var AUTH_HEADER = /\b(?:proxy-)?authorization["']?\s*[:=]\s*["']?(?:(?:bearer|ba
 var KEY_HEADER = /\bx-(?:api-key|goog-api-key|auth-token)["']?\s*[:=]\s*["']?((?=[A-Za-z0-9._~+/=-]*\d)[A-Za-z0-9._~+/=-]{8,})/i;
 var BASIC_HEADER = /\b(?:proxy-)?authorization["']?\s*[:=]\s*["']?basic[ \t]{1,4}([^\s"'<>…]{8,400})/i;
 var BEARER = /\bbearer\s+((?=[A-Za-z0-9._~+/=-]*\d)(?=[A-Za-z0-9._~+/=-]*[A-Za-z])[A-Za-z0-9._~+/=-]{16,})/i;
+var BARE_AFTER_WORD = /(?<![A-Za-z0-9])(token|bearer|secret|(?:api|access|secret|private|licen[cs]e)[ _-]?key)[ \t]{1,40}([A-Za-z0-9+/=_-]{32,})(?![A-Za-z0-9+/=_-])/i;
+var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function bareTokens(text2, out) {
+  each(BARE_AFTER_WORD, text2, (m) => {
+    const word = m[1].toLowerCase();
+    const v = m[2];
+    const end = m.index + m[0].length;
+    const start = end - v.length;
+    if (!/[A-Za-z]/.test(v) || !/\d/.test(v) || /^[/-]/.test(v) || PLACEHOLDER_KEY.test(v) || VARIABLE_NAME.test(v) || /^\.[a-z]{1,5}(?![A-Za-z0-9])/.test(text2.slice(end, end + 7))) return;
+    if (!UUID.test(v) && !v.split(/[-_]/).some((piece) => piece.length >= 20)) return;
+    out.push({ class: "secret", kind: /token|bearer/.test(word) ? "token" : "api-key", rule: "secret.labelled", start, end });
+  });
+}
 var prose = lazy(() => new Set("to the a an is are and or of for in on by at with from as if it this that your you be been being not no can will must may should has have had when which who see required needed protected protection used set changed entered requested correct incorrect wrong lost forgotten displayed shown enabled disabled contact ask refer obtain request provided available kept stored issued held given sent listed found located managed reset updated rotated same unique their our his her its none na tbd blank leave empty unknown different confidential secret sensitive private never always only also then than so but per via using use uses should would could might do does did done any all each every other another new old current previous there here where what how why yes optional mandatory default custom strong weak long short valid invalid expired active inactive".split(/\s+/)));
 var DESCRIBING = /(?:ed|ing|able|ible|al|ive|ous|ly|ent|ant|ful|less|ic|ary|tion|ment)$/i;
 var INSTRUCTION = /^(?:see|ask|rotate|change|use|enter|set|keep|contact|store|request|never|do|choose|create|update|reset|write|replace|type)$/i;
@@ -2123,7 +2136,7 @@ function pairedPassword(open, from) {
   if (v.length < 4 || !notAWord(v) || v.includes("://") || UNIT_FIGURE.test(v) || DATE_OR_TIME.test(v) || NOT_SECRET.test(v) || BLANK2.test(v) || PLACEHOLDER_VALUE.test(v) || VARIABLE_NAME.test(v) || CODE_TEXT.test(v)) return void 0;
   return last;
 }
-function valuePieces(body, code, read) {
+function valuePieces(body, code, read2) {
   const text2 = body.length > 400 ? body.slice(0, 400) : body;
   const open = text2.includes("(") ? text2.replace(/\([^()]{0,200}\)/g, (m) => " ".repeat(m.length)) : text2;
   const seps = [];
@@ -2166,7 +2179,7 @@ function valuePieces(body, code, read) {
     }
   }
   const free = (p) => !out.some((o) => p.start < o.end && p.end > o.start);
-  if ((read || !out.length) && body.length <= 160 && !body.includes("://")) {
+  if ((read2 || !out.length) && body.length <= 160 && !body.includes("://")) {
     const cut2 = Math.max(body.lastIndexOf(":"), body.lastIndexOf("="), body.lastIndexOf(" - "), body.lastIndexOf(" \u2013 "), body.lastIndexOf(" \u2014 "));
     if (cut2 >= 0) {
       const tail3 = body.slice(cut2 + 1).replace(/^[ \t\-–—]+/, "");
@@ -2176,7 +2189,7 @@ function valuePieces(body, code, read) {
       }
     }
   }
-  if (read && name2 && /^[-–—/]$/.test(name2.mark)) {
+  if (read2 && name2 && /^[-–—/]$/.test(name2.mark)) {
     const own = seps.find((x) => !/^[-–—/]$/.test(x.mark));
     if (own && words(name2.end, own.at) <= 8) {
       const v = at(own.end);
@@ -2192,12 +2205,12 @@ function valuePieces(body, code, read) {
     if (!v || !free(v)) break;
     out.push(v);
   }
-  if (read && !code && (name2 || read === "cell")) {
-    const p = pairedPassword(open, read === "cell" && !name2 ? 0 : name2.end);
+  if (read2 && !code && (name2 || read2 === "cell")) {
+    const p = pairedPassword(open, read2 === "cell" && !name2 ? 0 : name2.end);
     if (p && free(p)) out.push(p);
   }
-  if (read && !code && (name2 || read === "cell")) {
-    for (const p of strongPieces(body, read === "cell" ? 0 : name2.end)) if (free(p)) out.push(p);
+  if (read2 && !code && (name2 || read2 === "cell")) {
+    for (const p of strongPieces(body, read2 === "cell" ? 0 : name2.end)) if (free(p)) out.push(p);
   }
   return out;
 }
@@ -2341,7 +2354,7 @@ function lineReader(text2, code, push, sure = false) {
       found++;
     }
   };
-  const read = (line, lineAt2, after5) => {
+  const read2 = (line, lineAt2, after5) => {
     if (!line.trim() || HEADING_LINE.test(line) || SETEXT_UNDER.test(line)) return;
     if (line.trimStart().startsWith("|")) {
       if (SEPARATOR_LINE.test(line)) return;
@@ -2360,7 +2373,7 @@ function lineReader(text2, code, push, sure = false) {
     const mark = LIST_ITEM2.exec(line)?.[0] ?? /^[ \t]{0,12}(?:>[ \t]{0,4})?/.exec(line)[0];
     take(trimTail(line.slice(mark.length)), lineAt2 + mark.length);
   };
-  return { read, found: () => found };
+  return { read: read2, found: () => found };
 }
 var USER_LIKE = /(?<![A-Za-z])(?:admin|administrator|user\d{0,3}|username|root|operator|service|guest|login|superuser|supervisor|engineer|maintenance|sysadmin|dba|manager|technician|hmi|plc|panel|server|router|switch|database|db|vpn|wi-?fi|account)(?![A-Za-z])/i;
 var SETEXT_UNDER = /^[ \t]{0,3}(?:={3,}|-{3,})[ \t]*\r?$/;
@@ -2857,6 +2870,7 @@ function patternSpans(text2, allow = {}, inCardColumn = () => false) {
     const [start, end] = groupSpan(m, 1, 1);
     if (!/^\$\{?|^\*+$|^<|^\[SECRET/.test(m[1]) && !PLACEHOLDER_VALUE.test(m[1])) out.push({ class: "secret", kind: "password", rule: "secret.url-password", start, end });
   });
+  if (text2.length >= 36 && /token|bearer|secret|key/i.test(text2)) bareTokens(text2, out);
   if (/authorization|bearer|x-/i.test(text2)) for (const re of [AUTH_HEADER, BASIC_HEADER, KEY_HEADER, BEARER]) each(re, text2, (m) => {
     const [start, end] = groupSpan(m);
     out.push({ class: "secret", kind: "token", rule: "secret.auth-header", start, end });
@@ -2904,17 +2918,17 @@ var isTexts = (v) => Array.isArray(v) && v.every(isText);
 var ACTIONS = Object.keys(STRICTNESS);
 var HOST_PORT = /^(?:\[[0-9a-fA-F:.]+\]|[A-Za-z0-9][A-Za-z0-9._-]*):\d{1,5}$/;
 var DAY = /^\d{4}-\d{2}-\d{2}/;
-function policyProblems(doc) {
+function policyProblems(doc2) {
   const out = [];
-  if (!isObject(doc)) return ["the file is not a JSON object"];
+  if (!isObject(doc2)) return ["the file is not a JSON object"];
   const only = (o, keys, at) => {
     if (Object.keys(o).some((k) => !keys.includes(k))) out.push(`${at} has a field that is not part of the schema (allowed: ${keys.join(", ")})`);
   };
-  only(doc, ["$schema", "schema", "revision", "rules", "actions", "hostedProviders", "localModels", "labels", "exceptions", "roles", "allow", "pictures"], "the file");
-  if (doc["schema"] !== POLICY_SCHEMA) out.push(`schema must be "${POLICY_SCHEMA}"`);
-  if (!Number.isInteger(doc["revision"]) || doc["revision"] < 0) out.push("revision must be a whole number");
-  if (doc["rules"] !== void 0 && doc["rules"] !== RULES_VERSION) out.push(`rules must be "${RULES_VERSION}" (this version knows no other rule set)`);
-  const actions = doc["actions"];
+  only(doc2, ["$schema", "schema", "revision", "rules", "actions", "hostedProviders", "localModels", "labels", "exceptions", "roles", "allow", "pictures"], "the file");
+  if (doc2["schema"] !== POLICY_SCHEMA) out.push(`schema must be "${POLICY_SCHEMA}"`);
+  if (!Number.isInteger(doc2["revision"]) || doc2["revision"] < 0) out.push("revision must be a whole number");
+  if (doc2["rules"] !== void 0 && doc2["rules"] !== RULES_VERSION) out.push(`rules must be "${RULES_VERSION}" (this version knows no other rule set)`);
+  const actions = doc2["actions"];
   if (actions !== void 0) {
     if (!isObject(actions)) out.push("actions must be an object: point, then class, then action");
     else for (const [point, byClass] of Object.entries(actions)) {
@@ -2925,9 +2939,9 @@ function policyProblems(doc) {
       for (const [cls, a] of Object.entries(byClass)) if (!CLASSES.includes(cls) || !ACTIONS.includes(a)) out.push(`actions.${point} must map a class (${CLASSES.join(", ")}) to an action (${ACTIONS.join(", ")})`);
     }
   }
-  if (doc["hostedProviders"] !== void 0 && !isTexts(doc["hostedProviders"])) out.push("hostedProviders must be a list of names");
-  if (doc["localModels"] !== void 0 && (!isTexts(doc["localModels"]) || !doc["localModels"].every((x) => HOST_PORT.test(x)))) out.push("localModels must be a list of host:port");
-  const labels = doc["labels"];
+  if (doc2["hostedProviders"] !== void 0 && !isTexts(doc2["hostedProviders"])) out.push("hostedProviders must be a list of names");
+  if (doc2["localModels"] !== void 0 && (!isTexts(doc2["localModels"]) || !doc2["localModels"].every((x) => HOST_PORT.test(x)))) out.push("localModels must be a list of host:port");
+  const labels = doc2["labels"];
   if (labels !== void 0) {
     if (!Array.isArray(labels)) out.push("labels must be a list");
     else labels.forEach((l, i) => {
@@ -2951,7 +2965,7 @@ function policyProblems(doc) {
       }
     });
   }
-  const exceptions = doc["exceptions"];
+  const exceptions = doc2["exceptions"];
   if (exceptions !== void 0) {
     if (!Array.isArray(exceptions)) out.push("exceptions must be a list");
     else exceptions.forEach((e, i) => {
@@ -2969,9 +2983,9 @@ function policyProblems(doc) {
       if (e["expiry"] !== void 0 && (!isText(e["expiry"]) || !DAY.test(e["expiry"]) || Number.isNaN(Date.parse(e["expiry"])))) out.push(`exceptions[${i}].expiry must be a date, YYYY-MM-DD`);
     });
   }
-  const roles = doc["roles"];
+  const roles = doc2["roles"];
   if (roles !== void 0 && (!isObject(roles) || !Object.values(roles).every(isTexts))) out.push("roles must map a role to a list of classes or label names");
-  const allow = doc["allow"];
+  const allow = doc2["allow"];
   if (allow !== void 0) {
     if (!isObject(allow)) out.push("allow must be an object");
     else {
@@ -2982,7 +2996,7 @@ function policyProblems(doc) {
       }
     }
   }
-  const pictures = doc["pictures"];
+  const pictures = doc2["pictures"];
   if (pictures !== void 0) {
     if (!isObject(pictures)) out.push("pictures must be an object");
     else {
@@ -3360,6 +3374,148 @@ function scan(text2, context = {}, options = {}) {
   const kept2 = found.filter((f) => f.end > f.start && !meets(f) && !(f.class === "personal" && phrases.has(text2.slice(f.start, f.end).toLowerCase())));
   if (context.librarySensitive === true && text2.length) kept2.push({ class: "sensitive", kind: "library", rule: "library.sensitive", start: 0, end: text2.length });
   return kept2.sort((a, b) => a.start - b.start || b.end - a.end);
+}
+
+// src/redact/contents.ts
+var LEAST = 3;
+var GAP = 200;
+var FRONT = 100;
+var NUMBER = /^(?:(?:chapter|section)[ \t]+)?((?:\d{1,3}|[A-Z](?=\.\d))(?:\.\d{1,3}){0,5})(?![\p{L}\p{N}])[.)]?(?:[ \t]+|$)/iu;
+var BACK_MATTER = /^(?:appendix|annex)(?![\p{L}])/iu;
+var BULLET = /^(?:[-*+•][ \t]+)/;
+var HEADING = /^[ \t]{0,3}(#{1,6})[ \t]+(.*)$/;
+var PROOF_HEADING = /^(?:table of contents|contents|index)$/i;
+var UNDERLINE = /^[ \t]{0,3}(?:={3,}|-{3,})[ \t]*$/;
+var leader = (c) => c === " " || c === "	" || c === "." || c === "\u2026" || c === "\xB7" || c === "\xA0";
+function entryOf(line, at, index) {
+  if (line.length > 300) return void 0;
+  let end = line.length;
+  while (end > 0 && /\s/.test(line[end - 1])) end--;
+  let from = end;
+  while (from > 0 && line.charCodeAt(from - 1) >= 48 && line.charCodeAt(from - 1) <= 57) from--;
+  const digits = end - from;
+  if (digits < 1 || digits > 4 || digits > 1 && line[from] === "0") return void 0;
+  let cut2 = from;
+  let dots = 0;
+  let gap = false;
+  while (cut2 > 0 && leader(line[cut2 - 1])) {
+    const c = line[--cut2];
+    if (c === ".") dots++;
+    else gap = true;
+  }
+  if (!gap && dots < 2) return void 0;
+  let head = line.slice(0, cut2).trim().replace(BULLET, "");
+  if (!head || head.startsWith("|") || head.startsWith("#") || head.includes("=")) return void 0;
+  const m = NUMBER.exec(head);
+  const number = m ? m[1].split(".") : void 0;
+  if (m) head = head.slice(m[0].length);
+  const title = head.trim();
+  if (title.length > 150 || !new RegExp(`^["'\u201C(\\[]?\\p{L}`, "u").test(title) || /[:\-–—]$/.test(title)) return void 0;
+  return { line: index, title, ...number ? { number } : {}, page: Number(line.slice(from, end)), start: at + from, end: at + end };
+}
+function follows(a, b) {
+  const ones = (from) => b.slice(from).every((x) => x === "1" || x === "0");
+  if (b.length > a.length && a.every((x, i) => x === b[i]) && ones(a.length)) return true;
+  for (let k = 0; k < a.length && k < b.length; k++) {
+    const next = /^\d+$/.test(a[k]) ? String(Number(a[k]) + 1) : String.fromCharCode(a[k].charCodeAt(0) + 1);
+    if (a.slice(0, k).every((x, i) => x === b[i]) && b[k] === next && ones(k + 1)) return true;
+  }
+  return false;
+}
+function numberedInSequence(entries) {
+  let last;
+  let deep = 0;
+  for (const e of entries) {
+    if (!e.number) {
+      if (BACK_MATTER.test(e.title)) continue;
+      return false;
+    }
+    if (last && !follows(last, e.number)) return false;
+    last = e.number;
+    if (e.number.length >= 2) deep++;
+  }
+  return deep >= 2;
+}
+var plain = (s) => s.replace(/^[ \t]*(?:#{1,6}[ \t]+)?(?:\*\*|__)?/, "").replace(NUMBER, "").replace(/[ \t#*_.:;,]+$/, "").replace(/\s+/g, " ").toLowerCase();
+function contentsPages(text2, headings = []) {
+  if (headings.some((h) => headingLabel(h) !== void 0)) return [];
+  const lines = text2.split("\n");
+  const offsets = [];
+  let at = 0;
+  for (const l of lines) {
+    offsets.push(at);
+    at += l.length + 1;
+  }
+  const out = [];
+  let lastSeen;
+  const standsAgain = (title, after5) => {
+    if (!lastSeen) {
+      lastSeen = /* @__PURE__ */ new Map();
+      for (let i = 0; i < lines.length; i++) if (lines[i].length <= 200) {
+        const p = plain(lines[i].trim());
+        if (p) lastSeen.set(p, i);
+      }
+    }
+    return (lastSeen.get(title) ?? -1) > after5;
+  };
+  const open = [];
+  let led = false;
+  let above;
+  for (let i = 0; i < lines.length; ) {
+    const line = lines[i];
+    const t = line.trim();
+    if (!t) {
+      i++;
+      continue;
+    }
+    const first = entryOf(line, offsets[i], i);
+    if (!first) {
+      const h = HEADING.exec(line.replace(/\r$/, ""));
+      const depth = h ? h[1].length : setextDepth(line, lines[i + 1] ?? "");
+      if (depth) {
+        while (open.length && open[open.length - 1].depth >= depth) open.pop();
+        const words = (h ? h[2] : t).replace(/[ \t#]+$/, "");
+        open.push({ depth, labels: headingLabel(words) !== void 0 });
+        led = false;
+        above = words;
+        i += h ? 1 : 2;
+        continue;
+      }
+      if (leadLabel(line.replace(/\r$/, "")) !== void 0) led = true;
+      if (!UNDERLINE.test(line)) above = t;
+      i++;
+      continue;
+    }
+    const entries = [first];
+    let j = i + 1;
+    for (; j < lines.length; j++) {
+      if (!lines[j].trim()) continue;
+      const e = entryOf(lines[j], offsets[j], j);
+      if (!e) break;
+      entries.push(e);
+    }
+    i = j;
+    const covered = led || open.some((o) => o.labels);
+    const head = (above ?? headings[headings.length - 1] ?? "").replace(/^[#* \t]+|[#*: \t]+$/g, "");
+    above = lines[entries[entries.length - 1].line].trim();
+    if (entries.length < LEAST || covered || headingLabel(head) !== void 0) continue;
+    if (entries.some((e, k) => k > 0 && (e.page < entries[k - 1].page || e.page - entries[k - 1].page > GAP))) continue;
+    let proven = PROOF_HEADING.test(head) && first.page < FRONT || numberedInSequence(entries);
+    if (!proven) {
+      const again = /* @__PURE__ */ new Set();
+      const end = entries[entries.length - 1].line;
+      for (const e of entries) {
+        const p = plain(e.title);
+        if (p.replace(/[^\p{L}]/gu, "").length >= 4 && standsAgain(p, end)) again.add(p);
+        if (again.size >= 2) {
+          proven = true;
+          break;
+        }
+      }
+    }
+    if (proven) for (const e of entries) out.push([e.start, e.end]);
+  }
+  return out;
 }
 
 // src/redact/released-rules.ts
@@ -3843,7 +3999,7 @@ function pairedPassword2(open, from) {
   if (v.length < 4 || !notAWord2(v) || v.includes("://") || UNIT_FIGURE2.test(v) || DATE_OR_TIME2.test(v) || NOT_SECRET2.test(v) || BLANK3.test(v) || PLACEHOLDER_VALUE2.test(v) || VARIABLE_NAME2.test(v) || CODE_TEXT2.test(v)) return void 0;
   return last;
 }
-function valuePieces2(body, code, read) {
+function valuePieces2(body, code, read2) {
   const text2 = body.length > 400 ? body.slice(0, 400) : body;
   const open = text2.includes("(") ? text2.replace(/\([^()]{0,200}\)/g, (m) => " ".repeat(m.length)) : text2;
   const seps = [];
@@ -3886,7 +4042,7 @@ function valuePieces2(body, code, read) {
     }
   }
   const free = (p) => !out.some((o) => p.start < o.end && p.end > o.start);
-  if ((read || !out.length) && body.length <= 160 && !body.includes("://")) {
+  if ((read2 || !out.length) && body.length <= 160 && !body.includes("://")) {
     const cut2 = Math.max(body.lastIndexOf(":"), body.lastIndexOf("="), body.lastIndexOf(" - "), body.lastIndexOf(" \u2013 "), body.lastIndexOf(" \u2014 "));
     if (cut2 >= 0) {
       const tail3 = body.slice(cut2 + 1).replace(/^[ \t\-–—]+/, "");
@@ -3896,7 +4052,7 @@ function valuePieces2(body, code, read) {
       }
     }
   }
-  if (read && name2 && /^[-–—/]$/.test(name2.mark)) {
+  if (read2 && name2 && /^[-–—/]$/.test(name2.mark)) {
     const own = seps.find((x) => !/^[-–—/]$/.test(x.mark));
     if (own && words(name2.end, own.at) <= 8) {
       const v = at(own.end);
@@ -3912,12 +4068,12 @@ function valuePieces2(body, code, read) {
     if (!v || !free(v)) break;
     out.push(v);
   }
-  if (read && !code && (name2 || read === "cell")) {
-    const p = pairedPassword2(open, read === "cell" && !name2 ? 0 : name2.end);
+  if (read2 && !code && (name2 || read2 === "cell")) {
+    const p = pairedPassword2(open, read2 === "cell" && !name2 ? 0 : name2.end);
     if (p && free(p)) out.push(p);
   }
-  if (read && !code && (name2 || read === "cell")) {
-    for (const p of strongPieces2(body, read === "cell" ? 0 : name2.end)) if (free(p)) out.push(p);
+  if (read2 && !code && (name2 || read2 === "cell")) {
+    for (const p of strongPieces2(body, read2 === "cell" ? 0 : name2.end)) if (free(p)) out.push(p);
   }
   return out;
 }
@@ -4017,7 +4173,7 @@ function lineReader2(text2, code, push, sure = false) {
       found++;
     }
   };
-  const read = (line, lineAt2, after5) => {
+  const read2 = (line, lineAt2, after5) => {
     if (!line.trim() || HEADING_LINE2.test(line) || SETEXT_UNDER2.test(line)) return;
     if (line.trimStart().startsWith("|")) {
       if (SEPARATOR_LINE2.test(line)) return;
@@ -4036,7 +4192,7 @@ function lineReader2(text2, code, push, sure = false) {
     const mark = LIST_ITEM3.exec(line)?.[0] ?? /^[ \t]{0,12}(?:>[ \t]{0,4})?/.exec(line)[0];
     take(trimTail2(line.slice(mark.length)), lineAt2 + mark.length);
   };
-  return { read, found: () => found };
+  return { read: read2, found: () => found };
 }
 var USER_LIKE2 = /(?<![A-Za-z])(?:admin|administrator|user\d{0,3}|username|root|operator|service|guest|login|superuser|supervisor|engineer|maintenance|sysadmin|dba|manager|technician|hmi|plc|panel|server|router|switch|database|db|vpn|wi-?fi|account)(?![A-Za-z])/i;
 var SETEXT_UNDER2 = /^[ \t]{0,3}(?:={3,}|-{3,})[ \t]*\r?$/;
@@ -4805,6 +4961,337 @@ function scan2(text2, context = {}, options = {}) {
   return kept2.sort((a, b) => a.start - b.start || b.end - a.end);
 }
 
+// src/redact/openers.ts
+var WORD = /pass[ _-]?words?|passwd|pwd|pass[ _-]?phrases?|pass[ _-]?codes?|passwort|kennwort|contrase(?:ñ|n)a|mot[ _-]de[ _-]passe|clave|secret|token|credentials?|(?<![a-z])(?:keys?|codes?|pins?|combinations?|combo)(?![a-z])/gi;
+var VERB_END = /(?:(?<![\p{L}])(?:is|are|was|were|be|to|now|follows|below)|[ \t][-–—]|…|\.\.\.)[ \t]*[*_"'”’)\]]*$/iu;
+var GOES_ON = /(?<![\p{L}])(?:is|are|was|were|be|to|now|follows|below)[ \t]*[*_"'”’)\]]*$/iu;
+var FINISHED = /(?:[^\s.!?]+[ \t]+){3}[^\s.!?]+[.!?]["'”’)\]*_]{0,3}[ \t]/;
+var COLON_END3 = /[:=][ \t]*[*_"'”’)\]]*$/;
+var MARK = /^[ \t]{0,12}(?:(?:[-*+]|>|\d{1,3}[.)])[ \t]{1,4})?/;
+var HEADING2 = /^[ \t]{0,3}#{1,6}[ \t]+(.*)$/;
+var ONE_BY_ONE = 12;
+var ENTITY = /&(?:#\d{1,7}|#x[0-9a-f]{1,6}|[a-z][a-z0-9]{1,30});/gi;
+var INTRODUCES = /^(?:(?:these|they|it|which) (?:is|are) )?(?:as follows|as below|see below|listed below|shown below|below|the following|following|as shown(?: below)?)$/i;
+function fillers(lines) {
+  let commented;
+  const inComment = () => {
+    const out = /* @__PURE__ */ new Set();
+    let open = false;
+    for (let i = 0; i < lines.length; i++) {
+      const l = lines[i];
+      const rest = open ? l.includes("-->") ? l.slice(l.indexOf("-->") + 3) : "" : l;
+      if (open && !rest.trim()) out.add(i);
+      if (open && l.includes("-->")) open = false;
+      if (rest.lastIndexOf("<!--") > rest.lastIndexOf("-->")) open = true;
+    }
+    return out;
+  };
+  return (n3) => {
+    const line = lines[n3].replace(/\r$/, "");
+    if (line.length > 2e3) return false;
+    if (/^[ \t>]*(?:```|~~~)/.test(line) || (commented ??= inComment()).has(n3)) return true;
+    const t = line.replace(/<!--.*?(?:-->|$)/g, " ").replace(/<\/?[A-Za-z][^<>]{0,200}>/g, " ").replace(ENTITY, " ").replace(/[*_`]/g, "").trim();
+    if (!/[\p{L}\p{N}]/u.test(t) || t.endsWith(":") || /^(?:[-+>] ?)?(?:\d{1,3}|[A-Za-z])[.)]$/.test(t)) return true;
+    if (INTRODUCES.test(t.replace(/^[-+>(] ?|[\s.…:)-]+$/g, ""))) return true;
+    return t.startsWith("|") && /^\s*\|?\s*:?-{2,}/.test(lines[n3 + 1] ?? "");
+  };
+}
+var ROUND = /* @__PURE__ */ (() => {
+  const out = [];
+  for (let n3 = 2; out.length < 64; n3++) {
+    let prime = true;
+    for (let d = 2; d * d <= n3; d++) if (n3 % d === 0) {
+      prime = false;
+      break;
+    }
+    if (prime) out.push(Math.cbrt(n3) % 1 * 2 ** 32 >>> 0);
+  }
+  return out;
+})();
+var START = [1779033703, 3144134277, 1013904242, 2773480762, 1359893119, 2600822924, 528734635, 1541459225];
+function sha256(text2) {
+  const bytes = new TextEncoder().encode(text2);
+  const blocks = (bytes.length + 8 >> 6) + 1;
+  const data = new DataView(new ArrayBuffer(blocks * 64));
+  new Uint8Array(data.buffer).set(bytes);
+  data.setUint8(bytes.length, 128);
+  data.setUint32(blocks * 64 - 8, Math.floor(bytes.length / 536870912));
+  data.setUint32(blocks * 64 - 4, bytes.length * 8 >>> 0);
+  const h = [...START];
+  const w = new Int32Array(64);
+  const turn = (x, n3) => x >>> n3 | x << 32 - n3;
+  for (let block = 0; block < blocks; block++) {
+    for (let i = 0; i < 64; i++) w[i] = i < 16 ? data.getInt32(block * 64 + i * 4) : w[i - 16] + (turn(w[i - 15], 7) ^ turn(w[i - 15], 18) ^ w[i - 15] >>> 3) + w[i - 7] + (turn(w[i - 2], 17) ^ turn(w[i - 2], 19) ^ w[i - 2] >>> 10) | 0;
+    let [a, b, c, d, e, f, g, k] = h;
+    for (let i = 0; i < 64; i++) {
+      const one = k + (turn(e, 6) ^ turn(e, 11) ^ turn(e, 25)) + (e & f ^ ~e & g) + ROUND[i] + w[i] | 0;
+      const two = (turn(a, 2) ^ turn(a, 13) ^ turn(a, 22)) + (a & b ^ a & c ^ b & c) | 0;
+      k = g;
+      g = f;
+      f = e;
+      e = d + one | 0;
+      d = c;
+      c = b;
+      b = a;
+      a = one + two | 0;
+    }
+    [a, b, c, d, e, f, g, k].forEach((x, i) => {
+      h[i] = h[i] + x | 0;
+    });
+  }
+  return h.map((x) => (x >>> 0).toString(16).padStart(8, "0")).join("");
+}
+function candidates(lines, digest) {
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].replace(/\r$/, "");
+    if (line.length > 2e3) continue;
+    WORD.lastIndex = 0;
+    const word = WORD.exec(line);
+    if (!word) continue;
+    const t = line.trim();
+    const heading = HEADING2.exec(line);
+    const under = !heading && setextDepth(line, lines[i + 1] ?? "") > 0;
+    let kind;
+    if (heading || under) {
+      if (headingLabel(heading ? heading[1] : t) === void 0) continue;
+      kind = "heading";
+    } else {
+      const words = t.replace(MARK, "").split(/\s+/).length;
+      if (!(COLON_END3.test(t) || VERB_END.test(t) || words <= 4 || leadInLine(t) && leadLabel(t) !== void 0)) continue;
+      const before = line.slice(0, word.index).replace(MARK, "");
+      const running = /[.!?]["'”’)\]*_]{0,3}[ \t]/.test(before) || (before.match(/(?:^|[ \t])["'“‘(\[*_]{0,3}[\p{L}\p{N}]/gu)?.length ?? 0) >= 4;
+      kind = !/[:=]/.test(line.slice(word.index)) && (running && GOES_ON.test(t) || FINISHED.test(before)) ? "sentence" : "label";
+    }
+    out.push({ id: `op-${sha256(JSON.stringify([digest, i + 1, line])).slice(0, 24)}`, index: i, kind });
+  }
+  return out;
+}
+function readOpeners(text2, acted, again, clearances = [], above) {
+  const lines = text2.split("\n");
+  const starts = [];
+  let at = 0;
+  for (const l of lines) {
+    starts.push(at);
+    at += l.length + 1;
+  }
+  const lineOf = (p) => {
+    let lo = 0;
+    let hi = starts.length;
+    while (lo < hi) {
+      const mid = lo + hi >> 1;
+      if (starts[mid] <= p) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo - 1;
+  };
+  const all = acted.some((x) => x.f.class === "secret") ? candidates(lines, sha256(JSON.stringify([above ?? null, text2]))) : [];
+  const without = (these) => {
+    const copy = [...lines];
+    for (const c of these) copy[c.index] = copy[c.index].replace(WORD, (w) => "q".repeat(w.length));
+    return copy.join("\n");
+  };
+  const gone = (these) => {
+    const other = again(without(these));
+    const own = new Set(these.map((c) => c.index));
+    const out2 = /* @__PURE__ */ new Set();
+    const covered = new Uint8Array(text2.length);
+    for (const { f } of other) covered.fill(1, f.start, f.end);
+    for (const { f } of acted) {
+      if (f.class !== "secret") continue;
+      for (let p = f.start; p < f.end; p++) if (!covered[p] && !/\s/.test(text2[p])) {
+        const n3 = lineOf(p);
+        if (!own.has(n3)) out2.add(n3);
+        break;
+      }
+    }
+    return out2;
+  };
+  const openers = [];
+  if (all.length) {
+    const any = gone(all);
+    if (any.size) {
+      const count = /* @__PURE__ */ new Map();
+      const given = /* @__PURE__ */ new Set();
+      const sentences = all.filter((c) => c.kind === "sentence");
+      if (sentences.length <= ONE_BY_ONE) for (const c of sentences) {
+        const own = all.length === 1 ? any : gone([c]);
+        if (own.size) {
+          count.set(c, own.size);
+          for (const n3 of own) given.add(n3);
+        }
+      }
+      for (const n3 of any) {
+        if (given.has(n3)) continue;
+        let lo = 0;
+        let hi = all.length;
+        while (lo < hi) {
+          const mid = lo + hi >> 1;
+          if (all[mid].index < n3) lo = mid + 1;
+          else hi = mid;
+        }
+        const c = all[lo - 1];
+        if (c) count.set(c, (count.get(c) ?? 0) + 1);
+      }
+      for (const c of all) {
+        const masks = count.get(c);
+        if (masks) openers.push({ id: c.id, line: c.index + 1, kind: c.kind, masks });
+      }
+    }
+  }
+  const named = new Set(clearances.map((c) => c.opener));
+  const reported = new Set(openers.map((o) => o.id));
+  const chosen = all.filter((c) => c.kind === "sentence" && reported.has(c.id) && named.has(c.id));
+  const cleared = clearances.map((c) => {
+    const reason = !reported.has(c.opener) ? "not_reported" : chosen.some((x) => x.id === c.opener) ? void 0 : "not_a_sentence";
+    return { opener: c.opener, by: c.by, lifted: 0, applied: reason === void 0, ...reason ? { reason } : {} };
+  });
+  if (!chosen.length) return { acted: [...acted], openers, cleared };
+  const rest = again(without(chosen));
+  const kept2 = /* @__PURE__ */ new Set();
+  let from = lines.length;
+  const filler = fillers(lines);
+  for (const c of chosen) {
+    from = Math.min(from, c.index + 1);
+    let n3 = c.index + 1;
+    while (n3 < lines.length && filler(n3)) n3++;
+    for (let i = c.index; i <= n3; i++) kept2.add(i);
+  }
+  const out = [];
+  const lifted = /* @__PURE__ */ new Set();
+  for (const x of acted) {
+    const first = lineOf(x.f.start);
+    const last = lineOf(Math.max(x.f.start, x.f.end - 1));
+    let held = x.f.class !== "secret" || first < from;
+    for (let n3 = first; n3 <= last && !held; n3++) held = kept2.has(n3);
+    if (held) {
+      out.push(x);
+      continue;
+    }
+    let stays = 0;
+    for (const y of rest) {
+      const start = Math.max(x.f.start, y.f.start);
+      const end = Math.min(x.f.end, y.f.end);
+      if (end > start) {
+        out.push({ ...y, f: { ...y.f, start, end } });
+        stays += end - start;
+      }
+    }
+    if (stays < x.f.end - x.f.start) lifted.add(first);
+  }
+  for (const n3 of lifted) {
+    const by = [...chosen].reverse().find((c) => c.index < n3) ?? chosen[0];
+    cleared.find((c) => c.opener === by.id).lifted++;
+  }
+  return { acted: out.sort((a, b) => a.f.start - b.f.start || b.f.end - a.f.end), openers, cleared };
+}
+
+// src/redact/within.ts
+var sorted = (all) => {
+  let far = 0;
+  return { all, reach: all.map((f) => far = Math.max(far, f.end)) };
+};
+var reads = /* @__PURE__ */ new WeakMap();
+function readOf(document, context, policy) {
+  const { library, path: path23, folder, department, documentClass } = context;
+  const known = { ...library !== void 0 ? { library } : {}, ...path23 !== void 0 ? { path: path23 } : {}, ...folder !== void 0 ? { folder } : {}, ...department !== void 0 ? { department } : {}, ...documentClass !== void 0 ? { documentClass } : {} };
+  let of = reads.get(document);
+  if (!of) reads.set(document, of = /* @__PURE__ */ new WeakMap());
+  let under = of.get(policy);
+  if (!under) of.set(policy, under = /* @__PURE__ */ new Map());
+  const key2 = JSON.stringify(known);
+  let read2 = under.get(key2);
+  if (!read2) under.set(key2, read2 = { found: sorted(scan(document.text, known, { policy })), was: sorted(scan2(document.text, known, { policy })) });
+  return read2;
+}
+function places(read2, document, from, text2) {
+  const near = document.slice(from, from + 2 * text2.length + 4096).indexOf(text2);
+  if (near >= 0) return [[0, from + near, text2.length]];
+  if (!read2.lines) {
+    read2.lines = /* @__PURE__ */ new Map();
+    for (let at2 = 0; at2 <= document.length; ) {
+      const nl = document.indexOf("\n", at2);
+      const end = nl < 0 ? document.length : nl;
+      const line = document.slice(at2, end);
+      const body = line.trim();
+      if (body) {
+        const where = at2 + line.indexOf(body);
+        const have = read2.lines.get(body);
+        if (have) have.push(where);
+        else read2.lines.set(body, [where]);
+      }
+      at2 = end + 1;
+    }
+  }
+  const out = [];
+  let at = from;
+  let pos = 0;
+  for (const line of text2.split("\n")) {
+    const body = line.trim();
+    const have = body ? read2.lines.get(body) : void 0;
+    if (have) {
+      let lo = 0;
+      let hi = have.length;
+      while (lo < hi) {
+        const mid = lo + hi >> 1;
+        if (have[mid] < at) lo = mid + 1;
+        else hi = mid;
+      }
+      const where = have[lo];
+      if (where !== void 0) {
+        out.push([pos + line.indexOf(body), where, body.length]);
+        at = where + body.length;
+      }
+    }
+    pos += line.length + 1;
+  }
+  return out;
+}
+function fromDocuments(within3, text2, context, policy) {
+  const found = [];
+  const was = [];
+  const pages = /* @__PURE__ */ new Map();
+  const labelled3 = context.headings?.some((h) => headingLabel(h) !== void 0) === true;
+  for (const { document, from } of within3) {
+    const read2 = readOf(document, context, policy);
+    const at = places(read2, document.text, from, text2);
+    if (!at.length) continue;
+    const ends = at.map((p) => p[1] + p[2]);
+    const first = at[0][1];
+    const last = ends[ends.length - 1];
+    const take = ({ all, reach }, out) => {
+      let n3 = 0;
+      let top = all.length;
+      while (n3 < top) {
+        const mid = n3 + top >> 1;
+        if (reach[mid] <= first) n3 = mid + 1;
+        else top = mid;
+      }
+      for (; n3 < all.length && all[n3].start < last; n3++) {
+        const f = all[n3];
+        let lo = 0;
+        let hi = ends.length;
+        while (lo < hi) {
+          const mid = lo + hi >> 1;
+          if (ends[mid] <= f.start) lo = mid + 1;
+          else hi = mid;
+        }
+        for (let i = lo; i < at.length && at[i][1] < f.end; i++) {
+          const [here, there, length] = at[i];
+          const start = Math.max(f.start, there) - there + here;
+          const end = Math.min(f.end, there + length) - there + here;
+          if (end > start) out.push({ ...f, start, end });
+        }
+      }
+    };
+    take(read2.found, found);
+    take(read2.was, was);
+    read2.pages ??= contentsPages(document.text);
+    for (const [start, end] of labelled3 ? [] : read2.pages) for (const [here, there, length] of at) if (start >= there && end <= there + length) pages.set(start - there + here, end - there + here);
+  }
+  return { found, was, pages };
+}
+
 // src/redact/guard.ts
 var letters = (n3) => {
   let s = "";
@@ -4866,6 +5353,7 @@ var Tally = class {
   }
 };
 var CODE_KINDS = ["access-code", "pin"];
+var PAGE_KIND = "contents_page";
 var many = (n3, one, more) => `${n3} ${n3 === 1 ? one : more}`;
 function notice(counts, policy = defaultPolicy()) {
   if (isQuiet(counts)) return void 0;
@@ -4873,16 +5361,18 @@ function notice(counts, policy = defaultPolicy()) {
   const kinds = counts.masked.secret ?? {};
   const codes = CODE_KINDS.reduce((n3, k) => n3 + (kinds[k] ?? 0), 0);
   const listed = kinds["listed"] ?? 0;
-  const secrets = totalOf(counts.masked, "secret") - codes - listed;
-  if (secrets) parts.push(Object.keys(kinds).filter((k) => !CODE_KINDS.includes(k) && k !== "listed").every((k) => k === "password") ? many(secrets, "password", "passwords") : many(secrets, "secret", "secrets"));
+  const pages = kinds[PAGE_KIND] ?? 0;
+  const secrets = totalOf(counts.masked, "secret") - codes - listed - pages;
+  if (secrets) parts.push(Object.keys(kinds).filter((k) => !CODE_KINDS.includes(k) && k !== "listed" && k !== PAGE_KIND).every((k) => k === "password") ? many(secrets, "password", "passwords") : many(secrets, "secret", "secrets"));
   if (listed) parts.push(`${many(listed, "line", "lines")} listed under a passwords label`);
+  if (pages) parts.push(`${many(pages, "page number", "page numbers")} of a table of contents`);
   const personal3 = totalOf(counts.masked, "personal");
   if (personal3) parts.push(many(personal3, "personal detail", "personal details"));
   const sensitive = totalOf(counts.masked, "sensitive");
   if (sensitive) parts.push(many(sensitive, "sensitive item", "sensitive items"));
   const clauses = [];
   if (codes) clauses.push(`${many(codes, "access code", "access codes")} ${codes === 1 ? "was" : "were"} masked for models`);
-  if (parts.length) clauses.push(`${parts.length > 1 ? parts.slice(0, -1).join(", ") + " and " + parts[parts.length - 1] : parts[0]} ${secrets + listed + personal3 + sensitive === 1 ? "was" : "were"} masked`);
+  if (parts.length) clauses.push(`${parts.length > 1 ? parts.slice(0, -1).join(", ") + " and " + parts[parts.length - 1] : parts[0]} ${secrets + listed + pages + personal3 + sensitive === 1 ? "was" : "were"} masked`);
   if (counts.blocked) clauses.push(`${many(counts.blocked, "passage", "passages")} ${counts.blocked === 1 ? "was" : "were"} withheld`);
   const rev = policy.revision === null ? "built-in policy" : `policy revision ${policy.revision}`;
   return { policyRevision: policy.revision, rulesVersion: RULES_VERSION, masked: counts.masked, blocked: counts.blocked, sentence: `${clauses.join(" and ")} (${rev}).` };
@@ -4940,6 +5430,15 @@ function keptFromReleased(text2, at, acted, was) {
   const masked = insideOf(acted);
   return was.filter((x) => !masked(x.f)).map((x) => x.f.class !== "secret" ? { ...x, f: { ...x.f, released: true } } : { a: x.a, hidden: x.hidden || !isCodeTier(x.f.rule), f: { ...x.f, kind: "listed", rule: "secret.listed", released: true } });
 }
+var BY_A_LABEL = ["secret.labelled", "secret.listed", "secret.code"];
+function contentsRead(text2, at, context, findings, acted, proven) {
+  const mayBePage = (f) => f.class === "secret" && BY_A_LABEL.includes(f.rule) && f.end - f.start <= 4 && /^\d+$/.test(text2.slice(f.start, f.end));
+  if (!findings.some(mayBePage)) return { findings, acted };
+  const pages = proven ?? new Map(contentsPages(text2, context.headings));
+  const isPage = (f) => mayBePage(f) && pages.get(f.start) === f.end;
+  if (at === "terminal") return { findings: findings.filter((f) => !isPage(f)), acted: acted.filter((x) => !isPage(x.f)) };
+  return { findings, acted: acted.map((x) => isPage(x.f) ? { ...x, page: true } : x) };
+}
 var placeholderKind = (kind) => kind.replace(/[\[\]\n]/g, " ");
 function guard(text2, point, destination, role, context = {}, options = {}) {
   const policy = options.policy ?? defaultPolicy();
@@ -4948,21 +5447,57 @@ function guard(text2, point, destination, role, context = {}, options = {}) {
   const refuse = (reason, findings2 = []) => ({ text: "", action: "refuse", point: at, counts: { masked: {}, blocked: 1 }, findings: findings2, reason, restore });
   if (policy.invalid !== void 0 && (at === "hosted" || at === "agent")) return refuse(`the redaction policy cannot be used (${policy.invalid}), so nothing is sent to a hosted model until it is fixed`);
   if (at === "hosted" && !hostedAllowed(policy, destination)) return refuse("the redaction policy does not allow requests to this provider");
-  const findings = scan(text2, context, { policy });
   const reader = options.reader && { at: resolvePoint(policy, options.reader.point, void 0), role: options.reader.role };
   const judge = (f) => {
     const a = actionFor(policy, at, f, context, role, options.now);
     const hidden = !!reader && actionFor(policy, reader.at, f, context, reader.role, options.now) !== "allow";
     return { f, a: hidden && a === "allow" ? "mask" : a, hidden };
   };
-  const own = dropPersonalListed(text2, findings.map(judge).filter((x) => x.a !== "allow"));
-  const mark = context.above?.indexOf(AS_RELEASED) ?? -1;
-  const { above, ...rest } = context;
-  const old = mark < 0 ? above : above.slice(mark + 1) || void 0;
-  const was = scan2(text2, { ...rest, ...old !== void 0 ? { above: old } : {} }, { policy }).map(judge).filter((x) => x.a !== "allow");
-  const added = keptFromReleased(text2, at, own, was);
-  const acted = added.length ? [...own, ...added].sort((a, b) => a.f.start - b.f.start || b.f.end - a.f.end) : own;
-  if (added.length) findings.push(...added.map((x) => x.f));
+  const read2 = (whole2) => {
+    const documents = at === "terminal" ? context.within?.filter((w) => !w.rebuilt) : context.within;
+    const around = whole2 === text2 && context.column === void 0 && documents?.length ? fromDocuments(documents, text2, context, policy) : void 0;
+    const findings2 = scan(whole2, context, { policy });
+    if (around) for (const f of around.found) findings2.push(f);
+    const own = dropPersonalListed(whole2, findings2.map(judge).filter((x) => x.a !== "allow"));
+    const mark = context.above?.indexOf(AS_RELEASED) ?? -1;
+    const { above: above2, ...rest } = context;
+    const old = mark < 0 ? above2 : above2.slice(mark + 1) || void 0;
+    const before = scan2(whole2, { ...rest, ...old !== void 0 ? { above: old } : {} }, { policy });
+    if (around) for (const f of around.was) before.push(f);
+    const was = before.map(judge).filter((x) => x.a !== "allow");
+    if (around) {
+      const order = (a, b) => a.f.start - b.f.start || b.f.end - a.f.end;
+      own.sort(order);
+      was.sort(order);
+      findings2.sort((a, b) => a.start - b.start || b.end - a.end);
+    }
+    const added = keptFromReleased(whole2, at, own, was);
+    const acted2 = added.length ? [...own, ...added].sort((a, b) => a.f.start - b.f.start || b.f.end - a.f.end) : own;
+    if (added.length) findings2.push(...added.map((x) => x.f));
+    return contentsRead(whole2, at, context, findings2, acted2, around?.pages);
+  };
+  const inPlace = (before, body) => {
+    const got = read2(before + body);
+    const skip = before.length;
+    const cut2 = (f) => ({ ...f, start: Math.max(0, f.start - skip), end: f.end - skip });
+    return { findings: got.findings.filter((f) => f.end > skip).map(cut2), acted: got.acted.filter((x) => x.f.end > skip).map((x) => ({ ...x, f: cut2(x.f) })) };
+  };
+  const above = options.before ? options.before.endsWith("\n") ? options.before : `${options.before}
+` : void 0;
+  const whole = (body) => {
+    let { findings: findings2, acted: acted2 } = above === void 0 ? read2(body) : inPlace(above, body);
+    if (above !== void 0 && at !== "terminal") {
+      const more = [read2(body), ...options.before.endsWith("\n") ? [inPlace(`${options.before}
+`, body)] : []];
+      findings2 = [...findings2, ...more.flatMap((m) => m.findings)].sort((a, b) => a.start - b.start || b.end - a.end);
+      acted2 = [...acted2, ...more.flatMap((m) => m.acted)].sort((a, b) => a.f.start - b.f.start || b.f.end - a.f.end);
+    }
+    return { findings: findings2, acted: acted2 };
+  };
+  let { findings, acted } = whole(text2);
+  const opened = options.openers ? readOpeners(text2, acted, (other) => whole(other).acted, options.openers.cleared, options.before) : void 0;
+  if (opened) acted = opened.acted;
+  const said = opened ? { ...opened.openers.length ? { openers: opened.openers } : {}, ...opened.cleared.length ? { cleared: opened.cleared } : {} } : {};
   const counts = emptyCounts();
   const hard = acted.filter((x) => x.a === "block" || x.a === "refuse").sort((a, b) => STRICTNESS[b.a] - STRICTNESS[a.a] || SEVERITY[b.f.class] - SEVERITY[a.f.class])[0];
   if (hard?.a === "refuse") return refuse(`a ${hard.f.class} item (rule ${hard.f.rule}) may not pass here`, findings);
@@ -4983,15 +5518,17 @@ function guard(text2, point, destination, role, context = {}, options = {}) {
     const lead = [...c.members].sort((a, b) => SEVERITY[b.f.class] - SEVERITY[a.f.class] || Number(isCodeTier(a.f.rule)) - Number(isCodeTier(b.f.rule)) || b.f.end - b.f.start - (a.f.end - a.f.start))[0];
     const cls = lead.f.class;
     const kind = placeholderKind(lead.f.kind);
+    const counted = c.members.some((m) => m.page && m.f.start === c.start && m.f.end === c.end) ? PAGE_KIND : kind;
     const tokenise = !!options.tokens && (at === "hosted" || at === "local") && !c.members.some((m) => m.hidden) && (c.members.every((m) => m.f.class === "personal") || c.members.every((m) => isCodeTier(m.f.rule)));
     out += text2.slice(from, c.start) + (tokenise ? options.tokens.tokenFor(kind, text2.slice(c.start, c.end), cls) : `[${cls.toUpperCase()}:${kind}]`);
     from = c.end;
-    const line = kind === "listed" ? text2.lastIndexOf("\n", c.start) : -2;
-    if (kind !== "listed" || line !== listedLine) bump(counts.masked, cls, kind, 1);
-    if (kind === "listed") listedLine = line;
+    const byLine = counted === "listed";
+    const line = byLine ? text2.lastIndexOf("\n", c.start) : -2;
+    if (!byLine || line !== listedLine) bump(counts.masked, cls, counted, 1);
+    if (byLine) listedLine = line;
     used = tokenise ? "tokenise" : used === "tokenise" ? used : "mask";
   }
-  return { text: out + text2.slice(from), action: used, point: at, counts, findings, restore };
+  return { text: out + text2.slice(from), action: used, point: at, counts, findings, restore, ...said };
 }
 
 // src/redact/node.ts
@@ -5012,14 +5549,14 @@ function readPolicy(file, name2, required) {
     if (code === "ENOENT" || code === "ENOTDIR") return required ? { problem: `${name2} does not exist` } : null;
     return { problem: `${name2} cannot be read (${code ?? "error"})` };
   }
-  let doc;
+  let doc2;
   try {
-    doc = JSON.parse(text2);
+    doc2 = JSON.parse(text2);
   } catch {
     return { problem: `${name2} is not valid JSON` };
   }
-  const problems = policyProblems(doc);
-  return problems.length ? { problem: `${name2}: ${problems.slice(0, 3).join("; ")}` } : { file: doc, path: file };
+  const problems = policyProblems(doc2);
+  return problems.length ? { problem: `${name2}: ${problems.slice(0, 3).join("; ")}` } : { file: doc2, path: file };
 }
 function loadPolicy(o) {
   const env = o.env ?? {};
@@ -5198,12 +5735,12 @@ function refusedSettings(body, sent) {
 async function answer(query, hits, cfg, env = process.env, fetchFn = fetch, searched, guard2) {
   const base = extractiveAnswer(query, hits, searched);
   if (!hits.length || cfg?.provider !== "openai-compatible" || !cfg.baseUrl || !cfg.model) return base;
-  const reads = answerReads(cfg);
-  const max = reads.maxContextChars;
-  const cut2 = reads.maxPassageChars;
+  const reads2 = answerReads(cfg);
+  const max = reads2.maxContextChars;
+  const cut2 = reads2.maxPassageChars;
   let used = 0;
   const ctx = [];
-  const ignored = reads.problems.length ? `${reads.problems.join("; ")} (ignored)` : void 0;
+  const ignored = reads2.problems.length ? `${reads2.problems.join("; ")} (ignored)` : void 0;
   const set = answerSettings(cfg);
   if (set.problem) return { ...base, note: `the answer model is not used: ${set.problem}; showing the extracted passages` };
   const rg = guard2?.guarding ?? guarding(env);
@@ -5305,7 +5842,7 @@ function openAt(loc, copy) {
 
 // src/releasedCarry.ts
 var states = /* @__PURE__ */ new WeakMap();
-var places = /* @__PURE__ */ new WeakMap();
+var places2 = /* @__PURE__ */ new WeakMap();
 var SEPARATOR3 = /^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)*\|?\s*$/;
 var CANON = { sure: "Passwords:", code: "Door codes:", weak: "Certificates:", listed: "**Secrets overview**" };
 var KEYS = "API keys:";
@@ -5350,10 +5887,10 @@ function after3(before, text2, labelled3, following) {
       continue;
     }
     if (t.startsWith("|")) {
-      const follows = lines[i + 1] ?? "";
-      if (follows.includes("-") && SEPARATOR3.test(follows)) {
+      const follows2 = lines[i + 1] ?? "";
+      if (follows2.includes("-") && SEPARATOR3.test(follows2)) {
         table = `${t}
-${follows.trim()}`;
+${follows2.trim()}`;
       }
     } else table = void 0;
     if (delimited && !dataRow2(line, delimited.sep, delimited.columns)) delimited = void 0;
@@ -5393,8 +5930,8 @@ function aboveOf(chunks, chunk) {
   const start = (first[0] ?? "").trim();
   const rows = start.startsWith("|") && !SEPARATOR3.test(first[1] ?? "");
   if (!rows && /^#{1,6}\s/.test(start)) return void 0;
-  let place = places.get(chunks);
-  if (!place) places.set(chunks, place = new Map(chunks.map((c, i) => [c, i])));
+  let place = places2.get(chunks);
+  if (!place) places2.set(chunks, place = new Map(chunks.map((c, i) => [c, i])));
   const at = place.get(chunk);
   if (at === void 0 || at === 0 || !same2(chunks[at - 1], chunk)) return void 0;
   let memo4 = states.get(chunks);
@@ -5417,7 +5954,7 @@ function aboveOf(chunks, chunk) {
 // src/carry.ts
 var ABOVE = Symbol.for("nexus-librarian.above");
 var states2 = /* @__PURE__ */ new WeakMap();
-var places2 = /* @__PURE__ */ new WeakMap();
+var places3 = /* @__PURE__ */ new WeakMap();
 var SEPARATOR4 = /^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)*\|?\s*$/;
 var CANON2 = { sure: "Passwords:", code: "Door codes:", weak: "Certificates:", listed: "**Secrets overview**" };
 var KEYS2 = "API keys:";
@@ -5468,10 +6005,10 @@ function after4(before, text2, labelled3, following) {
       continue;
     }
     if (t.startsWith("|")) {
-      const follows = lines[i + 1] ?? "";
-      if (follows.includes("-") && SEPARATOR4.test(follows)) {
+      const follows2 = lines[i + 1] ?? "";
+      if (follows2.includes("-") && SEPARATOR4.test(follows2)) {
         table = `${t}
-${follows.trim()}`;
+${follows2.trim()}`;
       }
     } else table = void 0;
     if (delimited && !dataRow(line, delimited.sep, delimited.columns)) delimited = void 0;
@@ -5523,8 +6060,8 @@ function carriedOf(chunks, chunk) {
   const start = (first[0] ?? "").trim();
   const rows = start.startsWith("|") && !SEPARATOR4.test(first[1] ?? "");
   if (!rows && /^#{1,6}\s/.test(start)) return void 0;
-  let place = places2.get(chunks);
-  if (!place) places2.set(chunks, place = new Map(chunks.map((c, i) => [c, i])));
+  let place = places3.get(chunks);
+  if (!place) places3.set(chunks, place = new Map(chunks.map((c, i) => [c, i])));
   const at = place.get(chunk);
   if (at === void 0 || at === 0 || !same3(chunks[at - 1], chunk)) return void 0;
   let memo4 = states2.get(chunks);
@@ -5544,6 +6081,70 @@ function carriedOf(chunks, chunk) {
   return out.length ? out.join("\n") : void 0;
 }
 
+// src/wholeDocument.ts
+import crypto3 from "node:crypto";
+import fs6 from "node:fs";
+import path8 from "node:path";
+var WHOLE = Symbol.for("nexus-librarian.whole");
+var doc = (text2) => {
+  let sha;
+  return { text: text2, toJSON: () => ({ sha: sha ??= crypto3.createHash("sha1").update(text2).digest("hex") }) };
+};
+var libraries = /* @__PURE__ */ new WeakMap();
+function onDisk(file) {
+  try {
+    const raw = fs6.readFileSync(file, "utf8");
+    const ext = path8.extname(file).toLowerCase();
+    return (ext === ".html" || ext === ".htm" ? stripHtml(raw) : raw).replace(/\r\n/g, "\n");
+  } catch {
+    return void 0;
+  }
+}
+function read(passages) {
+  const out = /* @__PURE__ */ new Map();
+  const file = onDisk(passages[0].file);
+  if (file !== void 0 && passages.length === 1 && file.trim() === passages[0].text) return out;
+  const froms = /* @__PURE__ */ new Map();
+  let complete = file !== void 0;
+  if (file !== void 0) {
+    const starts = [0];
+    for (let i = file.indexOf("\n"); i >= 0; i = file.indexOf("\n", i + 1)) starts.push(i + 1);
+    for (const c of passages) {
+      const from = starts[c.start - 1] ?? 0;
+      froms.set(c, from);
+      if (complete && !file.slice(from, from + 2 * c.text.length + 4096).includes(c.text)) complete = false;
+    }
+    const whole = doc(file);
+    for (const c of passages) out.set(c, [{ document: whole, from: froms.get(c) }]);
+  }
+  if (!complete && passages.length > 1) {
+    const together = doc(passages.map((c) => c.text).join("\n\n"));
+    let at = 0;
+    for (const c of passages) {
+      const have = out.get(c);
+      const own = { document: together, from: at, rebuilt: true };
+      if (have) have.push(own);
+      else out.set(c, [own]);
+      at += c.text.length + 2;
+    }
+  }
+  return out;
+}
+function withinOf(chunks, chunk) {
+  let files = libraries.get(chunks);
+  if (!files) {
+    libraries.set(chunks, files = /* @__PURE__ */ new Map());
+    for (const c of chunks) {
+      const f2 = files.get(c.file);
+      if (f2) f2.passages.push(c);
+      else files.set(c.file, { passages: [c] });
+    }
+  }
+  const f = files.get(chunk.file);
+  if (!f) return void 0;
+  return (f.read ??= read(f.passages)).get(chunk);
+}
+
 // src/redaction.ts
 var off = false;
 var kept;
@@ -5551,9 +6152,9 @@ function policyOf(env, cwd) {
   const home = env.CORTEX_HOME || env.HOME || os3.homedir();
   const named = env["NEXUS_REDACTION_POLICY"]?.trim() || "";
   const key2 = `${home}\0${cwd}\0${named}`;
-  const stamp = [named ? path8.resolve(cwd, named) : path8.join(home, ".cortex", "redaction.policy.json"), path8.join(cwd, ".cortex", "redaction.policy.json")].map((f) => {
+  const stamp = [named ? path9.resolve(cwd, named) : path9.join(home, ".cortex", "redaction.policy.json"), path9.join(cwd, ".cortex", "redaction.policy.json")].map((f) => {
     try {
-      const s = fs6.statSync(f);
+      const s = fs7.statSync(f);
       return `${s.mtimeMs}:${s.ctimeMs}:${s.size}`;
     } catch (e) {
       return e.code ?? "-";
@@ -5572,9 +6173,13 @@ function guarding(env = process.env, cwd = process.cwd()) {
     return off ? defaultPolicy() : policy ??= policyOf(env, cwd);
   }, tally: new Tally() };
 }
-var run = (g, point, destination, role, text2, context, source, tokens, reader) => {
+var run = (g, point, destination, role, text2, context, source, tokens, reader, before) => {
   if (off) return { text: text2, action: "allow", point: "local", counts: { masked: {}, blocked: 0 }, findings: [], restore: (a) => a };
-  const r = guard(text2, point, destination, role, context, { policy: g.policy, ...tokens ? { tokens } : {}, ...reader ? { reader: { point: reader.point, ...reader.role !== void 0 ? { role: reader.role } : {} } } : {} });
+  const r = guard(text2, point, destination, role, context, { policy: g.policy, ...before ? { before } : {}, ...tokens ? { tokens } : {}, ...reader ? { reader: { point: reader.point, ...reader.role !== void 0 ? { role: reader.role } : {} } } : {}, ...g.openers ? { openers: { cleared: g.openers.cleared } } : {} });
+  if (g.openers) {
+    if (r.openers) g.openers.found = r.openers;
+    if (r.cleared) g.openers.lifted = r.cleared;
+  }
   g.tally.add(source, r.counts);
   return r;
 };
@@ -5625,16 +6230,16 @@ function guardPrinted(g, reader, text2, parts = []) {
     return taken.length ? safe.replace(/\uE000(\d+)\uE001/g, (m, i) => taken[Number(i)] ?? m) : safe;
   }).join("\n");
 }
-function forReader(g, reader, text2, context = {}, source = "output") {
+function forReader(g, reader, text2, context = {}, source = "output", before) {
   let clean;
   let id = "";
-  if (!off && !Object.keys(context).length) {
+  if (!off && !before && !Object.keys(context).length) {
     clean = cleanOf(g.policy);
     id = cleanId(reader, text2);
     if (clean.has(id) || passed.get(g.policy)?.has(id)) return text2;
     if (text2.length > 200) clean = void 0;
   }
-  const r = run(g, reader.point, void 0, reader.role, text2, context, source);
+  const r = run(g, reader.point, void 0, reader.role, text2, context, source, void 0, void 0, before);
   if (clean && r.action === "allow" && !r.findings.length) {
     if (clean.size >= 2e4) clean.clear();
     clean.add(id);
@@ -5685,8 +6290,8 @@ function guardDocuments(rows, cfg, g, reader) {
 function policyInForce(env = process.env, cwd = process.cwd()) {
   const home = env.CORTEX_HOME || env.HOME || os3.homedir();
   const p = loadPolicy({ home, cwd, env });
-  const project = path8.resolve(cwd, ".cortex", "redaction.policy.json");
-  const files = p.files.map((f) => path8.resolve(f));
+  const project = path9.resolve(cwd, ".cortex", "redaction.policy.json");
+  const files = p.files.map((f) => path9.resolve(f));
   const user = files.find((f) => f !== project || p.projectRevision === void 0);
   return { policy: user ?? "built in", revision: p.revision, rules: p.rules, ...p.projectRevision !== void 0 ? { projectFile: project, projectRevision: p.projectRevision } : {}, ...p.invalid !== void 0 ? { problem: p.invalid } : {} };
 }
@@ -5701,39 +6306,102 @@ function withoutFolders(text2, cfg, hidden) {
 var sourceKey = (h) => `${h.corpus}|${h.rel}|${h.start}`;
 function passageContext(p) {
   const headings = p.headingPath ?? (p.heading ? p.heading.split(" \u203A ") : []);
-  return { library: p.library, path: p.path, ...headings.length ? { headings } : {}, ...p.department ? { department: p.department } : {}, ...p.documentClass ? { documentClass: p.documentClass } : {}, ...p.sensitive === true ? { librarySensitive: true } : {}, ...p.above !== void 0 ? { above: p.above } : {} };
+  return { library: p.library, path: p.path, ...headings.length ? { headings } : {}, ...p.department ? { department: p.department } : {}, ...p.documentClass ? { documentClass: p.documentClass } : {}, ...p.sensitive === true ? { librarySensitive: true } : {}, ...p.above !== void 0 ? { above: p.above } : {}, ...p.within !== void 0 ? { within: p.within } : {} };
 }
 function hitContext(h, corpus) {
-  return passageContext({ library: h.corpus, path: h.rel, heading: h.heading, ...h.loc?.headingPath ? { headingPath: h.loc.headingPath } : {}, ...h.meta?.department ? { department: h.meta.department } : {}, ...h.meta?.class ? { documentClass: h.meta.class } : {}, ...corpus?.sensitive === true ? { sensitive: true } : {}, ...h[ABOVE] !== void 0 ? { above: h[ABOVE] } : {} });
+  const of = h[WHOLE];
+  const within3 = off || !of ? void 0 : withinOf(of.chunks, of.chunk);
+  return passageContext({ library: h.corpus, path: h.rel, heading: h.heading, ...h.loc?.headingPath ? { headingPath: h.loc.headingPath } : {}, ...h.meta?.department ? { department: h.meta.department } : {}, ...h.meta?.class ? { documentClass: h.meta.class } : {}, ...corpus?.sensitive === true ? { sensitive: true } : {}, ...h[ABOVE] !== void 0 ? { above: h[ABOVE] } : {}, ...within3 ? { within: within3 } : {} });
 }
-var beside = ({ headings: _h, above: _a, ...c }) => c;
+var beside = ({ headings: _h, above: _a, within: _w, ...c }) => c;
 function maskPassage(g, who, passage, context, source, tokens) {
   let blocked;
   let refused;
-  const one = (text3, c) => {
+  const one = (text3, c, before) => {
     if ("model" in who) {
       const r2 = forModel(g, who.model, text3, c, source, tokens, passage.reader);
       refused ??= r2.refused;
       blocked ||= r2.blocked;
       return r2.text;
     }
-    const r = forReader(g, who, text3, c, source);
+    const r = forReader(g, who, text3, c, source, before);
     if (r === null) {
       blocked = true;
       return "";
     }
     return r;
   };
-  const text2 = one(passage.text, context);
+  const text2 = one(passage.text, context, passage.before);
   const heading = passage.heading ? passage.heading.split(" \u203A ").map((part) => one(part, beside(context))).join(" \u203A ") : "";
   return { heading, text: text2, ...blocked ? { blocked } : {}, ...refused !== void 0 ? { refused } : {} };
 }
+var READERS = ["agent", "terminal", "person"];
+function policyWhy(policy, problems) {
+  const named = problems.slice(0, 3).map((p) => {
+    if (p === "the file is not a JSON object") return "policy is not an object";
+    const extra = /^the file has a field that is not part of the schema \(allowed: (.*)\)$/.exec(p);
+    if (!extra) return `policy.${p}`;
+    const allowed = extra[1].split(", ");
+    const names = Object.keys(policy).filter((k) => !allowed.includes(k) && /^[$A-Za-z_][\w$-]{0,40}$/.test(k)).slice(0, 3);
+    return `${names.length ? names.map((k) => `policy.${k}`).join(", ") : "a field of the policy"} is not part of the schema (allowed: ${extra[1]})`;
+  });
+  return named.join("; ") + (problems.length > 3 ? `; and ${problems.length - 3} more` : "");
+}
+function clearancesOf(given) {
+  if (given === void 0) return { cleared: [] };
+  if (!Array.isArray(given)) return { cleared: [], problem: "cleared must be a list of { opener, by }" };
+  const out = [];
+  for (const [i, c] of given.entries()) {
+    const o = c ?? {};
+    if (typeof o.opener !== "string" || !o.opener.trim()) return { cleared: [], problem: `cleared[${i}].opener must be the id of an opener` };
+    if (typeof o.by !== "string" || !/[\p{L}\p{N}]/u.test(o.by.replace(new RegExp("\\p{Default_Ignorable_Code_Point}", "gu"), ""))) return { cleared: [], problem: `cleared[${i}].by must be the name of the person who cleared it (at least one letter or digit)` };
+    out.push({ opener: o.opener, by: o.by.trim() });
+  }
+  return { cleared: out };
+}
 function redactText(text2, options) {
-  const { reader, context, policy } = options;
-  const problems = policy === void 0 ? [] : policyProblems(policy);
-  const g = policy === void 0 ? guarding() : { policy: problems.length ? invalidPolicy(problems[0]) : buildPolicy(policy), tally: new Tally() };
-  const m = maskPassage(g, reader, { text: text2 }, passageContext({ library: "", path: context?.fileName ?? "", ...context?.heading ? { heading: context.heading } : {} }), "redactText");
-  const redaction = noticeOf(g);
+  const { reader, context } = options;
+  let policy = options.policy;
+  let given;
+  if (policy && typeof policy === "object" && "cleared" in policy) {
+    const { cleared: c, ...rest } = policy;
+    given = c ?? null;
+    policy = Object.keys(rest).length ? rest : void 0;
+  }
+  const clearances = clearancesOf(given);
+  if (!READERS.includes(reader?.point)) {
+    const given2 = reader?.point;
+    throw new TypeError(`redactText: reader.point: ${typeof given2 === "string" && /^[\w-]{1,40}$/.test(given2) ? `"${given2}"` : "the value given"} is not one of ${READERS.join(", ")}`);
+  }
+  const problems = [...clearances.problem ? [clearances.problem] : [], ...policy === void 0 ? [] : policyProblems(policy)];
+  const g = policy === void 0 && !problems.length ? guarding() : { policy: problems.length ? invalidPolicy(problems[0]) : buildPolicy(policy), tally: new Tally() };
+  g.openers = { cleared: problems.length ? [] : clearances.cleared };
+  const m = maskPassage(g, reader, { text: text2, ...context?.before ? { before: context.before } : {} }, passageContext({ library: "", path: context?.fileName ?? "", ...context?.heading ? { heading: context.heading } : {} }), "redactText");
+  let redaction = noticeOf(g);
+  const unapplied = clearances.cleared.length && (m.blocked || problems.length) ? m.blocked ? "withheld" : "policy_not_usable" : void 0;
+  const found = m.blocked ? void 0 : g.openers.found;
+  const lifted = unapplied ? clearances.cleared.map((c) => ({ opener: c.opener, by: c.by, lifted: 0, applied: false, reason: unapplied })) : g.openers.lifted;
+  if (found || lifted) {
+    const counts = g.tally.counts();
+    const sentences = (found ?? []).filter((o) => o.kind === "sentence");
+    const listed = counts.masked.secret?.["listed"] ?? 0;
+    const one = sentences.length === 1 && listed > 0 && sentences[0].masks >= listed ? sentences[0] : void 0;
+    const said = [
+      redaction?.sentence,
+      one ? `${listed} ${listed === 1 ? "line was" : "lines were"} masked because line ${one.line} reads like the start of a password list.` : void 0,
+      ...(lifted ?? []).filter((c) => c.lifted).map((c) => `${c.lifted} ${c.lifted === 1 ? "line is" : "lines are"} shown because ${c.by} cleared a lead-in.`),
+      lifted?.some((c) => c.reason === "not_reported") ? "A clearance was not applied because the text changed or is another text." : void 0,
+      lifted?.some((c) => c.reason === "not_a_sentence") ? "A clearance was not applied because a label or a heading cannot be cleared." : void 0,
+      unapplied ? "A clearance was not applied." : void 0
+    ].filter(Boolean).join(" ");
+    redaction = { policyRevision: g.policy.revision, rulesVersion: RULES_VERSION, masked: counts.masked, blocked: counts.blocked, ...redaction, sentence: said, ...found ? { openers: found } : {}, ...lifted ? { cleared: lifted } : {} };
+  }
+  if (problems.length) {
+    const why = `the redaction policy cannot be used (${policyWhy(policy ?? {}, problems)})`;
+    const counts = g.tally.counts();
+    const sentence = m.blocked ? `The text is withheld: ${why}.${unapplied ? " A clearance was not applied." : ""}` : `${redaction ? `${redaction.sentence} ` : ""}Note: ${why}; the built-in rules were applied.`;
+    redaction = { policyRevision: null, rulesVersion: RULES_VERSION, masked: counts.masked, blocked: counts.blocked, ...redaction, sentence, problem: why };
+  }
   return { text: m.blocked ? "" : m.text, ...redaction ? { redaction } : {} };
 }
 function guardedCite(g, who, h, context, source, tokens) {
@@ -5770,8 +6438,8 @@ var noticeOf = (g) => {
 var withheldSentence = (g) => g.policy.invalid !== void 0 ? `The passages found are withheld: the redaction policy cannot be used (${g.policy.invalid}).` : "The passages found are withheld from this reader (a library marked sensitive, or the redaction policy): an agent does not get them; a person gets them from the nexus-librarian command line.";
 
 // src/embed/localEmbedder.ts
-import fs7 from "node:fs";
-import path9 from "node:path";
+import fs8 from "node:fs";
+import path10 from "node:path";
 import { fileURLToPath as fileURLToPath2, pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
 var COLD_QUERY_WAIT_MS = 3e3;
@@ -5787,8 +6455,8 @@ function coldWaitFromEnv(env = process.env) {
 var coldWaitOf = (o) => o?.coldWaitMs !== void 0 ? { coldWaitMs: o.coldWaitMs } : {};
 function defaultEmbedWorkerFile(fromUrl = import.meta.url) {
   try {
-    const f = path9.join(path9.dirname(fileURLToPath2(fromUrl)), "embedWorker.js");
-    return fs7.statSync(f).isFile() ? f : null;
+    const f = path10.join(path10.dirname(fileURLToPath2(fromUrl)), "embedWorker.js");
+    return fs8.statSync(f).isFile() ? f : null;
   } catch {
     return null;
   }
@@ -6156,7 +6824,7 @@ function findHost(o) {
 }
 
 // src/embed.ts
-import path10 from "node:path";
+import path11 from "node:path";
 var DEFAULT_QUERY_TIMEOUT_MS = 4e3;
 var DEFAULT_INDEX_TIMEOUT_MS = 3e4;
 var DEFAULT_BATCH = 32;
@@ -6230,14 +6898,14 @@ function resolveEmbedding(cfg, corpus, env = process.env) {
   let ls;
   if (local) {
     if (typeof b.modelDir !== "string" || !b.modelDir.trim()) return bad2("modelDir is required for the local provider (the absolute folder that holds the model file and tokenizer.json)");
-    if (!path10.isAbsolute(b.modelDir)) return bad2("modelDir must be an absolute path");
-    if (b.runtimeDir !== void 0 && (typeof b.runtimeDir !== "string" || !path10.isAbsolute(b.runtimeDir))) return bad2("runtimeDir must be an absolute path (a folder whose node_modules holds onnxruntime-node)");
-    if (b.modelFile !== void 0 && (typeof b.modelFile !== "string" || !b.modelFile.trim() || b.modelFile !== path10.basename(b.modelFile) || b.modelFile.includes("\\"))) return bad2("modelFile must be a file name inside modelDir, without a folder");
+    if (!path11.isAbsolute(b.modelDir)) return bad2("modelDir must be an absolute path");
+    if (b.runtimeDir !== void 0 && (typeof b.runtimeDir !== "string" || !path11.isAbsolute(b.runtimeDir))) return bad2("runtimeDir must be an absolute path (a folder whose node_modules holds onnxruntime-node)");
+    if (b.modelFile !== void 0 && (typeof b.modelFile !== "string" || !b.modelFile.trim() || b.modelFile !== path11.basename(b.modelFile) || b.modelFile.includes("\\"))) return bad2("modelFile must be a file name inside modelDir, without a folder");
     if (b.threads !== void 0 && !isInt3(b.threads, 1, 64)) return bad2("threads must be a whole number between 1 and 64");
     if (b.maxTokens !== void 0 && !isInt3(b.maxTokens, 8, 512)) return bad2("maxTokens must be a whole number between 8 and 512");
     if (b.pooling !== void 0 && b.pooling !== "cls" && b.pooling !== "mean") return bad2('pooling must be "cls" or "mean"');
     if (b.precision !== void 0 && (typeof b.precision !== "string" || b.precision.length > 40)) return bad2("precision must be a label of at most 40 characters");
-    ls = { modelDir: path10.resolve(b.modelDir), modelFile: b.modelFile ?? DEFAULT_MODEL_FILE, ...b.runtimeDir ? { runtimeDir: path10.resolve(b.runtimeDir) } : {}, threads: b.threads ?? DEFAULT_LOCAL_THREADS, maxTokens: b.maxTokens ?? DEFAULT_LOCAL_MAX_TOKENS, pooling: b.pooling ?? "cls", ...b.precision ? { precision: b.precision } : {} };
+    ls = { modelDir: path11.resolve(b.modelDir), modelFile: b.modelFile ?? DEFAULT_MODEL_FILE, ...b.runtimeDir ? { runtimeDir: path11.resolve(b.runtimeDir) } : {}, threads: b.threads ?? DEFAULT_LOCAL_THREADS, maxTokens: b.maxTokens ?? DEFAULT_LOCAL_MAX_TOKENS, pooling: b.pooling ?? "cls", ...b.precision ? { precision: b.precision } : {} };
   }
   const isPrivate = local ? true : isPrivateEndpoint(b.baseUrl);
   if (!local && corpus.sensitive === true && !isPrivate) return { kind: "invalid", refusal: true, reason: `this library is marked sensitive: its passages and questions may only go to an embedding endpoint on this machine or a private network (${url.host} is not)` };
@@ -6443,13 +7111,13 @@ async function embedQuery(s, query, o) {
 
 // src/sgrep.ts
 import { execFileSync } from "node:child_process";
-import fs8 from "node:fs";
+import fs9 from "node:fs";
 import os4 from "node:os";
-import path11 from "node:path";
+import path12 from "node:path";
 var isExecutableFile = (c) => {
   try {
-    if (c && fs8.statSync(c).isFile()) {
-      fs8.accessSync(c, fs8.constants.X_OK);
+    if (c && fs9.statSync(c).isFile()) {
+      fs9.accessSync(c, fs9.constants.X_OK);
       return true;
     }
   } catch {
@@ -6458,7 +7126,7 @@ var isExecutableFile = (c) => {
 };
 function sgrepResolve(env = process.env, hint) {
   const home = env.CORTEX_HOME || env.HOME || os4.homedir();
-  const list3 = [[hint?.path, hint?.from ?? "config"], [env.SGREP, "SGREP"], [path11.join(home, ".cortex", "bin", "sgrep"), "~/.cortex/bin"], [path11.join(home, ".local", "bin", "sgrep"), "~/.local/bin"], ["/usr/local/bin/sgrep", "/usr/local/bin"]];
+  const list3 = [[hint?.path, hint?.from ?? "config"], [env.SGREP, "SGREP"], [path12.join(home, ".cortex", "bin", "sgrep"), "~/.cortex/bin"], [path12.join(home, ".local", "bin", "sgrep"), "~/.local/bin"], ["/usr/local/bin/sgrep", "/usr/local/bin"]];
   const configured = hint ? { path: hint.path, from: hint.from, usable: isExecutableFile(hint.path) } : void 0;
   for (const [c, source] of list3) if (isExecutableFile(c)) return { binary: c, source, ...configured ? { configured } : {} };
   return { binary: null, ...configured ? { configured } : {} };
@@ -6484,7 +7152,7 @@ function parseRows(stdout) {
 }
 function toHits(rows, root) {
   return rows.filter((r) => r && typeof r.path === "string").map((r) => ({
-    file: path11.isAbsolute(r.path) ? r.path : path11.join(root, r.path),
+    file: path12.isAbsolute(r.path) ? r.path : path12.join(root, r.path),
     start: Number(r.start) || 0,
     end: Number(r.end) || 0,
     score: Number(r.scores?.semantic ?? r.scores?.fused ?? 0)
@@ -6520,7 +7188,7 @@ function sgrepSearch(query, root, k, cacheDir, env = process.env, hint) {
   }
   const t0 = Date.now();
   try {
-    fs8.mkdirSync(cacheDir, { recursive: true });
+    fs9.mkdirSync(cacheDir, { recursive: true });
     const out = execFileSync(bin, ["--json", "--explain", "--cache-dir", cacheDir, "-n", String(k), query, root], { timeout: sgrepTimeoutMs(env), maxBuffer: 8 * 1024 * 1024, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
     const rows = parseRows(out);
     if (!rows) {
@@ -6538,24 +7206,24 @@ function sgrepSearch(query, root, k, cacheDir, env = process.env, hint) {
 }
 
 // src/vectors.ts
-import crypto3 from "node:crypto";
-import fs9 from "node:fs";
-import path12 from "node:path";
+import crypto4 from "node:crypto";
+import fs10 from "node:fs";
+import path13 from "node:path";
 var VECTORS_BIN = "vectors.bin";
 var VECTORS_META = "vectors.meta.json";
 var MAGIC = "LBV1";
 var HEADER = 16;
 var LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
 var taskOf = (s) => s.provider === "gemini" ? { document: GEMINI_DOCUMENT_TASK, query: GEMINI_QUERY_TASK } : void 0;
-var vectorDir = (storeDir, corpusId) => path12.dirname(indexPath(storeDir, corpusId));
+var vectorDir = (storeDir, corpusId) => path13.dirname(indexPath(storeDir, corpusId));
 function chunkKey(file, heading, text2) {
-  return crypto3.createHash("sha1").update(file).update("\0").update(heading).update("\0").update(text2).digest("hex");
+  return crypto4.createHash("sha1").update(file).update("\0").update(heading).update("\0").update(text2).digest("hex");
 }
 function keyFile(corpus, storeDir, file) {
-  const bases = [[path12.join(vectorDir(storeDir, corpus.id), "mirror"), "mirror:"], ...(corpus.root ? [corpus.root] : []).concat(corpus.paths).map((r) => [r, ""])];
+  const bases = [[path13.join(vectorDir(storeDir, corpus.id), "mirror"), "mirror:"], ...(corpus.root ? [corpus.root] : []).concat(corpus.paths).map((r) => [r, ""])];
   for (const [base, tag] of bases) {
-    const rel = path12.relative(base, file);
-    if (rel && !rel.startsWith("..") && !path12.isAbsolute(rel)) return tag + rel.split(path12.sep).join("/");
+    const rel = path13.relative(base, file);
+    if (rel && !rel.startsWith("..") && !path13.isAbsolute(rel)) return tag + rel.split(path13.sep).join("/");
   }
   return file;
 }
@@ -6570,41 +7238,41 @@ function chunkKeys(corpus, storeDir, chunks) {
 var embedParts = (c, documentPrefix) => ({ prefix: documentPrefix, heading: c.heading, text: c.text });
 var memo2 = /* @__PURE__ */ new Map();
 function forgetVectors(storeDir, corpusId) {
-  memo2.delete(path12.join(vectorDir(storeDir, corpusId), VECTORS_META));
+  memo2.delete(path13.join(vectorDir(storeDir, corpusId), VECTORS_META));
 }
 function readVectors(storeDir, corpusId) {
   const dir = vectorDir(storeDir, corpusId);
-  const mf = path12.join(dir, VECTORS_META);
-  const bf = path12.join(dir, VECTORS_BIN);
+  const mf = path13.join(dir, VECTORS_META);
+  const bf = path13.join(dir, VECTORS_BIN);
   let ms;
   let bs;
   try {
-    ms = fs9.statSync(mf);
+    ms = fs10.statSync(mf);
   } catch {
     memo2.delete(mf);
     return { state: "absent" };
   }
   try {
-    bs = fs9.statSync(bf);
+    bs = fs10.statSync(bf);
   } catch {
     return { state: "corrupt", reason: "vectors.meta.json exists but vectors.bin is missing" };
   }
   const sig = `${ms.mtimeMs}|${ms.ctimeMs}|${ms.size}|${bs.mtimeMs}|${bs.ctimeMs}|${bs.size}|${headerHex(bf)}`;
   const hit = memo2.get(mf);
   if (hit && hit.sig === sig) return hit.read;
-  const read = load(mf, bf);
-  memo2.set(mf, { sig, read });
-  return read;
+  const read2 = load(mf, bf);
+  memo2.set(mf, { sig, read: read2 });
+  return read2;
 }
 function headerHex(file) {
   try {
-    const fd = fs9.openSync(file, "r");
+    const fd = fs10.openSync(file, "r");
     try {
       const b = Buffer.alloc(HEADER);
-      const n3 = fs9.readSync(fd, b, 0, HEADER, 0);
+      const n3 = fs10.readSync(fd, b, 0, HEADER, 0);
       return b.toString("hex", 0, n3);
     } finally {
-      fs9.closeSync(fd);
+      fs10.closeSync(fd);
     }
   } catch {
     return "";
@@ -6615,14 +7283,14 @@ function load(mf, bf) {
   if (!LITTLE_ENDIAN) return bad2("stored vectors are little-endian and this machine is not");
   let meta;
   try {
-    meta = JSON.parse(fs9.readFileSync(mf, "utf8"));
+    meta = JSON.parse(fs10.readFileSync(mf, "utf8"));
   } catch {
     return bad2("vectors.meta.json is not readable JSON");
   }
   if (!meta || meta.version !== 1 || typeof meta.model !== "string" || !Number.isInteger(meta.dim) || meta.dim < 1 || meta.quantize !== "int8" && meta.quantize !== "float32" || !Array.isArray(meta.keys) || meta.keys.length !== meta.count || typeof meta.buildId !== "string" || !meta.prefixes) return bad2("vectors.meta.json is not a version 1 vector file");
   let buf;
   try {
-    buf = fs9.readFileSync(bf);
+    buf = fs10.readFileSync(bf);
   } catch {
     return bad2("vectors.bin is not readable");
   }
@@ -6663,10 +7331,10 @@ function float32Bytes(v) {
 var encodeRow = (v, quantize) => quantize === "int8" ? quantizeInt8(v) : float32Bytes(v);
 function writeVectors(storeDir, corpusId, rows, info) {
   const dir = vectorDir(storeDir, corpusId);
-  fs9.mkdirSync(dir, { recursive: true, mode: 448 });
+  fs10.mkdirSync(dir, { recursive: true, mode: 448 });
   const bytes = info.quantize === "int8" ? 1 : 4;
   const rowBytes = info.dim * bytes;
-  const buildId = crypto3.randomBytes(8).toString("hex");
+  const buildId = crypto4.randomBytes(8).toString("hex");
   const buf = Buffer.alloc(HEADER + rows.length * rowBytes);
   buf.write(MAGIC, 0, "latin1");
   buf[4] = info.quantize === "int8" ? 1 : 0;
@@ -6697,15 +7365,15 @@ function writeVectors(storeDir, corpusId, rows, info) {
   return meta;
 }
 function putFile(dir, name2, data) {
-  const file = path12.join(dir, name2);
+  const file = path13.join(dir, name2);
   const tmp = `${file}.${process.pid}.tmp`;
   try {
-    fs9.writeFileSync(tmp, data, { mode: 384 });
-    fs9.chmodSync(tmp, 384);
-    fs9.renameSync(tmp, file);
+    fs10.writeFileSync(tmp, data, { mode: 384 });
+    fs10.chmodSync(tmp, 384);
+    fs10.renameSync(tmp, file);
   } catch (e) {
     try {
-      fs9.unlinkSync(tmp);
+      fs10.unlinkSync(tmp);
     } catch {
     }
     throw e;
@@ -6798,7 +7466,7 @@ function topK(set, q, al, k, min, allow) {
 }
 
 // src/neural.ts
-import path14 from "node:path";
+import path15 from "node:path";
 
 // src/embed/localStatus.ts
 var telemetryState = () => runtimeTelemetryRefusal() ? "refused" : "off";
@@ -6850,13 +7518,13 @@ function embedderIdentityOf(s, info) {
 }
 
 // src/embedTitle.ts
-import fs10 from "node:fs";
-import path13 from "node:path";
+import fs11 from "node:fs";
+import path14 from "node:path";
 function frontMatterTitle(file) {
-  if (!isMarkdownExt(path13.extname(file).toLowerCase())) return void 0;
+  if (!isMarkdownExt(path14.extname(file).toLowerCase())) return void 0;
   let lines;
   try {
-    lines = fs10.readFileSync(file, "utf8").split(/\r?\n/);
+    lines = fs11.readFileSync(file, "utf8").split(/\r?\n/);
   } catch {
     return void 0;
   }
@@ -6869,10 +7537,10 @@ function frontMatterTitle(file) {
   return void 0;
 }
 function firstMarkdownHeading(file) {
-  if (!isMarkdownExt(path13.extname(file).toLowerCase())) return void 0;
+  if (!isMarkdownExt(path14.extname(file).toLowerCase())) return void 0;
   let lines;
   try {
-    lines = fs10.readFileSync(file, "utf8").split(/\r?\n/);
+    lines = fs11.readFileSync(file, "utf8").split(/\r?\n/);
   } catch {
     return void 0;
   }
@@ -6902,7 +7570,7 @@ function plainHeading(h) {
 var UUID_TAIL = /(?:[ \t._-]+|[ \t]*[(\[])[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[)\]]?$/i;
 var HEX_TAIL = /(?:[ \t._-]+|[ \t]*[(\[])(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{8,}[)\]]?$/i;
 function titleFromName(file) {
-  const stem = path13.basename(file, path13.extname(file));
+  const stem = path14.basename(file, path14.extname(file));
   const cut2 = (UUID_TAIL.test(stem) ? stem.replace(UUID_TAIL, "") : stem.replace(HEX_TAIL, "")).trim();
   return cut2 || stem;
 }
@@ -6952,14 +7620,16 @@ function passageContexts(corpus, store, chunks, keys) {
   const out = /* @__PURE__ */ new Map();
   chunks.forEach((c, i) => {
     const above = aboveOf2(chunks, c);
+    const within3 = withinOf(chunks, c);
     const have = out.get(keys[i]);
     if (have) {
-      if (above !== void 0 && have.above === void 0) out.set(keys[i], { ...have, above });
+      const more = within3 ? { within: [...have.within ?? [], ...within3] } : {};
+      if (above !== void 0 && have.above === void 0 || within3) out.set(keys[i], { ...have, ...above !== void 0 && have.above === void 0 ? { above } : {}, ...more });
       return;
     }
     const file = c.loc?.src ?? c.file;
     const m = meta?.get(file);
-    out.set(keys[i], passageContext({ library: corpus.id, path: corpus.paths.map((r) => path14.relative(r, file)).find((x) => !x.startsWith("..")) ?? file, heading: c.heading, ...c.loc?.headingPath ? { headingPath: c.loc.headingPath } : {}, ...m?.department ? { department: m.department } : {}, ...m?.class ? { documentClass: m.class } : {}, ...corpus.sensitive === true ? { sensitive: true } : {}, ...above !== void 0 ? { above } : {} }));
+    out.set(keys[i], passageContext({ library: corpus.id, path: corpus.paths.map((r) => path15.relative(r, file)).find((x) => !x.startsWith("..")) ?? file, heading: c.heading, ...c.loc?.headingPath ? { headingPath: c.loc.headingPath } : {}, ...m?.department ? { department: m.department } : {}, ...m?.class ? { documentClass: m.class } : {}, ...corpus.sensitive === true ? { sensitive: true } : {}, ...above !== void 0 ? { above } : {}, ...within3 ? { within: within3 } : {} }));
   });
   return out;
 }
@@ -7228,8 +7898,8 @@ async function embedIndex(corpus, cfg, store, env, o = {}) {
 }
 
 // src/retrieve.ts
-import fs11 from "node:fs";
-import path15 from "node:path";
+import fs12 from "node:fs";
+import path16 from "node:path";
 var headCache = /* @__PURE__ */ new Map();
 function headerMatches(file, pattern) {
   const k = file + "|" + pattern;
@@ -7237,13 +7907,13 @@ function headerMatches(file, pattern) {
   if (got !== void 0) return got;
   let hit = false;
   try {
-    const fd = fs11.openSync(file, "r");
+    const fd = fs12.openSync(file, "r");
     try {
       const buf = Buffer.alloc(1500);
-      const n3 = fs11.readSync(fd, buf, 0, 1500, 0);
+      const n3 = fs12.readSync(fd, buf, 0, 1500, 0);
       hit = new RegExp(pattern).test(buf.toString("utf8", 0, n3));
     } finally {
-      fs11.closeSync(fd);
+      fs12.closeSync(fd);
     }
   } catch {
     hit = false;
@@ -7265,12 +7935,12 @@ function bm25For(chunks, corpus) {
 var SIMILARITY = Symbol("nexus-librarian.similarity");
 var carried = (chunks, c) => {
   const above = aboveOf2(chunks, c);
-  return above === void 0 ? {} : { [ABOVE]: above };
+  return { ...above === void 0 ? {} : { [ABOVE]: above }, [WHOLE]: { chunks, chunk: c } };
 };
 function inFrontMatter(h, first) {
-  if (!first || first.loc || h.end >= first.start || !isMarkdownExt(path15.extname(h.file).toLowerCase())) return false;
+  if (!first || first.loc || h.end >= first.start || !isMarkdownExt(path16.extname(h.file).toLowerCase())) return false;
   try {
-    return h.end <= frontMatterLines(fs11.readFileSync(h.file, "utf8").split(/\r?\n/));
+    return h.end <= frontMatterLines(fs12.readFileSync(h.file, "utf8").split(/\r?\n/));
   } catch {
     return false;
   }
@@ -7308,9 +7978,9 @@ function search(corpus, query, k, storeDir, env = process.env, mo) {
     for (const c of idx.chunks) (byFile.get(c.file) ?? byFile.set(c.file, []).get(c.file)).push(c);
     const floor = corpus.semanticMin ?? 0.3;
     const ASK = Math.max(SEM * 5, 40);
-    const mirror = path15.join(path15.dirname(indexPath(storeDir, corpus.id)), "mirror");
-    const semRoots = fs11.existsSync(mirror) ? [...corpus.paths, mirror] : corpus.paths;
-    const semHits = semRoots.flatMap((root) => sgrepSearch(query, root, ASK, path15.join(storeDir, ".sgrep-cache"), env, sgrepHintOf(corpus)));
+    const mirror = path16.join(path16.dirname(indexPath(storeDir, corpus.id)), "mirror");
+    const semRoots = fs12.existsSync(mirror) ? [...corpus.paths, mirror] : corpus.paths;
+    const semHits = semRoots.flatMap((root) => sgrepSearch(query, root, ASK, path16.join(storeDir, ".sgrep-cache"), env, sgrepHintOf(corpus)));
     const semUse = allow ? semHits.filter((h) => {
       const cs = byFile.get(h.file);
       return !!cs && allow(cs.find((c) => h.start <= c.end && h.end >= c.start) ?? cs[0]);
@@ -7325,7 +7995,7 @@ function search(corpus, query, k, storeDir, env = process.env, mo) {
   const wt = (c) => {
     let m = 1;
     const file = c.file;
-    const base = path15.basename(c.loc?.src ?? file);
+    const base = path16.basename(c.loc?.src ?? file);
     for (const x of corpus.weights ?? []) {
       try {
         if (new RegExp(x.match).test(base)) {
@@ -7373,7 +8043,7 @@ function rankSemantic(hits, floor, keep) {
 }
 var relTo = (roots, f) => {
   for (const r of roots) {
-    const x = path15.relative(r, f);
+    const x = path16.relative(r, f);
     if (!x.startsWith("..")) return x;
   }
   return f;
@@ -7414,9 +8084,9 @@ async function searchAsync(corpus, cfg, query, k, storeDir, env = process.env, c
     for (const c of idx.chunks) (byFile.get(c.file) ?? byFile.set(c.file, []).get(c.file)).push(c);
     const floor = corpus.semanticMin ?? 0.3;
     const ASK = Math.max(SEM * 5, 40);
-    const mirror = path15.join(path15.dirname(indexPath(storeDir, corpus.id)), "mirror");
-    const semRoots = fs11.existsSync(mirror) ? [...corpus.paths, mirror] : corpus.paths;
-    const semHits = semRoots.flatMap((root) => sgrepSearch(query, root, ASK, path15.join(storeDir, ".sgrep-cache"), env, sgrepHintOf(corpus)));
+    const mirror = path16.join(path16.dirname(indexPath(storeDir, corpus.id)), "mirror");
+    const semRoots = fs12.existsSync(mirror) ? [...corpus.paths, mirror] : corpus.paths;
+    const semHits = semRoots.flatMap((root) => sgrepSearch(query, root, ASK, path16.join(storeDir, ".sgrep-cache"), env, sgrepHintOf(corpus)));
     const semUse = allow ? semHits.filter((h) => {
       const cs = byFile.get(h.file);
       return !!cs && allow(cs.find((c) => h.start <= c.end && h.end >= c.start) ?? cs[0]);
@@ -7431,7 +8101,7 @@ async function searchAsync(corpus, cfg, query, k, storeDir, env = process.env, c
   const wt = (c) => {
     let m = 1;
     const file = c.file;
-    const base = path15.basename(c.loc?.src ?? file);
+    const base = path16.basename(c.loc?.src ?? file);
     for (const x of corpus.weights ?? []) {
       try {
         if (new RegExp(x.match).test(base)) {
@@ -7527,7 +8197,7 @@ async function loadRerankFacts(l, o = {}) {
 }
 
 // src/rerank.ts
-import path16 from "node:path";
+import path17 from "node:path";
 var DEFAULT_RERANK_TOP_N = 24;
 var DEFAULT_RERANK_BLEND = 0.5;
 var DEFAULT_RERANK_MAX_CHARS = 2e3;
@@ -7582,16 +8252,16 @@ function resolveLocal(b, searched) {
   if (typeof b.model !== "string" || !b.model.trim()) return bad2('model is required for the "local" provider (a name for the model, shown in the reports, for example "ms-marco-MiniLM-L-12-v2")');
   if (b.model.length > 200) return bad2("model must be a text of at most 200 characters");
   if (typeof b.modelDir !== "string" || !b.modelDir.trim()) return bad2('modelDir is required for the "local" provider (the absolute folder that holds the model file and tokenizer.json)');
-  if (!path16.isAbsolute(b.modelDir)) return bad2("modelDir must be an absolute path");
-  if (b.runtimeDir !== void 0 && (typeof b.runtimeDir !== "string" || !path16.isAbsolute(b.runtimeDir))) return bad2("runtimeDir must be an absolute path (a folder whose node_modules holds onnxruntime-node)");
-  if (b.modelFile !== void 0 && (typeof b.modelFile !== "string" || !b.modelFile.trim() || b.modelFile !== path16.basename(b.modelFile) || b.modelFile.includes("\\"))) return bad2("modelFile must be a file name inside modelDir, without a folder");
+  if (!path17.isAbsolute(b.modelDir)) return bad2("modelDir must be an absolute path");
+  if (b.runtimeDir !== void 0 && (typeof b.runtimeDir !== "string" || !path17.isAbsolute(b.runtimeDir))) return bad2("runtimeDir must be an absolute path (a folder whose node_modules holds onnxruntime-node)");
+  if (b.modelFile !== void 0 && (typeof b.modelFile !== "string" || !b.modelFile.trim() || b.modelFile !== path17.basename(b.modelFile) || b.modelFile.includes("\\"))) return bad2("modelFile must be a file name inside modelDir, without a folder");
   if (b.threads !== void 0 && !isInt4(b.threads, 1, 64)) return bad2("threads must be a whole number between 1 and 64");
   if (b.maxTokens !== void 0 && !isInt4(b.maxTokens, 16, 512)) return bad2("maxTokens must be a whole number between 16 and 512");
   const common = commonProblem(b);
   if (common) return bad2(common);
   const ds = documentSlotsOf(b, searched, b.topN ?? DEFAULT_LOCAL_RERANK_TOP_N);
   if ("problem" in ds) return bad2(ds.problem);
-  const local = { modelDir: path16.resolve(b.modelDir), modelFile: b.modelFile ?? DEFAULT_LOCAL_RERANK_MODEL_FILE, ...b.runtimeDir ? { runtimeDir: path16.resolve(b.runtimeDir) } : {}, threads: b.threads ?? DEFAULT_LOCAL_RERANK_THREADS, maxTokens: b.maxTokens ?? DEFAULT_LOCAL_RERANK_MAX_TOKENS };
+  const local = { modelDir: path17.resolve(b.modelDir), modelFile: b.modelFile ?? DEFAULT_LOCAL_RERANK_MODEL_FILE, ...b.runtimeDir ? { runtimeDir: path17.resolve(b.runtimeDir) } : {}, threads: b.threads ?? DEFAULT_LOCAL_RERANK_THREADS, maxTokens: b.maxTokens ?? DEFAULT_LOCAL_RERANK_MAX_TOKENS };
   return { kind: "on", s: { provider: "local", local, baseUrl: "", host: LOCAL_RERANK_HOST, private: true, model: b.model.trim(), topN: b.topN ?? DEFAULT_LOCAL_RERANK_TOP_N, blend: b.blend ?? DEFAULT_RERANK_BLEND, maxChars: b.maxChars ?? DEFAULT_RERANK_MAX_CHARS, timeoutMs: b.timeoutMs ?? DEFAULT_LOCAL_RERANK_TIMEOUT_MS, documentSlots: ds.slots, ...orderSettings(b) } };
 }
 var MODEL_PATH = /^@?[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/;
@@ -7747,10 +8417,10 @@ async function rerankScores(s, query, unsafe, o) {
       o.withheld?.add(i);
       return;
     }
-    const doc = r.heading ? `${r.heading}
+    const doc2 = r.heading ? `${r.heading}
 ${r.text}` : r.text;
     sent.push(i);
-    docs.push(o.maxChars === void 0 ? doc : doc.slice(0, o.maxChars));
+    docs.push(o.maxChars === void 0 ? doc2 : doc2.slice(0, o.maxChars));
   });
   if (!docs.length && unsafe.length) throw new RerankError("error", "no passage may be sent to this reranker (the redaction policy or a library marked sensitive)");
   const scores = await sendScores(s, asked.text, docs, o);
@@ -7890,13 +8560,13 @@ function documentWindow(all, listed, owed, reduce, topN, slots) {
       if (i !== void 0 && !best.has(documentOf(h))) best.set(documentOf(h), i);
     }
     for (const [document, i] of best) {
-      const places3 = /* @__PURE__ */ new Map();
+      const places4 = /* @__PURE__ */ new Map();
       for (const j of [...picked].sort((a, b) => a - b)) if (j < listed) {
         const d = documentOf(all[j]);
-        places3.set(d, [...places3.get(d) ?? [], j]);
+        places4.set(d, [...places4.get(d) ?? [], j]);
       }
-      if (!places3.has(document)) {
-        const most = [...places3.values()].sort((a, b) => b.length - a.length || b[b.length - 1] - a[a.length - 1])[0];
+      if (!places4.has(document)) {
+        const most = [...places4.values()].sort((a, b) => b.length - a.length || b[b.length - 1] - a[a.length - 1])[0];
         if (!most || most.length < 2) break;
         picked.delete(most[most.length - 1]);
         picked.add(i);
@@ -7945,8 +8615,8 @@ async function rerankHits(resolved, query, pool, k, o) {
     return fusedKept(reason, "failed", pool, k, `rerank: failed (${reason}); the fused order is kept.${fix ? ` fix: ${fix}` : ""}`, fix);
   }
 }
-function rerankReport(cfg, libraries, env = process.env, local) {
-  const r = resolveRerank(cfg, libraries, env);
+function rerankReport(cfg, libraries2, env = process.env, local) {
+  const r = resolveRerank(cfg, libraries2, env);
   if (r.kind === "none") return void 0;
   const b = cfg.rerank;
   const safeHost = (() => {
@@ -7960,7 +8630,7 @@ function rerankReport(cfg, libraries, env = process.env, local) {
   if (r.kind === "off") return { state: "off", reason: r.reason, ...named };
   if (r.kind === "invalid") return { state: "invalid", reason: r.reason, ...named };
   const s = r.s;
-  const ds = documentSlotsOf(b, libraries, s.topN);
+  const ds = documentSlotsOf(b, libraries2, s.topN);
   const own = "own" in ds ? ds.own : void 0;
   const slotsSet = b.documentSlots !== void 0 || own !== void 0;
   const fromBlock = own !== void 0 && s.documentSlots !== void 0 && !Object.values(own).includes(s.documentSlots) ? b.documentSlots !== void 0 ? "block" : "default" : void 0;
@@ -7971,9 +8641,9 @@ function rerankReport(cfg, libraries, env = process.env, local) {
   }
   return { state: "configured", ...base, ...s.apiKeyEnv ? { keySet: !!env[s.apiKeyEnv] } : {} };
 }
-async function probeRerank(cfg, libraries, env, report, probeQuery, o = {}) {
+async function probeRerank(cfg, libraries2, env, report, probeQuery, o = {}) {
   if (report.state !== "configured") return report;
-  const r = resolveRerank(cfg, libraries, env);
+  const r = resolveRerank(cfg, libraries2, env);
   if (r.kind !== "on") return report;
   const t0 = Date.now();
   if (r.s.provider === "local") {
@@ -8054,21 +8724,21 @@ function formatRerank(r) {
 
 // src/graphStore.ts
 import { randomBytes as randomBytes2 } from "node:crypto";
-import fs12 from "node:fs";
-import path17 from "node:path";
-var graphDir = (storeDir, corpusId) => path17.dirname(indexPath(storeDir, corpusId));
-var graphPath = (storeDir, corpusId) => path17.join(graphDir(storeDir, corpusId), GRAPH_FILE);
-var graphDocsPath = (storeDir, corpusId) => path17.join(graphDir(storeDir, corpusId), GRAPH_DOCS_FILE);
+import fs13 from "node:fs";
+import path18 from "node:path";
+var graphDir = (storeDir, corpusId) => path18.dirname(indexPath(storeDir, corpusId));
+var graphPath = (storeDir, corpusId) => path18.join(graphDir(storeDir, corpusId), GRAPH_FILE);
+var graphDocsPath = (storeDir, corpusId) => path18.join(graphDir(storeDir, corpusId), GRAPH_DOCS_FILE);
 function writeJsonAtomic(file, value) {
-  fs12.mkdirSync(path17.dirname(file), { recursive: true, mode: 448 });
+  fs13.mkdirSync(path18.dirname(file), { recursive: true, mode: 448 });
   const tmp = `${file}.${process.pid}.${randomBytes2(3).toString("hex")}.tmp`;
   try {
-    fs12.writeFileSync(tmp, JSON.stringify(value), { mode: 384 });
-    fs12.chmodSync(tmp, 384);
-    fs12.renameSync(tmp, file);
+    fs13.writeFileSync(tmp, JSON.stringify(value), { mode: 384 });
+    fs13.chmodSync(tmp, 384);
+    fs13.renameSync(tmp, file);
   } catch (e) {
     try {
-      fs12.unlinkSync(tmp);
+      fs13.unlinkSync(tmp);
     } catch {
     }
     throw e;
@@ -8078,7 +8748,7 @@ var isObj5 = (x) => !!x && typeof x === "object" && !Array.isArray(x);
 function readGraphFile(file) {
   let j;
   try {
-    j = JSON.parse(fs12.readFileSync(file, "utf8"));
+    j = JSON.parse(fs13.readFileSync(file, "utf8"));
   } catch {
     return null;
   }
@@ -8088,7 +8758,7 @@ function readGraphFile(file) {
 function readDocsCache(file) {
   let j;
   try {
-    j = JSON.parse(fs12.readFileSync(file, "utf8"));
+    j = JSON.parse(fs13.readFileSync(file, "utf8"));
   } catch {
     return null;
   }
@@ -8100,7 +8770,7 @@ function loadGraphFile(storeDir, corpusId) {
   const file = graphPath(storeDir, corpusId);
   let st;
   try {
-    st = fs12.statSync(file);
+    st = fs13.statSync(file);
   } catch {
     memo3.delete(file);
     return null;
@@ -8116,13 +8786,13 @@ function forgetGraph(storeDir, corpusId) {
 }
 
 // src/graphQuery.ts
-import path18 from "node:path";
+import path19 from "node:path";
 
 // src/graphShield.ts
 import { createHmac, randomBytes as randomBytes3 } from "node:crypto";
 
 // src/graphRules.ts
-import crypto4 from "node:crypto";
+import crypto5 from "node:crypto";
 var CONTROL2 = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb]/g;
 var CLOSE_OF = { "(": ")", "[": "]", "{": "}" };
 var OPEN_OF = { ")": "(", "]": "[", "}": "{" };
@@ -8205,7 +8875,7 @@ function oneLine(s, max = 160) {
 function slug(s) {
   const t = s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
   if (t.length <= 80) return t;
-  return t.slice(0, 70).replace(/-+$/g, "") + "-" + crypto4.createHash("sha1").update(t).digest("hex").slice(0, 8);
+  return t.slice(0, 70).replace(/-+$/g, "") + "-" + crypto5.createHash("sha1").update(t).digest("hex").slice(0, 8);
 }
 function singular(w) {
   if (w.length < 4) return w;
@@ -8659,7 +9329,8 @@ function shieldOf(L, store, viewer, known) {
     const m = (meta === void 0 ? meta = metaView(store, L.c.id) : meta)?.docs.get(file);
     all();
     const above = aboveOf2(inOrder, p);
-    return passageContext({ library: L.c.id, path: relTo(L.c.paths, file), heading: p.heading, ...p.loc?.headingPath ? { headingPath: p.loc.headingPath } : {}, ...m?.department ? { department: m.department } : {}, ...m?.class ? { documentClass: m.class } : {}, ...above !== void 0 ? { above } : {} });
+    const within3 = withinOf(inOrder, p);
+    return passageContext({ library: L.c.id, path: relTo(L.c.paths, file), heading: p.heading, ...p.loc?.headingPath ? { headingPath: p.loc.headingPath } : {}, ...m?.department ? { department: m.department } : {}, ...m?.class ? { documentClass: m.class } : {}, ...above !== void 0 ? { above } : {}, ...within3 ? { within: within3 } : {} });
   };
   let keyOfPassage;
   const spansOf = (p, head = false) => {
@@ -8872,9 +9543,9 @@ var docOf = (L, di, shared) => {
 function documentsNamed(L, q) {
   const clean = q.trim().replace(/\\/g, "/");
   if (!clean) return [];
-  const tries = [path18.posix.normalize(clean.replace(/^\.\//, ""))];
-  if (path18.posix.isAbsolute(clean)) for (const root of L.c.paths) {
-    const r = path18.posix.normalize(String(root).replace(/\\/g, "/")).replace(/\/+$/, "");
+  const tries = [path19.posix.normalize(clean.replace(/^\.\//, ""))];
+  if (path19.posix.isAbsolute(clean)) for (const root of L.c.paths) {
+    const r = path19.posix.normalize(String(root).replace(/\\/g, "/")).replace(/\/+$/, "");
     if (r && clean.toLowerCase().startsWith(r.toLowerCase() + "/")) tries.push(clean.slice(r.length + 1));
   }
   for (const t of tries) {
@@ -9230,8 +9901,8 @@ function parseMetaFlags(flags) {
 }
 
 // src/library.ts
-import fs13 from "node:fs";
-import path19 from "node:path";
+import fs14 from "node:fs";
+import path20 from "node:path";
 function openToReader(cfg, ids, reader) {
   return reader?.point === "agent" ? ids.filter((id) => cfg.corpora.find((c) => c.id === id)?.sensitive !== true) : [...ids];
 }
@@ -9244,14 +9915,14 @@ function shownTo(cfg, hits, g, reader) {
 }
 var canon3 = (p) => {
   try {
-    return fs13.realpathSync(p);
+    return fs14.realpathSync(p);
   } catch {
-    return path19.resolve(p);
+    return path20.resolve(p);
   }
 };
 function isInside(outer, inner) {
-  const rel = path19.relative(outer, inner);
-  return rel === "" || !rel.startsWith("..") && !path19.isAbsolute(rel);
+  const rel = path20.relative(outer, inner);
+  return rel === "" || !rel.startsWith("..") && !path20.isAbsolute(rel);
 }
 function resolveScope(cfg, cwd = process.cwd(), all = false) {
   if (cfg.allowedCorpora) return { corpora: cfg.corpora, reason: "all" };
@@ -9334,8 +10005,8 @@ function openLibrary(cfg = loadConfig(), env = process.env, lo = {}) {
       merged.push(...search(opts.lexical ? { ...p, semantic: false } : p, query, handOn(p, k, take), store, env, mo));
     }
     const ranked = merged.sort((a, b) => b.score - a.score);
-    const sorted = opts.refine ? opts.refine(ranked) : ranked;
-    const kept2 = opts.perFile ? sorted.filter((h, i) => sorted.slice(0, i).filter((x) => x.file === h.file).length < opts.perFile) : sorted;
+    const sorted2 = opts.refine ? opts.refine(ranked) : ranked;
+    const kept2 = opts.perFile ? sorted2.filter((h, i) => sorted2.slice(0, i).filter((x) => x.file === h.file).length < opts.perFile) : sorted2;
     const found = kept2.slice(0, k).map((h, i) => ({ ...h, n: i + 1 }));
     return opts.reader ? shownTo(cfg, found, opts.guarding ?? guarding(env, opts.cwd), opts.reader) : found;
   };
@@ -9372,9 +10043,9 @@ function openLibrary(cfg = loadConfig(), env = process.env, lo = {}) {
     if (none.length) notes.push(`Not searched because the metadata filter cannot apply (no metadata block): ${none.join(", ")}.`);
     if (unread.length) notes.push(`No document of ${unread.join(", ")} has its metadata read yet, so the metadata filter matched nothing there: run nexus-librarian index.`);
     const ranked = merged.sort((a, b) => b.score - a.score);
-    const sorted = opts.refine ? opts.refine(ranked) : ranked;
+    const sorted2 = opts.refine ? opts.refine(ranked) : ranked;
     const perFileCut = (list3) => opts.perFile ? list3.filter((h, i) => list3.slice(0, i).filter((x) => x.file === h.file).length < opts.perFile) : list3;
-    const kept2 = perFileCut(sorted);
+    const kept2 = perFileCut(sorted2);
     if (rr.kind === "none") return out({ hits: kept2.slice(0, k).map((h, i) => ({ ...h, n: i + 1 })), ...notes.length ? { note: notes.join(" ") } : {} });
     const rk = await rerankHits(rr, query, kept2, k, { env, guarding: g, ...opts.refine ? { perDocument: { candidates: perFileCut(ranked), reduce: opts.refine } } : {}, ...opts.lexical ? { lexical: true } : {}, ...extras.length ? { extra: extras.sort((a, b) => b.score - a.score) } : {}, ...lo.rerankFetch ? { fetchFn: lo.rerankFetch } : {}, ...lo.local ? { local: lo.local } : {} });
     if (rk.note) notes.push(rk.note);
@@ -9402,8 +10073,8 @@ function openLibrary(cfg = loadConfig(), env = process.env, lo = {}) {
     }),
     // (0.13.0) a caller that names no `k` gets `answer.passages` passages; without that setting nothing changes
     ask: async (query, o) => {
-      const reads = answerReads(cfg.answer);
-      const asked = o?.k === void 0 && reads.passagesSet ? { ...o, k: reads.passages } : o;
+      const reads2 = answerReads(cfg.answer);
+      const asked = o?.k === void 0 && reads2.passagesSet ? { ...o, k: reads2.passages } : o;
       const { reader, ...opts } = asked ?? {};
       const g = opts.guarding ?? guarding(env, opts.cwd);
       const found = await searchAsync2(query, { ...opts, guarding: g });
@@ -9440,9 +10111,9 @@ ${src}` : ""}`;
 }
 
 // src/perDocument.ts
-import path20 from "node:path";
+import path21 from "node:path";
 var docStem = (rel) => {
-  const x = path20.extname(rel);
+  const x = path21.extname(rel);
   return x ? rel.slice(0, -x.length) : rel;
 };
 var stemOf = docStem;
@@ -9478,8 +10149,8 @@ function refineBy(mode, perDocument) {
 var poolFor = (k, perDocument) => Math.min(Math.max(k, 1) * 3 * Math.max(1, perDocument ?? 1), 60);
 
 // src/graphBuild.ts
-import crypto5 from "node:crypto";
-import path21 from "node:path";
+import crypto6 from "node:crypto";
+import path22 from "node:path";
 var TOPIC_KIND = "topic";
 var DOC_KIND = "document";
 var TERM_KIND = "term";
@@ -9489,7 +10160,7 @@ var DICT_GROUP = 300;
 var PLURAL = "(?:es|s)?";
 var ABBR_NAME = /^[A-Z][A-Z0-9/.&-]{1,11}$/;
 var sha1 = (...parts) => {
-  const h = crypto5.createHash("sha1");
+  const h = crypto6.createHash("sha1");
   for (const p of parts) h.update(p).update("\0");
   return h.digest("hex");
 };
@@ -9615,9 +10286,9 @@ function mergeGraph(corpus, docs, textOf, s, meta) {
       t = decodeURIComponent(t);
     } catch {
     }
-    const joined = t.startsWith("/") ? t.slice(1) : path21.posix.join(path21.posix.dirname(fromRel), t);
-    const norm = path21.posix.normalize(joined);
-    if (norm.startsWith("../") || norm === ".." || path21.posix.isAbsolute(norm)) return void 0;
+    const joined = t.startsWith("/") ? t.slice(1) : path22.posix.join(path22.posix.dirname(fromRel), t);
+    const norm = path22.posix.normalize(joined);
+    if (norm.startsWith("../") || norm === ".." || path22.posix.isAbsolute(norm)) return void 0;
     const lc = norm.toLowerCase();
     return relIndex.get(lc) ?? relIndex.get(lc.replace(/\.[^./]+$/, "")) ?? relIndex.get(lc + ".md");
   };
@@ -9960,7 +10631,7 @@ function formatGraphSummary(id, g) {
 }
 
 // src/graphReport.ts
-import fs14 from "node:fs";
+import fs15 from "node:fs";
 var n2 = (x) => x.toLocaleString("en-US");
 function graphReport(cfg, c, store, env = process.env, chunks) {
   const r = resolveGraph(cfg, c, env);
@@ -10003,7 +10674,7 @@ function leftoverGraph(cfg, c, store, env = process.env) {
   if (resolveGraph(cfg, c, env).kind !== "none") return void 0;
   const file = graphPath(store, c.id);
   try {
-    return fs14.statSync(file).isFile() ? file : void 0;
+    return fs15.statSync(file).isFile() ? file : void 0;
   } catch {
     return void 0;
   }
@@ -10301,4 +10972,4 @@ export {
   formatEntityResult,
   formatRelatedResult
 };
-//# sourceMappingURL=chunk-EKEQS6MP.js.map
+//# sourceMappingURL=chunk-TYLWZCQR.js.map

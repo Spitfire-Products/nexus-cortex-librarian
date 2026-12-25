@@ -9,6 +9,7 @@ export {
   POLICY_SCHEMA, CLASSES, POINTS, STRICTNESS, DEFAULT_ACTIONS, stricter, defaultPolicy, invalidPolicy, policyProblems, buildPolicy, isLocalDestination, hostedAllowed, actionFor,
   type Policy, type PolicyFile, type Label, type LabelMatch, type Exception, type ActionTable,
 } from './policy.js';
+export type { Opener, OpenerKind, Clearance, Cleared } from './openers.js';
 export { RULES_VERSION, luhnOk, ibanOk, headingLabel, keyLabel, leadLabel, leadInLine, endsBlock, CUT, firstWord, setextDepth, type Allow, type Block, type LabelTier } from './rules.js';
 export { normalizeHeader, headerClass, dataRow, delimitedHeader, type HeaderClass } from './structure.js';
-export type { Action, ClassCounts, Counts, DataClass, Destination, Finding, Point, PointName, ScanContext } from './types.js';
+export type { Action, ClassCounts, Counts, DataClass, Destination, Finding, Point, PointName, ScanContext, Within } from './types.js';

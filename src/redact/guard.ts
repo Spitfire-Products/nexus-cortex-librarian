@@ -2,10 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (c) 2025-2026 Spitfire Products. See LICENSE and NOTICE.
 /** `guard`: what may pass from a text to a point, and the notice that says what was done. A result holds the safe text, counts and positions; never a matched value. */
+import { contentsPages } from './contents.js';
 import { actionFor, defaultPolicy, isCodeTier, hostedAllowed, isLocalDestination, STRICTNESS, type Policy } from './policy.js';
 import { after, RULES_VERSION, strongSecret } from './rules.js';
 import { scan as releasedScan } from './released-scan.js';
 import { AS_RELEASED, scan } from './scan.js';
+import { readOpeners, type Clearance, type Cleared, type Opener } from './openers.js';
+import { fromDocuments } from './within.js';
 import type { Action, ClassCounts, Counts, DataClass, Destination, Finding, Point, PointName, ScanContext } from './types.js';
 
 // ---- the token map ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -53,23 +56,26 @@ export class Tally {
 
 /** The kinds of the short codes (`listed`, the other kind of the second tier, is counted apart). */
 const CODE_KINDS: readonly string[] = ['access-code', 'pin'];
+/** A masked page number of a proven table of contents is counted under this kind, and only counted: the placeholder is that of the rule that found it (contents.ts). */
+const PAGE_KIND = 'contents_page';
 
-export interface RedactionNotice { /** null = the built-in defaults */ policyRevision: number | null; rulesVersion: string; masked: ClassCounts; blocked: number; sentence: string }
+export interface RedactionNotice { /** null = the built-in defaults */ policyRevision: number | null; rulesVersion: string; masked: ClassCounts; blocked: number; sentence: string; /** the lead-ins that opened a list (redactText) */ openers?: Opener[]; /** what a named person's clearance lifted (redactText) */ cleared?: Cleared[]; /** only where a policy handed over by the caller cannot be used: why, naming its field */ problem?: string }
 
 const many = (n: number, one: string, more: string): string => `${n} ${n === 1 ? one : more}`;
 /** The sentence and the machine object; undefined when nothing was masked or withheld. */
 export function notice(counts: Counts, policy: Policy = defaultPolicy()): RedactionNotice | undefined {
   if (isQuiet(counts)) return undefined;
-  const parts: string[] = []; const kinds = counts.masked.secret ?? {}; const codes = CODE_KINDS.reduce((n, k) => n + (kinds[k] ?? 0), 0); const listed = kinds['listed'] ?? 0; const secrets = totalOf(counts.masked, 'secret') - codes - listed;
-  if (secrets) parts.push(Object.keys(kinds).filter((k) => !CODE_KINDS.includes(k) && k !== 'listed').every((k) => k === 'password') ? many(secrets, 'password', 'passwords') : many(secrets, 'secret', 'secrets'));
+  const parts: string[] = []; const kinds = counts.masked.secret ?? {}; const codes = CODE_KINDS.reduce((n, k) => n + (kinds[k] ?? 0), 0); const listed = kinds['listed'] ?? 0; const pages = kinds[PAGE_KIND] ?? 0; const secrets = totalOf(counts.masked, 'secret') - codes - listed - pages;
+  if (secrets) parts.push(Object.keys(kinds).filter((k) => !CODE_KINDS.includes(k) && k !== 'listed' && k !== PAGE_KIND).every((k) => k === 'password') ? many(secrets, 'password', 'passwords') : many(secrets, 'secret', 'secrets'));
   // what only stands in a label's reach is no password: it is counted apart, by the line
   if (listed) parts.push(`${many(listed, 'line', 'lines')} listed under a passwords label`);
+  if (pages) parts.push(`${many(pages, 'page number', 'page numbers')} of a table of contents`);
   const personal = totalOf(counts.masked, 'personal'); if (personal) parts.push(many(personal, 'personal detail', 'personal details'));
   const sensitive = totalOf(counts.masked, 'sensitive'); if (sensitive) parts.push(many(sensitive, 'sensitive item', 'sensitive items'));
   const clauses: string[] = [];
   // the short codes are shown to a person: the sentence says they were kept from models
   if (codes) clauses.push(`${many(codes, 'access code', 'access codes')} ${codes === 1 ? 'was' : 'were'} masked for models`);
-  if (parts.length) clauses.push(`${parts.length > 1 ? parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1] : parts[0]} ${secrets + listed + personal + sensitive === 1 ? 'was' : 'were'} masked`);
+  if (parts.length) clauses.push(`${parts.length > 1 ? parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1] : parts[0]} ${secrets + listed + pages + personal + sensitive === 1 ? 'was' : 'were'} masked`);
   if (counts.blocked) clauses.push(`${many(counts.blocked, 'passage', 'passages')} ${counts.blocked === 1 ? 'was' : 'were'} withheld`);
   const rev = policy.revision === null ? 'built-in policy' : `policy revision ${policy.revision}`;
   return { policyRevision: policy.revision, rulesVersion: RULES_VERSION, masked: counts.masked, blocked: counts.blocked, sentence: `${clauses.join(' and ')} (${rev}).` };
@@ -78,12 +84,15 @@ export function notice(counts: Counts, policy: Policy = defaultPolicy()): Redact
 // ---- guard ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 export interface GuardOptions { policy?: Policy; /** give one to have personal details at a hosted model tokenised, so the answer can be mapped back */ tokens?: TokenMap; now?: number
-  /** whoever reads what comes back from a model: what this reader may not be shown is masked for the model too, and gets no way back */ reader?: { point: Point; role?: string } }
+  /** whoever reads what comes back from a model: what this reader may not be shown is masked for the model too, and gets no way back */ reader?: { point: Point; role?: string }
+  /** say which lead-ins opened a list (`openers`), and do not apply what exists only because of a sentence a named person cleared. Only a caller who renders a text asks for this: no route of the librarian does */ openers?: { cleared?: readonly Clearance[] }
+  /** the lines that stand directly above the text in its document. READ FOR SCOPE ONLY: never returned, never counted, and the places of the findings are places in the text */ before?: string }
 export interface GuardResult {
   /** the text that may pass */ text: string; action: Action; point: PointName; counts: Counts;
   /** places and rule names, never values */ findings: Finding[];
   /** only for `refuse`: what and why, never a value */ reason?: string;
   restore(answer: string): string;
+  openers?: Opener[]; cleared?: Cleared[];
 }
 
 /** Which row of the table a call means. `model` (and `hosted` / `local`) are decided by the destination: only an in-process engine or a listed host:port is local. */
@@ -112,7 +121,7 @@ function dropPersonalListed<X extends { f: Finding }>(text: string, due: X[]): X
   });
 }
 /** A finding with what happens to it here. */
-interface Acted { f: Finding; a: Action; hidden: boolean }
+interface Acted { f: Finding; a: Action; hidden: boolean; /** it is a page number of a proven table of contents */ page?: true }
 /** Is a finding wholly inside these (joined where they overlap)? */
 function insideOf(spans: readonly Acted[]): (f: Finding) => boolean {
   const joined: Array<[number, number]> = [];
@@ -134,6 +143,19 @@ function keptFromReleased(text: string, at: PointName, acted: readonly Acted[], 
     // (a sure secret of 0.14.0 keeps having no way back through a token)
     : { a: x.a, hidden: x.hidden || !isCodeTier(x.f.rule), f: { ...x.f, kind: 'listed', rule: 'secret.listed', released: true as const } }));
 }
+/** The rules that may take a page number for a value. A policy's words, labels and columns are not among them: what a deployment declares stays masked. */
+const BY_A_LABEL: readonly string[] = ['secret.labelled', 'secret.listed', 'secret.code'];
+/** THE PAGE NUMBERS OF A PROVEN TABLE OF CONTENTS (contents.ts). A person at the command line is shown them: the finding is taken away. Everyone else keeps the mask; it is only marked, to be counted apart. */
+function contentsRead(text: string, at: PointName, context: ScanContext, findings: Finding[], acted: Acted[], proven?: ReadonlyMap<number, number>): { findings: Finding[]; acted: Acted[] } {
+  // (the list is looked for only where something that may be a page was taken)
+  const mayBePage = (f: Finding): boolean => f.class === 'secret' && BY_A_LABEL.includes(f.rule) && f.end - f.start <= 4 && /^\d+$/.test(text.slice(f.start, f.end));
+  if (!findings.some(mayBePage)) return { findings, acted };
+  // (of a passage, the proof is the whole document's: only it knows what stands above the passage)
+  const pages = proven ?? new Map(contentsPages(text, context.headings));
+  const isPage = (f: Finding): boolean => mayBePage(f) && pages.get(f.start) === f.end;
+  if (at === 'terminal') return { findings: findings.filter((f) => !isPage(f)), acted: acted.filter((x) => !isPage(x.f)) };
+  return { findings, acted: acted.map((x) => (isPage(x.f) ? { ...x, page: true as const } : x)) };
+}
 const placeholderKind = (kind: string): string => kind.replace(/[\[\]\n]/g, ' ');
 
 export function guard(text: string, point: Point, destination: Destination | undefined, role: string | undefined, context: ScanContext = {}, options: GuardOptions = {}): GuardResult {
@@ -143,19 +165,52 @@ export function guard(text: string, point: Point, destination: Destination | und
   if (policy.invalid !== undefined && (at === 'hosted' || at === 'agent')) return refuse(`the redaction policy cannot be used (${policy.invalid}), so nothing is sent to a hosted model until it is fixed`);
   if (at === 'hosted' && !hostedAllowed(policy, destination)) return refuse('the redaction policy does not allow requests to this provider');
 
-  const findings = scan(text, context, { policy });
   const reader = options.reader && { at: resolvePoint(policy, options.reader.point, undefined), role: options.reader.role };
   const judge = (f: Finding): Acted => {
     const a = actionFor(policy, at, f, context, role, options.now); const hidden = !!reader && actionFor(policy, reader.at, f, context, reader.role, options.now) !== 'allow';
     return { f, a: hidden && a === 'allow' ? ('mask' as Action) : a, hidden };
   };
-  const own = dropPersonalListed(text, findings.map(judge).filter((x) => x.a !== 'allow'));
-  // THE UNION with 0.14.0's reading, run as 0.14.0 ran it (its own rules, its own carried context), on every text
-  const mark = context.above?.indexOf(AS_RELEASED) ?? -1; const { above, ...rest } = context; const old = mark < 0 ? above : above!.slice(mark + 1) || undefined;
-  const was = releasedScan(text, { ...rest, ...(old !== undefined ? { above: old } : {}) }, { policy }).map(judge).filter((x) => x.a !== 'allow');
-  const added = keptFromReleased(text, at, own, was);
-  const acted = added.length ? [...own, ...added].sort((a, b) => a.f.start - b.f.start || b.f.end - a.f.end) : own;
-  if (added.length) findings.push(...added.map((x) => x.f));
+  /** One whole reading of a text: this reading's findings, what 0.14.0 masked beside them, and what a table of contents changes. */
+  const read = (whole: string): { findings: Finding[]; acted: Acted[] } => {
+    // the passage's document, read whole: what it finds in the passage's lines stands beside what the passage gives on its own
+    // (a person at the command line is given the file's own reading, so their view of a passage is their view of the file; a rebuilt document is read for everyone else)
+    const documents = at === 'terminal' ? context.within?.filter((w) => !w.rebuilt) : context.within;
+    const around = whole === text && context.column === undefined && documents?.length ? fromDocuments(documents, text, context, policy) : undefined;
+    const findings = scan(whole, context, { policy });
+    if (around) for (const f of around.found) findings.push(f);   // (one at a time: there can be more than a call takes as arguments)
+    const own = dropPersonalListed(whole, findings.map(judge).filter((x) => x.a !== 'allow'));
+    // THE UNION with 0.14.0's reading, run as 0.14.0 ran it (its own rules, its own carried context), on every text
+    const mark = context.above?.indexOf(AS_RELEASED) ?? -1; const { above, ...rest } = context; const old = mark < 0 ? above : above!.slice(mark + 1) || undefined;
+    const before = releasedScan(whole, { ...rest, ...(old !== undefined ? { above: old } : {}) }, { policy });
+    if (around) for (const f of around.was) before.push(f);
+    const was = before.map(judge).filter((x) => x.a !== 'allow');
+    if (around) { const order = (a: Acted, b: Acted): number => a.f.start - b.f.start || b.f.end - a.f.end; own.sort(order); was.sort(order); findings.sort((a, b) => a.start - b.start || b.end - a.end); }
+    const added = keptFromReleased(whole, at, own, was);
+    const acted = added.length ? [...own, ...added].sort((a, b) => a.f.start - b.f.start || b.f.end - a.f.end) : own;
+    if (added.length) findings.push(...added.map((x) => x.f));
+    return contentsRead(whole, at, context, findings, acted, around?.pages);
+  };
+  // WHAT STOOD ABOVE (`before`) is read with the text, as in place; then only what lies in the text is kept, at its place in the text
+  const inPlace = (before: string, body: string): { findings: Finding[]; acted: Acted[] } => {
+    const got = read(before + body); const skip = before.length;
+    const cut = (f: Finding): Finding => ({ ...f, start: Math.max(0, f.start - skip), end: f.end - skip });
+    return { findings: got.findings.filter((f) => f.end > skip).map(cut), acted: got.acted.filter((x) => x.f.end > skip).map((x) => ({ ...x, f: cut(x.f) })) };
+  };
+  const above = options.before ? (options.before.endsWith('\n') ? options.before : `${options.before}\n`) : undefined;
+  const whole = (body: string): { findings: Finding[]; acted: Acted[] } => {
+    let { findings, acted } = above === undefined ? read(body) : inPlace(above, body);
+    // a reader who is not a person at the command line also loses what the passage read alone would mask, and (where `before` ends in a line break, which may end its last line or be a blank line) what a blank line above gives
+    if (above !== undefined && at !== 'terminal') {
+      const more = [read(body), ...(options.before!.endsWith('\n') ? [inPlace(`${options.before}\n`, body)] : [])];
+      findings = [...findings, ...more.flatMap((m) => m.findings)].sort((a, b) => a.start - b.start || b.end - a.end);
+      acted = [...acted, ...more.flatMap((m) => m.acted)].sort((a, b) => a.f.start - b.f.start || b.f.end - a.f.end);
+    }
+    return { findings, acted };
+  };
+  let { findings, acted } = whole(text);
+  const opened = options.openers ? readOpeners(text, acted, (other) => whole(other).acted, options.openers.cleared, options.before) : undefined;
+  if (opened) acted = opened.acted;
+  const said = opened ? { ...(opened.openers.length ? { openers: opened.openers } : {}), ...(opened.cleared.length ? { cleared: opened.cleared } : {}) } : {};
   const counts = emptyCounts();
   const hard = acted.filter((x) => x.a === 'block' || x.a === 'refuse').sort((a, b) => STRICTNESS[b.a] - STRICTNESS[a.a] || SEVERITY[b.f.class] - SEVERITY[a.f.class])[0];
   if (hard?.a === 'refuse') return refuse(`a ${hard.f.class} item (rule ${hard.f.rule}) may not pass here`, findings);
@@ -171,10 +226,11 @@ export function guard(text: string, point: Point, destination: Destination | und
   for (const c of clusters) {
     const lead = [...c.members].sort((a, b) => SEVERITY[b.f.class] - SEVERITY[a.f.class] || Number(isCodeTier(a.f.rule)) - Number(isCodeTier(b.f.rule)) || (b.f.end - b.f.start) - (a.f.end - a.f.start))[0]!;
     const cls = lead.f.class; const kind = placeholderKind(lead.f.kind);
+    const counted = c.members.some((m) => m.page && m.f.start === c.start && m.f.end === c.end) ? PAGE_KIND : kind;
     // on the way to a model, what a person may see can be mapped back: personal details and short codes. A sure secret has no way back
     const tokenise = !!options.tokens && (at === 'hosted' || at === 'local') && !c.members.some((m) => m.hidden) && (c.members.every((m) => m.f.class === 'personal') || c.members.every((m) => isCodeTier(m.f.rule)));
     out += text.slice(from, c.start) + (tokenise ? options.tokens!.tokenFor(kind, text.slice(c.start, c.end), cls) : `[${cls.toUpperCase()}:${kind}]`); from = c.end;
-    const line = kind === 'listed' ? text.lastIndexOf('\n', c.start) : -2; if (kind !== 'listed' || line !== listedLine) bump(counts.masked, cls, kind, 1); if (kind === 'listed') listedLine = line; used = tokenise ? 'tokenise' : used === 'tokenise' ? used : 'mask';
+    const byLine = counted === 'listed'; const line = byLine ? text.lastIndexOf('\n', c.start) : -2; if (!byLine || line !== listedLine) bump(counts.masked, cls, counted, 1); if (byLine) listedLine = line; used = tokenise ? 'tokenise' : used === 'tokenise' ? used : 'mask';
   }
-  return { text: out + text.slice(from), action: used, point: at, counts, findings, restore };
+  return { text: out + text.slice(from), action: used, point: at, counts, findings, restore, ...said };
 }

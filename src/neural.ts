@@ -9,6 +9,7 @@ import type { CorpusConfig, LibrarianConfig, SemanticEngine } from './config.js'
 import { DEFAULT_RATE_LIMIT_WAIT_MS, embedQuery, embedTexts, EmbedError, engineOf, resolveEmbedding, safeToEmbed, toEmbedError, joinedInput, type EmbedPassage, type EmbeddingSettings } from './embed.js';
 import type { RedactionNotice, ScanContext } from './redact/index.js';
 import { aboveOf } from './carry.js';
+import { withinOf } from './wholeDocument.js';
 import { guarding, noticeOf, passageContext, type Guarding } from './redaction.js';
 import { metaView } from './metaStore.js';
 import { coldWaitOf, getLocalEmbedder, DEFAULT_LOAD_TIMEOUT_MS, type LocalOpts } from './embed/localEmbedder.js';
@@ -40,10 +41,14 @@ export function resetNeuralHealth(): void { health.clear(); }
 export function passageContexts(corpus: CorpusConfig, store: string, chunks: Chunk[], keys: readonly string[]): Map<string, ScanContext> {
   const meta = metaView(store, corpus.id)?.docs; const out = new Map<string, ScanContext>();
   chunks.forEach((c, i) => {
-    const above = aboveOf(chunks, c); const have = out.get(keys[i]!);
-    if (have) { if (above !== undefined && have.above === undefined) out.set(keys[i]!, { ...have, above }); return; }
+    const above = aboveOf(chunks, c); const within = withinOf(chunks, c); const have = out.get(keys[i]!);
+    if (have) {
+      const more = within ? { within: [...(have.within ?? []), ...within] } : {};
+      if ((above !== undefined && have.above === undefined) || within) out.set(keys[i]!, { ...have, ...(above !== undefined && have.above === undefined ? { above } : {}), ...more });
+      return;
+    }
     const file = c.loc?.src ?? c.file; const m = meta?.get(file);
-    out.set(keys[i]!, passageContext({ library: corpus.id, path: corpus.paths.map((r) => path.relative(r, file)).find((x) => !x.startsWith('..')) ?? file, heading: c.heading, ...(c.loc?.headingPath ? { headingPath: c.loc.headingPath } : {}), ...(m?.department ? { department: m.department } : {}), ...(m?.class ? { documentClass: m.class } : {}), ...(corpus.sensitive === true ? { sensitive: true } : {}), ...(above !== undefined ? { above } : {}) }));
+    out.set(keys[i]!, passageContext({ library: corpus.id, path: corpus.paths.map((r) => path.relative(r, file)).find((x) => !x.startsWith('..')) ?? file, heading: c.heading, ...(c.loc?.headingPath ? { headingPath: c.loc.headingPath } : {}), ...(m?.department ? { department: m.department } : {}), ...(m?.class ? { documentClass: m.class } : {}), ...(corpus.sensitive === true ? { sensitive: true } : {}), ...(above !== undefined ? { above } : {}), ...(within ? { within } : {}) }));
   });
   return out;
 }

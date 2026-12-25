@@ -6,8 +6,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  actionFor, buildPolicy, defaultPolicy, guard, headerClass, invalidPolicy, isQuiet, normalizeHeader, notice, policyProblems, Tally,
-  type DataClass, type Destination, type GuardResult, type Point, type Policy, type PolicyFile, type RedactionNotice, type ScanContext, type TokenMap,
+  actionFor, buildPolicy, defaultPolicy, guard, headerClass, invalidPolicy, isQuiet, normalizeHeader, notice, policyProblems, RULES_VERSION, Tally,
+  type DataClass, type Destination, type GuardResult, type Point, type Policy, type PolicyFile, type RedactionNotice, type ScanContext, type TokenMap, type Within, type Clearance, type Cleared, type Opener,
 } from './redact/index.js';
 import { loadPolicy } from './redact/node.js';
 import { resolveMetadata } from './metaConfig.js';
@@ -16,11 +16,12 @@ import { formatCite, openAt } from './cite.js';
 import type { CorpusConfig, LibrarianConfig } from './config.js';
 import type { Hit } from './retrieve.js';
 import { ABOVE } from './carry.js';
+import { WHOLE, withinOf, type PassageOf } from './wholeDocument.js';
 
 /** Who reads a result. `agent` = a program that hands it to a hosted model (MCP, or the command line run by an agent); `terminal` = a person's command line (a terminal, a pipe or a script); `person` = a key holder over HTTP, with no more rights than the policy's `role` gives. */
 export interface Reader { point: 'agent' | 'terminal' | 'person'; role?: string }
 
-export interface Guarding { policy: Policy; tally: Tally }
+export interface Guarding { policy: Policy; tally: Tally; /** `redactText` only: ask for the lead-ins that opened a list, with a named person's clearance. No route of the librarian sets it */ openers?: { cleared: readonly Clearance[]; found?: Opener[]; lifted?: Cleared[] } }
 /** One operation's guard and who reads what it returns. */
 export interface Viewer { g: Guarding; reader: Reader }
 
@@ -46,9 +47,10 @@ export function guarding(env: NodeJS.ProcessEnv = process.env, cwd: string = pro
   return { get policy(): Policy { return off ? defaultPolicy() : (policy ??= policyOf(env, cwd)); }, tally: new Tally() };
 }
 
-const run = (g: Guarding, point: Point, destination: Destination | undefined, role: string | undefined, text: string, context: ScanContext, source: string, tokens?: TokenMap, reader?: Reader): GuardResult => {
+const run = (g: Guarding, point: Point, destination: Destination | undefined, role: string | undefined, text: string, context: ScanContext, source: string, tokens?: TokenMap, reader?: Reader, before?: string): GuardResult => {
   if (off) return { text, action: 'allow', point: 'local', counts: { masked: {}, blocked: 0 }, findings: [], restore: (a) => a };
-  const r = guard(text, point, destination, role, context, { policy: g.policy, ...(tokens ? { tokens } : {}), ...(reader ? { reader: { point: reader.point, ...(reader.role !== undefined ? { role: reader.role } : {}) } } : {}) });
+  const r = guard(text, point, destination, role, context, { policy: g.policy, ...(before ? { before } : {}), ...(tokens ? { tokens } : {}), ...(reader ? { reader: { point: reader.point, ...(reader.role !== undefined ? { role: reader.role } : {}) } } : {}), ...(g.openers ? { openers: { cleared: g.openers.cleared } } : {}) });
+  if (g.openers) { if (r.openers) g.openers.found = r.openers; if (r.cleared) g.openers.lifted = r.cleared; }
   g.tally.add(source, r.counts);
   return r;
 };
@@ -94,11 +96,11 @@ export function guardPrinted(g: Guarding, reader: Reader, text: string, parts: r
   }).join('\n');
 }
 /** A text on its way to a reader; null = it may not be shown to this reader. */
-export function forReader(g: Guarding, reader: Reader, text: string, context: ScanContext = {}, source = 'output'): string | null {
+export function forReader(g: Guarding, reader: Reader, text: string, context: ScanContext = {}, source = 'output', before?: string): string | null {
   // the same short string stands many times in one result (kinds, ids, names): one found clean for this reader, with nothing known about it, is not scanned again
   let clean: Set<string> | undefined; let id = '';
-  if (!off && !Object.keys(context).length) { clean = cleanOf(g.policy); id = cleanId(reader, text); if (clean.has(id) || passed.get(g.policy)?.has(id)) return text; if (text.length > 200) clean = undefined; }
-  const r = run(g, reader.point, undefined, reader.role, text, context, source);
+  if (!off && !before && !Object.keys(context).length) { clean = cleanOf(g.policy); id = cleanId(reader, text); if (clean.has(id) || passed.get(g.policy)?.has(id)) return text; if (text.length > 200) clean = undefined; }
+  const r = run(g, reader.point, undefined, reader.role, text, context, source, undefined, undefined, before);
   if (clean && r.action === 'allow' && !r.findings.length) { if (clean.size >= 20_000) clean.clear(); clean.add(id); }
   return r.action === 'block' || r.action === 'refuse' ? null : r.text;
 }
@@ -176,51 +178,103 @@ export function withoutFolders(text: string, cfg: LibrarianConfig, hidden: Reado
 export const sourceKey = (h: Pick<Hit, 'corpus' | 'rel' | 'start'>): string => `${h.corpus}|${h.rel}|${h.start}`;
 
 /** What is known about ONE passage. Every route builds it here, from the same parts: its library (and whether that is marked sensitive), its path, the FULL heading path with every ancestor, its metadata, and what stood above it. */
-export function passageContext(p: { library: string; path: string; heading?: string; headingPath?: string[]; department?: string; documentClass?: string; sensitive?: boolean; above?: string }): ScanContext {
+export function passageContext(p: { library: string; path: string; heading?: string; headingPath?: string[]; department?: string; documentClass?: string; sensitive?: boolean; above?: string; within?: Within[] }): ScanContext {
   const headings = p.headingPath ?? (p.heading ? p.heading.split(' › ') : []);
-  return { library: p.library, path: p.path, ...(headings.length ? { headings } : {}), ...(p.department ? { department: p.department } : {}), ...(p.documentClass ? { documentClass: p.documentClass } : {}), ...(p.sensitive === true ? { librarySensitive: true } : {}), ...(p.above !== undefined ? { above: p.above } : {}) };
+  return { library: p.library, path: p.path, ...(headings.length ? { headings } : {}), ...(p.department ? { department: p.department } : {}), ...(p.documentClass ? { documentClass: p.documentClass } : {}), ...(p.sensitive === true ? { librarySensitive: true } : {}), ...(p.above !== undefined ? { above: p.above } : {}), ...(p.within !== undefined ? { within: p.within } : {}) };
 }
 
 /** What is known about a passage: its library (and whether that library is marked sensitive), its path, headings and metadata. */
-export function hitContext(h: Pick<Hit, 'corpus' | 'rel' | 'heading' | 'loc' | 'meta'> & { [ABOVE]?: string }, corpus?: Pick<CorpusConfig, 'sensitive'>): ScanContext {
-  return passageContext({ library: h.corpus, path: h.rel, heading: h.heading, ...(h.loc?.headingPath ? { headingPath: h.loc.headingPath } : {}), ...(h.meta?.department ? { department: h.meta.department } : {}), ...(h.meta?.class ? { documentClass: h.meta.class } : {}), ...(corpus?.sensitive === true ? { sensitive: true } : {}), ...(h[ABOVE] !== undefined ? { above: h[ABOVE] } : {}) });
+export function hitContext(h: Pick<Hit, 'corpus' | 'rel' | 'heading' | 'loc' | 'meta'> & { [ABOVE]?: string; [WHOLE]?: PassageOf }, corpus?: Pick<CorpusConfig, 'sensitive'>): ScanContext {
+  const of = h[WHOLE]; const within = off || !of ? undefined : withinOf(of.chunks, of.chunk);
+  return passageContext({ library: h.corpus, path: h.rel, heading: h.heading, ...(h.loc?.headingPath ? { headingPath: h.loc.headingPath } : {}), ...(h.meta?.department ? { department: h.meta.department } : {}), ...(h.meta?.class ? { documentClass: h.meta.class } : {}), ...(corpus?.sensitive === true ? { sensitive: true } : {}), ...(h[ABOVE] !== undefined ? { above: h[ABOVE] } : {}), ...(within ? { within } : {}) });
 }
 /** The context of what stands BESIDE a passage (its heading, citation, title): the labels above the passage are not labels over these. */
-export const beside = ({ headings: _h, above: _a, ...c }: ScanContext): ScanContext => c;
+export const beside = ({ headings: _h, above: _a, within: _w, ...c }: ScanContext): ScanContext => c;
 
 /** Who a passage goes to: a reader, or a model at a destination. */
 export type Who = Reader | { model: Destination };
 /** A passage as a route holds it: its heading trail and its text, APART. A route that sends them as one string joins them after the guard, never before (the guard would read the trail as the passage's first line). */
-export interface PassageParts { heading?: string; text: string; /** (to a model) who reads what comes back: what they may not see has no way back */ reader?: Reader }
+export interface PassageParts { heading?: string; text: string; /** (to a reader) the lines of the document directly above the text: read for scope only, never returned */ before?: string; /** (to a model) who reads what comes back: what they may not see has no way back */ reader?: Reader }
 export interface MaskedPassage { heading: string; text: string; /** it may not go there */ blocked?: true; /** no request may be made at all, and why */ refused?: string }
 /** WHAT IS MASKED IN A PASSAGE, for a reader or for a model: the ONE function every route calls (index-time embedding, rerank, the answer model, MCP, HTTP, the command line), with the context of `passageContext`. The text is
  *  guarded with everything that stands above it; the heading is guarded as a heading, its own words only, one trail part at a time. */
 export function maskPassage(g: Guarding, who: Who, passage: PassageParts, context: ScanContext, source: string, tokens?: TokenMap): MaskedPassage {
   let blocked: true | undefined; let refused: string | undefined;
-  const one = (text: string, c: ScanContext): string => {
+  const one = (text: string, c: ScanContext, before?: string): string => {
     if ('model' in who) { const r = forModel(g, who.model, text, c, source, tokens, passage.reader); refused ??= r.refused; blocked ||= r.blocked; return r.text; }
-    const r = forReader(g, who, text, c, source); if (r === null) { blocked = true; return ''; } return r;
+    const r = forReader(g, who, text, c, source, before); if (r === null) { blocked = true; return ''; } return r;
   };
-  const text = one(passage.text, context);
+  const text = one(passage.text, context, passage.before);
   const heading = passage.heading ? passage.heading.split(' › ').map((part) => one(part, beside(context))).join(' › ') : '';
   return { heading, text, ...(blocked ? { blocked } : {}), ...(refused !== undefined ? { refused } : {}) };
 }
 
 export interface RedactTextOptions {
   /** who the text goes to: `agent` (a program that hands it to a hosted model), `terminal` (a person reading), `person` (a key holder over HTTP, with its `role`) */ reader: Reader;
-  /** what stands above the text: its heading (or heading path, `A › B`) and the name of its file */ context?: { heading?: string; fileName?: string };
-  /** a policy as its file holds it (`nexus.redaction-policy/1`), used INSTEAD of the policy files; unset = the policy the librarian reads */ policy?: PolicyFile;
+  /** what stands above the text: its heading (or heading path, `A › B`), the name of its file, and `before`, the lines that stand directly above it in its document (any length). `before` is read for scope only: a password label or list in it reaches into the text as in place; it is never returned or counted */ context?: { heading?: string; fileName?: string; before?: string };
+  /** a policy as its file holds it (`nexus.redaction-policy/1`), used INSTEAD of the policy files; unset = the policy the librarian reads. `cleared` (only here: a policy FILE may not hold it) = a named person has looked at
+   *  the lead-ins `redaction.openers` reported and says these sentences open no password list. `{ cleared }` alone keeps the policy the librarian reads */ policy?: PolicyFile & { cleared?: readonly Clearance[] } | { cleared: readonly Clearance[] };
 }
 /** `text` = what this reader may see ('' when it may not see the text at all); `redaction` only when something was masked or withheld. */
 export interface RedactedText { text: string; redaction?: RedactionNotice }
+const READERS: readonly string[] = ['agent', 'terminal', 'person'];
+/** Why a policy handed over by the caller cannot be used: each problem with the field it is about and what is allowed. A field's VALUE is never quoted, and nothing of the text. */
+function policyWhy(policy: unknown, problems: readonly string[]): string {
+  const named = problems.slice(0, 3).map((p) => {
+    if (p === 'the file is not a JSON object') return 'policy is not an object';
+    const extra = /^the file has a field that is not part of the schema \(allowed: (.*)\)$/.exec(p); if (!extra) return `policy.${p}`;
+    const allowed = extra[1]!.split(', '); const names = Object.keys(policy as object).filter((k) => !allowed.includes(k) && /^[$A-Za-z_][\w$-]{0,40}$/.test(k)).slice(0, 3);
+    return `${names.length ? names.map((k) => `policy.${k}`).join(', ') : 'a field of the policy'} is not part of the schema (allowed: ${extra[1]})`;
+  });
+  return named.join('; ') + (problems.length > 3 ? `; and ${problems.length - 3} more` : '');
+}
+/** `policy.cleared` as a list of `{ opener, by }`, or why it is not one. */
+function clearancesOf(given: unknown): { cleared: Clearance[]; problem?: string } {
+  if (given === undefined) return { cleared: [] };
+  if (!Array.isArray(given)) return { cleared: [], problem: 'cleared must be a list of { opener, by }' };
+  const out: Clearance[] = [];
+  for (const [i, c] of (given as unknown[]).entries()) {
+    const o = (c ?? {}) as { opener?: unknown; by?: unknown };
+    if (typeof o.opener !== 'string' || !o.opener.trim()) return { cleared: [], problem: `cleared[${i}].opener must be the id of an opener` };
+    // (a name a reader can see: at least one letter or digit that is shown)
+    if (typeof o.by !== 'string' || !/[\p{L}\p{N}]/u.test(o.by.replace(/\p{Default_Ignorable_Code_Point}/gu, ''))) return { cleared: [], problem: `cleared[${i}].by must be the name of the person who cleared it (at least one letter or digit)` };
+    out.push({ opener: o.opener, by: o.by.trim() });
+  }
+  return { cleared: out };
+}
 /** THE RULES FOR A TEXT THE CALLER RENDERS ITSELF (a page that shows a document, a check before a text is sent to a hosted model): `maskPassage` on that text, with the same context, reader and notice. The heading
- *  labels what stands under it and is not part of the result. */
+ *  labels what stands under it and is not part of the result; `context.before` is read the same way. Throws for a reader that is none of the three. */
 export function redactText(text: string, options: RedactTextOptions): RedactedText {
-  const { reader, context, policy } = options;
-  const problems = policy === undefined ? [] : policyProblems(policy);
-  const g: Guarding = policy === undefined ? guarding() : { policy: problems.length ? invalidPolicy(problems[0]!) : buildPolicy(policy), tally: new Tally() };
-  const m = maskPassage(g, reader, { text }, passageContext({ library: '', path: context?.fileName ?? '', ...(context?.heading ? { heading: context.heading } : {}) }), 'redactText');
-  const redaction = noticeOf(g);
+  const { reader, context } = options;
+  let policy = options.policy as PolicyFile | undefined; let given: unknown;
+  if (policy && typeof policy === 'object' && 'cleared' in policy) { const { cleared: c, ...rest } = policy as PolicyFile & { cleared?: unknown }; given = c ?? null; policy = Object.keys(rest).length ? (rest as PolicyFile) : undefined; }
+  const clearances = clearancesOf(given);
+  if (!READERS.includes(reader?.point)) { const given: unknown = reader?.point; throw new TypeError(`redactText: reader.point: ${typeof given === 'string' && /^[\w-]{1,40}$/.test(given) ? `"${given}"` : 'the value given'} is not one of ${READERS.join(', ')}`); }
+  const problems = [...(clearances.problem ? [clearances.problem] : []), ...(policy === undefined ? [] : policyProblems(policy))];
+  const g: Guarding = policy === undefined && !problems.length ? guarding() : { policy: problems.length ? invalidPolicy(problems[0]!) : buildPolicy(policy!), tally: new Tally() };
+  g.openers = { cleared: problems.length ? [] : clearances.cleared };
+  const m = maskPassage(g, reader, { text, ...(context?.before ? { before: context.before } : {}) }, passageContext({ library: '', path: context?.fileName ?? '', ...(context?.heading ? { heading: context.heading } : {}) }), 'redactText');
+  let redaction = noticeOf(g);
+  // a text that is withheld, or a policy that cannot be used: no clearance was applied, and the result says so
+  const unapplied = clearances.cleared.length && (m.blocked || problems.length) ? (m.blocked ? ('withheld' as const) : ('policy_not_usable' as const)) : undefined;
+  const found = m.blocked ? undefined : g.openers.found; const lifted: Cleared[] | undefined = unapplied ? clearances.cleared.map((c) => ({ opener: c.opener, by: c.by, lifted: 0, applied: false, reason: unapplied })) : g.openers.lifted;
+  if (found || lifted) {
+    const counts = g.tally.counts();
+    // one sentence accounts for the listed lines: the notice names it
+    const sentences = (found ?? []).filter((o) => o.kind === 'sentence'); const listed = counts.masked.secret?.['listed'] ?? 0;
+    const one = sentences.length === 1 && listed > 0 && sentences[0]!.masks >= listed ? sentences[0]! : undefined;
+    const said = [redaction?.sentence, one ? `${listed} ${listed === 1 ? 'line was' : 'lines were'} masked because line ${one.line} reads like the start of a password list.` : undefined,
+      ...(lifted ?? []).filter((c) => c.lifted).map((c) => `${c.lifted} ${c.lifted === 1 ? 'line is' : 'lines are'} shown because ${c.by} cleared a lead-in.`),
+      lifted?.some((c) => c.reason === 'not_reported') ? 'A clearance was not applied because the text changed or is another text.' : undefined,
+      lifted?.some((c) => c.reason === 'not_a_sentence') ? 'A clearance was not applied because a label or a heading cannot be cleared.' : undefined,
+      unapplied ? 'A clearance was not applied.' : undefined].filter(Boolean).join(' ');
+    redaction = { policyRevision: g.policy.revision, rulesVersion: RULES_VERSION, masked: counts.masked, blocked: counts.blocked, ...redaction, sentence: said, ...(found ? { openers: found } : {}), ...(lifted ? { cleared: lifted } : {}) };
+  }
+  if (problems.length) {
+    const why = `the redaction policy cannot be used (${policyWhy(policy ?? {}, problems)})`; const counts = g.tally.counts();
+    const sentence = m.blocked ? `The text is withheld: ${why}.${unapplied ? ' A clearance was not applied.' : ''}` : `${redaction ? `${redaction.sentence} ` : ''}Note: ${why}; the built-in rules were applied.`;
+    redaction = { policyRevision: null, rulesVersion: RULES_VERSION, masked: counts.masked, blocked: counts.blocked, ...redaction, sentence, problem: why };
+  }
   return { text: m.blocked ? '' : m.text, ...(redaction ? { redaction } : {}) };
 }
 

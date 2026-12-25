@@ -236,7 +236,9 @@ describe('3. redactText: a text the caller renders itself', () => {
       const g = guarding(); const m = maskPassage(g, reader, { text: t.text }, passageContext({ library: '', path: 'sheet.md', ...(t.heading ? { heading: t.heading } : {}) }), 'redactText');
       const r = redactText(t.text, { reader, context: { fileName: 'sheet.md', ...(t.heading ? { heading: t.heading } : {}) } });
       expect(r.text, t.text).toBe(m.text);
-      expect(r.redaction, t.text).toEqual(noticeOf(g));
+      // (0.14.2: `redactText` also reports the lead-ins that opened a list; everything else is the route's notice)
+      const { openers: _openers, ...said } = r.redaction ?? {};
+      expect(r.redaction && said, t.text).toEqual(noticeOf(g));
       if (t.heading) expect(r.text).not.toContain(WEAK[0]);
     }
   });

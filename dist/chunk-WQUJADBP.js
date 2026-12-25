@@ -5,14 +5,14 @@ import {
   listDocuments,
   metaFieldsOf,
   verifyAdopt
-} from "./chunk-Z55D3TOO.js";
+} from "./chunk-L7HUYQQW.js";
 import {
   LibraryBusyError,
   SetupError,
   isReadOnly,
   refreshCorpus,
   withLibraryLock
-} from "./chunk-SYFIYVQH.js";
+} from "./chunk-BUYJFYIF.js";
 import {
   DEFAULT_LOAD_TIMEOUT_MS,
   LibrarianError,
@@ -50,7 +50,7 @@ import {
   unknownCorpusError,
   validateMetaFilter,
   vectorCompat
-} from "./chunk-EKEQS6MP.js";
+} from "./chunk-TYLWZCQR.js";
 import {
   resolveMetadata
 } from "./chunk-GWO4SI2K.js";
@@ -477,4 +477,4 @@ export {
   CONTRACT_VERSION,
   createLibrarian
 };
-//# sourceMappingURL=chunk-ADJDHZUE.js.map
+//# sourceMappingURL=chunk-WQUJADBP.js.map

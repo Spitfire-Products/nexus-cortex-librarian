@@ -26,4 +26,5 @@ export interface ChunkOptions {
     src?: string; /** the index build sets it: for a Markdown file (never with `src`) front matter, HTML comments and empty anchors are not passage text; line numbers stay those of the file (mdHygiene.ts) */
     hygiene?: boolean;
 }
+export declare function stripHtml(src: string): string;
 export declare function chunkText(file: string, raw: string, ext?: string, maxChars?: number, opts?: ChunkOptions): Chunk[];

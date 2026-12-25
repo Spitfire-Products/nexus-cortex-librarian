@@ -1,7 +1,8 @@
-import { Tally, type DataClass, type Destination, type Policy, type PolicyFile, type RedactionNotice, type ScanContext, type TokenMap } from './redact/index.js';
+import { Tally, type DataClass, type Destination, type Policy, type PolicyFile, type RedactionNotice, type ScanContext, type TokenMap, type Within, type Clearance, type Cleared, type Opener } from './redact/index.js';
 import type { CorpusConfig, LibrarianConfig } from './config.js';
 import type { Hit } from './retrieve.js';
 import { ABOVE } from './carry.js';
+import { WHOLE, type PassageOf } from './wholeDocument.js';
 /** Who reads a result. `agent` = a program that hands it to a hosted model (MCP, or the command line run by an agent); `terminal` = a person's command line (a terminal, a pipe or a script); `person` = a key holder over HTTP, with no more rights than the policy's `role` gives. */
 export interface Reader {
     point: 'agent' | 'terminal' | 'person';
@@ -9,7 +10,12 @@ export interface Reader {
 }
 export interface Guarding {
     policy: Policy;
-    tally: Tally;
+    tally: Tally; /** `redactText` only: ask for the lead-ins that opened a list, with a named person's clearance. No route of the librarian sets it */
+    openers?: {
+        cleared: readonly Clearance[];
+        found?: Opener[];
+        lifted?: Cleared[];
+    };
 }
 /** One operation's guard and who reads what it returns. */
 export interface Viewer {
@@ -37,7 +43,7 @@ export declare function composed(g: Guarding, reader: Reader, text: string): str
  *  names) is checked. */
 export declare function guardPrinted(g: Guarding, reader: Reader, text: string, parts?: readonly string[]): string;
 /** A text on its way to a reader; null = it may not be shown to this reader. */
-export declare function forReader(g: Guarding, reader: Reader, text: string, context?: ScanContext, source?: string): string | null;
+export declare function forReader(g: Guarding, reader: Reader, text: string, context?: ScanContext, source?: string, before?: string): string | null;
 /** Every string of a result (keys and numbers untouched). For what carries no table and no label: paths, titles, notes, entity names. A string that may not be shown becomes `[WITHHELD]`. */
 export declare function redactStrings<T>(value: T, g: Guarding, reader: Reader, source?: string): T;
 /** What of a text this reader is not shown, with its class: what a name or an id derived from the text must not repeat. Not counted. */
@@ -84,13 +90,15 @@ export declare function passageContext(p: {
     documentClass?: string;
     sensitive?: boolean;
     above?: string;
+    within?: Within[];
 }): ScanContext;
 /** What is known about a passage: its library (and whether that library is marked sensitive), its path, headings and metadata. */
 export declare function hitContext(h: Pick<Hit, 'corpus' | 'rel' | 'heading' | 'loc' | 'meta'> & {
     [ABOVE]?: string;
+    [WHOLE]?: PassageOf;
 }, corpus?: Pick<CorpusConfig, 'sensitive'>): ScanContext;
 /** The context of what stands BESIDE a passage (its heading, citation, title): the labels above the passage are not labels over these. */
-export declare const beside: ({ headings: _h, above: _a, ...c }: ScanContext) => ScanContext;
+export declare const beside: ({ headings: _h, above: _a, within: _w, ...c }: ScanContext) => ScanContext;
 /** Who a passage goes to: a reader, or a model at a destination. */
 export type Who = Reader | {
     model: Destination;
@@ -98,7 +106,8 @@ export type Who = Reader | {
 /** A passage as a route holds it: its heading trail and its text, APART. A route that sends them as one string joins them after the guard, never before (the guard would read the trail as the passage's first line). */
 export interface PassageParts {
     heading?: string;
-    text: string; /** (to a model) who reads what comes back: what they may not see has no way back */
+    text: string; /** (to a reader) the lines of the document directly above the text: read for scope only, never returned */
+    before?: string; /** (to a model) who reads what comes back: what they may not see has no way back */
     reader?: Reader;
 }
 export interface MaskedPassage {
@@ -112,11 +121,17 @@ export interface MaskedPassage {
 export declare function maskPassage(g: Guarding, who: Who, passage: PassageParts, context: ScanContext, source: string, tokens?: TokenMap): MaskedPassage;
 export interface RedactTextOptions {
     /** who the text goes to: `agent` (a program that hands it to a hosted model), `terminal` (a person reading), `person` (a key holder over HTTP, with its `role`) */ reader: Reader;
-    /** what stands above the text: its heading (or heading path, `A › B`) and the name of its file */ context?: {
+    /** what stands above the text: its heading (or heading path, `A › B`), the name of its file, and `before`, the lines that stand directly above it in its document (any length). `before` is read for scope only: a password label or list in it reaches into the text as in place; it is never returned or counted */ context?: {
         heading?: string;
         fileName?: string;
+        before?: string;
     };
-    /** a policy as its file holds it (`nexus.redaction-policy/1`), used INSTEAD of the policy files; unset = the policy the librarian reads */ policy?: PolicyFile;
+    /** a policy as its file holds it (`nexus.redaction-policy/1`), used INSTEAD of the policy files; unset = the policy the librarian reads. `cleared` (only here: a policy FILE may not hold it) = a named person has looked at
+     *  the lead-ins `redaction.openers` reported and says these sentences open no password list. `{ cleared }` alone keeps the policy the librarian reads */ policy?: PolicyFile & {
+        cleared?: readonly Clearance[];
+    } | {
+        cleared: readonly Clearance[];
+    };
 }
 /** `text` = what this reader may see ('' when it may not see the text at all); `redaction` only when something was masked or withheld. */
 export interface RedactedText {
@@ -124,7 +139,7 @@ export interface RedactedText {
     redaction?: RedactionNotice;
 }
 /** THE RULES FOR A TEXT THE CALLER RENDERS ITSELF (a page that shows a document, a check before a text is sent to a hosted model): `maskPassage` on that text, with the same context, reader and notice. The heading
- *  labels what stands under it and is not part of the result. */
+ *  labels what stands under it and is not part of the result; `context.before` is read the same way. Throws for a reader that is none of the three. */
 export declare function redactText(text: string, options: RedactTextOptions): RedactedText;
 /** The citation of an extracted document, composed from parts that have passed the guard (the file's path, the heading trail, the sheet): undefined for a passage without one. */
 export declare function guardedCite(g: Guarding, who: Who, h: Pick<Hit, 'rel' | 'loc' | 'cite'>, context: ScanContext, source: string, tokens?: TokenMap): {

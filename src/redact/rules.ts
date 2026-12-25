@@ -185,6 +185,20 @@ const KEY_HEADER = /\bx-(?:api-key|goog-api-key|auth-token)["']?\s*[:=]\s*["']?(
 const BASIC_HEADER = /\b(?:proxy-)?authorization["']?\s*[:=]\s*["']?basic[ \t]{1,4}([^\s"'<>…]{8,400})/i;
 const BEARER = /\bbearer\s+((?=[A-Za-z0-9._~+/=-]*\d)(?=[A-Za-z0-9._~+/=-]*[A-Za-z])[A-Za-z0-9._~+/=-]{16,})/i;
 
+/** A BARE TOKEN DIRECTLY AFTER ITS WORD, only space between (`token aB3d...`, 32 or more letters and digits): masked as `token: aB3d...` is. The bare word `key` is not one of the words (a sort key, a primary key and a
+ *  foreign key are followed by long identifiers): `key` counts only as `api key`, `access key`, `secret key`, `private key` or `license key`. */
+const BARE_AFTER_WORD = /(?<![A-Za-z0-9])(token|bearer|secret|(?:api|access|secret|private|licen[cs]e)[ _-]?key)[ \t]{1,40}([A-Za-z0-9+/=_-]{32,})(?![A-Za-z0-9+/=_-])/i;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function bareTokens(text: string, out: Span[]): void {
+  each(BARE_AFTER_WORD, text, (m) => {
+    const word = m[1]!.toLowerCase(); const v = m[2]!; const end = m.index + m[0].length; const start = end - v.length;
+    if (!/[A-Za-z]/.test(v) || !/\d/.test(v) || /^[/-]/.test(v) || PLACEHOLDER_KEY.test(v) || VARIABLE_NAME.test(v) || /^\.[a-z]{1,5}(?![A-Za-z0-9])/.test(text.slice(end, end + 7))) return;   // (a path, an option, a file name)
+    // (words joined by - or _ are a name, not a token: one run of 20 is asked for; a UUID is taken whole)
+    if (!UUID.test(v) && !v.split(/[-_]/).some((piece) => piece.length >= 20)) return;
+    out.push({ class: 'secret', kind: /token|bearer/.test(word) ? 'token' : 'api-key', rule: 'secret.labelled', start, end });
+  });
+}
+
 // ---- secrets with a label -------------------------------------------------------------------------------------------------------------------------------------------------------------------
 // TWO TIERS. SURE (rule `secret.labelled`): the label's head word can only mean a secret; masked for every reader. CODE (rules `secret.code`, and `secret.listed` for a value that only stands within a label's reach): a short code under an access label ("alarm code 414" may be a fault
 // number, "the alarm code is 4412" opens a door, and no pattern can tell): masked for a model, an agent and a network caller, shown to a person at a terminal (policy.ts).
@@ -978,6 +992,7 @@ export function patternSpans(text: string, allow: Allow = {}, inCardColumn: (sta
   if (/sk[-_]|SK[0-9a-f]|rk_|gh[a-z]?_|github_pat_|hf_|AIza|AQ\.|xai-|gsk_|nar(?:job)?_|ncx_|ncsb_|nrl_|nb_|xox|AKIA|ASIA|eyJ|npm_|hooks\.slack|AccountKey=|whsec_|SG\.|glpat-|ya29\.|shp(?:at|ss|ca|pa)_|\.[A-Za-z0-9_-]{6}\.|:AA|pypi-|dop_v1_|r8_|pplx-|AGE-|key-|webhook/.test(text)) shapedKeys(text, out);
   if (text.includes('sig=')) each(SAS_SIG, text, (m) => { const [start, end] = groupSpan(m); out.push({ class: 'secret', kind: 'token', rule: 'secret.key-shape', start, end }); });
   if (text.includes('://') && text.includes('@')) each(URL_PASSWORD, text, (m) => { const [start, end] = groupSpan(m, 1, 1); if (!/^\$\{?|^\*+$|^<|^\[SECRET/.test(m[1]!) && !PLACEHOLDER_VALUE.test(m[1]!)) out.push({ class: 'secret', kind: 'password', rule: 'secret.url-password', start, end }); });
+  if (text.length >= 36 && /token|bearer|secret|key/i.test(text)) bareTokens(text, out);
   if (/authorization|bearer|x-/i.test(text)) for (const re of [AUTH_HEADER, BASIC_HEADER, KEY_HEADER, BEARER]) each(re, text, (m) => { const [start, end] = groupSpan(m); out.push({ class: 'secret', kind: 'token', rule: 'secret.auth-header', start, end }); });
   windowed(text, (piece, offset) => {
     const found: Span[] = [];

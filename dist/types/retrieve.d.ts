@@ -4,11 +4,13 @@ import { type CorpusConfig, type LibrarianConfig } from './config.js';
 import { type NeuralCtx } from './neural.js';
 import type { DocumentMeta } from './metaTypes.js';
 import { ABOVE } from './carry.js';
+import { WHOLE, type PassageOf } from './wholeDocument.js';
 /** 0.13.1: the meaning similarity the neural leg gave a passage, carried on a hit for a `rerank` block with `blendBy: "similarity"`. A symbol: it is copied with the hit and is in no output. 0 = the leg answered and did not score the passage; absent = no neural leg answered for its library. */
 export declare const SIMILARITY: unique symbol;
 export interface Hit {
     [SIMILARITY]?: number;
     [ABOVE]?: string;
+    [WHOLE]?: PassageOf;
     n: number;
     corpus: string;
     file: string;

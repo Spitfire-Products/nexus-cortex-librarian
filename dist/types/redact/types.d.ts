@@ -11,12 +11,21 @@ export interface Destination {
     url?: string;
     inProcess?: boolean;
 }
+/** A document a text was cut from. `document` is kept as long as the object is (its reading is done once and remembered on it); `from` = a place in it at or before which the text does not begin. */
+export interface Within {
+    document: {
+        readonly text: string;
+    };
+    from: number; /** this document is a reconstruction, not the file itself: it is not read for a person at the command line */
+    rebuilt?: true;
+}
 /** What is known about the text being looked at. */
 export interface ScanContext {
     /** the library it is from */ library?: string;
     /** its path inside the library */ path?: string;
     /** its folder inside the library (default: from `path`) */ folder?: string;
     /** the headings above it */ headings?: readonly string[];
+    /** the document this text was cut from, to be read WHOLE: what that reading masks in the lines of this text is masked here too. A passage then never masks less than its whole document. Nothing of the document is returned */ within?: readonly Within[];
     /** what stood ABOVE this text in its document and was cut from it: a lead-in line, a table's header row. Read with the text, never part of it */ above?: string;
     department?: string;
     documentClass?: string;
