@@ -62,9 +62,9 @@ function normalizeAllowList(input) {
   return Object.freeze(out);
 }
 function restrictConfig(cfg, allowed) {
-  const list2 = normalizeAllowList(allowed);
-  if (list2 === void 0) return cfg;
-  const effective = cfg.allowedCorpora ? list2.filter((id) => cfg.allowedCorpora.includes(id)) : list2;
+  const list3 = normalizeAllowList(allowed);
+  if (list3 === void 0) return cfg;
+  const effective = cfg.allowedCorpora ? list3.filter((id) => cfg.allowedCorpora.includes(id)) : list3;
   const keep = new Set(effective);
   return { ...cfg, corpora: cfg.corpora.filter((c) => keep.has(c.id)), allowedCorpora: Object.freeze([...effective]) };
 }
@@ -123,9 +123,9 @@ function cleanPdfCopyBlock(raw, ctx = {}) {
     const l = raw["extensions"];
     if (!Array.isArray(l) || l.some((x) => typeof x !== "string")) problems.push('"extensions" must be a list of file types such as ".docx" (the defaults are used)');
     else {
-      const lower2 = l.map((x) => x.trim().toLowerCase().replace(/^(?=[^.])/, "."));
-      const ok = [...new Set(lower2.filter((x) => PDF_COPY_WORD_EXTENSIONS.includes(x)))];
-      for (const x of lower2) if (!ok.includes(x)) problems.push(`"extensions": ${x.slice(0, 20)} is not a Word file type (use ${PDF_COPY_WORD_EXTENSIONS.join(" ")})`);
+      const lower3 = l.map((x) => x.trim().toLowerCase().replace(/^(?=[^.])/, "."));
+      const ok = [...new Set(lower3.filter((x) => PDF_COPY_WORD_EXTENSIONS.includes(x)))];
+      for (const x of lower3) if (!ok.includes(x)) problems.push(`"extensions": ${x.slice(0, 20)} is not a Word file type (use ${PDF_COPY_WORD_EXTENSIONS.join(" ")})`);
       if (ok.length) out.extensions = ok;
     }
   }
@@ -708,7 +708,7 @@ function mergeFiles(files, env) {
     if (!c) continue;
     for (const corpus of c.corpora ?? []) {
       if (!corpus || typeof corpus.id !== "string" || !Array.isArray(corpus.paths)) continue;
-      const prose2 = typeof corpus.root === "string" && corpus.root ? { ...corpus.stem === void 0 ? { stem: true } : {}, ...corpus.minMass === void 0 ? { minMass: 0.35 } : {} } : {};
+      const prose3 = typeof corpus.root === "string" && corpus.root ? { ...corpus.stem === void 0 ? { stem: true } : {}, ...corpus.minMass === void 0 ? { minMass: 0.35 } : {} } : {};
       const extract = cleanExtractSettings(corpus.extract);
       const { extract: _x, sensitive: _s, embedding: _e, metadata: _m, pdfCopy: _p, vision: _v, graph: _g, ...rest } = corpus;
       void _x;
@@ -725,7 +725,7 @@ function mergeFiles(files, env) {
       const corpusEmbedding = corpus.embedding === false ? false : cleanEmbeddingBlock(corpus.embedding);
       const corpusEmbeddingAt = corpusEmbedding ? cleanModelDir(corpusEmbedding, f, env) : corpusEmbedding;
       const sem = cleanSemantic(corpus.semantic, f, env);
-      byId.set(corpus.id, { ...prose2, ...rest, ...sem !== corpus.semantic ? { semantic: sem } : {}, ...extract ? { extract } : {}, ...corpusEmbeddingAt !== void 0 ? { embedding: corpusEmbeddingAt } : {}, ...corpusMeta !== void 0 ? { metadata: corpusMeta } : {}, ...corpusPdf !== void 0 ? { pdfCopy: corpusPdf } : {}, ...corpusVision !== void 0 ? { vision: corpusVision } : {}, ...corpusGraph !== void 0 ? { graph: corpusGraph } : {}, ...corpus.sensitive === true ? { sensitive: true } : {}, paths: corpus.paths.map((p) => path2.resolve(path2.dirname(f), p)), ...typeof corpus.root === "string" && corpus.root ? { root: path2.resolve(path2.dirname(f), corpus.root) } : {} });
+      byId.set(corpus.id, { ...prose3, ...rest, ...sem !== corpus.semantic ? { semantic: sem } : {}, ...extract ? { extract } : {}, ...corpusEmbeddingAt !== void 0 ? { embedding: corpusEmbeddingAt } : {}, ...corpusMeta !== void 0 ? { metadata: corpusMeta } : {}, ...corpusPdf !== void 0 ? { pdfCopy: corpusPdf } : {}, ...corpusVision !== void 0 ? { vision: corpusVision } : {}, ...corpusGraph !== void 0 ? { graph: corpusGraph } : {}, ...corpus.sensitive === true ? { sensitive: true } : {}, paths: corpus.paths.map((p) => path2.resolve(path2.dirname(f), p)), ...typeof corpus.root === "string" && corpus.root ? { root: path2.resolve(path2.dirname(f), corpus.root) } : {} });
     }
     if (c.answer) answer2 = { ...answer2, ...c.answer };
     {
@@ -1322,9 +1322,9 @@ function* buildSteps(corpus, storeDir) {
   const key2 = file;
   const copies = pdfCopyDir(storeDir, corpus.id);
   const listed = listFilesDetailed(corpus);
-  const list2 = listed.files.filter((f) => !isUnderDir(copies, f));
+  const list3 = listed.files.filter((f) => !isUnderDir(copies, f));
   const stats = /* @__PURE__ */ new Map();
-  for (const f of list2) {
+  for (const f of list3) {
     try {
       const st = corpus.root ? fs2.lstatSync(f) : fs2.statSync(f);
       if (corpus.root && !st.isFile()) continue;
@@ -1649,9 +1649,9 @@ var each = (re, text2, fn) => {
     fn(m);
   }
 };
-var groupSpan = (m, group = 1, tail2 = 0) => {
+var groupSpan = (m, group = 1, tail3 = 0) => {
   const v = m[group];
-  const end = m.index + m[0].length - tail2;
+  const end = m.index + m[0].length - tail3;
   return [end - v.length, end];
 };
 var keyShapes = lazy(() => [
@@ -1711,10 +1711,10 @@ function keyBodyLine(line) {
   return tokens.every((x) => B64_TOKEN.test(x) && (tokens.length === 1 || x.length >= 16));
 }
 function bodyAfter(text2, from) {
-  const same3 = /(?:\\[rn]|[A-Za-z0-9+/=]{16,}|[A-Za-z0-9+/=]+(?=\\[rn]|\r?\n|$)|[ \t\r])*/y;
-  same3.lastIndex = from;
-  same3.exec(text2);
-  let end = same3.lastIndex;
+  const same4 = /(?:\\[rn]|[A-Za-z0-9+/=]{16,}|[A-Za-z0-9+/=]+(?=\\[rn]|\r?\n|$)|[ \t\r])*/y;
+  same4.lastIndex = from;
+  same4.exec(text2);
+  let end = same4.lastIndex;
   if (end < text2.length && text2[end] !== "\n") return end;
   for (let at = end + 1; at <= text2.length; ) {
     const nl = text2.indexOf("\n", at);
@@ -1780,16 +1780,16 @@ var LINE_MARK = /^(?:(?:>|[-*+]|\d{1,4}[.):])[ \t]+|>)+/;
 var QUOTED_PIECE = /^[^"'|]{0,40}["']([A-Za-z0-9+/]{16,}={0,2})(?:\\[rn])?["'][ \t]*[+.,;)\\]{0,4}$/;
 var fragment = (t) => t.length >= 4 && t.length <= 120 && B64_TOKEN.test(t) && (/[0-9+/=]/.test(t) || /[a-z][A-Z]/.test(t));
 function random64(t) {
-  let lower2 = 0;
+  let lower3 = 0;
   let upper = 0;
   let digit = 0;
   for (let i = 0; i < t.length; i++) {
     const c = t.charCodeAt(i);
-    if (c >= 97 && c <= 122) lower2++;
+    if (c >= 97 && c <= 122) lower3++;
     else if (c >= 65 && c <= 90) upper++;
     else if (c >= 48 && c <= 57) digit++;
   }
-  return lower2 >= t.length * 0.15 && upper >= t.length * 0.15 && digit >= t.length * 0.05;
+  return lower3 >= t.length * 0.15 && upper >= t.length * 0.15 && digit >= t.length * 0.05;
 }
 function keyMaterial(text2, out) {
   if (text2.length < 96) return;
@@ -1905,8 +1905,8 @@ function sureValue(text2, at, separator, head, nextLine) {
   if (token.length < 3) return null;
   if (/^[*•·_x.\-–]+$/i.test(token) || PLACEHOLDER_VALUE.test(m[0]) || CODE_TEXT.test(token) || VARIABLE_NAME.test(token)) return null;
   const bare = token.toLowerCase();
-  const after3 = rest.slice(token.length);
-  const endsHere = /^[.!)\]"'”’\x60*]*[ \t]*(?:\r?$|\r?\n|\||,|;|\()/.test(after3) || /^\.[ \t]+[A-Z]/.test(after3);
+  const after5 = rest.slice(token.length);
+  const endsHere = /^[.!)\]"'”’\x60*]*[ \t]*(?:\r?$|\r?\n|\||,|;|\()/.test(after5) || /^\.[ \t]+[A-Z]/.test(after5);
   const phrase = /phrase/i.test(head);
   if (phrase && separator !== "is") {
     const line = /^[^\n|]{3,200}/.exec(rest)?.[0].replace(/[.;,)]?\s*$/, "") ?? "";
@@ -1966,13 +1966,25 @@ var keyLabel = (label) => {
   const h = bareLabel(label);
   return /(?:api|access|licen[cs]e|encryption|recovery|signing|master|private|secret)[ -]?keys?|tokens?(?![a-z])/i.test(h) && !/pass[ -]?(?:words?|phrases?|codes?)|passwd|pwd|passwort|kennwort|contrase|mot de passe|log[ -]?ins?|credentials|(?<![A-Za-z])PINs?(?![a-z])/i.test(h);
 };
+var WHOSE = /^(?:(?:admin|administrator|user|operator|guest|service|engineer|maintenance|technician|supervisor|manager|root|hmi|plc|scada|panel|server|router|database|db|vpn|wi-?fi|network|system|plant|account)s?|switch(?:es)?|and|&)$/i;
+var LOGIN_FORM = /(?<![A-Za-z])(?:log-?ins|log-?in[ _-](?:details|data|list|table|sheet))(?![A-Za-z])/i;
+function loginList(h) {
+  const m = LOGIN_FORM.exec(h);
+  if (!m || ABOUT.test(h)) return false;
+  const before = h.slice(0, m.index).split(/[ \t]+/).filter(Boolean);
+  if (before.length > 3 || !before.every((w) => WHOSE.test(w))) return false;
+  const rest = h.slice(m.index + m[0].length).replace(/^[ \t]*\d{1,4}(?![\p{L}\p{N}])/u, "").trim();
+  if (!rest) return true;
+  const q = /^(?:[-–—:]|(?:for|of)(?![a-z]))[ \t]*(.*)$/i.exec(rest);
+  return !!q && q[1].split(/[ \t]+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length <= 4;
+}
 function headingLabel(heading) {
   if (heading.length > 120) return void 0;
   const h = bareLabel(heading).replace(/^\d{1,3}(?:\.\d{1,3}){0,4}[.)]?[ \t]+/, "");
   const weak = weakLabel(h);
   if (weak) return "weak";
   if (AMBIGUOUS_AT_AN_END.test(h) && !UNAMBIGUOUS.test(h)) return AMBIGUOUS_ALONE.test(h) ? "sure" : "listed";
-  if (SURE_LAST.test(h) || SURE_LISTED.test(h) || /pass[ -]?(?:word|code)/i.test(h) && /log-?ins?$/i.test(h) || PLURAL_FIRST.test(h) && isTheLabel(h)) return "sure";
+  if (SURE_LAST.test(h) || SURE_LISTED.test(h) || /pass[ -]?(?:word|code)/i.test(h) && /log-?ins?$/i.test(h) || PLURAL_FIRST.test(h) && isTheLabel(h) || loginList(h)) return "sure";
   if (CODE_LAST.test(h)) return "code";
   return PLURAL_FIRST.test(h) ? "listed" : void 0;
 }
@@ -2000,6 +2012,7 @@ function leadLabel(line) {
   if (SURE_HEAD.test(t)) return "sure";
   return /(?:phone|telephone|mobile)[ -]?numbers?|home address|addresses|dates? of birth|e-?mail addresses/i.test(t) ? "personal" : void 0;
 }
+var CUT = "";
 var HEADING_LINE = /^[ \t]{0,3}(#{1,6})[ \t]/;
 var FENCE = /^[ \t]{0,3}(?:\x60{3}|~{3})/;
 var trimTail = (s) => {
@@ -2156,9 +2169,9 @@ function valuePieces(body, code, read) {
   if ((read || !out.length) && body.length <= 160 && !body.includes("://")) {
     const cut2 = Math.max(body.lastIndexOf(":"), body.lastIndexOf("="), body.lastIndexOf(" - "), body.lastIndexOf(" \u2013 "), body.lastIndexOf(" \u2014 "));
     if (cut2 >= 0) {
-      const tail2 = body.slice(cut2 + 1).replace(/^[ \t\-–—]+/, "");
-      if (!/\s/.test(tail2)) {
-        const v = at(body.length - tail2.length);
+      const tail3 = body.slice(cut2 + 1).replace(/^[ \t\-–—]+/, "");
+      if (!/\s/.test(tail3)) {
+        const v = at(body.length - tail3.length);
         if (v && free(v)) out.push(v);
       }
     }
@@ -2205,7 +2218,11 @@ function groupedList(b, next) {
   if (b.list === void 0) return item || isEntry(body);
   return item === b.list && isEntry(body) && (b.named ? separatorAt(body) > 0 && (firstWord(next) === b.first || nameWords(body) === b.words) : separatorAt(body) <= 0 || valuePieces(body, false)[0]?.start === 0);
 }
-function endsBlock(b, line, next) {
+function endsBlock(b, line, next, paragraph) {
+  if (line === CUT) {
+    b.blank = true;
+    return false;
+  }
   if (!line.trim()) {
     b.blank = true;
     return false;
@@ -2232,10 +2249,12 @@ function endsBlock(b, line, next) {
   if (leadInLine(line)) {
     if (boldTitle(line) === void 0 && (item && b.list !== false || word !== "" && (word === b.first || word === firstWord(next())))) {
       b.blank = false;
+      b.grouped = true;
       return false;
     }
     if (leadLabel(line) === void 0 && groupedList(b, next())) {
       b.blank = false;
+      b.grouped = true;
       return false;
     }
     return true;
@@ -2243,10 +2262,15 @@ function endsBlock(b, line, next) {
   const body = bodyOf(line);
   if (b.level === 0) {
     if (b.table) return true;
+    if (b.blank && b.seen && b.list !== true) {
+      const bare = !b.named && !/\s/.test(body);
+      if (b.grouped || b.spaced && !b.tight ? b.list === false && !(bare || separatorAt(body) > 0) : !(bare || valueStart(body) !== void 0 && furtherList(paragraph?.() ?? [line]))) return true;
+    }
     if (!(item && b.list !== false) && !isEntry(body) && isProse(line, body)) {
       const named = !b.blank && separatorAt(body) > 0;
       if (named && b.list === false && b.named && (word === b.first || nameWords(body) === b.words)) {
         b.first = word;
+        b.tight = true;
         return false;
       }
       if (b.list !== void 0) return true;
@@ -2254,9 +2278,9 @@ function endsBlock(b, line, next) {
       return b.intro > 2 && !(named && nameWords(body) <= 4);
     }
     if (b.list === true && !item && !/^[ \t]{2,}\S/.test(line)) return true;
-    if (b.list === false && b.blank && !(separatorAt(body) > 0 || !b.named && !/\s/.test(body))) return true;
   }
-  if (item || separatorAt(body) > 0 || !/\s/.test(body) || isEntry(body)) {
+  const learned = item || separatorAt(body) > 0 || !/\s/.test(body) || isEntry(body);
+  if (learned) {
     if (b.list === void 0) {
       b.list = item;
       b.named = separatorAt(body) > 0;
@@ -2264,8 +2288,41 @@ function endsBlock(b, line, next) {
     b.first = word;
     if (separatorAt(body) > 0) b.words = nameWords(body);
   }
+  if (learned || valueStart(body) !== void 0) {
+    if (!b.seen) {
+      b.seen = true;
+      if (b.blank) b.spaced = true;
+    } else if (!b.blank) b.tight = true;
+    b.grouped = false;
+  }
   b.blank = false;
   return false;
+}
+function furtherList(lines) {
+  let entries = 0;
+  let other = false;
+  for (const line of lines) {
+    const body = bodyOf(line);
+    if (!body) continue;
+    const at = valueStart(body);
+    const value = at === void 0 ? body : body.slice(at).trim();
+    if (at !== void 0 && strongPieces(body, at).some((p) => !/^\+?[\d().-]+$/.test(p.value))) return true;
+    if (/^(?:[^\s\/|]+[ \t]+[\/|][ \t]+)?[^\s]+$/.test(value) && !/@[\w-]+\.[\w.-]+[,.;]?$|^\+[\d().\/-]+$/.test(value)) entries++;
+    else other = true;
+  }
+  return entries >= 2 && !other;
+}
+function paragraphAt(text2, at, most = 4e3) {
+  const out = [];
+  for (let from = at; from < text2.length && from < at + most; ) {
+    const nl = text2.indexOf("\n", from);
+    const stop = nl < 0 ? text2.length : nl;
+    const line = text2.slice(from, stop);
+    if (!line.trim() || HEADING_LINE.test(line)) break;
+    out.push(line);
+    from = stop + 1;
+  }
+  return out;
 }
 var DATE_OR_TIME = /^(?:\d{1,4}([./-])\d{1,2}\1\d{1,4}|\d{1,2}:\d{2}(?::\d{2})?)$/;
 function lineReader(text2, code, push, sure = false) {
@@ -2284,13 +2341,13 @@ function lineReader(text2, code, push, sure = false) {
       found++;
     }
   };
-  const read = (line, lineAt2, after3) => {
+  const read = (line, lineAt2, after5) => {
     if (!line.trim() || HEADING_LINE.test(line) || SETEXT_UNDER.test(line)) return;
     if (line.trimStart().startsWith("|")) {
       if (SEPARATOR_LINE.test(line)) return;
       const cells = cellsOfLine(line);
-      const nl = text2.indexOf("\n", after3);
-      if (SEPARATOR_LINE.test(text2.slice(after3, nl < 0 ? text2.length : nl))) {
+      const nl = text2.indexOf("\n", after5);
+      if (SEPARATOR_LINE.test(text2.slice(after5, nl < 0 ? text2.length : nl))) {
         declared = cells.some((c) => headerClass(normalizeHeader(c.text))?.class === "secret");
         return;
       }
@@ -2310,6 +2367,7 @@ var SETEXT_UNDER = /^[ \t]{0,3}(?:={3,}|-{3,})[ \t]*\r?$/;
 var setextDepth = (line, under) => SETEXT_UNDER.test(under) && line.trim() && !LIST_ITEM2.test(line) && !/^[ \t]*[#|>]/.test(line) && !SETEXT_UNDER.test(line) ? under.includes("=") ? 1 : 2 : 0;
 function underLabel(text2, from, code, level, push, sure) {
   let at = from;
+  let parted = false;
   const block = { level };
   const lines = lineReader(text2, code, push, sure);
   const next = () => /[^\n]*\S[^\n]*/.exec(text2.slice(at, at + 400))?.[0] ?? "";
@@ -2324,13 +2382,26 @@ function underLabel(text2, from, code, level, push, sure) {
       at = lineAt2;
       break;
     }
-    if (endsBlock(block, line, next)) {
+    if (endsBlock(block, line, next, () => paragraphAt(text2, lineAt2))) {
       at = lineAt2;
+      parted = !!block.blank && !!block.seen && !leadInLine(line);
       break;
     }
     lines.read(line, lineAt2, at);
   }
-  return { found: lines.found(), to: at };
+  return { found: lines.found(), to: at, parted: parted && level === 0 };
+}
+function firstAfterList(text2, at, push) {
+  let lineAt2 = at;
+  for (const line of paragraphAt(text2, at, Infinity)) {
+    const mark = LIST_ITEM2.exec(line)?.[0] ?? /^[ \t]{0,12}(?:>[ \t]{0,4})?/.exec(line)[0];
+    if (!line.trimStart().startsWith("|") && !leadInLine(line)) {
+      const body = trimTail(line.slice(mark.length));
+      const part = valueStart(body);
+      if (part !== void 0) for (const p of wholeValue(body, part)) push(lineAt2 + mark.length + p.start, lineAt2 + mark.length + p.end);
+    }
+    lineAt2 += line.length + 1;
+  }
 }
 var lineAfter = (text2, at) => {
   const nl = text2.indexOf("\n", at);
@@ -2361,6 +2432,7 @@ function walker(text2, push) {
     const code = kind === "code";
     const u = underLabel(text2, from, code, level, (start2, end2, user) => push(start2, end2, kind === "weak" ? user ? "sure" : "listed" : kind === "keys" ? "sure" : kind), kind === "sure");
     done[kind] = { from, to: u.to, found: u.found };
+    if (kind === "sure" && u.parted) firstAfterList(text2, u.to, (a, b) => push(a, b, "listed"));
     const r = reached[kind] ??= { from: 0, to: 0 };
     const covered = u.to >= r.from && u.to < r.to;
     const start = covered ? r.to : u.to;
@@ -2535,7 +2607,7 @@ function labelled(text2, out) {
     const start = re === MARKUP ? m.index + m[0].lastIndexOf("</") - m[group].length : re === NET_USE_BEFORE ? m.index + m[0].lastIndexOf(m[group]) : m.index + m[0].length - m[group].length;
     push("password", "secret.labelled", start, start + v.length);
   });
-  if (has(/pass|pwd|secret|token|cred|key|code|pin|combination|kennwort|contrase|clave|certif|qualif/i)) each(LABEL_LINE, text2, (m) => {
+  if (has(/pass|pwd|secret|token|cred|key|code|pin|combination|kennwort|contrase|clave|certif|qualif|log-?in/i)) each(LABEL_LINE, text2, (m) => {
     const line = m[0].replace(/\r$/, "");
     const heading = /^[ \t]{0,3}#{1,6}[ \t]+/.exec(line);
     const tier = heading ? headingLabel(line.slice(heading[0].length).replace(/[ \t#]+$/, "")) : leadLabel(line);
@@ -2579,8 +2651,8 @@ var SURE_HEADER = /(?:pass[ _-]?words?|passwd|pwd|pass[ _-]?phrases?|pass[ _-]?c
 var codeHeader = lazy(() => new RegExp(String.raw`(?:^|[ _-])${ACCESS_WORD}[ _-](?:key[ -]?code|code|combination|combo|pin)s?$`));
 function headerClass(header) {
   if (!header || header.length > 120) return void 0;
-  const personal2 = personalHeaders().get(header);
-  if (personal2) return { class: "personal", kind: personal2, rule: "structure.column" };
+  const personal3 = personalHeaders().get(header);
+  if (personal3) return { class: "personal", kind: personal3, rule: "structure.column" };
   if (header === "combination" || header === "safe combination") return { class: "secret", kind: "combination", rule: "structure.column" };
   const parts = header.split("/").map((x) => x.trim()).filter(Boolean);
   const sure = parts.find((x) => SURE_HEADER.test(x));
@@ -2611,12 +2683,12 @@ var CARD = /(?<![A-Za-z0-9_])(?<![\d][.,])(?<!\.)(\d{13,19}|\d{4}([ -])\d{4}\2\d
 var CARD_LABEL = /(?<![A-Za-z0-9_])(?:(?:credit|debit|payment|bank|company|corporate|purchasing|fuel|charge|prepaid)[ -]?cards?|visa|master[ -]?cards?|amex|american express|card[ -]?holder|(?<!(?:job|work|task|circuit|route|time)[ -])card[ -]?(?:number|no\.?)|PAN(?=[ \t"'*_\x60]{0,4}[:=|])|(?:refund(?:ed|s)?|paid|pay(?:ment)?s?|charged?|billed)(?![a-z])[^.\n|]{0,20}?(?<![a-z])(?:to|by|with|on|from) (?:the |a |your |my |our )?card)(?![A-Za-z0-9_])/i;
 var NOT_A_CARD = /(?<![A-Za-z0-9])(?:serial|s\/n|lot|batch|part)(?![A-Za-z0-9])/i;
 var cardHeaders = lazy(() => /* @__PURE__ */ new Set(["card no", "card number", "credit card", "credit card no", "credit card number", "debit card", "debit card no", "debit card number", "payment card", "payment card number", "bank card", "bank card number", "visa", "mastercard", "amex", "american express", "pan"]));
-function after(list2, at) {
+function after(list3, at) {
   let lo = 0;
-  let hi = list2.length;
+  let hi = list3.length;
   while (lo < hi) {
     const mid = lo + hi >> 1;
-    if (list2[mid] > at) hi = mid;
+    if (list3[mid] > at) hi = mid;
     else lo = mid + 1;
   }
   return lo;
@@ -2694,8 +2766,8 @@ function personal(text2, allow, out, inCardColumn) {
     let n3 = 0;
     let end = 0;
     for (; end < m[0].length && n3 < want; end++) if (m[0][end] !== " ") n3++;
-    const after3 = text2[m.index + end];
-    if (after3 !== void 0 && /[A-Za-z0-9]/.test(after3)) return;
+    const after5 = text2[m.index + end];
+    if (after5 !== void 0 && /[A-Za-z0-9]/.test(after5)) return;
     if (ibanOk(compact.slice(0, want))) push("iban", "personal.iban", m.index, m.index + end);
   });
   if (digit && /\d{3}-\d{2}-\d{4}/.test(text2)) each(SSN, text2, (m) => {
@@ -2807,7 +2879,7 @@ var CLASSES = ["secret", "personal", "sensitive"];
 var POINTS = ["ingest", "index", "hosted", "local", "person", "published", "log", "agent", "terminal", "fixture"];
 var STRICTNESS = { allow: 0, tokenise: 1, mask: 2, block: 3, refuse: 4 };
 var stricter = (a, b) => STRICTNESS[b] > STRICTNESS[a] ? b : a;
-var row = (secret, personal2, sensitive) => ({ secret, personal: personal2, sensitive });
+var row = (secret, personal3, sensitive) => ({ secret, personal: personal3, sensitive });
 var DEFAULT_ACTIONS = {
   ingest: row("allow", "allow", "allow"),
   index: row("mask", "allow", "allow"),
@@ -3221,9 +3293,12 @@ function withAbove(context, text2) {
 }
 var HEAD_ALONE = /^(?:\*{0,2})(?:(?:admin|user|root|login|default|new|wi-?fi|network|panel|hmi) )?(?:password|passwd|passphrase|passcode|passwort|kennwort)s?(?:\*{0,2}):?$/i;
 var PLACEHOLDER = /\[(?:SECRET|PERSONAL|SENSITIVE|BLOCKED):[^\]\n]{0,120}\]/g;
+var AS_RELEASED = "";
 function scan(text2, context = {}, options = {}) {
   const policy = options.policy ?? defaultPolicy();
   const labels = policy.labels.filter((l) => inScope(l, context));
+  const mark = context.above?.indexOf(AS_RELEASED) ?? -1;
+  if (mark >= 0) context = { ...context, above: context.above.slice(0, mark) };
   const whole = text2;
   const above = context.column === void 0 ? withAbove(context, text2) : void 0;
   if (above) text2 = above.text;
@@ -3280,6 +3355,1449 @@ function scan(text2, context = {}, options = {}) {
   const takenStarts = taken.map(([a]) => a);
   const meets = (f) => {
     const t = taken[after(takenStarts, f.end - 1) - 1];
+    return !!t && f.start < t[1];
+  };
+  const kept2 = found.filter((f) => f.end > f.start && !meets(f) && !(f.class === "personal" && phrases.has(text2.slice(f.start, f.end).toLowerCase())));
+  if (context.librarySensitive === true && text2.length) kept2.push({ class: "sensitive", kind: "library", rule: "library.sensitive", start: 0, end: text2.length });
+  return kept2.sort((a, b) => a.start - b.start || b.end - a.end);
+}
+
+// src/redact/released-rules.ts
+var lazy2 = (make) => {
+  let v;
+  return () => v ??= make();
+};
+var globals2;
+var each2 = (re, text2, fn) => {
+  let r = (globals2 ??= /* @__PURE__ */ new WeakMap()).get(re);
+  if (!r) {
+    r = new RegExp(re.source, re.flags.includes("g") ? re.flags : re.flags + "g");
+    globals2.set(re, r);
+  }
+  for (let at = 0; ; ) {
+    r.lastIndex = at;
+    const m = r.exec(text2);
+    if (!m) return;
+    at = r.lastIndex + (m[0].length === 0 ? 1 : 0);
+    fn(m);
+  }
+};
+var groupSpan2 = (m, group = 1, tail3 = 0) => {
+  const v = m[group];
+  const end = m.index + m[0].length - tail3;
+  return [end - v.length, end];
+};
+var keyShapes2 = lazy2(() => [
+  ["api-key", /(?<![A-Za-z0-9_-])sk-(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{20,}/],
+  ["api-key", /(?<![A-Za-z0-9_])(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}/],
+  ["token", /(?<![A-Za-z0-9_])gh[pousr]_[A-Za-z0-9]{20,}/],
+  ["token", /(?<![A-Za-z0-9_])github_pat_[A-Za-z0-9_]{20,}/],
+  ["token", /(?<![A-Za-z0-9_])hf_(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{20,}/],
+  ["api-key", /(?<![A-Za-z0-9_])AIza[A-Za-z0-9_-]{30,}/],
+  ["api-key", /(?<![A-Za-z0-9_])AQ\.[A-Za-z0-9_-]{30,}/],
+  ["api-key", /(?<![A-Za-z0-9_-])xai-[A-Za-z0-9]{20,}/],
+  ["api-key", /(?<![A-Za-z0-9_-])gsk_[A-Za-z0-9]{20,}/],
+  ["token", /(?<![A-Za-z0-9_])narjob_[A-Fa-f0-9]{24,}/],
+  ["token", /(?<![A-Za-z0-9_])(?:nar|ncx|ncsb|nrl|nb)_(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{16,}/],
+  ["token", /(?<![A-Za-z0-9_-])xox[abposr]-(?=[A-Za-z0-9-]*\d)[A-Za-z0-9-]{10,}/],
+  ["access-key", /(?<![A-Z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Z0-9])/],
+  ["token", /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{10,}/],
+  ["token", /(?<![A-Za-z0-9_])npm_(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{30,}/],
+  ["webhook", /https:\/\/hooks\.slack\.com\/services\/[A-Za-z0-9]{6,40}\/[A-Za-z0-9]{6,40}\/[A-Za-z0-9]{16,}/],
+  ["access-key", /(?<![A-Za-z0-9_])AccountKey=[A-Za-z0-9+/]{40,}={0,2}/],
+  ["token", /(?<![A-Za-z0-9_])whsec_[A-Za-z0-9]{24,}/],
+  ["api-key", /(?<![A-Za-z0-9_.-])SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{30,}/],
+  ["token", /(?<![A-Za-z0-9_-])glpat-[A-Za-z0-9_-]{20,}/],
+  ["token", /(?<![A-Za-z0-9_.-])ya29\.[A-Za-z0-9_-]{30,}/],
+  ["token", /(?<![A-Za-z0-9_])shp(?:at|ss|ca|pa)_[A-Fa-f0-9]{32,}/],
+  ["api-key", /(?<![A-Za-z0-9])SK[0-9a-f]{32}(?![A-Za-z0-9])/],
+  ["token", /(?<![A-Za-z0-9_-])[MNO][A-Za-z0-9_-]{23,27}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{27,40}/],
+  ["token", /(?<![A-Za-z0-9_])\d{8,10}:AA[A-Za-z0-9_-]{32,35}(?![A-Za-z0-9_-])/],
+  ["token", /(?<![A-Za-z0-9_-])pypi-[A-Za-z0-9_-]{50,}/],
+  ["token", /(?<![A-Za-z0-9_])dop_v1_[a-f0-9]{64}/],
+  ["token", /(?<![A-Za-z0-9_])r8_(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{30,}/],
+  ["api-key", /(?<![A-Za-z0-9_-])pplx-(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{30,}/],
+  ["private-key", /(?<![A-Za-z0-9_-])AGE-SECRET-KEY-1[A-Z0-9]{50,}/],
+  ["api-key", /(?<![A-Za-z0-9_-])key-[a-f0-9]{32}(?![A-Za-z0-9])/],
+  ["webhook", /https:\/\/(?:ptb\.|canary\.)?discord(?:app)?\.com\/api\/webhooks\/\d{6,25}\/[A-Za-z0-9_-]{30,}/],
+  ["webhook", /https:\/\/[a-z0-9.-]{1,60}\.webhook\.office\.com\/webhookb2\/[A-Za-z0-9@/-]{30,}/]
+]);
+var SAS_SIG2 = /[?&](?:sv|se|sp|sr)=[^\s"'<>]{1,300}?&sig=([A-Za-z0-9%+/=]{30,200})/;
+var PLACEHOLDER_KEY2 = /…|\.\.\.|<|«|xxxx|example/i;
+var PLACEHOLDER_VALUE2 = /…|\.\.\.$|«|»|xxxx|^x{3,}$/i;
+var VARIABLE_NAME2 = /^`?[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+`?$/;
+function shapedKeys2(text2, out) {
+  for (const [kind, re] of keyShapes2()) each2(re, text2, (m) => {
+    const end = m.index + m[0].length;
+    if (PLACEHOLDER_KEY2.test(m[0]) || /^(?:…|\.\.\.|<|«)/.test(text2.slice(end, end + 3))) return;
+    const lead = m[0].startsWith("AccountKey=") ? "AccountKey=".length : 0;
+    out.push({ class: "secret", kind, rule: "secret.key-shape", start: m.index + lead, end });
+  });
+}
+var KEY_MARK2 = /-----(BEGIN|END) [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----/;
+var B64_TOKEN2 = /^[A-Za-z0-9+/]+={0,2}$/;
+var PEM_HEADER2 = /^(?:Proc-Type|DEK-Info|Version|Comment|MessageID|Charset):/;
+function keyBodyLine2(line) {
+  const t = line.trim();
+  if (!t || PEM_HEADER2.test(t)) return true;
+  const tokens = t.split(/(?:[ \t]|\\[rn])+/).filter(Boolean);
+  return tokens.every((x) => B64_TOKEN2.test(x) && (tokens.length === 1 || x.length >= 16));
+}
+function bodyAfter2(text2, from) {
+  const same4 = /(?:\\[rn]|[A-Za-z0-9+/=]{16,}|[A-Za-z0-9+/=]+(?=\\[rn]|\r?\n|$)|[ \t\r])*/y;
+  same4.lastIndex = from;
+  same4.exec(text2);
+  let end = same4.lastIndex;
+  if (end < text2.length && text2[end] !== "\n") return end;
+  for (let at = end + 1; at <= text2.length; ) {
+    const nl = text2.indexOf("\n", at);
+    const stop = nl < 0 ? text2.length : nl;
+    const line = text2.slice(at, stop);
+    if (!keyBodyLine2(line)) break;
+    if (line.trim()) end = stop;
+    at = stop + 1;
+  }
+  return end;
+}
+function bodyBefore2(text2, at, floor) {
+  const seg = text2.slice(floor, at);
+  let start = seg.length;
+  let to = seg.length;
+  let first = true;
+  for (; ; ) {
+    const nl = to > 0 ? seg.lastIndexOf("\n", to - 1) : -1;
+    const line = seg.slice(nl + 1, to);
+    if (keyBodyLine2(line)) {
+      if (line.trim() || first) start = nl + 1;
+    } else {
+      if (first) {
+        let i = line.length;
+        while (i > 0 && /[A-Za-z0-9+/=\\]/.test(line[i - 1])) i--;
+        if (line.length - i >= 16) start = nl + 1 + i;
+      }
+      break;
+    }
+    if (nl < 0) break;
+    to = nl;
+    first = false;
+  }
+  return floor + start;
+}
+function privateKeys2(text2, out) {
+  const marks = [];
+  each2(KEY_MARK2, text2, (m) => marks.push({ begin: m[1] === "BEGIN", start: m.index, end: m.index + m[0].length }));
+  const nextEnd = new Array(marks.length);
+  for (let i = marks.length - 1, n3 = -1; i >= 0; i--) {
+    if (!marks[i].begin) n3 = i;
+    nextEnd[i] = n3;
+  }
+  let done = 0;
+  for (let i = 0; i < marks.length; i++) {
+    const m = marks[i];
+    if (m.start < done) continue;
+    let start = m.start;
+    let stop;
+    if (m.begin) stop = nextEnd[i] >= 0 ? marks[nextEnd[i]].end : bodyAfter2(text2, m.end);
+    else {
+      start = bodyBefore2(text2, m.start, done);
+      stop = m.end;
+    }
+    out.push({ class: "secret", kind: "private-key", rule: "secret.private-key", start, end: stop });
+    done = stop;
+  }
+}
+var MATERIAL2 = /^[A-Za-z0-9+/]{32,120}={0,2}$/;
+var LONG_MATERIAL2 = /^[A-Za-z0-9+/]{200,}={0,2}$/;
+var HEX_ONLY2 = /^(?:[0-9a-f]+|[0-9A-F]+)={0,2}$/;
+var LINE_MARK2 = /^(?:(?:>|[-*+]|\d{1,4}[.):])[ \t]+|>)+/;
+var QUOTED_PIECE2 = /^[^"'|]{0,40}["']([A-Za-z0-9+/]{16,}={0,2})(?:\\[rn])?["'][ \t]*[+.,;)\\]{0,4}$/;
+var fragment2 = (t) => t.length >= 4 && t.length <= 120 && B64_TOKEN2.test(t) && (/[0-9+/=]/.test(t) || /[a-z][A-Z]/.test(t));
+function random642(t) {
+  let lower3 = 0;
+  let upper = 0;
+  let digit = 0;
+  for (let i = 0; i < t.length; i++) {
+    const c = t.charCodeAt(i);
+    if (c >= 97 && c <= 122) lower3++;
+    else if (c >= 65 && c <= 90) upper++;
+    else if (c >= 48 && c <= 57) digit++;
+  }
+  return lower3 >= t.length * 0.15 && upper >= t.length * 0.15 && digit >= t.length * 0.05;
+}
+function keyMaterial2(text2, out) {
+  if (text2.length < 96) return;
+  const lines = [];
+  for (let at = 0; at <= text2.length; ) {
+    const nl = text2.indexOf("\n", at);
+    const stop = nl < 0 ? text2.length : nl;
+    const raw = text2.slice(at, stop);
+    const trimmed = raw.trim();
+    if (trimmed) {
+      const first = at + (raw.length - raw.trimStart().length);
+      let t = trimmed;
+      let from = 0;
+      let whole = true;
+      if (t.startsWith("|")) {
+        const cell = cellsOfLine2(raw).find((c) => MATERIAL2.test(c.text) && !HEX_ONLY2.test(c.text));
+        if (cell) {
+          lines.push({ t: cell.text, start: at + cell.start, end: at + cell.end, whole: false });
+          at = stop + 1;
+          continue;
+        }
+      }
+      const mark = LINE_MARK2.exec(t);
+      if (mark) {
+        from = mark[0].length;
+        t = t.slice(from);
+        whole = false;
+      }
+      const q = t.length <= 400 ? QUOTED_PIECE2.exec(t) : null;
+      if (q) {
+        from += t.indexOf(q[1]);
+        t = q[1];
+        whole = false;
+      }
+      lines.push({ t, start: first + from, end: first + from + t.length, whole });
+    }
+    at = stop + 1;
+  }
+  const is = (i) => MATERIAL2.test(lines[i].t) && !HEX_ONLY2.test(lines[i].t);
+  const push = (start, end) => {
+    out.push({ class: "secret", kind: "key-material", rule: "secret.key-material", start, end });
+  };
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    if (l.t.length >= 200 && LONG_MATERIAL2.test(l.t) && !HEX_ONLY2.test(l.t) && random642(l.t)) {
+      push(l.start, l.end);
+      continue;
+    }
+    if (!is(i)) continue;
+    let j = i;
+    while (j + 1 < lines.length && is(j + 1)) j++;
+    if (j - i >= 2 && random642(lines.slice(i, j + 1).map((x) => x.t).join(""))) {
+      const a = i > 0 && fragment2(lines[i - 1].t) ? i - 1 : i;
+      const b = j + 1 < lines.length && fragment2(lines[j + 1].t) ? j + 1 : j;
+      let whole = true;
+      for (let k = a; k <= b; k++) whole &&= lines[k].whole;
+      if (whole) push(lines[a].start, lines[b].end);
+      else for (let k = a; k <= b; k++) push(lines[k].start, lines[k].end);
+    }
+    i = j;
+  }
+}
+var URL_PASSWORD2 = /\b[a-z][a-z0-9+.-]{1,30}:\/\/[^\s/:@'"<>]*:([^\s/@'"<>]{1,200})@/i;
+var AUTH_HEADER2 = /\b(?:proxy-)?authorization["']?\s*[:=]\s*["']?(?:(?:bearer|basic|token|apikey)\s+)?((?=[A-Za-z0-9._~+/=-]*[0-9=+/])[A-Za-z0-9._~+/=-]{8,})/i;
+var KEY_HEADER2 = /\bx-(?:api-key|goog-api-key|auth-token)["']?\s*[:=]\s*["']?((?=[A-Za-z0-9._~+/=-]*\d)[A-Za-z0-9._~+/=-]{8,})/i;
+var BASIC_HEADER2 = /\b(?:proxy-)?authorization["']?\s*[:=]\s*["']?basic[ \t]{1,4}([^\s"'<>…]{8,400})/i;
+var BEARER2 = /\bbearer\s+((?=[A-Za-z0-9._~+/=-]*\d)(?=[A-Za-z0-9._~+/=-]*[A-Za-z])[A-Za-z0-9._~+/=-]{16,})/i;
+var prose2 = lazy2(() => new Set("to the a an is are and or of for in on by at with from as if it this that your you be been being not no can will must may should has have had when which who see required needed protected protection used set changed entered requested correct incorrect wrong lost forgotten displayed shown enabled disabled contact ask refer obtain request provided available kept stored issued held given sent listed found located managed reset updated rotated same unique their our his her its none na tbd blank leave empty unknown different confidential secret sensitive private never always only also then than so but per via using use uses should would could might do does did done any all each every other another new old current previous there here where what how why yes optional mandatory default custom strong weak long short valid invalid expired active inactive".split(/\s+/)));
+var DESCRIBING2 = /(?:ed|ing|able|ible|al|ive|ous|ly|ent|ant|ful|less|ic|ary|tion|ment)$/i;
+var INSTRUCTION2 = /^(?:see|ask|rotate|change|use|enter|set|keep|contact|store|request|never|do|choose|create|update|reset|write|replace|type)$/i;
+var SURE_HEAD2 = /(pass[ _-]?words?|passwd|pwd|pass[ _-]?phrases?|pass[ _-]?codes?|passwort|kennwort|contrase(?:ñ|n)a|mot[ _-]de[ _-]passe|(?<![A-Za-z])clave|(?:master|licen[cs]e|encryption|recovery|signing)[ _-]?keys?|access[ _-]key(?![ _-]?code)|api[ _-]?keys?|private[ _-]?key|secret[ _-]?(?:access[ _-]?)?key|(?:network|wi-?fi|wpa2?|wlan)[ _-]key|secret|(?:(?:access|auth|refresh|bearer)[ _-]?)?token|credentials?)(?![a-z])/i;
+var ACCESS_WORD2 = String.raw`(?:access|door|gate|alarm|lock|safe|key[ -]?pad|entry|security|wi-?fi|panel|vault|padlock|key[ -]?safe|lockbox|unlock|override|admin|engineer|supervisor)`;
+var codeHead2 = lazy2(() => new RegExp(String.raw`(?<![A-Za-z])(?:${ACCESS_WORD2}(?:[ _-]|[ \t]{0,3}[-–—][ \t]{0,3})(?:key[ -]?code|code|combination|combo|pin)s?|key-?codes?|(?:code|combination|pin)[ \t]+(?:for|to|of)[ \t]+(?:the[ \t]+)?(?:[a-z]+[ \t]+){0,2}?${ACCESS_WORD2}(?:[ \t]+(?:panel|keypad|box|door|gate|room|store|system)(?![a-z]))?(?:[ \t]+[A-Za-z0-9]{1,2}(?=[ \t]{0,3}[:=]))?)(?![a-z])`, "i"));
+var PASS_CODE2 = /(?<![A-Za-z])pass[ -]?codes?(?![a-z])/i;
+var PIN_HEAD2 = /(?<![A-Za-z])(?:PIN(?:[ -](?:code|number))?|[Pp]in[ -](?:code|number))(?![A-Za-z])/;
+var COLON_CODE2 = /(?<![A-Za-z])(?:[Pp]in|[Cc]ombination(?:[ -]lock)?|(?:[Dd]oor|[Gg]ate|[Aa]larm|[Ss]afe|[Kk]ey[ -]?pad|[Ll]ockbox|DOOR|GATE|ALARM|SAFE))(?=["'”*_\x60]{0,3}[ \t]{0,4}[:=])/;
+var codeFirst2 = lazy2(() => new RegExp(String.raw`(?<![\d.,A-Za-z-])(\d{3,10}[#*]?)[ \t]{1,3}(?:is|was)[ \t]{1,3}(?:the|our|your)[ \t]{1,3}(?:new[ \t]{1,3})?${ACCESS_WORD2}[ _-](?:code|combination|pin)(?![a-z])`, "i"));
+var VALUE_FIRST2 = /(?<![^\s:])([^\s|,;"'\x60]{6,100})[ \t]{1,3}(?:is|was)[ \t]{1,3}(?:the|our|your)[ \t]{1,3}(?:[a-z]{2,12}[ \t]{1,3})?(?:password|passcode|passphrase)(?![a-z])/i;
+var CLOSE2 = String.raw`["'”’*_\x60\]]{0,3}[ \t]{0,4}(?:\([^)\n]{0,40}\)[ \t]{0,4}|\[[^\]\n]{0,30}\][ \t]{0,4})?(?:\/[ \t]{0,2}(?:PIN|user(?:name)?|login|key|pass[ -]?code|password)(?![A-Za-z])[ \t]{0,4})?`;
+var QUALIFIER2 = String.raw`(?:[ \t]{0,4}(?<=[ \t])(?:used[ \t]{1,4})?(?:for|to|of|on|at|in)[ \t]{1,4}[^:=\n|.;!?]{1,60}?|,[ \t]{0,4}(?:the[ \t]{1,4})?(?:admin|user|root|operator|service|default|guest)(?:[ \t]{1,4}(?:account|user|login|panel))?)?`;
+var SEPARATOR2 = String.raw`(\bis\b(?:[ \t]{1,4}now\b)?(?:[ \t]{0,4}:)?|(?:(?:has|have)[ \t]+been[ \t]+|was[ \t]+|will[ \t]+be[ \t]+)?(?:set|changed|reset|updated)[ \t]+to(?![A-Za-z])(?:[ \t]{0,4}:)?|was(?![A-Za-z])|would[ \t]{1,4}be(?![A-Za-z])|(?:\.[ \t]?){2,}[ \t]{0,4}:?|:=|=>|->|→|:|=|;|(?<=[ \t])[-–—](?=[ \t\r\n]|$))`;
+var tail2 = lazy2(() => new RegExp(CLOSE2 + String.raw`(?:${QUALIFIER2}["'”’*_\x60]{0,3}[ \t]{0,4}${SEPARATOR2})?[ \t]{0,8}(?:\*{1,2}[ \t]{0,4})?`, "iy"));
+function afterLabel2(text2, headEnd) {
+  const re = tail2();
+  re.lastIndex = headEnd;
+  const m = re.exec(text2);
+  const at = m ? re.lastIndex : headEnd;
+  const raw = (m?.[1] ?? "").toLowerCase();
+  const separator = !raw ? "" : /^(?:is|has|have|was|will|would|set|changed|reset|updated)/.test(raw) ? "is" : raw;
+  if (separator) {
+    const rest = /[ \t*_]{0,8}\r?\n(?:[ \t]{0,40}\r?\n){0,4}[ \t]{0,12}(?:(?:[-*+]|>|\d{1,3}[.)])[ \t]{1,4})?(?:\*{1,2})?(?:(?:value|current|password|pw)[ \t]{0,4}[:=][ \t]{0,4})?/iy;
+    rest.lastIndex = at;
+    const n3 = rest.exec(text2);
+    if (n3 && !/^[#|]/.test(text2.slice(rest.lastIndex, rest.lastIndex + 1))) return { at: rest.lastIndex, separator, nextLine: true };
+  }
+  return { at, separator, nextLine: false };
+}
+var strongShape2 = (v) => /\d/.test(v) || /[!@#$%^&*+=?~<>{}[\]\\]/.test(v) || /[a-z][A-Z]/.test(v);
+var BLANK3 = /^(?:\[(?:SECRET|PERSONAL|SENSITIVE|BLOCKED):|\$\(|<[^>\n]{0,60}>|\{\{[^}\n]{0,60}\}\}|\$\{[^}\n]{0,60}\}|\$[A-Z_][A-Z0-9_]{2,}\b)/;
+var CODE_TEXT2 = /^[A-Za-z_$][\w$]*(?:\.[\w$]+)*[([]|<[A-Za-z_-]{1,30}>/;
+function sureValue2(text2, at, separator, head, nextLine) {
+  const rest = text2.slice(at, at + 300);
+  if (BLANK3.test(rest)) return null;
+  const quoted = /^(["'“‘\x60])([^"'“”‘’\x60\n]{3,120})(["'”’\x60])/.exec(rest);
+  const needsShape = /(?:key|secret|token|credentials?|clave)s?$/i.test(head);
+  if (quoted) {
+    const v = quoted[2];
+    return prose2().has(v.toLowerCase()) || PLACEHOLDER_VALUE2.test(v) || BLANK3.test(v) || VARIABLE_NAME2.test(v) || needsShape && !strongShape2(v) ? null : [at + 1, at + 1 + v.length];
+  }
+  const m = /^[^\s|,;]{1,200}/.exec(rest);
+  if (!m) return null;
+  const token = m[0].replace(/[.:)\]"'”’\x60*]+$/, "");
+  if (token.length < 3) return null;
+  if (/^[*•·_x.\-–]+$/i.test(token) || PLACEHOLDER_VALUE2.test(m[0]) || CODE_TEXT2.test(token) || VARIABLE_NAME2.test(token)) return null;
+  const bare = token.toLowerCase();
+  const after5 = rest.slice(token.length);
+  const endsHere = /^[.!)\]"'”’\x60*]*[ \t]*(?:\r?$|\r?\n|\||,|;|\()/.test(after5) || /^\.[ \t]+[A-Z]/.test(after5);
+  const phrase = /phrase/i.test(head);
+  if (phrase && separator !== "is") {
+    const line = /^[^\n|]{3,200}/.exec(rest)?.[0].replace(/[.;,)]?\s*$/, "") ?? "";
+    const words = line.split(/[ \t]+/);
+    if (words.length >= 3 && words.length <= 10 && words.every((w) => /^[A-Za-z][A-Za-z-]*\d{0,4}$/.test(w)) && !INSTRUCTION2.test(words[0]) && words.slice(1).every((w) => !prose2().has(w.toLowerCase()))) return [at, at + line.length];
+  }
+  if (prose2().has(bare)) return null;
+  if (strongShape2(token)) return [at, at + token.length];
+  if (needsShape) return null;
+  if (nextLine) return endsHere ? [at, at + token.length] : null;
+  if (separator === "is") return endsHere && /^[A-Za-z]{4,}$/.test(token) && !DESCRIBING2.test(token) ? [at, at + token.length] : null;
+  return endsHere ? [at, at + token.length] : null;
+}
+var CODE_VALUE2 = /["'“\x60]?([#*]?\d(?:[ -]?\d){2,9}[#*]?)(?![\d.,]\d)(?![A-Za-z0-9])(?![ \t]{0,2}(?:mm|cm|Nm|kg|kN|bar|psi|°|%)(?![A-Za-z]))/y;
+var PIN_VALUE2 = /["'“\x60]?(\d{3,8})(?![\d]|[.,]\d|[ \t]*(?:mm|cm|m\b|in\b|°|Nm|kg|kN|bar|psi|V\b|A\b|%))(?![A-Za-z])/y;
+var enterCode2 = lazy2(() => new RegExp(String.raw`(?<![A-Za-z])(?:enter|entering|type in|typing in|key in|keying in|punch in)(?:[ \t]{1,4}(?:the|this|a|your))?(?:[ \t]{1,4}${ACCESS_WORD2})?[ \t]{1,4}code(?![a-z])[ \t]*(?:\bis\b[ \t]*|[:=][ \t]*)?([#*]?\d(?:[ -]?\d){2,7}[#*]?)(?![\d.,]\d)(?![A-Za-z0-9])`, "i"));
+var MARKUP2 = /<([A-Za-z0-9_:.-]{0,40}(?:password|passwd|pwd|secret|token|api[_-]?key)[A-Za-z0-9_.-]{0,40})(?:[ \t][^<>\n]{0,100})?>([^<>\n]{3,200})<\/\1>/i;
+var OPTION2 = /(?<![A-Za-z0-9-])--[a-z0-9-]{0,30}(?:password|passwd|pwd|secret|token|api-?key)[ \t]{1,4}(?!-)["']?([^\s"'|;&]{3,200})/i;
+var MYSQL_P2 = /(?<![A-Za-z])mysql[a-z_]{0,12}(?![A-Za-z])[^\n]{0,200}?[ \t]-p([^\s'"-][^\s'"]{2,200})/;
+var CURL_U2 = /(?<![A-Za-z])curl(?![A-Za-z])[^\n]{0,200}?[ \t](?:-u|--user)[ \t]{1,4}["']?[^\s:'"]{1,80}:([^\s'"]{1,200})/;
+var SSHPASS2 = /(?<![A-Za-z])(?:sshpass|docker[ \t]{1,4}login(?![A-Za-z])[^\n]{0,160}?)[ \t]{1,4}-p[ \t]{0,4}["']?([^\s"'|;&-][^\s"'|;&]{2,200})/;
+var NET_USE_BEFORE2 = /(?<![A-Za-z])net[ \t]{1,4}use(?![A-Za-z])[^\n]{0,200}?[ \t]([^\s/\\"'][^\s"']{2,200})[ \t]{1,4}\/user:/i;
+var NET_USE_AFTER2 = /(?<![A-Za-z])net[ \t]{1,4}use(?![A-Za-z])[^\n]{0,200}?\/user:[^\s"']{1,80}[ \t]{1,4}([^\s/\\"'][^\s"']{2,200})/i;
+var ENV_NAME3 = /(?<![A-Za-z0-9_])((?:[A-Z0-9]{0,30}_){0,6}(?:[A-Z0-9]{0,30}(?:SECRET|PASSWORD|PASSWD|TOKEN)(?!S)[A-Z0-9]{0,30}(?:_[A-Z0-9]{1,30}){0,6}|[A-Z0-9]{1,30}_KEY(?![A-Z0-9_])))[ \t]{0,4}[:=][ \t]{0,4}["']?([^\s"',;|]{3,200})/;
+var COOKIE2 = /(?<![A-Za-z-])(?:set-)?cookie[ \t]{0,4}:[ \t]{0,4}([^\n]{6,2000})/i;
+var PAIR2 = /(?<![A-Za-z])(credentials?|creds|log-?ins?)["'”*_\x60]{0,3}[ \t]{0,4}(?:[:=]|[-–—](?=[ \t]))[ \t]{0,8}\*{0,2}[^\s/|]{1,80}[ \t]{1,4}\/[ \t]{1,4}([^\s|,;]{3,200})/i;
+var SHORT_HEAD2 = /(?<![A-Za-z])(?:pw|PW|Pw|Pass|PASS)["'”*_\x60]{0,3}[ \t]{0,4}[:=][ \t]{0,8}\*{0,2}([^\s|,;"']{6,100})/;
+var HEAD_LINE2 = /(?:^|\n)[ \t]{0,3}(?:#{1,6}[ \t]{1,4})?(?:[^\n]{0,80}› )?(?:\*{1,2})?(?:(?:admin|user|root|login|default|new|wi-?fi|network|panel|hmi)[ \t]{1,3})?(?:password|passwd|passphrase|passcode|passwort|kennwort)s?(?:\*{1,2})?[ \t]{0,4}#{0,6}[ \t]{0,4}\r?(?=\n)/i;
+var LONE_VALUE2 = /(?:[ \t\r]{0,40}\n){0,4}[ \t]{0,8}(?:(?:[-*+]|>)[ \t]{1,4})?(?:\*\*|\x60)?([^\s|\x60]{4,80}?)(?:\*\*|\x60)?[ \t]{0,4}\r?(?=\n|$)/y;
+function loneValue2(text2, at) {
+  LONE_VALUE2.lastIndex = at;
+  const m = LONE_VALUE2.exec(text2);
+  if (!m) return null;
+  const v = m[1];
+  const bare = v.replace(/[.,:;!?]+$/, "");
+  if (bare.length < 4 || !notAWord2(bare) || prose2().has(bare.toLowerCase()) || BLANK3.test(v) || PLACEHOLDER_VALUE2.test(v) || VARIABLE_NAME2.test(v)) return null;
+  const start = at + m[0].lastIndexOf(v);
+  return [start, start + bare.length];
+}
+var LIST_ITEM3 = /^[ \t]{0,12}(?:[-*+]|\d{1,3}[.)])[ \t]{1,4}/;
+var SURE_LAST2 = /(?:pass[ _-]?words?|passwd|pass[ _-]?phrases?|pass[ _-]?codes?|passwort|kennwort|contrase(?:ñ|n)a|mot de passe|credentials|api[ _-]?keys?|(?:wi-?fi|network)[ _-]keys?|tokens?|secrets)$/i;
+var CODE_LAST2 = /(?:(?:access|door|gate|alarm|lock|safe|keypad|key[ -]?pad|entry|security|panel|vault|unlock|override|admin|engineer|supervisor)[ _-](?:codes?|pins?|combinations?)|(?<![A-Za-z])PINs?)$/i;
+var bareLabel2 = (s) => s.replace(/\([^)\n]{0,60}\)/g, "").replace(/[*_\x60#]/g, "").replace(/[\s:.]+$/, "").trim();
+var PLURAL_FIRST2 = /^(?:passwords|passcodes|passphrases|credentials|api[ _-]?keys|tokens|secrets)(?![a-z])/i;
+var SURE_LISTED2 = /^(?:password|passwd|passcode|passphrase|credential|api[ _-]?key|token|secret)[ _-](?:list|table|sheet|register)$/i;
+var ABOUT2 = /(?<![a-z])(?:per|overview|polic(?:y|ies)|rules?|guides?|how|why|tips|of an?|and how|rotation|management|reset|history|statistics|usage|limits?|quotas?)(?![a-z])/i;
+function isTheLabel2(h) {
+  const rest = h.replace(PLURAL_FIRST2, "").replace(/^[ \t]*\d{1,4}(?![\p{L}\p{N}])/u, "").trim();
+  if (!rest || /^[-_ ]*(?:list|table|sheet|register)(?:[ \t]+\d{1,4})?$/i.test(rest)) return true;
+  const q = /^(?:[-–—:]|(?:for|of)(?![a-z]))[ \t]*(.*)$/i.exec(rest);
+  return !!q && !ABOUT2.test(rest) && q[1].split(/[ \t]+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length <= 4;
+}
+var AMBIGUOUS_AT_AN_END2 = /^(?:secrets|tokens)(?![a-z])|(?:secrets|tokens?)$/i;
+var AMBIGUOUS_ALONE2 = /^(?:secrets|tokens?)(?:[ \t]+\d{1,4})?(?:[-_ \t]+(?:list|table|sheet|register)(?:[ \t]+\d{1,4})?)?$/i;
+var UNAMBIGUOUS2 = /pass[ _-]?(?:words?|phrases?|codes?)|passwd|passwort|kennwort|contrase(?:ñ|n)a|mot de passe|credentials|api[ _-]?keys?|(?:wi-?fi|network)[ _-]keys?|(?<![A-Za-z])(?:access|auth|refresh|bearer|api)[ _-]?tokens?(?![a-z])/i;
+var keyLabel2 = (label) => {
+  const h = bareLabel2(label);
+  return /(?:api|access|licen[cs]e|encryption|recovery|signing|master|private|secret)[ -]?keys?|tokens?(?![a-z])/i.test(h) && !/pass[ -]?(?:words?|phrases?|codes?)|passwd|pwd|passwort|kennwort|contrase|mot de passe|log[ -]?ins?|credentials|(?<![A-Za-z])PINs?(?![a-z])/i.test(h);
+};
+function headingLabel2(heading) {
+  if (heading.length > 120) return void 0;
+  const h = bareLabel2(heading).replace(/^\d{1,3}(?:\.\d{1,3}){0,4}[.)]?[ \t]+/, "");
+  const weak = weakLabel2(h);
+  if (weak) return "weak";
+  if (AMBIGUOUS_AT_AN_END2.test(h) && !UNAMBIGUOUS2.test(h)) return AMBIGUOUS_ALONE2.test(h) ? "sure" : "listed";
+  if (SURE_LAST2.test(h) || SURE_LISTED2.test(h) || /pass[ -]?(?:word|code)/i.test(h) && /log-?ins?$/i.test(h) || PLURAL_FIRST2.test(h) && isTheLabel2(h)) return "sure";
+  if (CODE_LAST2.test(h)) return "code";
+  return PLURAL_FIRST2.test(h) ? "listed" : void 0;
+}
+var WEAK_WORD2 = /(?:^|(?<![A-Za-z]))(?:credentials?|certificates?|qualifications?)$|^(?:credentials|certificates|qualifications)(?![a-z])(?![ _-]{1,3}(?:policy|policies|rules?|resets?|management|requirements?|expiry|expiration|checks?|rotation|guidance|guides?|guidelines?|procedures?|handling|standards?|training|audits?|reviews?|manager)(?![a-z]))|^(?:credential|certificate|qualification)[ _-](?:list|table|sheet|register)$/i;
+var STRONG_BESIDE2 = /pass[ _-]?(?:word|phrase|code)|passwd|pwd|log[ _-]?ins?|(?<![A-Za-z])(?:key|keys|token|tokens|secrets?|api|ssh|vpn|wi-?fi|network|admin|root|database|db|server|system|service accounts?)(?![A-Za-z])/i;
+var weakLabel2 = (h) => WEAK_WORD2.test(h) && !STRONG_BESIDE2.test(h);
+var COLON_END2 = /:[ \t*_]*\r?$/;
+var BOLD_ALONE2 = /^[ \t]{0,3}(?:\*\*|__)([^\n*_]{1,80})(?:\*\*|__)[ \t]*\r?$/;
+var boldTitle2 = (line) => {
+  const v = BOLD_ALONE2.exec(line)?.[1]?.trim();
+  return v === void 0 || !/\s/.test(v) && notAWord2(v) ? void 0 : v;
+};
+var leadInLine2 = (line) => line.length <= 160 && COLON_END2.test(line) || boldTitle2(line) !== void 0;
+function leadLabel2(line) {
+  if (line.length > 160) return void 0;
+  const bold = boldTitle2(line);
+  if (bold !== void 0) return headingLabel2(bold);
+  if (!COLON_END2.test(line)) return void 0;
+  const t = bareLabel2(line.replace(/^[ \t>]{0,8}(?:(?:[-*+]|\d{1,3}[.)])[ \t]{1,4})?/, ""));
+  if (!t) return void 0;
+  const h = headingLabel2(t);
+  if (h && h !== "listed") return h;
+  if (codeHead2().test(t)) return "code";
+  if (weakLabel2(t)) return "weak";
+  if (SURE_HEAD2.test(t)) return "sure";
+  return /(?:phone|telephone|mobile)[ -]?numbers?|home address|addresses|dates? of birth|e-?mail addresses/i.test(t) ? "personal" : void 0;
+}
+var HEADING_LINE2 = /^[ \t]{0,3}(#{1,6})[ \t]/;
+var FENCE2 = /^[ \t]{0,3}(?:\x60{3}|~{3})/;
+var trimTail2 = (s) => {
+  let i = s.length;
+  while (i > 0 && " 	\r.;,".includes(s[i - 1])) i--;
+  return s.slice(0, i);
+};
+var bodyOf2 = (line) => trimTail2(line.replace(LIST_ITEM3, "").replace(/^[ \t>]+/, ""));
+var firstWord2 = (line) => (/[\p{L}\p{N}]+/u.exec(bodyOf2(line))?.[0] ?? "").toLowerCase();
+var separatorAt2 = (body) => Math.max(body.lastIndexOf(":"), body.lastIndexOf("="), body.lastIndexOf(" - "), body.lastIndexOf(" \u2013 "), body.lastIndexOf(" \u2014 "));
+var NAME_SEPARATOR2 = /->|=>|→|:(?!\/\/)|=|\||(?<=[ \t])(?:[-–—]|\/)(?=[ \t])/g;
+var QUALIFIER_WORD2 = /^(?:old|new|current|previous|temp|temporary|initial|is|was|now)$/i;
+var VALUE_LINK2 = /^(?:\/|\||&|->|=>|→|or|and|new|old|then)$/i;
+var SYMBOL2 = /[!@#$%^&*+?]/;
+var DIGIT_CODE2 = /[#*]?\d(?:[ -]?\d){2,9}[#*]?(?![\d.,]\d)(?![A-Za-z0-9])/y;
+var NOT_SECRET2 = /^[.~]?\/[\w.\/-]*$|^~\/|[-_.]\*$|^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+=/;
+var ID_LIKE2 = /^[\w-]+\/[\w.:-]+$/;
+var NOTE_DELIMITER2 = /,(?=[ \t]|$)|;| #| \/\/| [-–—] | \/ |->|=>|→|:|=|\|/;
+var STRONG_SYMBOL2 = /[!@#$%^&*+=?~{}\\£€§]/;
+var JOINED_GROUPS2 = /^[A-Za-z0-9]+(?:[-._:\/][A-Za-z0-9]+)+$/;
+var NOT_STRONG2 = /:\/\/|\]\(|^[.~]?\/|^~|^[A-Za-z]:\\|^\\\\|^www\.|^-|^[A-Za-z_][\w.-]*=|^[\w.+-]+@[\w-]+(?:\.[\w-]+)+$|\.(?:txt|md|pdf|docx?|xlsx?|pptx?|csv|json|ya?ml|xml|ini|cfg|conf|log|zip|png|jpe?g|exe|dll|sh|py|js|ts|html?)$/i;
+function strongSecret2(v) {
+  if (v.length < 8 || Number(/[a-z]/.test(v) && /[A-Z]/.test(v)) + Number(/\d/.test(v)) + Number(STRONG_SYMBOL2.test(v)) < 2) return false;
+  return !(JOINED_GROUPS2.test(v) || NOT_STRONG2.test(v) || DATE_OR_TIME2.test(v) || BLANK3.test(v) || PLACEHOLDER_VALUE2.test(v) || VARIABLE_NAME2.test(v) || CODE_TEXT2.test(v));
+}
+function strongPieces2(text2, from) {
+  const out = [];
+  const token = /[^ \t\r]+/g;
+  token.lastIndex = from;
+  for (let m = token.exec(text2); m; m = token.exec(text2)) {
+    const raw = m[0];
+    if (raw.length > 200) continue;
+    const value = raw.replace(/^(?:\*\*|__|[\x60"'“‘(\[]|(?:new|old|was|now|spare|backup|pw|password)[:=])+/i, "").replace(/(?:\*\*|__|[\x60"'”’.,;:)\]])+$/, "");
+    if (strongSecret2(value)) {
+      const start = m.index + raw.indexOf(value);
+      out.push({ start, end: start + value.length, value });
+    }
+  }
+  return out;
+}
+var NAME_MARK2 = new RegExp(NAME_SEPARATOR2.source);
+var HARD_MARK2 = /->|=>|→|:(?!\/\/)|=|\|/;
+var HOLDS_A_VALUE2 = /[\p{L}\p{N}!@#$%^&+?~]/u;
+var blankNotes2 = (s) => s.includes("(") ? s.replace(/\([^()]{0,200}\)/g, (m) => " ".repeat(m.length)) : s;
+var PLACEHOLDERS2 = /\[(?:SECRET|PERSONAL|SENSITIVE|BLOCKED):[^\]\n]{0,120}\]/g;
+function valueStart2(body) {
+  const open = blankNotes2(body);
+  let m = NAME_MARK2.exec(open);
+  if (m && /^[-–—/]$/.test(m[0]) && open.slice(0, m.index).split(/[ \t]+/).filter(Boolean).length > 8) m = HARD_MARK2.exec(open);
+  return m ? m.index + m[0].length : void 0;
+}
+function wholeValue2(body, from) {
+  let start = from;
+  const head = body.slice(0, from);
+  for (const mark of ["**", "__"]) if (body.startsWith(mark, start) && head.split(mark).length % 2 === 0) start += 2;
+  const out = [];
+  let inners = 0;
+  const add = (a, b) => {
+    const part = body.slice(a, b);
+    const value = part.trim();
+    if (!HOLDS_A_VALUE2.test(value)) return;
+    const at = a + part.indexOf(value);
+    out.push({ start: at, end: at + value.length, value });
+    const token = /[^ \t\r]+/g;
+    for (let m = token.exec(value); m && inners < 64; m = token.exec(value)) {
+      if (m[0].length > 200) continue;
+      const inner = m[0].replace(/^(?:\*\*|__|[\x60"'“‘(\[])+/, "").replace(/(?:\*\*|__|[\x60"'”’.,;:)\]])+$/, "");
+      if (inner.length >= 6 && inner !== value && notAWord2(inner)) {
+        const i = at + m.index + m[0].indexOf(inner);
+        out.push({ start: i, end: i + inner.length, value: inner });
+        inners++;
+      }
+    }
+  };
+  let last = start;
+  for (const m of body.matchAll(PLACEHOLDERS2)) {
+    if (m.index < start) continue;
+    add(last, m.index);
+    last = m.index + m[0].length;
+  }
+  add(last, body.length);
+  return out;
+}
+var USER_WORD2 = /^(?:admin|administrator|user|username|root|operator|service|guest|login|superuser|supervisor|engineer|maintenance|sysadmin|dba|manager|technician|pw|pwd|pass|password)$/i;
+var UNIT_FIGURE2 = /^[+\-±]?\d+(?:[.,]\d+)?(?:m?bar|psi|k?Pa|MPa|[mk]?V|mA|[mk]?W|Nm|kNm|mm2?|cm|km|kg|Hz|kHz|rpm|ms|min|°C|%|[KMG]bps|[KMG]B)$|^\d{1,3}[AVW]$/i;
+var BARE_MARK2 = /^(?:[/|\\&,;:=]+|[-–—]+|->|=>|→)$/;
+function pairedPassword2(open, from) {
+  const token = /[^ \t\r]+/g;
+  token.lastIndex = from;
+  const found = [];
+  let marked = false;
+  for (let m = token.exec(open); m; m = token.exec(open)) {
+    if (BARE_MARK2.test(m[0])) {
+      if (found.length) marked = true;
+      continue;
+    }
+    if (found.length === 6 || m[0].length > 200) return void 0;
+    if (found.length && /[,:=/|]$/.test(open.slice(0, found[found.length - 1].end + 1))) marked = true;
+    const value = m[0].replace(/^(?:\*\*|__|[\x60"'“‘(\[])+/, "").replace(/(?:\*\*|__|[\x60"'”’.,;:)\]])+$/, "");
+    const start = m.index + m[0].indexOf(value);
+    if (value) found.push({ value, start, end: start + value.length });
+  }
+  const last = found[found.length - 1];
+  if (found.length < 2 || !last) return void 0;
+  const before = found.slice(0, -1).map((f) => f.value);
+  if (!(before.every((w) => USER_WORD2.test(w)) || before.length === 1 && marked && new RegExp("^\\p{L}+$", "u").test(before[0]))) return void 0;
+  const v = last.value;
+  if (v.length < 4 || !notAWord2(v) || v.includes("://") || UNIT_FIGURE2.test(v) || DATE_OR_TIME2.test(v) || NOT_SECRET2.test(v) || BLANK3.test(v) || PLACEHOLDER_VALUE2.test(v) || VARIABLE_NAME2.test(v) || CODE_TEXT2.test(v)) return void 0;
+  return last;
+}
+function valuePieces2(body, code, read) {
+  const text2 = body.length > 400 ? body.slice(0, 400) : body;
+  const open = text2.includes("(") ? text2.replace(/\([^()]{0,200}\)/g, (m) => " ".repeat(m.length)) : text2;
+  const seps = [];
+  for (const m of open.matchAll(NAME_SEPARATOR2)) {
+    seps.push({ at: m.index, end: m.index + m[0].length, mark: m[0] });
+    if (seps.length >= 8) break;
+  }
+  const token = /[^ \t\r]+/g;
+  const at = (from) => {
+    token.lastIndex = from;
+    let m = token.exec(text2);
+    for (let i = 0; i < 2 && m && QUALIFIER_WORD2.test(m[0]); i++) m = token.exec(text2);
+    if (!m) return void 0;
+    const raw = m[0];
+    const value = raw.replace(/^(?:\*\*|__|[\x60"'“‘(])+/, "").replace(/(?:\*\*|__|[\x60"'”’.,;:)])+$/, "");
+    const start = m.index + raw.indexOf(value);
+    if (code) {
+      DIGIT_CODE2.lastIndex = start;
+      const d = DIGIT_CODE2.exec(text2);
+      return d ? { start, end: start + d[0].length, value: d[0] } : void 0;
+    }
+    if (value.length < 4 || value.includes("://") || value.includes("`") || /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+(?:\(|$)|\(\)/.test(value) || CODE_TEXT2.test(value) || NOT_SECRET2.test(value)) return void 0;
+    if (DATE_OR_TIME2.test(value) || BLANK3.test(value) || PLACEHOLDER_VALUE2.test(value) || VARIABLE_NAME2.test(value) || prose2().has(value.toLowerCase()) || !notAWord2(value)) return void 0;
+    return { start, end: start + value.length, value };
+  };
+  const words = (from, to) => open.slice(from, to).split(/[ \t]+/).filter(Boolean).length;
+  const out = [];
+  let first = at(0);
+  const name2 = seps[0];
+  if (first && !code) {
+    const alone = !name2 && !text2.slice(first.end).replace(/[\x60"'”’*_.,;:)\]]+/g, "").trim();
+    const shaped = SYMBOL2.test(first.value) || !(name2 && !/^[-–—/]$/.test(name2.mark)) && (/\d/.test(first.value) || !name2 && text2.slice(first.end).split(/[ \t]+/).filter(Boolean).length <= 3);
+    if (!alone && !(shaped && !ID_LIKE2.test(first.value) && (!name2 || /^[-–—/]$/.test(name2.mark) || SYMBOL2.test(first.value)) && open.slice(first.end).split(NOTE_DELIMITER2, 1)[0].trim().split(/[ \t]+/).filter(Boolean).length <= 3)) first = void 0;
+  } else if (first && name2 && !/^[-–—/]$/.test(name2.mark)) first = void 0;
+  if (first) out.push(first);
+  if (!(first && SYMBOL2.test(first.value)) || name2 && !/^[-–—/]$/.test(name2.mark)) {
+    if (name2 && words(0, name2.at) <= 8 && !VARIABLE_NAME2.test(text2.slice(0, name2.at).trim()) && (name2.mark !== "/" || USER_LIKE2.test(text2.slice(0, name2.at)))) {
+      const v = at(name2.end);
+      if (v && !out.some((o) => o.start === v.start)) out.push(v);
+    }
+  }
+  const free = (p) => !out.some((o) => p.start < o.end && p.end > o.start);
+  if ((read || !out.length) && body.length <= 160 && !body.includes("://")) {
+    const cut2 = Math.max(body.lastIndexOf(":"), body.lastIndexOf("="), body.lastIndexOf(" - "), body.lastIndexOf(" \u2013 "), body.lastIndexOf(" \u2014 "));
+    if (cut2 >= 0) {
+      const tail3 = body.slice(cut2 + 1).replace(/^[ \t\-–—]+/, "");
+      if (!/\s/.test(tail3)) {
+        const v = at(body.length - tail3.length);
+        if (v && free(v)) out.push(v);
+      }
+    }
+  }
+  if (read && name2 && /^[-–—/]$/.test(name2.mark)) {
+    const own = seps.find((x) => !/^[-–—/]$/.test(x.mark));
+    if (own && words(name2.end, own.at) <= 8) {
+      const v = at(own.end);
+      if (v && free(v)) out.push(v);
+    }
+  }
+  for (let i = 0; i < 4 && out.length; i++) {
+    token.lastIndex = out[out.length - 1].end;
+    let link = token.exec(text2);
+    if (link && !VALUE_LINK2.test(link[0])) link = token.exec(text2);
+    if (!link || !VALUE_LINK2.test(link[0])) break;
+    const v = at(link.index + link[0].length);
+    if (!v || !free(v)) break;
+    out.push(v);
+  }
+  if (read && !code && (name2 || read === "cell")) {
+    const p = pairedPassword2(open, read === "cell" && !name2 ? 0 : name2.end);
+    if (p && free(p)) out.push(p);
+  }
+  if (read && !code && (name2 || read === "cell")) {
+    for (const p of strongPieces2(body, read === "cell" ? 0 : name2.end)) if (free(p)) out.push(p);
+  }
+  return out;
+}
+var isEntry2 = (body) => {
+  const at = separatorAt2(body);
+  return at > 0 && /^[^\s]+$/.test(body.slice(at + 1).replace(/^[ \t\-–—]+/, "")) || valuePieces2(body, false).length > 0 || valuePieces2(body, true).length > 0;
+};
+var nameWords2 = (body) => body.split(/->|=>|→|:|=|\||[ \t][-–—/][ \t]/, 1)[0].trim().split(/[ \t]+/).length;
+var isProse2 = (line, body) => {
+  const words = body.split(/\s+/).length;
+  return words >= 8 && !body.includes(":") || words >= 3 && /[.?!]["'”’)\]*_]{0,3}$/.test(line.trimEnd());
+};
+function groupedList2(b, next) {
+  if (!next.trim()) return false;
+  if (leadInLine2(next)) return leadLabel2(next) === void 0;
+  const item = LIST_ITEM3.test(next);
+  const body = bodyOf2(next);
+  if (b.list === void 0) return item || isEntry2(body);
+  return item === b.list && isEntry2(body) && (b.named ? separatorAt2(body) > 0 && (firstWord2(next) === b.first || nameWords2(body) === b.words) : separatorAt2(body) <= 0 || valuePieces2(body, false)[0]?.start === 0);
+}
+function endsBlock2(b, line, next) {
+  if (!line.trim()) {
+    b.blank = true;
+    return false;
+  }
+  const h = HEADING_LINE2.exec(line);
+  if (h) {
+    if (b.level === 0 || h[1].length <= b.level) return true;
+    delete b.list;
+    delete b.named;
+    delete b.first;
+    b.blank = false;
+    return false;
+  }
+  if (FENCE2.test(line)) return true;
+  if (line.trimStart().startsWith("|")) {
+    if (b.level === 0) {
+      if (b.list !== void 0) return true;
+      b.table = true;
+    }
+    return false;
+  }
+  const item = LIST_ITEM3.test(line);
+  const word = firstWord2(line);
+  if (leadInLine2(line)) {
+    if (boldTitle2(line) === void 0 && (item && b.list !== false || word !== "" && (word === b.first || word === firstWord2(next())))) {
+      b.blank = false;
+      return false;
+    }
+    if (leadLabel2(line) === void 0 && groupedList2(b, next())) {
+      b.blank = false;
+      return false;
+    }
+    return true;
+  }
+  const body = bodyOf2(line);
+  if (b.level === 0) {
+    if (b.table) return true;
+    if (!(item && b.list !== false) && !isEntry2(body) && isProse2(line, body)) {
+      const named = !b.blank && separatorAt2(body) > 0;
+      if (named && b.list === false && b.named && (word === b.first || nameWords2(body) === b.words)) {
+        b.first = word;
+        return false;
+      }
+      if (b.list !== void 0) return true;
+      b.intro = (b.intro ?? 0) + 1;
+      return b.intro > 2 && !(named && nameWords2(body) <= 4);
+    }
+    if (b.list === true && !item && !/^[ \t]{2,}\S/.test(line)) return true;
+    if (b.list === false && b.blank && !(separatorAt2(body) > 0 || !b.named && !/\s/.test(body))) return true;
+  }
+  if (item || separatorAt2(body) > 0 || !/\s/.test(body) || isEntry2(body)) {
+    if (b.list === void 0) {
+      b.list = item;
+      b.named = separatorAt2(body) > 0;
+    }
+    b.first = word;
+    if (separatorAt2(body) > 0) b.words = nameWords2(body);
+  }
+  b.blank = false;
+  return false;
+}
+var DATE_OR_TIME2 = /^(?:\d{1,4}([./-])\d{1,2}\1\d{1,4}|\d{1,2}:\d{2}(?::\d{2})?)$/;
+function lineReader2(text2, code, push, sure = false) {
+  let found = 0;
+  let declared = false;
+  const take = (body, from, what = "line") => {
+    const pieces = valuePieces2(body, code, what);
+    const part = !sure ? void 0 : what === "cell" ? 0 : valueStart2(body);
+    if (part !== void 0) pieces.push(...wholeValue2(body, part));
+    else if (sure) {
+      const p = pairedPassword2(blankNotes2(body), 0);
+      if (p) pieces.push(p);
+    }
+    for (const p of pieces) {
+      push(from + p.start, from + p.end, !sure && USER_LIKE2.test(body.slice(0, p.start)));
+      found++;
+    }
+  };
+  const read = (line, lineAt2, after5) => {
+    if (!line.trim() || HEADING_LINE2.test(line) || SETEXT_UNDER2.test(line)) return;
+    if (line.trimStart().startsWith("|")) {
+      if (SEPARATOR_LINE2.test(line)) return;
+      const cells = cellsOfLine2(line);
+      const nl = text2.indexOf("\n", after5);
+      if (SEPARATOR_LINE2.test(text2.slice(after5, nl < 0 ? text2.length : nl))) {
+        declared = cells.some((c) => headerClass2(normalizeHeader2(c.text))?.class === "secret");
+        return;
+      }
+      if (!declared) {
+        for (let k = 1; k < cells.length; k++) if (sure || !notAValue2(cells[k].text, normalizeHeader2(cells[0].text))) take(cells[k].text, lineAt2 + cells[k].start, "cell");
+      }
+      return;
+    }
+    if (leadInLine2(line)) return;
+    const mark = LIST_ITEM3.exec(line)?.[0] ?? /^[ \t]{0,12}(?:>[ \t]{0,4})?/.exec(line)[0];
+    take(trimTail2(line.slice(mark.length)), lineAt2 + mark.length);
+  };
+  return { read, found: () => found };
+}
+var USER_LIKE2 = /(?<![A-Za-z])(?:admin|administrator|user\d{0,3}|username|root|operator|service|guest|login|superuser|supervisor|engineer|maintenance|sysadmin|dba|manager|technician|hmi|plc|panel|server|router|switch|database|db|vpn|wi-?fi|account)(?![A-Za-z])/i;
+var SETEXT_UNDER2 = /^[ \t]{0,3}(?:={3,}|-{3,})[ \t]*\r?$/;
+var setextDepth2 = (line, under) => SETEXT_UNDER2.test(under) && line.trim() && !LIST_ITEM3.test(line) && !/^[ \t]*[#|>]/.test(line) && !SETEXT_UNDER2.test(line) ? under.includes("=") ? 1 : 2 : 0;
+function underLabel2(text2, from, code, level, push, sure) {
+  let at = from;
+  const block = { level };
+  const lines = lineReader2(text2, code, push, sure);
+  const next = () => /[^\n]*\S[^\n]*/.exec(text2.slice(at, at + 400))?.[0] ?? "";
+  while (at < text2.length) {
+    const nl = text2.indexOf("\n", at);
+    const stop = nl < 0 ? text2.length : nl;
+    const line = text2.slice(at, stop);
+    const lineAt2 = at;
+    at = stop + 1;
+    const depth = setextDepth2(line, lineAfter2(text2, at));
+    if (depth && (level === 0 || depth <= level)) {
+      at = lineAt2;
+      break;
+    }
+    if (endsBlock2(block, line, next)) {
+      at = lineAt2;
+      break;
+    }
+    lines.read(line, lineAt2, at);
+  }
+  return { found: lines.found(), to: at };
+}
+var lineAfter2 = (text2, at) => {
+  const nl = text2.indexOf("\n", at);
+  return text2.slice(at, nl < 0 ? Math.min(text2.length, at + 200) : nl);
+};
+function inReach2(text2, from, code, level, push) {
+  let at = from;
+  const lines = lineReader2(text2, code, push);
+  while (at < text2.length) {
+    const nl = text2.indexOf("\n", at);
+    const stop = nl < 0 ? text2.length : nl;
+    const line = text2.slice(at, stop);
+    const h = HEADING_LINE2.exec(line);
+    const depth = h ? h[1].length : setextDepth2(line, lineAfter2(text2, stop + 1));
+    if (depth && (level === 0 || depth <= level)) break;
+    lines.read(line, at, stop + 1);
+    at = stop + 1;
+  }
+  return at;
+}
+var SEPARATOR_LINE2 = /^[ \t]*\|?[ \t]*:?-{2,}:?[ \t]*(?:\|[ \t]*:?-{2,}:?[ \t]*)*\|?[ \t\r]*$/;
+function walker2(text2, push) {
+  const done = {};
+  const reached = {};
+  return (from, kind, level = 0) => {
+    const w = done[kind] ??= { from: 0, to: 0, found: 0 };
+    if (from >= w.from && from < w.to) return w.found;
+    const code = kind === "code";
+    const u = underLabel2(text2, from, code, level, (start2, end2, user) => push(start2, end2, kind === "weak" ? user ? "sure" : "listed" : kind === "keys" ? "sure" : kind), kind === "sure");
+    done[kind] = { from, to: u.to, found: u.found };
+    const r = reached[kind] ??= { from: 0, to: 0 };
+    const covered = u.to >= r.from && u.to < r.to;
+    const start = covered ? r.to : u.to;
+    const end = inReach2(text2, start, code, level, (a, b) => push(a, b, "listed"));
+    reached[kind] = { from: covered ? r.from : start, to: end };
+    return u.found;
+  };
+}
+var notAWord2 = (v) => /\d|[!@#$%^&*+=?~<>{}[\]\\]/.test(v) || /.[A-Z]/.test(v) && /[a-z]/.test(v);
+function listValues2(text2, at, kind, under) {
+  const first = text2.lastIndexOf("\n", at - 1) + 1;
+  const isList = LIST_ITEM3.test(text2.slice(first, at));
+  return under(first, kind) > 0 || isList;
+}
+var SETEXT_HEADING2 = /^([^\n]{1,120})\r?\n([ \t]{0,3}(?:={3,}|-{3,})[ \t]*)\r?$/m;
+var LABEL_LINE2 = /^(?:[^\n]{0,158}:[ \t*_]{0,6}|[ \t]{0,3}#{1,6}[ \t][^\n]{0,120}|[ \t]{0,3}(?:\*\*|__)[^\n*_]{1,80}(?:\*\*|__)[ \t]*)\r?$/m;
+var SPACED2 = /[ \t]{1,4}(?![[(<{$-])([^\s|,;"'\x60]{6,100})/y;
+var cellLabel2 = (cell) => {
+  const d = headerClass2(normalizeHeader2(cell));
+  return d?.class === "secret" ? { kind: d.kind, rule: d.rule } : void 0;
+};
+function secretRows2(text2, out) {
+  let at = 0;
+  for (const line of text2.split("\n")) {
+    const lineAt2 = at;
+    at += line.length + 1;
+    const t = line.trim();
+    if (!t.startsWith("|") || !t.endsWith("|")) continue;
+    const cells = cellsOfLine2(line);
+    if (cells.length < 2) continue;
+    const d = cellLabel2(cells[0].text);
+    if (!d) continue;
+    if (cells.slice(1).every((c) => !/\d/.test(c.text) && /^[A-Z][a-z]+(?: [a-z]+){0,3}$/.test(c.text))) continue;
+    for (let k = 1; k < cells.length; k++) {
+      const v = cells[k];
+      if (!v.text || v.text.length < 3 || prose2().has(v.text.toLowerCase()) || notAValue2(v.text, normalizeHeader2(cells[0].text)) || /^\[(?:SECRET|PERSONAL|SENSITIVE|BLOCKED):|^[-:]+$|\s\w+\s\w+/.test(v.text)) continue;
+      if (k > 1 && (/\s/.test(v.text) || !notAWord2(v.text) || DATE_OR_TIME2.test(v.text))) continue;
+      out.push({ class: "secret", ...d, start: lineAt2 + v.start, end: lineAt2 + v.end });
+    }
+  }
+}
+function cellsOfLine2(line) {
+  const cells = [];
+  let from = 0;
+  let first = true;
+  for (let i = 0; i <= line.length; i++) {
+    if (i < line.length && (line[i] !== "|" || line[i - 1] === "\\")) continue;
+    const raw = line.slice(from, i);
+    const lead = raw.length - raw.trimStart().length;
+    const text2 = raw.trim();
+    const edge = first && !text2 || i === line.length && !text2;
+    if (!edge) cells.push({ text: text2, start: from + lead, end: from + lead + text2.length });
+    first = false;
+    from = i + 1;
+  }
+  return cells;
+}
+var kindOfHead2 = (head) => /wi-?fi|network|wpa|wlan/i.test(head) ? "wifi-key" : /private/i.test(head) ? "private-key" : /key|token|secret/i.test(head) ? "api-key" : "password";
+function labelled2(text2, out) {
+  const push = (kind, rule, start, end) => {
+    out.push({ class: "secret", kind, rule, start, end });
+  };
+  const under = walker2(text2, (start, end, found) => found === "listed" ? push("listed", "secret.listed", start, end) : push(found === "code" ? "access-code" : "password", found === "code" ? "secret.code" : "secret.labelled", start, end));
+  each2(SURE_HEAD2, text2, (m) => {
+    const head = m[1];
+    const headEnd = m.index + m[0].length;
+    if (/(?:«|\{\{|\$\{)[ \t]?$/.test(text2.slice(Math.max(0, m.index - 3), m.index))) return;
+    const { at, separator, nextLine } = afterLabel2(text2, headEnd);
+    if (separator === ";" && !/pass|pwd/i.test(head)) return;
+    if (separator && nextLine && /^credentials?$/i.test(head) && leadLabel2(text2.slice(text2.lastIndexOf("\n", m.index) + 1, text2.indexOf("\n", headEnd) < 0 ? text2.length : text2.indexOf("\n", headEnd))) === "weak") {
+      listValues2(text2, at, "weak", under);
+      return;
+    }
+    if (separator && nextLine && listValues2(text2, at, keyLabel2(text2.slice(text2.lastIndexOf("\n", m.index) + 1, headEnd)) ? "keys" : "sure", under)) return;
+    if (separator) {
+      let from = at;
+      if (/(?:user(?:name)?|login)[ \t]{0,2}\/[ \t]{0,2}$/i.test(text2.slice(Math.max(0, m.index - 16), m.index))) {
+        const pair = /[^\s/|]{1,80}[ \t]{0,4}\/[ \t]{0,4}/y;
+        pair.lastIndex = at;
+        if (pair.exec(text2)) from = pair.lastIndex;
+      }
+      const span = sureValue2(text2, from, separator, head, nextLine);
+      if (span) {
+        push(kindOfHead2(head), "secret.labelled", span[0], span[1]);
+        const rest = /[^\n]{0,400}?(?=\n| \||$)|[^\n]{0,400}/y;
+        rest.lastIndex = span[1];
+        const more = rest.exec(text2)[0];
+        for (const p of strongPieces2(more, /^[^ \t\r]*/.exec(more)[0].length)) push(kindOfHead2(head), "secret.labelled", span[1] + p.start, span[1] + p.end);
+      }
+    } else if (/pass/i.test(head)) {
+      SPACED2.lastIndex = headEnd;
+      const s = SPACED2.exec(text2);
+      if (!s) return;
+      const v = s[1].replace(/[.:)\]}>”’*!?]+$/, "");
+      const start = headEnd + s[0].length - s[1].length;
+      if (v.length >= 6 && (/[A-Za-z]/.test(v) && /[\d!@#$%^&*+=~]/.test(v) || /[a-z][A-Z]/.test(v)) && !/^\d+-?(?:day|digit|char|bit)/i.test(v) && !PLACEHOLDER_VALUE2.test(v)) push("password", "secret.labelled", start, start + v.length);
+    }
+  });
+  const has = (re) => re.test(text2);
+  const passWord = has(/pass/i);
+  const codeWord = has(/code|combination|combo|pins?(?![a-z])/i);
+  if (passWord) each2(PASS_CODE2, text2, (m) => {
+    const { at } = afterLabel2(text2, m.index + m[0].length);
+    CODE_VALUE2.lastIndex = at;
+    const v = CODE_VALUE2.exec(text2);
+    if (v) push("password", "secret.labelled", at + v[0].length - v[1].length, at + v[0].length);
+  });
+  for (const [kind, head, value, needs] of [...codeWord ? [["access-code", codeHead2(), CODE_VALUE2, false]] : [], ...has(/pin(?![a-z])/i) ? [["pin", PIN_HEAD2, PIN_VALUE2, true]] : []]) each2(head, text2, (m) => {
+    const { at, separator, nextLine } = afterLabel2(text2, m.index + m[0].length);
+    if (needs && separator !== "is" && separator !== ":" && separator !== "=") return;
+    if (separator && nextLine && listValues2(text2, at, "code", under)) return;
+    value.lastIndex = at;
+    const v = value.exec(text2);
+    if (!v) return;
+    const end = at + v[0].length;
+    push(kind, "secret.code", end - v[1].length, end);
+  });
+  if (has(/code/i) && has(/enter|typ|key|punch/i)) each2(enterCode2(), text2, (m) => {
+    const [start, end] = groupSpan2(m);
+    push("access-code", "secret.code", start, end);
+  });
+  if (has(/[:=]/)) each2(COLON_CODE2, text2, (m) => {
+    const { at, separator, nextLine } = afterLabel2(text2, m.index + m[0].length);
+    if (separator !== ":" && separator !== "=") return;
+    if (nextLine) return;
+    CODE_VALUE2.lastIndex = at;
+    const v = CODE_VALUE2.exec(text2);
+    if (v) push("access-code", "secret.code", at + v[0].length - v[1].length, at + v[0].length);
+  });
+  if (codeWord && has(/\d{3}/)) each2(codeFirst2(), text2, (m) => push("access-code", "secret.code", m.index, m.index + m[1].length));
+  if (passWord) each2(VALUE_FIRST2, text2, (m) => {
+    const v = m[1];
+    if (/[A-Za-z]/.test(v) && /[\d!@#$%^&*+=~]/.test(v) && !BLANK3.test(v) && !PLACEHOLDER_VALUE2.test(v)) push("password", "secret.labelled", m.index, m.index + v.length);
+  });
+  if (passWord || has(/kennwort/i)) each2(HEAD_LINE2, text2, (m) => {
+    const span = loneValue2(text2, m.index + m[0].length + 1);
+    if (span) push("password", "secret.labelled", span[0], span[1]);
+  });
+  if (has(/cred|log-?in/i)) each2(PAIR2, text2, (m) => {
+    if (/^[\x60[]/.test(m[2])) return;
+    const v = m[2].replace(/[.:)\]"'*\x60]+$/, "");
+    if (!strongShape2(v) && !/^(?:credentials?|creds)$/i.test(m[1])) return;
+    if (prose2().has(v.toLowerCase()) || BLANK3.test(v) || PLACEHOLDER_VALUE2.test(v)) return;
+    const start = m.index + m[0].length - m[2].length;
+    push("password", "secret.labelled", start, start + v.length);
+  });
+  if (passWord || has(/pw/i)) each2(SHORT_HEAD2, text2, (m) => {
+    const v = m[1].replace(/[.:)\]*\x60]+$/, "");
+    if (v.length < 6 || !/[A-Za-z]/.test(v) || !/[\d!@#$%^&*+=~]/.test(v) || BLANK3.test(v) || PLACEHOLDER_VALUE2.test(v)) return;
+    const start = m.index + m[0].length - m[1].length;
+    push("password", "secret.labelled", start, start + v.length);
+  });
+  if (has(/SECRET|PASSWORD|PASSWD|TOKEN|_KEY/)) each2(ENV_NAME3, text2, (m) => {
+    const name2 = m[1];
+    const v = m[2].replace(/[.)\]}>]+$/, "");
+    if (BLANK3.test(v) || PLACEHOLDER_VALUE2.test(v) || VARIABLE_NAME2.test(v) || CODE_TEXT2.test(v) || prose2().has(v.toLowerCase())) return;
+    if (!(/PASSWORD|PASSWD/.test(name2) || /[A-Za-z]/.test(v) && (strongShape2(v) || v.length >= 16))) return;
+    const start = m.index + m[0].length - m[2].length;
+    push("password", "secret.labelled", start, start + v.length);
+  });
+  if (has(/cookie/i)) each2(COOKIE2, text2, (m) => {
+    const whole = m[1];
+    const base = m.index + m[0].length - whole.length;
+    const pair = /([A-Za-z0-9_.-]{1,60})=([^;\s"']{6,})/g;
+    for (let p = pair.exec(whole); p; p = pair.exec(whole)) if (!/^(?:path|domain|expires|max-age|samesite)$/i.test(p[1]) && !BLANK3.test(p[2]) && !PLACEHOLDER_VALUE2.test(p[2])) push("token", "secret.auth-header", base + p.index + p[1].length + 1, base + p.index + p[0].length);
+  });
+  const commands = [[MARKUP2, has(/<\//)], [OPTION2, has(/--/)], [MYSQL_P2, has(/mysql/)], [CURL_U2, has(/curl/)], [SSHPASS2, has(/sshpass|docker/)], [NET_USE_BEFORE2, has(/\/user:/i)], [NET_USE_AFTER2, has(/\/user:/i)]];
+  for (const [re, may] of commands) if (may) each2(re, text2, (m) => {
+    const group = re === MARKUP2 ? 2 : 1;
+    const v = m[group].replace(/[.,:)\]]+$/, "");
+    if (BLANK3.test(v) || PLACEHOLDER_VALUE2.test(v) || CODE_TEXT2.test(v) || prose2().has(v.toLowerCase())) return;
+    const start = re === MARKUP2 ? m.index + m[0].lastIndexOf("</") - m[group].length : re === NET_USE_BEFORE2 ? m.index + m[0].lastIndexOf(m[group]) : m.index + m[0].length - m[group].length;
+    push("password", "secret.labelled", start, start + v.length);
+  });
+  if (has(/pass|pwd|secret|token|cred|key|code|pin|combination|kennwort|contrase|clave|certif|qualif/i)) each2(LABEL_LINE2, text2, (m) => {
+    const line = m[0].replace(/\r$/, "");
+    const heading = /^[ \t]{0,3}#{1,6}[ \t]+/.exec(line);
+    const tier = heading ? headingLabel2(line.slice(heading[0].length).replace(/[ \t#]+$/, "")) : leadLabel2(line);
+    if (tier === "sure" || tier === "code" || tier === "weak" || tier === "listed") under(m.index + m[0].length + 1, tier === "sure" && keyLabel2(heading ? line.slice(heading[0].length) : line) ? "keys" : tier, heading ? heading[0].trim().length : 0);
+  });
+  if (has(/^[ \t]{0,3}(?:={3,}|-{3,})[ \t]*\r?$/m)) each2(SETEXT_HEADING2, text2, (m) => {
+    const depth = setextDepth2(m[1], m[2]);
+    const tier = depth ? headingLabel2(m[1].trim()) : void 0;
+    if (tier) under(m.index + m[0].length + 1, tier === "sure" && keyLabel2(m[1].trim()) ? "keys" : tier, depth);
+  });
+  secretRows2(text2, out);
+}
+var personalHeaders2 = lazy2(() => new Map(Object.entries({
+  "ssn": "us-ssn",
+  "social security number": "us-ssn",
+  "passport number": "passport",
+  "passport no": "passport",
+  "national insurance number": "national-id",
+  "national id": "national-id",
+  "date of birth": "date-of-birth",
+  "dob": "date-of-birth",
+  "birth date": "date-of-birth",
+  "birthday": "date-of-birth",
+  "address": "home-address",
+  "home address": "home-address",
+  "phone": "phone",
+  "phone number": "phone",
+  "telephone": "phone",
+  "tel": "phone",
+  "contact number": "phone",
+  "cell phone": "phone",
+  "mobile": "phone",
+  "mobile number": "phone",
+  "home phone": "phone",
+  "email": "email",
+  "e-mail": "email",
+  "personal email": "email",
+  "private email": "email"
+})));
+var SURE_HEADER2 = /(?:pass[ _-]?words?|passwd|pwd|pass[ _-]?phrases?|pass[ _-]?codes?|secret|token|api[ _-]?keys?|private[ _-]?keys?|secret(?:[ _-]?access)?[ _-]?keys?|(?:network|wi-?fi|wpa2?|wlan)[ _-]keys?|credentials?)$/;
+var codeHeader2 = lazy2(() => new RegExp(String.raw`(?:^|[ _-])${ACCESS_WORD2}[ _-](?:key[ -]?code|code|combination|combo|pin)s?$`));
+function headerClass2(header) {
+  if (!header || header.length > 120) return void 0;
+  const personal3 = personalHeaders2().get(header);
+  if (personal3) return { class: "personal", kind: personal3, rule: "structure.column" };
+  if (header === "combination" || header === "safe combination") return { class: "secret", kind: "combination", rule: "structure.column" };
+  const parts = header.split("/").map((x) => x.trim()).filter(Boolean);
+  const sure = parts.find((x) => SURE_HEADER2.test(x));
+  if (sure) return { class: "secret", kind: kindOfHead2(sure), rule: "structure.column" };
+  if (parts.some((x) => x === "pin" || x === "pin code" || x === "pin number")) return { class: "secret", kind: "pin", rule: "secret.code" };
+  if (parts.some((x) => codeHeader2().test(x))) return { class: "secret", kind: "access-code", rule: "secret.code" };
+  return void 0;
+}
+function notAValue2(cell, header) {
+  if (PLACEHOLDER_VALUE2.test(cell) || /^[`"']?(?:\{\{|\$[({]|<)/.test(cell) || VARIABLE_NAME2.test(cell) || /^`?[.~]?\/[\w.\/-]*`?$|^`\.[\w.\/-]+\/`$/.test(cell)) return true;
+  return /[a-z0-9]_[a-z0-9]/.test(header) && (/\S\s+\S/.test(cell) || cell.length < 16 && !/[\d!@#$%^&*+=]/.test(cell));
+}
+var normalizeHeader2 = (h) => h.length > 200 ? "" : h.replace(/\\\|/g, "|").replace(/[*_\x60](?![A-Za-z0-9])|(?<![A-Za-z0-9])[*_\x60]/g, "").replace(/\([^)]*\)\s*$/, "").replace(/[:.\s]+$/, "").replace(/\s+/g, " ").trim().toLowerCase();
+function luhnOk2(digits) {
+  let sum = 0;
+  for (let i = 0; i < digits.length; i++) {
+    let d = digits.charCodeAt(digits.length - 1 - i) - 48;
+    if (i % 2 === 1) {
+      d *= 2;
+      if (d > 9) d -= 9;
+    }
+    sum += d;
+  }
+  return sum % 10 === 0;
+}
+var CARD_PREFIX2 = /^(?:4(?:\d{12}|\d{15}|\d{18})|(?:5[1-5]\d{14})|(?:2(?:22[1-9]|2[3-9]\d|[3-6]\d\d|7[01]\d|720)\d{12})|3[47]\d{13}|3(?:0[0-5]|[68]\d)\d{11}|6(?:011|5\d\d)\d{12})$/;
+var CARD2 = /(?<![A-Za-z0-9_])(?<![\d][.,])(?<!\.)(\d{13,19}|\d{4}([ -])\d{4}\2\d{4}\2\d{1,4}(?:\2\d{3})?|3[47]\d{2}([ -])\d{6}\3\d{5})(?![A-Za-z0-9_])(?![.,]\d)/;
+var CARD_LABEL2 = /(?<![A-Za-z0-9_])(?:(?:credit|debit|payment|bank|company|corporate|purchasing|fuel|charge|prepaid)[ -]?cards?|visa|master[ -]?cards?|amex|american express|card[ -]?holder|(?<!(?:job|work|task|circuit|route|time)[ -])card[ -]?(?:number|no\.?)|PAN(?=[ \t"'*_\x60]{0,4}[:=|])|(?:refund(?:ed|s)?|paid|pay(?:ment)?s?|charged?|billed)(?![a-z])[^.\n|]{0,20}?(?<![a-z])(?:to|by|with|on|from) (?:the |a |your |my |our )?card)(?![A-Za-z0-9_])/i;
+var NOT_A_CARD2 = /(?<![A-Za-z0-9])(?:serial|s\/n|lot|batch|part)(?![A-Za-z0-9])/i;
+var cardHeaders2 = lazy2(() => /* @__PURE__ */ new Set(["card no", "card number", "credit card", "credit card no", "credit card number", "debit card", "debit card no", "debit card number", "payment card", "payment card number", "bank card", "bank card number", "visa", "mastercard", "amex", "american express", "pan"]));
+function after2(list3, at) {
+  let lo = 0;
+  let hi = list3.length;
+  while (lo < hi) {
+    const mid = lo + hi >> 1;
+    if (list3[mid] > at) hi = mid;
+    else lo = mid + 1;
+  }
+  return lo;
+}
+function cardLabels2(text2) {
+  const labels = [];
+  const others = [];
+  const lines = [0];
+  each2(CARD_LABEL2, text2, (m) => labels.push(m.index + m[0].length));
+  each2(NOT_A_CARD2, text2, (m) => others.push(m.index));
+  for (let i = text2.indexOf("\n"); i >= 0; i = text2.indexOf("\n", i + 1)) lines.push(i + 1);
+  const rows = /* @__PURE__ */ new Map();
+  return (at) => {
+    const end = labels[after2(labels, at) - 1];
+    if (end === void 0) return false;
+    const line = lines[after2(lines, at) - 1];
+    if (end <= line) return false;
+    let row2 = rows.get(line);
+    if (row2 === void 0) {
+      let i = line;
+      while (text2[i] === " " || text2[i] === "	") i++;
+      rows.set(line, row2 = text2[i] === "|");
+    }
+    if (!row2 && at - end > 40) return false;
+    const other = others[after2(others, end - 1)];
+    return other === void 0 || other >= at;
+  };
+}
+var IBAN_LENGTH2 = { AD: 24, AE: 23, AL: 28, AT: 20, AZ: 28, BA: 20, BE: 16, BG: 22, BH: 22, BR: 29, CH: 21, CR: 22, CY: 28, CZ: 24, DE: 22, DK: 18, DO: 28, EE: 20, EG: 29, ES: 24, FI: 18, FO: 18, FR: 27, GB: 22, GE: 22, GI: 23, GL: 18, GR: 27, GT: 28, HR: 21, HU: 28, IE: 22, IL: 23, IS: 26, IT: 27, JO: 30, KW: 30, KZ: 20, LB: 28, LI: 21, LT: 20, LU: 20, LV: 21, MC: 27, MD: 24, ME: 22, MK: 19, MR: 27, MT: 31, MU: 30, NL: 18, NO: 15, PK: 24, PL: 28, PS: 29, PT: 25, QA: 29, RO: 24, RS: 22, SA: 24, SE: 24, SI: 19, SK: 24, SM: 27, TN: 24, TR: 26, UA: 29, VA: 22, VG: 24, XK: 20 };
+function ibanOk2(compact) {
+  if (IBAN_LENGTH2[compact.slice(0, 2)] !== compact.length) return false;
+  let rem = 0;
+  for (const ch of compact.slice(4) + compact.slice(0, 4)) {
+    const v = parseInt(ch, 36);
+    if (Number.isNaN(v)) return false;
+    rem = (v > 9 ? rem * 100 + v : rem * 10 + v) % 97;
+  }
+  return rem === 1;
+}
+var IBAN2 = /(?<![A-Za-z0-9_])[A-Z]{2}\d{2}(?: ?[A-Z0-9]){10,30}/;
+var SSN2 = /(?<![A-Za-z0-9-])(?!000|666|9\d\d)\d{3}-(?!00)\d{2}-(?!0000)\d{4}(?![A-Za-z0-9-]|\.\d)/;
+var SSN_LABEL2 = /(?:\bSSN\b|\bS\.S\.N\.?|social[ -]security|\bsoc\.? sec\.?|taxpayer (?:id|identification)|\bITIN\b)/i;
+var GOV_ID2 = /(?<![A-Za-z])(?:(passport)|(?:national (?:insurance|identity|id)(?: card)?|NI (?=number|no\b)|driver'?s? licen[cs]e|driving licen[cs]e))(?:[ \t]{0,3}(?:number|no\.?|#|id))?["'”*_\x60]{0,3}[ \t]{0,4}(?:\bis\b[ \t]*:?|:|=|#|(?<=(?:number|no\.|#)[ \t]{0,4}))[ \t]{0,8}\*{0,2}((?=(?:[A-Z ]{0,6}\d){4})[A-Z0-9](?:[A-Z0-9 -]{4,18})[A-Z0-9])(?![A-Za-z0-9])/i;
+var EMAIL2 = /(?<![A-Za-z0-9._%+/:-])[A-Za-z0-9][A-Za-z0-9._%+-]{0,63}@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.){1,6}(?!(?:png|jpe?g|gif|svg|webp|bmp|ico)(?![A-Za-z]))[A-Za-z]{2,24}(?![A-Za-z0-9-])(?!:[A-Za-z0-9_~.])/;
+var MAILTO2 = /\bmailto:([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,24})/i;
+var PHONE_LABELLED2 = /(?<![A-Za-z])(?:(?:tel(?:ephone)?|phone|mobile|fax|whatsapp|cell ?phone)\b\.?(?:[ \t]{0,3}(?:number|no\.?|#))?["'”*_\x60]{0,3}[ \t]{0,4}(?:\bis\b[ \t]*)?[:=]?|(?:home|cell)\b(?:[ \t]{0,3}(?:number|no\.?))?["'”*_\x60]{0,3}[ \t]{0,2}[:=])[ \t]{0,8}\*{0,2}((?:\+[ \t]?)?(?:\(\d{1,5}\)|\d)(?:[ .\-/]{0,2}(?:\(\d{1,5}\)|\d)){5,16})(?![A-Za-z0-9])/i;
+var PHONE_INTL2 = /(?<![A-Za-z0-9_.+±/=-])\+(?:[1-9]\d{0,2}(?:[ .-]|(?=\())(?:\(\d{1,4}\)[ .-]?)?\d(?:[ .-]?\d){3,13}|[1-9]\d{7,14})(?![A-Za-z0-9]|[.,]\d)/;
+var UNIT2 = /^[ \t]*(?:%|°|(?:kg|mm|cm|µm|Nm|kN|kW|MW|rpm|Hz|kHz|bar|mbar|psi|Pa|kPa|MPa|GPa|ms|ppm|ml|mA|kV|mV|counts?|pulses?|steps?|units?|m|t|g|s|l|L|N|J|K|V|A|W)(?![A-Za-z/]))/;
+var HOME_ADDRESS2 = /(?<![A-Za-z])(?:home|postal|residential|private) address["'”*_\x60]{0,3}[ \t]{0,4}(?:\bis\b[ \t]*:?|:|=)[ \t]{0,8}\*{0,2}((?=[^\n|]{0,80}\d)(?=[^\n|]{0,80}[A-Za-z])[^\n|;]{5,100}[^\n|;.,*\s])/i;
+var MONTH2 = String.raw`(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)`;
+var dob2 = lazy2(() => new RegExp(String.raw`(?<![A-Za-z])(?:date of birth|birth[ -]?date|birthday|d\.o\.b\.?|DOB|born(?: on)?)["'”*_\x60]{0,3}[ \t]{0,4}(?:\bis\b[ \t]*|[:=\-–][ \t]*)?\*{0,2}[ \t]{0,4}(\d{1,2}[./-]\d{1,2}[./-](?:\d{4}|\d{2})|\d{4}-\d{2}-\d{2}|\d{1,2}(?:st|nd|rd|th)?[ -]${MONTH2}[ ,-]+\d{4}|${MONTH2}[ ]\d{1,2}(?:st|nd|rd|th)?,?[ ]\d{4})(?![A-Za-z0-9])`, "i"));
+var OCTET2 = String.raw`(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)`;
+var IPV42 = String.raw`(?:${OCTET2}\.){3}${OCTET2}`;
+var ipLabelled2 = lazy2(() => new RegExp(String.raw`(?<![A-Za-z])(?:IP(?:v4)?(?:[ -]?(?:address|addr\.?))?|server address|gateway|DNS server)["'”*_\x60]{0,3}[ \t]{0,4}(?:\bis\b[ \t]*|[:=][ \t]*)?\*{0,2}(${IPV42})(?![\d]|\.\d)`, "i"));
+var ipPort2 = lazy2(() => new RegExp(String.raw`(?<![\d.])(${IPV42}):\d{2,5}(?![\d])`));
+var IPV6_LABELLED2 = /(?<![A-Za-z])IP(?:v6)?(?:[ -]?(?:address|addr\.?))?[ \t]{0,4}(?:\bis\b[ \t]*|[:=][ \t]*)((?:[0-9a-fA-F]{1,4}:){2,7}(?::|[0-9a-fA-F]{1,4})(?::[0-9a-fA-F]{1,4}){0,6})(?![0-9a-fA-F:])/i;
+var NOBODY_IP2 = /^(?:127\.|0\.|255\.)/;
+var digitsOf2 = (s) => s.replace(/\D/g, "");
+function personal2(text2, allow, out, inCardColumn) {
+  let labelledCard;
+  const push = (kind, rule, start, end) => {
+    out.push({ class: "personal", kind, rule, start, end });
+  };
+  const digit = /\d/.test(text2);
+  if (digit && /(?:\d[ -]?){12}\d/.test(text2)) each2(CARD2, text2, (m) => {
+    const d = m[1].replace(/[ -]/g, "");
+    if (!CARD_PREFIX2.test(d) || !luhnOk2(d)) return;
+    const end = m.index + m[0].length;
+    if (inCardColumn(m.index, end) || (labelledCard ??= cardLabels2(text2))(m.index)) push("card", "personal.card", m.index, end);
+  });
+  if (/[A-Z]{2}\d{2}/.test(text2)) each2(IBAN2, text2, (m) => {
+    const compact = m[0].replace(/ /g, "");
+    const want = IBAN_LENGTH2[compact.slice(0, 2)];
+    if (!want || compact.length < want) return;
+    let n3 = 0;
+    let end = 0;
+    for (; end < m[0].length && n3 < want; end++) if (m[0][end] !== " ") n3++;
+    const after5 = text2[m.index + end];
+    if (after5 !== void 0 && /[A-Za-z0-9]/.test(after5)) return;
+    if (ibanOk2(compact.slice(0, want))) push("iban", "personal.iban", m.index, m.index + end);
+  });
+  if (digit && /\d{3}-\d{2}-\d{4}/.test(text2)) each2(SSN2, text2, (m) => {
+    const near = text2.slice(Math.max(0, m.index - 60), m.index);
+    if (SSN_LABEL2.test(near.slice(near.lastIndexOf("\n") + 1))) push("us-ssn", "personal.us-ssn", m.index, m.index + m[0].length);
+  });
+  if (digit && /passport|national|ni |driv/i.test(text2)) each2(GOV_ID2, text2, (m) => {
+    const [start, end] = groupSpan2(m, 2);
+    push(m[1] ? "passport" : "national-id", m[1] ? "personal.passport" : "personal.national-id", start, end);
+  });
+  const domains = (allow.mailDomains ?? []).map((d) => d.toLowerCase().replace(/^@/, ""));
+  const boxes = new Set((allow.roleMailboxes ?? []).map((b) => b.toLowerCase()));
+  const mail = (value, start) => {
+    const v = value.toLowerCase();
+    const domain = v.slice(v.lastIndexOf("@") + 1);
+    if (boxes.has(v) || domains.some((d) => domain === d || domain.endsWith("." + d))) return;
+    push("email", "personal.email", start, start + value.length);
+  };
+  if (text2.includes("@")) {
+    each2(EMAIL2, text2, (m) => mail(m[0], m.index));
+    each2(MAILTO2, text2, (m) => {
+      const [start] = groupSpan2(m);
+      mail(m[1], start);
+    });
+  }
+  const numbers = new Set((allow.departmentNumbers ?? []).map(digitsOf2));
+  const phone = (value, start) => {
+    const d = digitsOf2(value);
+    if (d.length < 7 || d.length > 15 || numbers.has(d)) return;
+    if (!/^[0+(]/.test(value) && !/[ .\-/]/.test(value)) return;
+    if (UNIT2.test(text2.slice(start + value.length, start + value.length + 9))) return;
+    if (value.startsWith("+") && d.length < 8) return;
+    push("phone", "personal.phone", start, start + value.length);
+  };
+  if (digit && /tel|phone|mobile|fax|whatsapp|home|cell/i.test(text2)) each2(PHONE_LABELLED2, text2, (m) => {
+    if (/^(?:cell|home)(?![ -]?phone)/i.test(m[0]) && !/^[+(0]/.test(m[1]) && !/(?:^|\D)\d{4,}$/.test(m[1])) return;
+    const [start] = groupSpan2(m);
+    phone(m[1], start);
+  });
+  if (digit && text2.includes("+")) each2(PHONE_INTL2, text2, (m) => phone(m[0], m.index));
+  if (digit && /birth|born|d\.o\.b|dob/i.test(text2)) each2(dob2(), text2, (m) => {
+    const near = text2.slice(Math.max(0, m.index - 30), m.index);
+    if (/^born/i.test(m[0]) && /(?:batch|lot|unit|part|order|tool|job|project|program)[^.\n]{0,16}$/i.test(near)) return;
+    const [start, end] = groupSpan2(m);
+    push("date-of-birth", "personal.dob", start, end);
+  });
+  if (/address/i.test(text2)) each2(HOME_ADDRESS2, text2, (m) => {
+    const [start, end] = groupSpan2(m);
+    push("home-address", "personal.address", start, end);
+  });
+  if (/ip/i.test(text2) || /gateway|server/i.test(text2)) for (const re of [ipLabelled2(), IPV6_LABELLED2]) each2(re, text2, (m) => {
+    if (NOBODY_IP2.test(m[1])) return;
+    const [start, end] = groupSpan2(m);
+    push("ip-address", "personal.ip", start, end);
+  });
+  if (digit && /\d\.\d{1,3}:\d/.test(text2)) each2(ipPort2(), text2, (m) => {
+    if (NOBODY_IP2.test(m[1])) return;
+    push("ip-address", "personal.ip", m.index, m.index + m[1].length);
+  });
+}
+var WINDOW2 = 65536;
+var OVERLAP2 = 2048;
+function windowed2(text2, scanOne, out) {
+  for (let from = 0; ; ) {
+    let to = from + WINDOW2;
+    if (to < text2.length) {
+      const nl2 = text2.slice(to - OVERLAP2, to).lastIndexOf("\n");
+      if (nl2 >= 0) to = to - OVERLAP2 + nl2 + 1;
+    } else to = text2.length;
+    for (const s of scanOne(from === 0 && to === text2.length ? text2 : text2.slice(from, to), from)) out.push(from ? { ...s, start: s.start + from, end: s.end + from } : s);
+    if (to >= text2.length) return;
+    const back = to - OVERLAP2;
+    const nl = text2.slice(back - OVERLAP2, back).lastIndexOf("\n");
+    from = nl >= 0 ? back - OVERLAP2 + nl + 1 : back;
+  }
+}
+function patternSpans2(text2, allow = {}, inCardColumn = () => false) {
+  const out = [];
+  if (text2.includes("-----")) privateKeys2(text2, out);
+  keyMaterial2(text2, out);
+  if (/sk[-_]|SK[0-9a-f]|rk_|gh[a-z]?_|github_pat_|hf_|AIza|AQ\.|xai-|gsk_|nar(?:job)?_|ncx_|ncsb_|nrl_|nb_|xox|AKIA|ASIA|eyJ|npm_|hooks\.slack|AccountKey=|whsec_|SG\.|glpat-|ya29\.|shp(?:at|ss|ca|pa)_|\.[A-Za-z0-9_-]{6}\.|:AA|pypi-|dop_v1_|r8_|pplx-|AGE-|key-|webhook/.test(text2)) shapedKeys2(text2, out);
+  if (text2.includes("sig=")) each2(SAS_SIG2, text2, (m) => {
+    const [start, end] = groupSpan2(m);
+    out.push({ class: "secret", kind: "token", rule: "secret.key-shape", start, end });
+  });
+  if (text2.includes("://") && text2.includes("@")) each2(URL_PASSWORD2, text2, (m) => {
+    const [start, end] = groupSpan2(m, 1, 1);
+    if (!/^\$\{?|^\*+$|^<|^\[SECRET/.test(m[1]) && !PLACEHOLDER_VALUE2.test(m[1])) out.push({ class: "secret", kind: "password", rule: "secret.url-password", start, end });
+  });
+  if (/authorization|bearer|x-/i.test(text2)) for (const re of [AUTH_HEADER2, BASIC_HEADER2, KEY_HEADER2, BEARER2]) each2(re, text2, (m) => {
+    const [start, end] = groupSpan2(m);
+    out.push({ class: "secret", kind: "token", rule: "secret.auth-header", start, end });
+  });
+  windowed2(text2, (piece, offset) => {
+    const found = [];
+    if (/pass|pwd|pw|key|secret|token|code|combo|combination|pin|cred|certif|qualif|log-?in|cookie|docker|net[ \t]+use|kennwort|contrase|clave|passe|curl|mysql|door|gate|alarm|safe|keypad|lockbox/i.test(piece)) labelled2(piece, found);
+    personal2(piece, allow, found, (start, end) => inCardColumn(start + offset, end + offset));
+    return found;
+  }, out);
+  return out;
+}
+
+// src/redact/released-structure.ts
+var SEPARATOR_ROW2 = /^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+var EMPTY_VALUE2 = /^(?:|-+|–|—|n\/?a|none|tbd|\.\.\.)$/i;
+function fieldsOfLine2(line, sep) {
+  const out = [];
+  let i = 0;
+  while (i <= line.length) {
+    let start = i;
+    let end;
+    while (line[start] === " ") start++;
+    if (line[start] === '"') {
+      let j = start + 1;
+      while (j < line.length && !(line[j] === '"' && line[j + 1] !== '"')) j += line[j] === '"' ? 2 : 1;
+      out.push({ text: line.slice(start + 1, j), start: start + 1, end: Math.min(j, line.length) });
+      const next2 = line.indexOf(sep, j);
+      if (next2 < 0) break;
+      i = next2 + 1;
+      continue;
+    }
+    const next = line.indexOf(sep, start);
+    end = next < 0 ? line.length : next;
+    const raw = line.slice(start, end).trimEnd();
+    out.push({ text: raw, start, end: start + raw.length });
+    if (next < 0) break;
+    i = next + 1;
+  }
+  return out;
+}
+function dataRow2(line, sep, columns) {
+  if (/[.!?]$/.test(line.trimEnd())) return false;
+  const fields = fieldsOfLine2(line, sep);
+  return fields.length === columns && fields.every((f) => f.text.split(/\s+/).length <= 5) && fields.some((f) => /[\d@!#$%^&*+=]|[a-z][A-Z]/.test(f.text));
+}
+function delimitedHeader2(line) {
+  if (line.length > 400 || !/[,;\t]/.test(line) || !/pass|pwd|secret|token|key|cred|pin|comb|code|phone|tel|mobile|contact|address|birth|dob|mail|ssn|social|national/i.test(line) || /^[ \t]*[|#{[]|"[ \t]*:/.test(line)) return void 0;
+  for (const sep of [",", "	", ";"]) {
+    const names = fieldsOfLine2(line.replace(/\r$/, ""), sep);
+    if (names.length >= 2 && names.every((n3) => n3.text.split(/\s+/).length <= 4 && !/[\d:=.!?{}]/.test(n3.text)) && names.some((n3) => headerClass2(normalizeHeader2(n3.text)))) return { sep, columns: names.length };
+  }
+  return void 0;
+}
+function declaredCells2(text2, wanted) {
+  const lines = text2.split("\n");
+  const offsets = [];
+  let at = 0;
+  for (const l of lines) {
+    offsets.push(at);
+    at += l.length + 1;
+  }
+  const out = [];
+  const used = new Array(lines.length).fill(false);
+  let blankFrom = -1;
+  let blankTo = -1;
+  const afterBlanks = (j) => {
+    if (j >= blankFrom && j < blankTo) return blankTo;
+    let k = j;
+    while (k < lines.length && !lines[k].trim()) k++;
+    blankFrom = j;
+    blankTo = k;
+    return k;
+  };
+  for (let i = 1; i < lines.length; i++) {
+    if (!SEPARATOR_ROW2.test(lines[i]) || !lines[i].includes("-") || !lines[i - 1].includes("|")) continue;
+    const headers = cellsOfLine2(lines[i - 1]).map((c) => normalizeHeader2(c.text));
+    used[i - 1] = used[i] = true;
+    const mine = headers.map((h) => h && wanted(h) ? h : null);
+    let j = i + 1;
+    for (; j < lines.length; j++) {
+      if (!lines[j].trim()) {
+        const k = afterBlanks(j);
+        if (lines[k]?.trim().startsWith("|") && cellsOfLine2(lines[k]).length === headers.length && !SEPARATOR_ROW2.test(lines[k + 1] ?? "")) {
+          j = k - 1;
+          continue;
+        }
+        break;
+      }
+      if (!lines[j].includes("|")) break;
+      used[j] = true;
+      cellsOfLine2(lines[j]).forEach((c, k) => {
+        const h = mine[k];
+        if (h && !EMPTY_VALUE2.test(c.text)) out.push({ header: h, start: offsets[j] + c.start, end: offsets[j] + c.end });
+      });
+    }
+    i = j - 1;
+  }
+  for (let i = 0; i < lines.length; i++) {
+    if (used[i]) continue;
+    const head = lines[i].replace(/\r$/, "");
+    if (!head.trim() || head.trim().startsWith("|")) continue;
+    for (const sep of [",", "	", ";"]) {
+      const names = fieldsOfLine2(head, sep);
+      if (names.length < 2) continue;
+      if (/"\s*:|^\s*[{[]/.test(head)) continue;
+      if (names.some((n3) => n3.text.split(/\s+/).length > 5 || /[.!?]$/.test(n3.text) && !/\bno\.$/i.test(n3.text))) continue;
+      if (names.some((n3) => /[:=](?!\s*$)|[{}]/.test(n3.text))) continue;
+      const mine = names.map((n3) => {
+        const h = normalizeHeader2(n3.text);
+        return h && wanted(h) ? h : null;
+      });
+      if (!mine.some(Boolean)) continue;
+      let j = i + 1;
+      for (; j < lines.length && !used[j]; j++) {
+        const row2 = lines[j].replace(/\r$/, "");
+        if (!row2.trim()) {
+          const k = afterBlanks(j);
+          if (k < lines.length && !used[k] && dataRow2(lines[k].replace(/\r$/, ""), sep, names.length)) {
+            j = k - 1;
+            continue;
+          }
+          break;
+        }
+        const fields = fieldsOfLine2(row2, sep);
+        if (fields.length < 2 || Math.abs(fields.length - names.length) > 1) break;
+        used[j] = true;
+        fields.forEach((f, k) => {
+          const h = mine[k];
+          if (h && !EMPTY_VALUE2.test(f.text)) out.push({ header: h, start: offsets[j] + f.start, end: offsets[j] + f.end });
+        });
+      }
+      used[i] = true;
+      i = j - 1;
+      break;
+    }
+  }
+  return out;
+}
+function declaredRows2(text2, wanted) {
+  const lines = text2.split("\n");
+  let at = 0;
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const lineAt2 = at;
+    at += line.length + 1;
+    const t = line.trim();
+    if (!t.startsWith("|") || !t.endsWith("|")) continue;
+    if (SEPARATOR_ROW2.test(lines[i + 1] ?? "")) continue;
+    const cells = cellsOfLine2(line);
+    if (cells.length !== 2) continue;
+    const h = normalizeHeader2(cells[0].text);
+    const v = cells[1];
+    if (h && wanted(h) && !EMPTY_VALUE2.test(v.text) && !wanted(normalizeHeader2(v.text))) out.push({ header: h, start: lineAt2 + v.start, end: lineAt2 + v.end });
+  }
+  return out;
+}
+
+// src/redact/released-scan.ts
+var list2 = (v) => v === void 0 ? [] : Array.isArray(v) ? v : [v];
+var lower2 = (v) => list2(v).map((x) => x.trim().toLowerCase());
+var escape2 = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function inScope2(label, c) {
+  const m = label.match;
+  const content = m.column !== void 0 || m.words !== void 0;
+  if (m.library !== void 0 && !lower2(m.library).includes((c.library ?? "").toLowerCase())) return false;
+  if (m.folder !== void 0) {
+    const folder = (c.folder ?? (c.path ? c.path.replace(/\\/g, "/").split("/").slice(0, -1).join("/") : "")).replace(/\\/g, "/").toLowerCase();
+    if (!lower2(m.folder).some((f) => {
+      const want = f.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+      return folder === want || folder.startsWith(want + "/");
+    })) return false;
+  }
+  if (m.heading !== void 0) {
+    const have = (c.headings ?? []).map(normalizeHeader2);
+    if (!list2(m.heading).map(normalizeHeader2).some((h) => have.includes(h))) return false;
+  }
+  for (const [key2, value] of [["department", c.department], ["documentClass", c.documentClass]]) {
+    const want = m[key2];
+    if (want === void 0) continue;
+    if (value === void 0 ? !content : !lower2(want).includes(value.trim().toLowerCase())) return false;
+  }
+  return true;
+}
+var addColumn2 = (columns, header, d) => {
+  const h = normalizeHeader2(header);
+  columns.set(h, [...columns.get(h) ?? [], d]);
+};
+function withAbove2(context, text2) {
+  let heading = "";
+  let about = "";
+  for (let i = (context.headings?.length ?? 0) - 1; i >= 0 && !heading; i--) {
+    const tier = headingLabel2(context.headings[i]);
+    if (tier === "listed") about = "## Secrets overview";
+    else if (tier) heading = tier === "sure" ? keyLabel2(context.headings[i]) ? "## API keys" : "## Passwords" : tier === "code" ? "## Door codes" : "## Certificates";
+  }
+  if (heading === "## API keys" && context.headings.some((h) => headingLabel2(h) === "sure" && !keyLabel2(h))) heading = "## Passwords";
+  heading ||= about;
+  const carried2 = context.above?.split("\n") ?? [];
+  const isRow = (l) => l.startsWith("|") || l.startsWith("");
+  const rows = carried2.filter(isRow).map((l) => l.startsWith("") ? l.slice(1) : l).join("\n");
+  const delimited = carried2.some((l) => l.startsWith(""));
+  const labels = [...heading ? [heading] : [], ...carried2.filter((l) => !isRow(l))].join("\n");
+  const row2 = rows && !delimited ? /(?:^|\n)[ \t]*\|/.exec(text2) : null;
+  if (!labels && !row2 && !delimited) return void 0;
+  const own = labels || delimited ? /^(?:[ \t]*(?:#{1,6}[ \t][^\n]*)?\n)*/.exec(text2)[0].length : 0;
+  const front = labels ? labels.length + 1 : 0;
+  const at = delimited ? own : row2 ? Math.max(own, row2.index + (row2[0].startsWith("\n") ? 1 : 0)) : text2.length;
+  const middle = row2 || delimited ? rows.length + 1 : 0;
+  const full = text2.slice(0, own) + (labels ? `${labels}
+` : "") + text2.slice(own, at) + (row2 || delimited ? `${rows}
+` : "") + text2.slice(at);
+  return { text: full, place: (p) => {
+    if (p <= own) return p;
+    const q = p - front;
+    return q <= own ? own : q <= at ? q : q <= at + middle ? at : q - middle;
+  } };
+}
+var HEAD_ALONE2 = /^(?:\*{0,2})(?:(?:admin|user|root|login|default|new|wi-?fi|network|panel|hmi) )?(?:password|passwd|passphrase|passcode|passwort|kennwort)s?(?:\*{0,2}):?$/i;
+var PLACEHOLDER2 = /\[(?:SECRET|PERSONAL|SENSITIVE|BLOCKED):[^\]\n]{0,120}\]/g;
+function scan2(text2, context = {}, options = {}) {
+  const policy = options.policy ?? defaultPolicy();
+  const labels = policy.labels.filter((l) => inScope2(l, context));
+  const whole = text2;
+  const above = context.column === void 0 ? withAbove2(context, text2) : void 0;
+  if (above) text2 = above.text;
+  const table = /[|,;\t]/.test(text2);
+  const cardHeader = (h) => cardHeaders2().has(h);
+  const cardCells = table && /\d{4}/.test(text2) ? [...declaredCells2(text2, cardHeader), ...declaredRows2(text2, cardHeader)].sort((a, b) => a.start - b.start) : [];
+  const cardStarts = cardCells.map((c) => c.start);
+  const oneCardCell = context.column !== void 0 && cardHeader(normalizeHeader2(context.column));
+  const found = [...patternSpans2(text2, policy.allow, (start, end) => {
+    if (oneCardCell) return true;
+    const c = cardCells[after2(cardStarts, start) - 1];
+    return !!c && end <= c.end;
+  })];
+  if (table || context.column !== void 0) {
+    const columns = /* @__PURE__ */ new Map();
+    for (const l of labels) for (const header of list2(l.match.column)) addColumn2(columns, header, { class: l.class, kind: l.name, rule: "structure.column", label: l.name, ...l.fromProject ? { fromProject: true } : {} });
+    const wanted = (h) => columns.has(h) || !!headerClass2(h);
+    const declared = (h) => {
+      const own = headerClass2(h);
+      return [...own ? [own] : [], ...columns.get(h) ?? []];
+    };
+    if (table) for (const cell of [...declaredCells2(text2, wanted), ...declaredRows2(text2, wanted)]) for (const d of declared(cell.header)) {
+      if (d.class === "secret" && d.label === void 0 && notAValue2(text2.slice(cell.start, cell.end), cell.header)) continue;
+      found.push({ ...d, start: cell.start, end: cell.end });
+    }
+    if (context.column !== void 0 && text2.length) for (const d of declared(normalizeHeader2(context.column))) found.push({ ...d, start: 0, end: text2.length });
+  }
+  if (above) {
+    for (let i = found.length - 1; i >= 0; i--) {
+      const f = found[i];
+      const start = above.place(f.start);
+      const end = above.place(f.end);
+      if (end <= start) found.splice(i, 1);
+      else found[i] = { ...f, start, end };
+    }
+    text2 = whole;
+  }
+  const under = context.headings?.[context.headings.length - 1];
+  if (under && HEAD_ALONE2.test(under)) {
+    const span = loneValue2(text2, 0);
+    if (span) found.push({ class: "secret", kind: "password", rule: "secret.labelled", start: span[0], end: span[1] });
+  }
+  for (const l of labels) {
+    const extra = { class: l.class, kind: l.name, label: l.name, ...l.fromProject ? { fromProject: true } : {} };
+    for (const word of list2(l.match.words)) {
+      const re = new RegExp(`(?<![\\p{L}\\p{N}])${escape2(word.trim()).replace(/\s+/g, "\\s+")}(?![\\p{L}\\p{N}])`, "giu");
+      for (let m = re.exec(text2); m; m = re.exec(text2)) found.push({ ...extra, rule: "policy.words", start: m.index, end: m.index + m[0].length });
+    }
+    if (l.match.column === void 0 && l.match.words === void 0 && l.match.tableColumn === void 0 && text2.length) found.push({ ...extra, rule: "policy.label", start: 0, end: text2.length });
+  }
+  const taken = [];
+  if (text2.includes("[")) for (let m = new RegExp(PLACEHOLDER2.source, "g"), x = m.exec(text2); x; x = m.exec(text2)) taken.push([x.index, x.index + x[0].length]);
+  const phrases = new Set((policy.allow.phrases ?? []).map((p) => p.toLowerCase()));
+  const takenStarts = taken.map(([a]) => a);
+  const meets = (f) => {
+    const t = taken[after2(takenStarts, f.end - 1) - 1];
     return !!t && f.start < t[1];
   };
   const kept2 = found.filter((f) => f.end > f.start && !meets(f) && !(f.class === "personal" && phrases.has(text2.slice(f.start, f.end).toLowerCase())));
@@ -3347,23 +4865,24 @@ var Tally = class {
     return out;
   }
 };
-var CODE_KINDS = ["access-code", "pin", "listed"];
+var CODE_KINDS = ["access-code", "pin"];
 var many = (n3, one, more) => `${n3} ${n3 === 1 ? one : more}`;
 function notice(counts, policy = defaultPolicy()) {
   if (isQuiet(counts)) return void 0;
   const parts = [];
   const kinds = counts.masked.secret ?? {};
   const codes = CODE_KINDS.reduce((n3, k) => n3 + (kinds[k] ?? 0), 0);
-  const secrets = totalOf(counts.masked, "secret") - codes;
-  if (secrets) parts.push(Object.keys(kinds).filter((k) => !CODE_KINDS.includes(k)).every((k) => k === "password") ? many(secrets, "password", "passwords") : many(secrets, "secret", "secrets"));
-  const personal2 = totalOf(counts.masked, "personal");
-  if (personal2) parts.push(many(personal2, "personal detail", "personal details"));
+  const listed = kinds["listed"] ?? 0;
+  const secrets = totalOf(counts.masked, "secret") - codes - listed;
+  if (secrets) parts.push(Object.keys(kinds).filter((k) => !CODE_KINDS.includes(k) && k !== "listed").every((k) => k === "password") ? many(secrets, "password", "passwords") : many(secrets, "secret", "secrets"));
+  if (listed) parts.push(`${many(listed, "line", "lines")} listed under a passwords label`);
+  const personal3 = totalOf(counts.masked, "personal");
+  if (personal3) parts.push(many(personal3, "personal detail", "personal details"));
   const sensitive = totalOf(counts.masked, "sensitive");
   if (sensitive) parts.push(many(sensitive, "sensitive item", "sensitive items"));
   const clauses = [];
-  const listed = kinds["listed"] ?? 0;
-  if (codes) clauses.push(`${[...codes - listed ? [many(codes - listed, "access code", "access codes")] : [], ...listed ? [many(listed, "listed value", "listed values")] : []].join(" and ")} ${codes === 1 ? "was" : "were"} masked for models`);
-  if (parts.length) clauses.push(`${parts.length > 1 ? parts.slice(0, -1).join(", ") + " and " + parts[parts.length - 1] : parts[0]} ${secrets + personal2 + sensitive === 1 ? "was" : "were"} masked`);
+  if (codes) clauses.push(`${many(codes, "access code", "access codes")} ${codes === 1 ? "was" : "were"} masked for models`);
+  if (parts.length) clauses.push(`${parts.length > 1 ? parts.slice(0, -1).join(", ") + " and " + parts[parts.length - 1] : parts[0]} ${secrets + listed + personal3 + sensitive === 1 ? "was" : "were"} masked`);
   if (counts.blocked) clauses.push(`${many(counts.blocked, "passage", "passages")} ${counts.blocked === 1 ? "was" : "were"} withheld`);
   const rev = policy.revision === null ? "built-in policy" : `policy revision ${policy.revision}`;
   return { policyRevision: policy.revision, rulesVersion: RULES_VERSION, masked: counts.masked, blocked: counts.blocked, sentence: `${clauses.join(" and ")} (${rev}).` };
@@ -3374,6 +4893,53 @@ function resolvePoint(policy, point, destination) {
   return isLocalDestination(policy, destination) ? "local" : "hosted";
 }
 var SEVERITY = { secret: 3, personal: 2, sensitive: 1 };
+function dropPersonalListed(text2, due) {
+  if (!due.some((x) => x.f.rule === "secret.listed")) return due;
+  const spans = [];
+  for (const { f } of due.filter((x) => x.f.class === "personal" && x.f.rule.startsWith("personal.")).sort((a, b) => a.f.start - b.f.start)) {
+    const last = spans[spans.length - 1];
+    if (last && f.start <= last[1]) last[1] = Math.max(last[1], f.end);
+    else spans.push([f.start, f.end]);
+  }
+  if (!spans.length) return due;
+  const ends = spans.map((s) => s[1]);
+  const other = /[\p{L}\p{N}]/u;
+  return due.filter(({ f }) => {
+    if (f.rule !== "secret.listed") return true;
+    let at = f.start;
+    let i = after(ends, f.start);
+    if (i >= spans.length || spans[i][0] >= f.end) return true;
+    for (; i < spans.length && spans[i][0] < f.end; i++) {
+      if (other.test(text2.slice(at, Math.max(at, spans[i][0])))) return true;
+      at = spans[i][1];
+    }
+    return other.test(text2.slice(at, Math.max(at, f.end)));
+  });
+}
+function insideOf(spans) {
+  const joined = [];
+  for (const { f } of [...spans].sort((a, b) => a.f.start - b.f.start)) {
+    const last = joined[joined.length - 1];
+    if (last && f.start <= last[1]) last[1] = Math.max(last[1], f.end);
+    else joined.push([f.start, f.end]);
+  }
+  const ends = joined.map((s) => s[1]);
+  return (f) => {
+    const s = joined[after(ends, f.end - 1)];
+    return !!s && s[0] <= f.start;
+  };
+}
+function keptFromReleased(text2, at, acted, was) {
+  if (at === "terminal") {
+    const sure = insideOf(acted.filter((x) => !isCodeTier(x.f.rule)));
+    return was.filter(({ f }) => {
+      const v = text2.slice(f.start, f.end);
+      return f.rule === "secret.labelled" && !/\s/.test(v) && !/^\+?[\d().-]+$/.test(v) && strongSecret(v) && !sure(f);
+    }).map((x) => ({ ...x, f: { ...x.f, released: true } }));
+  }
+  const masked = insideOf(acted);
+  return was.filter((x) => !masked(x.f)).map((x) => x.f.class !== "secret" ? { ...x, f: { ...x.f, released: true } } : { a: x.a, hidden: x.hidden || !isCodeTier(x.f.rule), f: { ...x.f, kind: "listed", rule: "secret.listed", released: true } });
+}
 var placeholderKind = (kind) => kind.replace(/[\[\]\n]/g, " ");
 function guard(text2, point, destination, role, context = {}, options = {}) {
   const policy = options.policy ?? defaultPolicy();
@@ -3384,11 +4950,19 @@ function guard(text2, point, destination, role, context = {}, options = {}) {
   if (at === "hosted" && !hostedAllowed(policy, destination)) return refuse("the redaction policy does not allow requests to this provider");
   const findings = scan(text2, context, { policy });
   const reader = options.reader && { at: resolvePoint(policy, options.reader.point, void 0), role: options.reader.role };
-  const acted = findings.map((f) => {
+  const judge = (f) => {
     const a = actionFor(policy, at, f, context, role, options.now);
     const hidden = !!reader && actionFor(policy, reader.at, f, context, reader.role, options.now) !== "allow";
     return { f, a: hidden && a === "allow" ? "mask" : a, hidden };
-  }).filter((x) => x.a !== "allow");
+  };
+  const own = dropPersonalListed(text2, findings.map(judge).filter((x) => x.a !== "allow"));
+  const mark = context.above?.indexOf(AS_RELEASED) ?? -1;
+  const { above, ...rest } = context;
+  const old = mark < 0 ? above : above.slice(mark + 1) || void 0;
+  const was = scan2(text2, { ...rest, ...old !== void 0 ? { above: old } : {} }, { policy }).map(judge).filter((x) => x.a !== "allow");
+  const added = keptFromReleased(text2, at, own, was);
+  const acted = added.length ? [...own, ...added].sort((a, b) => a.f.start - b.f.start || b.f.end - a.f.end) : own;
+  if (added.length) findings.push(...added.map((x) => x.f));
   const counts = emptyCounts();
   const hard = acted.filter((x) => x.a === "block" || x.a === "refuse").sort((a, b) => STRICTNESS[b.a] - STRICTNESS[a.a] || SEVERITY[b.f.class] - SEVERITY[a.f.class])[0];
   if (hard?.a === "refuse") return refuse(`a ${hard.f.class} item (rule ${hard.f.rule}) may not pass here`, findings);
@@ -3404,6 +4978,7 @@ function guard(text2, point, destination, role, context = {}, options = {}) {
   let out = "";
   let from = 0;
   let used = "allow";
+  let listedLine = -2;
   for (const c of clusters) {
     const lead = [...c.members].sort((a, b) => SEVERITY[b.f.class] - SEVERITY[a.f.class] || Number(isCodeTier(a.f.rule)) - Number(isCodeTier(b.f.rule)) || b.f.end - b.f.start - (a.f.end - a.f.start))[0];
     const cls = lead.f.class;
@@ -3411,7 +4986,9 @@ function guard(text2, point, destination, role, context = {}, options = {}) {
     const tokenise = !!options.tokens && (at === "hosted" || at === "local") && !c.members.some((m) => m.hidden) && (c.members.every((m) => m.f.class === "personal") || c.members.every((m) => isCodeTier(m.f.rule)));
     out += text2.slice(from, c.start) + (tokenise ? options.tokens.tokenFor(kind, text2.slice(c.start, c.end), cls) : `[${cls.toUpperCase()}:${kind}]`);
     from = c.end;
-    bump(counts.masked, cls, kind, 1);
+    const line = kind === "listed" ? text2.lastIndexOf("\n", c.start) : -2;
+    if (kind !== "listed" || line !== listedLine) bump(counts.masked, cls, kind, 1);
+    if (kind === "listed") listedLine = line;
     used = tokenise ? "tokenise" : used === "tokenise" ? used : "mask";
   }
   return { text: out + text2.slice(from), action: used, point: at, counts, findings, restore };
@@ -3504,19 +5081,19 @@ function sentencesOf(text2) {
   const flat = text2.replace(/\s+/g, " ");
   const lines = text2.split("\n").map((l) => l.replace(/\s+/g, " ").trim());
   const head = headerLines(lines);
-  const prose2 = [];
+  const prose3 = [];
   let at = 0;
   lines.forEach((l, i) => {
     if (!l) return;
     const start = flat.indexOf(l, at);
     at = start + l.length;
-    if (!head[i]) prose2.push([start, at]);
+    if (!head[i]) prose3.push([start, at]);
   });
   let from = 0;
   return flat.split(SENTENCE_BREAK).filter((s) => s.length > 20).map((s) => {
     const start = flat.indexOf(s, from);
     from = start + s.length;
-    return { s, header: !prose2.some(([a, b]) => a < from && b > start) };
+    return { s, header: !prose3.some(([a, b]) => a < from && b > start) };
   });
 }
 function isHeaderBlock(text2) {
@@ -3614,8 +5191,8 @@ function refusedSettings(body, sent) {
     if (typeof j?.error?.param === "string") named = j.error.param;
   } catch {
   }
-  const lower2 = body.toLowerCase();
-  const hit = sent.filter((k) => k === named || new RegExp(`(^|[^a-z_])${k}([^a-z_]|$)`).test(lower2));
+  const lower3 = body.toLowerCase();
+  const hit = sent.filter((k) => k === named || new RegExp(`(^|[^a-z_])${k}([^a-z_]|$)`).test(lower3));
   return hit;
 }
 async function answer(query, hits, cfg, env = process.env, fetchFn = fetch, searched, guard2) {
@@ -3726,18 +5303,17 @@ function openAt(loc, copy) {
   return { path: loc.src, ...loc.page !== void 0 ? { page: loc.page } : {}, hint: `Open ${name2}${last ? ` and find the heading "${last}"` : ""}${loc.page !== void 0 ? ` (around page ${loc.page}; page numbers in Word documents are approximate)` : ""}.` };
 }
 
-// src/carry.ts
-var ABOVE = Symbol.for("nexus-librarian.above");
+// src/releasedCarry.ts
 var states = /* @__PURE__ */ new WeakMap();
 var places = /* @__PURE__ */ new WeakMap();
-var SEPARATOR2 = /^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+var SEPARATOR3 = /^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)*\|?\s*$/;
 var CANON = { sure: "Passwords:", code: "Door codes:", weak: "Certificates:", listed: "**Secrets overview**" };
 var KEYS = "API keys:";
-var canon = (tier, line) => tier === "sure" && keyLabel(line) ? KEYS : CANON[tier];
+var canon = (tier, line) => tier === "sure" && keyLabel2(line) ? KEYS : CANON[tier];
 var isLabel = (lead) => lead !== void 0 && (lead === KEYS || Object.values(CANON).includes(lead));
 var same2 = (a, b) => a.file === b.file && a.heading === b.heading && a.loc?.sheet === b.loc?.sheet;
-var headed = (c) => (c.loc?.headingPath ?? (c.heading ? c.heading.split(" \u203A ") : [])).some((h) => headingLabel(h) !== void 0);
-function after2(before, text2, labelled2, following) {
+var headed = (c) => (c.loc?.headingPath ?? (c.heading ? c.heading.split(" \u203A ") : [])).some((h) => headingLabel2(h) !== void 0);
+function after3(before, text2, labelled3, following) {
   let { lead, closed, table, delimited } = before;
   const reach = new Set(before.reach);
   let block = before.block && { ...before.block };
@@ -3762,12 +5338,12 @@ function after2(before, text2, labelled2, following) {
       section = void 0;
       continue;
     }
-    const depth = setextDepth(line, lines[i + 1] ?? "");
+    const depth = setextDepth2(line, lines[i + 1] ?? "");
     if (depth) {
       reach.clear();
       closed = void 0;
       section = void 0;
-      const tier = headingLabel(t);
+      const tier = headingLabel2(t);
       lead = tier ? canon(tier, t) : void 0;
       block = tier ? { level: 0 } : void 0;
       i++;
@@ -3775,28 +5351,28 @@ function after2(before, text2, labelled2, following) {
     }
     if (t.startsWith("|")) {
       const follows = lines[i + 1] ?? "";
-      if (follows.includes("-") && SEPARATOR2.test(follows)) {
+      if (follows.includes("-") && SEPARATOR3.test(follows)) {
         table = `${t}
 ${follows.trim()}`;
       }
     } else table = void 0;
-    if (delimited && !dataRow(line, delimited.sep, delimited.columns)) delimited = void 0;
+    if (delimited && !dataRow2(line, delimited.sep, delimited.columns)) delimited = void 0;
     if (!delimited && !t.startsWith("|")) {
-      const h = delimitedHeader(line);
-      if (h && dataRow(next(), h.sep, h.columns)) delimited = { line: t, ...h };
+      const h = delimitedHeader2(line);
+      if (h && dataRow2(next(), h.sep, h.columns)) delimited = { line: t, ...h };
     }
-    if (t.startsWith("|") && SEPARATOR2.test(t)) continue;
-    if (labelled2 && !closed) {
+    if (t.startsWith("|") && SEPARATOR3.test(t)) continue;
+    if (labelled3 && !closed) {
       section ??= { level: 6 };
-      closed = endsBlock(section, line, next) || void 0;
+      closed = endsBlock2(section, line, next) || void 0;
     }
-    if (lead !== void 0 && block && endsBlock(block, line, next)) {
+    if (lead !== void 0 && block && endsBlock2(block, line, next)) {
       if (isLabel(lead)) reach.add(lead);
       lead = void 0;
       block = void 0;
     }
-    if (leadInLine(t)) {
-      const tier = leadLabel(t);
+    if (leadInLine2(t)) {
+      const tier = leadLabel2(t);
       if (tier !== void 0) {
         if (isLabel(lead)) reach.add(lead);
         lead = tier === "personal" ? t : canon(tier, t);
@@ -3815,7 +5391,7 @@ function shapeOf(b) {
 function aboveOf(chunks, chunk) {
   const first = chunk.text.split("\n", 3);
   const start = (first[0] ?? "").trim();
-  const rows = start.startsWith("|") && !SEPARATOR2.test(first[1] ?? "");
+  const rows = start.startsWith("|") && !SEPARATOR3.test(first[1] ?? "");
   if (!rows && /^#{1,6}\s/.test(start)) return void 0;
   let place = places.get(chunks);
   if (!place) places.set(chunks, place = new Map(chunks.map((c, i) => [c, i])));
@@ -3823,16 +5399,146 @@ function aboveOf(chunks, chunk) {
   if (at === void 0 || at === 0 || !same2(chunks[at - 1], chunk)) return void 0;
   let memo4 = states.get(chunks);
   if (!memo4) states.set(chunks, memo4 = []);
-  const labelled2 = headed(chunk);
+  const labelled3 = headed(chunk);
   let from = at - 1;
   while (from > 0 && memo4[from] === void 0 && same2(chunks[from - 1], chunk)) from--;
   const following = (i) => chunks[i + 1].text.split("\n", 1)[0];
-  let state = memo4[from] ?? after2({}, chunks[from].text, labelled2, following(from));
+  let state = memo4[from] ?? after3({}, chunks[from].text, labelled3, following(from));
   memo4[from] = state;
-  for (let i = from + 1; i < at; i++) memo4[i] = state = memo4[i] ?? after2(state, chunks[i].text, labelled2, following(i));
-  const out = labelled2 ? state.closed ? [...ENDED] : shapeOf(state.section) : [];
+  for (let i = from + 1; i < at; i++) memo4[i] = state = memo4[i] ?? after3(state, chunks[i].text, labelled3, following(i));
+  const out = labelled3 ? state.closed ? [...ENDED] : shapeOf(state.section) : [];
   for (const label of state.reach ?? []) if (label !== state.lead) out.push(label, ...ENDED);
   if (state.lead !== void 0) out.push(state.lead, ...shapeOf(state.block));
+  if (rows && state.table) out.push(state.table);
+  if (!rows && state.delimited && dataRow2(start, state.delimited.sep, state.delimited.columns)) out.push(`${state.delimited.line}`);
+  return out.length ? out.join("\n") : void 0;
+}
+
+// src/carry.ts
+var ABOVE = Symbol.for("nexus-librarian.above");
+var states2 = /* @__PURE__ */ new WeakMap();
+var places2 = /* @__PURE__ */ new WeakMap();
+var SEPARATOR4 = /^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+var CANON2 = { sure: "Passwords:", code: "Door codes:", weak: "Certificates:", listed: "**Secrets overview**" };
+var KEYS2 = "API keys:";
+var canon2 = (tier, line) => tier === "sure" && keyLabel(line) ? KEYS2 : CANON2[tier];
+var isLabel2 = (lead) => lead !== void 0 && (lead === KEYS2 || Object.values(CANON2).includes(lead));
+var same3 = (a, b) => a.file === b.file && a.heading === b.heading && a.loc?.sheet === b.loc?.sheet;
+var headed2 = (c) => (c.loc?.headingPath ?? (c.heading ? c.heading.split(" \u203A ") : [])).some((h) => headingLabel(h) !== void 0);
+function after4(before, text2, labelled3, following) {
+  let { lead, closed, table, delimited } = before;
+  const reach = new Set(before.reach);
+  let block = before.block && { ...before.block };
+  let section = before.section && { ...before.section };
+  const lines = text2.split("\n");
+  if (block) endsBlock(block, CUT, () => "");
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].replace(/\r$/, "");
+    const t = line.trim();
+    if (!t) {
+      if (block) block.blank = true;
+      continue;
+    }
+    const next = () => lines.slice(i + 1, i + 6).find((l) => l.trim()) ?? following;
+    const paragraph = () => {
+      let e = i;
+      while (e < lines.length && lines[e].trim()) e++;
+      return lines.slice(i, e);
+    };
+    const heading = /^(#{1,6})\s/.exec(t);
+    if (heading) {
+      lead = void 0;
+      block = void 0;
+      closed = void 0;
+      reach.clear();
+      table = void 0;
+      delimited = void 0;
+      section = void 0;
+      continue;
+    }
+    const depth = setextDepth(line, lines[i + 1] ?? "");
+    if (depth) {
+      reach.clear();
+      closed = void 0;
+      section = void 0;
+      const tier = headingLabel(t);
+      lead = tier ? canon2(tier, t) : void 0;
+      block = tier ? { level: 0 } : void 0;
+      i++;
+      continue;
+    }
+    if (t.startsWith("|")) {
+      const follows = lines[i + 1] ?? "";
+      if (follows.includes("-") && SEPARATOR4.test(follows)) {
+        table = `${t}
+${follows.trim()}`;
+      }
+    } else table = void 0;
+    if (delimited && !dataRow(line, delimited.sep, delimited.columns)) delimited = void 0;
+    if (!delimited && !t.startsWith("|")) {
+      const h = delimitedHeader(line);
+      if (h && dataRow(next(), h.sep, h.columns)) delimited = { line: t, ...h };
+    }
+    if (t.startsWith("|") && SEPARATOR4.test(t)) continue;
+    if (labelled3 && !closed) {
+      section ??= { level: 6 };
+      closed = endsBlock(section, line, next) || void 0;
+    }
+    if (lead !== void 0 && block && endsBlock(block, line, next, paragraph)) {
+      if (isLabel2(lead)) reach.add(lead);
+      lead = void 0;
+      block = void 0;
+    }
+    if (leadInLine(t)) {
+      const tier = leadLabel(t);
+      if (tier !== void 0) {
+        if (isLabel2(lead)) reach.add(lead);
+        lead = tier === "personal" ? t : canon2(tier, t);
+        block = { level: 0 };
+      }
+    }
+  }
+  return { ...lead !== void 0 ? { lead, block } : {}, ...section ? { section } : {}, ...closed ? { closed } : {}, ...reach.size ? { reach: [...reach] } : {}, ...table !== void 0 ? { table } : {}, ...delimited ? { delimited } : {} };
+}
+var ENDED2 = ["zz zz zz zz zz zz zz zz zz: y", "qzq:"];
+function shapeOf2(b) {
+  if (!b || b.list === void 0) return [];
+  const word = b.named ? b.first || "x" : "x";
+  return [`${b.list ? "- " : ""}${word}${b.named ? `${" x".repeat(Math.max(0, (b.words ?? 2) - 1))}: y` : ""}`, ...b.blank ? [""] : []];
+}
+function leadShapeOf(b) {
+  if (!b) return [];
+  const blank = b.grouped ? [] : [CUT];
+  if (!b.seen) return blank;
+  const entry2 = b.list === void 0 ? ["x / y"] : shapeOf2({ ...b, blank: false });
+  return [...b.spaced && !b.tight ? [""] : [], ...entry2, ...blank];
+}
+function aboveOf2(chunks, chunk) {
+  const now = carriedOf(chunks, chunk);
+  const was = aboveOf(chunks, chunk);
+  return now === was ? now : `${now ?? ""}${AS_RELEASED}${was ?? ""}`;
+}
+function carriedOf(chunks, chunk) {
+  const first = chunk.text.split("\n", 3);
+  const start = (first[0] ?? "").trim();
+  const rows = start.startsWith("|") && !SEPARATOR4.test(first[1] ?? "");
+  if (!rows && /^#{1,6}\s/.test(start)) return void 0;
+  let place = places2.get(chunks);
+  if (!place) places2.set(chunks, place = new Map(chunks.map((c, i) => [c, i])));
+  const at = place.get(chunk);
+  if (at === void 0 || at === 0 || !same3(chunks[at - 1], chunk)) return void 0;
+  let memo4 = states2.get(chunks);
+  if (!memo4) states2.set(chunks, memo4 = []);
+  const labelled3 = headed2(chunk);
+  let from = at - 1;
+  while (from > 0 && memo4[from] === void 0 && same3(chunks[from - 1], chunk)) from--;
+  const following = (i) => chunks[i + 1].text.split("\n", 1)[0];
+  let state = memo4[from] ?? after4({}, chunks[from].text, labelled3, following(from));
+  memo4[from] = state;
+  for (let i = from + 1; i < at; i++) memo4[i] = state = memo4[i] ?? after4(state, chunks[i].text, labelled3, following(i));
+  const out = labelled3 ? state.closed ? [...ENDED2] : shapeOf2(state.section) : [];
+  for (const label of state.reach ?? []) if (label !== state.lead) out.push(label, ...ENDED2);
+  if (state.lead !== void 0) out.push(state.lead, ...leadShapeOf(state.block));
   if (rows && state.table) out.push(state.table);
   if (!rows && state.delimited && dataRow(start, state.delimited.sep, state.delimited.columns)) out.push(`${state.delimited.line}`);
   return out.length ? out.join("\n") : void 0;
@@ -3947,7 +5653,7 @@ function maskedSpans(g, reader, text2, context = {}) {
   if (off || !text2) return [];
   const r = guard(text2, reader.point, void 0, reader.role, context, { policy: g.policy });
   if (r.action === "refuse") return [{ start: 0, end: text2.length, value: text2, class: "secret", kind: "withheld" }];
-  return r.findings.filter((f) => actionFor(g.policy, reader.point, f, context, reader.role) !== "allow").map((f) => ({ start: f.start, end: f.end, value: text2.slice(f.start, f.end), class: f.class, kind: f.kind }));
+  return r.findings.filter((f) => f.released === true || actionFor(g.policy, reader.point, f, context, reader.role) !== "allow").map((f) => ({ start: f.start, end: f.end, value: text2.slice(f.start, f.end), class: f.class, kind: f.kind }));
 }
 function fieldLabels(cfg, corpus) {
   const fields = corpus ? resolveMetadata(cfg, corpus)?.fields : void 0;
@@ -4021,6 +5727,14 @@ function maskPassage(g, who, passage, context, source, tokens) {
   const text2 = one(passage.text, context);
   const heading = passage.heading ? passage.heading.split(" \u203A ").map((part) => one(part, beside(context))).join(" \u203A ") : "";
   return { heading, text: text2, ...blocked ? { blocked } : {}, ...refused !== void 0 ? { refused } : {} };
+}
+function redactText(text2, options) {
+  const { reader, context, policy } = options;
+  const problems = policy === void 0 ? [] : policyProblems(policy);
+  const g = policy === void 0 ? guarding() : { policy: problems.length ? invalidPolicy(problems[0]) : buildPolicy(policy), tally: new Tally() };
+  const m = maskPassage(g, reader, { text: text2 }, passageContext({ library: "", path: context?.fileName ?? "", ...context?.heading ? { heading: context.heading } : {} }), "redactText");
+  const redaction = noticeOf(g);
+  return { text: m.blocked ? "" : m.text, ...redaction ? { redaction } : {} };
 }
 function guardedCite(g, who, h, context, source, tokens) {
   if (h.cite === void 0 || !h.loc) return void 0;
@@ -4465,7 +6179,7 @@ var LOCAL_HOST = "in-process";
 function embeddingKilled(env = process.env) {
   return ["off", "0", "false", "no"].includes(String(env["LIBRARIAN_EMBEDDING"] ?? "").trim().toLowerCase());
 }
-var ENV_NAME3 = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
+var ENV_NAME4 = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 var isInt3 = (v, lo, hi) => typeof v === "number" && Number.isInteger(v) && v >= lo && v <= hi;
 var isNum = (v, lo, hi) => typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
 var ENGINES = ["auto", "sgrep", "embedding", "both"];
@@ -4502,7 +6216,7 @@ function resolveEmbedding(cfg, corpus, env = process.env) {
   if (typeof b.model !== "string" || !b.model.trim()) return bad2("model is required");
   const model = gemini ? b.model.trim().replace(/^models\//, "") : b.model.trim();
   if (gemini && /^gemini-embedding-2/.test(model)) return bad2(`${model} takes no task type, so provider "gemini" cannot use it: use gemini-embedding-001, or provider "openai-compatible"`);
-  if (b.apiKeyEnv !== void 0 && (typeof b.apiKeyEnv !== "string" || !ENV_NAME3.test(b.apiKeyEnv))) return bad2("apiKeyEnv must be the NAME of an environment variable (the key itself must never be written in a configuration file)");
+  if (b.apiKeyEnv !== void 0 && (typeof b.apiKeyEnv !== "string" || !ENV_NAME4.test(b.apiKeyEnv))) return bad2("apiKeyEnv must be the NAME of an environment variable (the key itself must never be written in a configuration file)");
   if (b.dimensions !== void 0 && !isInt3(b.dimensions, 1, 16384)) return bad2("dimensions must be a whole number between 1 and 16384");
   if (b.batch !== void 0 && !isInt3(b.batch, 1, 512)) return bad2("batch must be a whole number between 1 and 512");
   if (gemini && b.batch !== void 0 && b.batch > GEMINI_MAX_BATCH) return bad2(`batch must be at most ${GEMINI_MAX_BATCH} for provider "gemini"`);
@@ -4744,9 +6458,9 @@ var isExecutableFile = (c) => {
 };
 function sgrepResolve(env = process.env, hint) {
   const home = env.CORTEX_HOME || env.HOME || os4.homedir();
-  const list2 = [[hint?.path, hint?.from ?? "config"], [env.SGREP, "SGREP"], [path11.join(home, ".cortex", "bin", "sgrep"), "~/.cortex/bin"], [path11.join(home, ".local", "bin", "sgrep"), "~/.local/bin"], ["/usr/local/bin/sgrep", "/usr/local/bin"]];
+  const list3 = [[hint?.path, hint?.from ?? "config"], [env.SGREP, "SGREP"], [path11.join(home, ".cortex", "bin", "sgrep"), "~/.cortex/bin"], [path11.join(home, ".local", "bin", "sgrep"), "~/.local/bin"], ["/usr/local/bin/sgrep", "/usr/local/bin"]];
   const configured = hint ? { path: hint.path, from: hint.from, usable: isExecutableFile(hint.path) } : void 0;
-  for (const [c, source] of list2) if (isExecutableFile(c)) return { binary: c, source, ...configured ? { configured } : {} };
+  for (const [c, source] of list3) if (isExecutableFile(c)) return { binary: c, source, ...configured ? { configured } : {} };
   return { binary: null, ...configured ? { configured } : {} };
 }
 function sgrepBinary(env = process.env, hint) {
@@ -5237,7 +6951,7 @@ function passageContexts(corpus, store, chunks, keys) {
   const meta = metaView(store, corpus.id)?.docs;
   const out = /* @__PURE__ */ new Map();
   chunks.forEach((c, i) => {
-    const above = aboveOf(chunks, c);
+    const above = aboveOf2(chunks, c);
     const have = out.get(keys[i]);
     if (have) {
       if (above !== void 0 && have.above === void 0) out.set(keys[i], { ...have, above });
@@ -5550,7 +7264,7 @@ function bm25For(chunks, corpus) {
 }
 var SIMILARITY = Symbol("nexus-librarian.similarity");
 var carried = (chunks, c) => {
-  const above = aboveOf(chunks, c);
+  const above = aboveOf2(chunks, c);
   return above === void 0 ? {} : { [ABOVE]: above };
 };
 function inFrontMatter(h, first) {
@@ -5837,7 +7551,7 @@ var MAX_QUERY_CHARS = 2e3;
 function rerankKilled(env = process.env) {
   return ["1", "true", "yes", "on"].includes(String(env["LIBRARIAN_NO_RERANK"] ?? "").trim().toLowerCase());
 }
-var ENV_NAME4 = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
+var ENV_NAME5 = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 var isInt4 = (v, lo, hi) => typeof v === "number" && Number.isInteger(v) && v >= lo && v <= hi;
 var isNum2 = (v, lo, hi) => typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi;
 function commonProblem(b) {
@@ -5860,8 +7574,8 @@ function documentSlotsOf(b, searched, topN) {
   if (wrong) return { problem: `library "${wrong.id ?? ""}": ${say}` };
   const block = b.documentSlots === void 0 ? defaultSlots(topN) : slotsOf(b.documentSlots, topN);
   const own = Object.fromEntries(searched.flatMap((c) => c.rerank?.documentSlots === void 0 ? [] : [[c.id ?? "", slotsOf(c.rerank.documentSlots, topN)]]));
-  const each2 = searched.map((c) => c.rerank?.documentSlots === void 0 ? block : slotsOf(c.rerank.documentSlots, topN));
-  return { slots: each2.length ? Math.max(...each2) : block, ...Object.keys(own).length ? { own } : {} };
+  const each3 = searched.map((c) => c.rerank?.documentSlots === void 0 ? block : slotsOf(c.rerank.documentSlots, topN));
+  return { slots: each3.length ? Math.max(...each3) : block, ...Object.keys(own).length ? { own } : {} };
 }
 function resolveLocal(b, searched) {
   const bad2 = (reason) => ({ kind: "invalid", reason });
@@ -5886,7 +7600,7 @@ function workersAiBlock(b, env) {
   if (typeof b.model !== "string" || !b.model.trim()) return { problem: 'model is required for the "workers-ai" provider (for example "@cf/baai/bge-reranker-base")' };
   const model = b.model.trim();
   if (!MODEL_PATH.test(model) || model.split("/").some((x) => x === "." || x === "..")) return { problem: 'model must be a model name such as "@cf/baai/bge-reranker-base"' };
-  if (b.accountIdEnv !== void 0 && (typeof b.accountIdEnv !== "string" || !ENV_NAME4.test(b.accountIdEnv))) return { problem: "accountIdEnv must be the NAME of an environment variable" };
+  if (b.accountIdEnv !== void 0 && (typeof b.accountIdEnv !== "string" || !ENV_NAME5.test(b.accountIdEnv))) return { problem: "accountIdEnv must be the NAME of an environment variable" };
   const base = typeof b.baseUrl === "string" && b.baseUrl ? b.baseUrl : WORKERS_AI_BASE_URL;
   if (!base.includes("{accountId}")) return { block: { ...b, baseUrl: base } };
   let account = typeof b.accountId === "string" ? b.accountId.trim() : void 0;
@@ -5922,7 +7636,7 @@ function resolveRerank(cfg, searched, env = process.env) {
   if (url.username || url.password) return bad2("baseUrl must not contain a user name or password (put the key in an environment variable and name it in apiKeyEnv)");
   if (provider === "cohere-compatible" && (typeof b.model !== "string" || !b.model.trim())) return bad2('model is required for the "cohere-compatible" provider');
   if (b.model !== void 0 && (typeof b.model !== "string" || b.model.length > 200)) return bad2("model must be a text of at most 200 characters");
-  if (b.apiKeyEnv !== void 0 && (typeof b.apiKeyEnv !== "string" || !ENV_NAME4.test(b.apiKeyEnv))) return bad2("apiKeyEnv must be the NAME of an environment variable (the key itself must never be written in a configuration file)");
+  if (b.apiKeyEnv !== void 0 && (typeof b.apiKeyEnv !== "string" || !ENV_NAME5.test(b.apiKeyEnv))) return bad2("apiKeyEnv must be the NAME of an environment variable (the key itself must never be written in a configuration file)");
   {
     const common = commonProblem(b);
     if (common) return bad2(common);
@@ -6158,15 +7872,15 @@ function documentWindow(all, listed, owed, reduce, topN, slots) {
   for (let i = listed; i < listed + held; i++) picked.add(i);
   let covered = 0;
   if (slots > 0) {
-    const list2 = all.slice(0, listed);
-    const kept2 = reduce(list2);
+    const list3 = all.slice(0, listed);
+    const kept2 = reduce(list3);
     const file = (h, rel = h.rel) => `${h.corpus}\0${rel}`;
     const passage = (h) => `${file(h)}\0${h.start}\0${h.end}`;
     const sameAs = /* @__PURE__ */ new Map();
     for (const h of kept2) for (const rel of h.alsoIn ?? []) sameAs.set(file(h, rel), file(h));
     const documentOf = (h) => sameAs.get(file(h)) ?? file(h);
     const at = /* @__PURE__ */ new Map();
-    list2.forEach((h, i) => {
+    list3.forEach((h, i) => {
       if (!at.has(passage(h))) at.set(passage(h), i);
     });
     const best = /* @__PURE__ */ new Map();
@@ -6176,13 +7890,13 @@ function documentWindow(all, listed, owed, reduce, topN, slots) {
       if (i !== void 0 && !best.has(documentOf(h))) best.set(documentOf(h), i);
     }
     for (const [document, i] of best) {
-      const places2 = /* @__PURE__ */ new Map();
+      const places3 = /* @__PURE__ */ new Map();
       for (const j of [...picked].sort((a, b) => a - b)) if (j < listed) {
         const d = documentOf(all[j]);
-        places2.set(d, [...places2.get(d) ?? [], j]);
+        places3.set(d, [...places3.get(d) ?? [], j]);
       }
-      if (!places2.has(document)) {
-        const most = [...places2.values()].sort((a, b) => b.length - a.length || b[b.length - 1] - a[a.length - 1])[0];
+      if (!places3.has(document)) {
+        const most = [...places3.values()].sort((a, b) => b.length - a.length || b[b.length - 1] - a[a.length - 1])[0];
         if (!most || most.length < 2) break;
         picked.delete(most[most.length - 1]);
         picked.add(i);
@@ -6198,12 +7912,12 @@ async function rerankHits(resolved, query, pool, k, o) {
   if (resolved.kind === "invalid") return fusedKept(resolved.reason, "failed", pool, k, `rerank: failed (${resolved.refusal ? "refused: " : "settings: "}${resolved.reason}); the fused order is kept.`);
   const s = resolved.s;
   if (o.lexical) return fusedKept("words-only search", "skipped", pool, k);
-  const list2 = o.perDocument?.candidates ?? pool;
-  const extra = list2.length ? o.extra ?? [] : [];
-  const all = [...list2, ...extra];
-  const window = o.perDocument ? documentWindow(all, list2.length, Math.min(extra.length, Math.max(0, s.topN - pool.length)), o.perDocument.reduce, s.topN, s.documentSlots ?? defaultSlots(s.topN)) : { picked: all.slice(0, s.topN).map((_, i) => i), covered: 0 };
+  const list3 = o.perDocument?.candidates ?? pool;
+  const extra = list3.length ? o.extra ?? [] : [];
+  const all = [...list3, ...extra];
+  const window = o.perDocument ? documentWindow(all, list3.length, Math.min(extra.length, Math.max(0, s.topN - pool.length)), o.perDocument.reduce, s.topN, s.documentSlots ?? defaultSlots(s.topN)) : { picked: all.slice(0, s.topN).map((_, i) => i), covered: 0 };
   const head = window.picked.map((i) => all[i]);
-  const admitted = window.picked.filter((i) => i < list2.length).length;
+  const admitted = window.picked.filter((i) => i < list3.length).length;
   if (head.length < 2 || admitted < 1) return fusedKept("fewer than two passages", "skipped", pool, k);
   try {
     const withheld = /* @__PURE__ */ new Set();
@@ -6217,7 +7931,7 @@ async function rerankHits(resolved, query, pool, k, o) {
     const keep = head.map((_, i) => i).filter((i) => !dropped.has(i));
     const remap = new Map(keep.map((from, to) => [from, to]));
     const sent = new Set(window.picked);
-    const items = [...keep.map((i) => head[i]), ...list2.filter((_, i) => !sent.has(i))];
+    const items = [...keep.map((i) => head[i]), ...list3.filter((_, i) => !sent.has(i))];
     const bySim = s.blendBy === "similarity" && head.some((h) => h[SIMILARITY] !== void 0);
     const blended = bySim ? blendValues(head.map((h) => h[SIMILARITY] ?? 0), scores, s.blend) : blendOrder(scores, s.blend);
     const order = blended.filter((i) => !dropped.has(i)).map((i) => remap.get(i));
@@ -6287,7 +8001,7 @@ function slotsLabel(r) {
   if (r.documentSlots === void 0) return "";
   const own = Object.entries(r.libraryDocumentSlots ?? {});
   if (!own.length) return `, document slots ${r.documentSlots}`;
-  const say = (list2) => list2.map(([id, n3]) => `library ${id}: ${n3}`).join(", ");
+  const say = (list3) => list3.map(([id, n3]) => `library ${id}: ${n3}`).join(", ");
   const by = own.filter(([, n3]) => n3 === r.documentSlots);
   const smaller = own.filter(([, n3]) => n3 !== r.documentSlots);
   const from = by.length ? `set by ${say(by)}` : r.documentSlotsFrom === "block" ? "set by the rerank block" : "the default";
@@ -6712,7 +8426,7 @@ function plainDefinitions(text2, out) {
   }
 }
 var blankLinkTargets = (text2) => text2.replace(/\]\(([^)\n]{0,300})\)/g, (m) => "](" + " ".repeat(m.length - 3) + ")");
-var HEADING_LINE2 = /^(?:#{1,6}|={1,6})\s+(.*\S)\s*#*\s*$/;
+var HEADING_LINE3 = /^(?:#{1,6}|={1,6})\s+(.*\S)\s*#*\s*$/;
 var SECTION_REF = /\b(?:see|per|refer(?:ring)?\s+to|in\s+accordance\s+with|as\s+(?:per|described\s+in)|according\s+to)\s+(?:also\s+)?(?:the\s+)?(?:section|clause|paragraph|§)\s*(\d{1,3}(?:\.\d{1,3}){0,4})\b(?!\s+of\b)/gi;
 var LINK = /\[([^\]\n]{0,200})\]\(\s*<?([^)\s>]{1,300})>?(?:\s+"[^"\n]*")?\s*\)/g;
 function makeMatchers(s) {
@@ -6757,11 +8471,11 @@ function extractChunk(c, key2, m, timeouts) {
   glossaryTables(text2, glossary && !peopleSection, found);
   means(text2, found);
   if (glossary && !peopleSection) plainDefinitions(text2, found);
-  const scan2 = blankLinkTargets(text2);
+  const scan3 = blankLinkTargets(text2);
   const claimed = [];
   const free = (a, b) => claimed.every(([x, y]) => b <= x || a >= y);
   m.runners.forEach((p, idx) => {
-    const res = p.runner.run(scan2);
+    const res = p.runner.run(scan3);
     if (res === "timeout") {
       timeouts.add(idx);
       return;
@@ -6787,9 +8501,9 @@ function extractChunk(c, key2, m, timeouts) {
     if (!t || t.startsWith("#") || /^[a-z][a-z0-9+.-]*:/i.test(t) || t.startsWith("//")) continue;
     refs.push({ type: "link", target: t, pos: m2.index ?? 0 });
   }
-  for (const m2 of scan2.matchAll(SECTION_REF)) refs.push({ type: "section", number: m2[1], pos: m2.index ?? 0 });
+  for (const m2 of scan3.matchAll(SECTION_REF)) refs.push({ type: "section", number: m2[1], pos: m2.index ?? 0 });
   const firstLine = text2.slice(0, text2.indexOf("\n") < 0 ? text2.length : text2.indexOf("\n")).trim();
-  const hm = HEADING_LINE2.exec(firstLine);
+  const hm = HEADING_LINE3.exec(firstLine);
   const hn = [];
   for (const h of trail) {
     const x = headingNumber(h, m, timeouts);
@@ -6898,8 +8612,8 @@ function joinSpaced(raw) {
   }
   return out.join("");
 }
-var MONTH2 = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)";
-var DATE_ONLY = new RegExp(`^(?:(?:date|effective(?: date)?|issued|issue date|revised|revision date|printed|last (?:updated|revised))\\s*[:\\-]?\\s*)?(?:\\d{4}[-/.]\\d{1,2}[-/.]\\d{1,2}|\\d{1,2}[-/.]\\d{1,2}[-/.]\\d{2,4}|\\d{1,2}(?:st|nd|rd|th)?\\s+${MONTH2}\\.?,?\\s+\\d{2,4}|${MONTH2}\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?,?\\s+\\d{2,4}|${MONTH2}\\.?\\s+\\d{4})$`, "i");
+var MONTH3 = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)";
+var DATE_ONLY = new RegExp(`^(?:(?:date|effective(?: date)?|issued|issue date|revised|revision date|printed|last (?:updated|revised))\\s*[:\\-]?\\s*)?(?:\\d{4}[-/.]\\d{1,2}[-/.]\\d{1,2}|\\d{1,2}[-/.]\\d{1,2}[-/.]\\d{2,4}|\\d{1,2}(?:st|nd|rd|th)?\\s+${MONTH3}\\.?,?\\s+\\d{2,4}|${MONTH3}\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?,?\\s+\\d{2,4}|${MONTH3}\\.?\\s+\\d{4})$`, "i");
 var PAGE_OF = /(?<![\p{L}\p{N}])(?:page|pg|p)\.?\s*\d+\s*(?:of|\/|\\)\s*\d+(?![\p{L}\p{N}])/iu;
 var PAGE_ONLY = /^(?:page|pg|p)\.?\s*\d+$/i;
 var REV_ONLY = /^rev(?:ision)?\.?\s*[:#]?\s*[A-Za-z0-9]{1,3}(?:\.\d{1,2})?(?:\s*[,;|]?\s*(?:(?:page|pg)\b.*|\d{4}[-/.]\d{1,2}[-/.]\d{1,2}))?$/i;
@@ -6944,7 +8658,7 @@ function shieldOf(L, store, viewer, known) {
     const file = p.loc?.src ?? p.file;
     const m = (meta === void 0 ? meta = metaView(store, L.c.id) : meta)?.docs.get(file);
     all();
-    const above = aboveOf(inOrder, p);
+    const above = aboveOf2(inOrder, p);
     return passageContext({ library: L.c.id, path: relTo(L.c.paths, file), heading: p.heading, ...p.loc?.headingPath ? { headingPath: p.loc.headingPath } : {}, ...m?.department ? { department: m.department } : {}, ...m?.class ? { documentClass: m.class } : {}, ...above !== void 0 ? { above } : {} });
   };
   let keyOfPassage;
@@ -7528,7 +9242,7 @@ function shownTo(cfg, hits, g, reader) {
     return safe ? [safe] : [];
   }).map((h, i) => ({ ...h, n: i + 1 }));
 }
-var canon2 = (p) => {
+var canon3 = (p) => {
   try {
     return fs13.realpathSync(p);
   } catch {
@@ -7543,8 +9257,8 @@ function resolveScope(cfg, cwd = process.cwd(), all = false) {
   if (cfg.allowedCorpora) return { corpora: cfg.corpora, reason: "all" };
   const own = cfg.corpora.filter((c) => !c.builtin);
   if (all) return { corpora: cfg.corpora, reason: "all" };
-  const here = canon2(cwd);
-  const rooted = own.filter((c) => c.root && !c.everywhere && isInside(canon2(c.root), here)).sort((a, b) => canon2(b.root).length - canon2(a.root).length);
+  const here = canon3(cwd);
+  const rooted = own.filter((c) => c.root && !c.everywhere && isInside(canon3(c.root), here)).sort((a, b) => canon3(b.root).length - canon3(a.root).length);
   const scoped = [...rooted, ...own.filter((c) => !c.root || c.everywhere)];
   return scoped.length ? { corpora: scoped, reason: "directory" } : { corpora: cfg.corpora.filter((c) => c.builtin), reason: "builtin" };
 }
@@ -7659,7 +9373,7 @@ function openLibrary(cfg = loadConfig(), env = process.env, lo = {}) {
     if (unread.length) notes.push(`No document of ${unread.join(", ")} has its metadata read yet, so the metadata filter matched nothing there: run nexus-librarian index.`);
     const ranked = merged.sort((a, b) => b.score - a.score);
     const sorted = opts.refine ? opts.refine(ranked) : ranked;
-    const perFileCut = (list2) => opts.perFile ? list2.filter((h, i) => list2.slice(0, i).filter((x) => x.file === h.file).length < opts.perFile) : list2;
+    const perFileCut = (list3) => opts.perFile ? list3.filter((h, i) => list3.slice(0, i).filter((x) => x.file === h.file).length < opts.perFile) : list3;
     const kept2 = perFileCut(sorted);
     if (rr.kind === "none") return out({ hits: kept2.slice(0, k).map((h, i) => ({ ...h, n: i + 1 })), ...notes.length ? { note: notes.join(" ") } : {} });
     const rk = await rerankHits(rr, query, kept2, k, { env, guarding: g, ...opts.refine ? { perDocument: { candidates: perFileCut(ranked), reduce: opts.refine } } : {}, ...opts.lexical ? { lexical: true } : {}, ...extras.length ? { extra: extras.sort((a, b) => b.score - a.score) } : {}, ...lo.rerankFetch ? { fetchFn: lo.rerankFetch } : {}, ...lo.local ? { local: lo.local } : {} });
@@ -8107,13 +9821,13 @@ function mergeGraph(corpus, docs, textOf, s, meta) {
   let mentionTotal = 0;
   for (const e of keepEnts) {
     const keys = [...e.keys];
-    const list2 = keys.length > s.maxMentions ? keys.slice(0, s.maxMentions) : keys;
-    if (list2.length < keys.length) cappedEntities++;
-    entities[e.id] = { kind: e.kind, name: e.name, ...e.aliases.size ? { aliases: [...e.aliases].sort() } : {}, n: e.n, ...list2.length < keys.length ? { nd: e.t.documents() } : {}, ...e.doc !== void 0 ? { doc: e.doc } : {} };
-    if (list2.length) {
-      mentions[e.id] = list2;
-      mentionTotal += list2.length;
-      for (const k of list2) mentionKeys.add(k);
+    const list3 = keys.length > s.maxMentions ? keys.slice(0, s.maxMentions) : keys;
+    if (list3.length < keys.length) cappedEntities++;
+    entities[e.id] = { kind: e.kind, name: e.name, ...e.aliases.size ? { aliases: [...e.aliases].sort() } : {}, n: e.n, ...list3.length < keys.length ? { nd: e.t.documents() } : {}, ...e.doc !== void 0 ? { doc: e.doc } : {} };
+    if (list3.length) {
+      mentions[e.id] = list3;
+      mentionTotal += list3.length;
+      for (const k of list3) mentionKeys.add(k);
     }
   }
   const chunks = {};
@@ -8153,12 +9867,12 @@ function groupByDocument(c, store, chunks) {
     const rel = relTo(c.paths, chunk.loc?.src ?? chunk.file);
     (by.get(rel) ?? by.set(rel, []).get(rel)).push({ chunk, key: keys[i] });
   });
-  return [...by.entries()].sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0).map(([rel, list2]) => ({ rel, chunks: list2 }));
+  return [...by.entries()].sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0).map(([rel, list3]) => ({ rel, chunks: list3 }));
 }
 function inputKeyOf(settingsKey, docs) {
   return sha1(String(GRAPH_VERSION), String(GRAPH_RULES_VERSION), settingsKey, ...docs.flatMap((d) => [d.rel, d.sig]));
 }
-var docSignature = (list2) => sha1(...list2.map((x) => x.key));
+var docSignature = (list3) => sha1(...list3.map((x) => x.key));
 async function graphCorpus(c, cfg, store, env = process.env, o = {}) {
   try {
     return await graphStep(c, cfg, store, env, o);
@@ -8454,6 +10168,7 @@ export {
   formatPolicyInForce,
   hiddenLibraries,
   withoutFolders,
+  redactText,
   noticeOf,
   withheldSentence,
   isPrivateEndpoint,
@@ -8586,4 +10301,4 @@ export {
   formatEntityResult,
   formatRelatedResult
 };
-//# sourceMappingURL=chunk-O776MWHL.js.map
+//# sourceMappingURL=chunk-EKEQS6MP.js.map

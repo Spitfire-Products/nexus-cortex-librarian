@@ -5,7 +5,8 @@
  *  block, whether a label's reach goes on beyond its block, and the table header it was cut from. It works on the stored passages (no re-index: a library indexed by an earlier version is covered), once per passage per process, and only for a passage that does not begin with
  *  a heading or a lead-in of its own. The heading path is in the passage's context already. */
 import type { Chunk } from './chunk.js';
-import { dataRow, delimitedHeader, endsBlock, headingLabel, keyLabel, leadInLine, leadLabel, setextDepth, type Block, type LabelTier } from './redact/index.js';
+import { aboveOf as releasedAboveOf } from './releasedCarry.js';
+import { AS_RELEASED, CUT, dataRow, delimitedHeader, endsBlock, headingLabel, keyLabel, leadInLine, leadLabel, setextDepth, type Block, type LabelTier } from './redact/index.js';
 
 /** The symbol under which a hit carries it (a symbol: no output, no JSON and no comparison of the public fields changes). */
 export const ABOVE = Symbol.for('nexus-librarian.above');
@@ -33,10 +34,12 @@ const headed = (c: Chunk): boolean => (c.loc?.headingPath ?? (c.heading ? c.head
 function after(before: State, text: string, labelled: boolean, following: string): State {
   let { lead, closed, table, delimited } = before; const reach = new Set(before.reach); let block = before.block && { ...before.block }; let section = before.section && { ...before.section };
   const lines = text.split('\n');
+  if (block) endsBlock(block, CUT, () => '');   // (passages are cut at paragraph breaks: a blank line stands between this one and the one before)
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!.replace(/\r$/, ''); const t = line.trim();
     if (!t) { if (block) block.blank = true; continue; }
     const next = (): string => lines.slice(i + 1, i + 6).find((l) => l.trim()) ?? following;
+    const paragraph = (): string[] => { let e = i; while (e < lines.length && lines[e]!.trim()) e++; return lines.slice(i, e); };
     const heading = /^(#{1,6})\s/.exec(t);
     if (heading) { lead = undefined; block = undefined; closed = undefined; reach.clear(); table = undefined; delimited = undefined; section = undefined; continue; }
     // a heading underlined with = or - (the splitter does not cut at one): a new section, which may label
@@ -49,7 +52,7 @@ function after(before: State, text: string, labelled: boolean, following: string
     if (!delimited && !t.startsWith('|')) { const h = delimitedHeader(line); if (h && dataRow(next(), h.sep, h.columns)) delimited = { line: t, ...h }; }
     if (t.startsWith('|') && SEPARATOR.test(t)) continue;
     if (labelled && !closed) { section ??= { level: 6 }; closed = endsBlock(section, line, next) || undefined; }
-    if (lead !== undefined && block && endsBlock(block, line, next)) { if (isLabel(lead)) reach.add(lead); lead = undefined; block = undefined; }
+    if (lead !== undefined && block && endsBlock(block, line, next, paragraph)) { if (isLabel(lead)) reach.add(lead); lead = undefined; block = undefined; }
     if (leadInLine(t)) {
       const tier = leadLabel(t);
       if (tier !== undefined) { if (isLabel(lead)) reach.add(lead); lead = tier === 'personal' ? t : canon(tier, t); block = { level: 0 }; }
@@ -67,9 +70,22 @@ function shapeOf(b: Block | undefined): string[] {
   const word = b.named ? b.first || 'x' : 'x';
   return [`${b.list ? '- ' : ''}${word}${b.named ? `${' x'.repeat(Math.max(0, (b.words ?? 2) - 1))}: y` : ''}`, ...(b.blank ? [''] : [])];
 }
+/** The same for a lead-in's block, where the blank lines count: whether they part the entries from each other, and whether one stands before the passage (not after a group line, which leads on across it). */
+function leadShapeOf(b: Block | undefined): string[] {
+  if (!b) return [];
+  const blank = b.grouped ? [] : [CUT];
+  if (!b.seen) return blank;
+  const entry = b.list === undefined ? ['x / y'] : shapeOf({ ...b, blank: false });
+  return [...(b.spaced && !b.tight ? [''] : []), ...entry, ...blank];
+}
 
-/** `chunks`: the library's passages in the order the index holds them (file by file, top to bottom). undefined = nothing above matters. */
+/** `chunks`: the library's passages in the order the index holds them (file by file, top to bottom). undefined = nothing above matters. Where 0.14.0 put something else above the passage (releasedCarry.ts), that follows
+ *  the mark `AS_RELEASED`, so that what it masked for a model stays masked (the rules' guard.ts). */
 export function aboveOf(chunks: Chunk[], chunk: Chunk): string | undefined {
+  const now = carriedOf(chunks, chunk); const was = releasedAboveOf(chunks, chunk);
+  return now === was ? now : `${now ?? ''}${AS_RELEASED}${was ?? ''}`;
+}
+function carriedOf(chunks: Chunk[], chunk: Chunk): string | undefined {
   const first = chunk.text.split('\n', 3); const start = (first[0] ?? '').trim();
   const rows = start.startsWith('|') && !SEPARATOR.test(first[1] ?? '');
   if (!rows && /^#{1,6}\s/.test(start)) return undefined;
@@ -84,7 +100,7 @@ export function aboveOf(chunks: Chunk[], chunk: Chunk): string | undefined {
   // first the heading's own scope (the rules put its stand-in heading in front), then the labels that only reach this far, then the block that is still open
   const out = labelled ? (state.closed ? [...ENDED] : shapeOf(state.section)) : [];
   for (const label of state.reach ?? []) if (label !== state.lead) out.push(label, ...ENDED);
-  if (state.lead !== undefined) out.push(state.lead, ...shapeOf(state.block));
+  if (state.lead !== undefined) out.push(state.lead, ...leadShapeOf(state.block));
   if (rows && state.table) out.push(state.table);
   if (!rows && state.delimited && dataRow(start, state.delimited.sep, state.delimited.columns)) out.push(`\u0001${state.delimited.line}`);
   return out.length ? out.join('\n') : undefined;

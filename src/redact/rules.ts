@@ -321,12 +321,24 @@ const UNAMBIGUOUS = /pass[ _-]?(?:words?|phrases?|codes?)|passwd|passwort|kennwo
 /** A label of machine-made KEYS AND TOKENS and of nothing else ("API keys", "ANTHROPIC_API_KEY", "Access tokens"): what stands under it is read by shape, as such values are long and mixed and documentation about them is common. Under
  *  every other sure label (passwords, passcodes, PINs, logins, credentials, secrets, Wi-Fi keys) a named line is masked whole (`wholeValue`). One password word in the label decides for that. */
 export const keyLabel = (label: string): boolean => { const h = bareLabel(label); return /(?:api|access|licen[cs]e|encryption|recovery|signing|master|private|secret)[ -]?keys?|tokens?(?![a-z])/i.test(h) && !/pass[ -]?(?:words?|phrases?|codes?)|passwd|pwd|passwort|kennwort|contrase|mot de passe|log[ -]?ins?|credentials|(?<![A-Za-z])PINs?(?![a-z])/i.test(h); };
+/** THE PLURAL AND THE LIST-LIKE FORMS OF "LOGIN" are a sure label: "Logins", "Login details / data / list / table / sheet", with a number or a short qualifier ("Logins for the HMI panels"); before them only words that
+ *  say WHOSE they are (a user or a system: "HMI logins", "Admin logins"), at most three. The singular "Login" and "Login <another word>" are no label: they head ordinary procedure sections, as do "Failed logins" and
+ *  "Remote logins". Nor is a heading about the topic ("Logins per shift"). */
+const WHOSE = /^(?:(?:admin|administrator|user|operator|guest|service|engineer|maintenance|technician|supervisor|manager|root|hmi|plc|scada|panel|server|router|database|db|vpn|wi-?fi|network|system|plant|account)s?|switch(?:es)?|and|&)$/i;
+const LOGIN_FORM = /(?<![A-Za-z])(?:log-?ins|log-?in[ _-](?:details|data|list|table|sheet))(?![A-Za-z])/i;
+function loginList(h: string): boolean {
+  const m = LOGIN_FORM.exec(h); if (!m || ABOUT.test(h)) return false;
+  const before = h.slice(0, m.index).split(/[ \t]+/).filter(Boolean); if (before.length > 3 || !before.every((w) => WHOSE.test(w))) return false;
+  const rest = h.slice(m.index + m[0].length).replace(/^[ \t]*\d{1,4}(?![\p{L}\p{N}])/u, '').trim(); if (!rest) return true;
+  const q = /^(?:[-–—:]|(?:for|of)(?![a-z]))[ \t]*(.*)$/i.exec(rest);
+  return !!q && q[1]!.split(/[ \t]+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length <= 4;
+}
 /** A HEADING labels everything under it when its head word is its LAST word ("Panel passwords"), when it is the label in the plural (above), or a list of them. "Password policy" is a heading about a policy. */
 export function headingLabel(heading: string): Exclude<LabelTier, 'personal'> | undefined {
   if (heading.length > 120) return undefined; const h = bareLabel(heading).replace(/^\d{1,3}(?:\.\d{1,3}){0,4}[.)]?[ \t]+/, '');
   const weak = weakLabel(h); if (weak) return 'weak';
   if (AMBIGUOUS_AT_AN_END.test(h) && !UNAMBIGUOUS.test(h)) return AMBIGUOUS_ALONE.test(h) ? 'sure' : 'listed';
-  if (SURE_LAST.test(h) || SURE_LISTED.test(h) || (/pass[ -]?(?:word|code)/i.test(h) && /log-?ins?$/i.test(h)) || (PLURAL_FIRST.test(h) && isTheLabel(h))) return 'sure';
+  if (SURE_LAST.test(h) || SURE_LISTED.test(h) || (/pass[ -]?(?:word|code)/i.test(h) && /log-?ins?$/i.test(h)) || (PLURAL_FIRST.test(h) && isTheLabel(h)) || loginList(h)) return 'sure';
   if (CODE_LAST.test(h)) return 'code';
   return PLURAL_FIRST.test(h) ? 'listed' : undefined;
 }
@@ -351,8 +363,11 @@ export function leadLabel(line: string): LabelTier | undefined {
 }
 
 // ---- where a label ends --------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+/** In what was carried from above a passage: the cut between two passages, counted here as a blank line (0.14.0 did not see it: released-rules.ts). */
+export const CUT = '\u0002';
 /** WHAT A LABEL COVERS. `level` 0 = the block a lead-in (or a label that ends its line) introduces; 1 to 6 = the section of a heading of that depth. The rest is the block's shape, learned from its first entry. */
-export interface Block { level: number; /** true = list items; false = plain lines */ list?: boolean; /** plain or listed `name: value` lines */ named?: boolean; /** how many words the last name had */ words?: number; /** the first word of the last entry */ first?: string; blank?: boolean; table?: boolean; /** sentences before the first entry */ intro?: number }
+export interface Block { level: number; /** true = list items; false = plain lines */ list?: boolean; /** plain or listed `name: value` lines */ named?: boolean; /** how many words the last name had */ words?: number; /** the first word of the last entry */ first?: string; blank?: boolean; table?: boolean; /** sentences before the first entry */ intro?: number;
+  /** an entry has been read */ seen?: boolean; /** a blank line stood above the first entry */ spaced?: boolean; /** two entries stood with no blank line between them */ tight?: boolean; /** the last line that led on was a group line */ grouped?: boolean }
 const HEADING_LINE = /^[ \t]{0,3}(#{1,6})[ \t]/;
 const FENCE = /^[ \t]{0,3}(?:\x60{3}|~{3})/;
 /** (walked from the end: a pattern anchored at the end retries from every place of a long run of dots) */
@@ -378,7 +393,7 @@ const NOTE_DELIMITER = /,(?=[ \t]|$)|;| #| \/\/| [-–—] | \/ |->|=>|→|:|=|\
 const STRONG_SYMBOL = /[!@#$%^&*+=?~{}\\£€§]/;
 const JOINED_GROUPS = /^[A-Za-z0-9]+(?:[-._:\/][A-Za-z0-9]+)+$/;
 const NOT_STRONG = /:\/\/|\]\(|^[.~]?\/|^~|^[A-Za-z]:\\|^\\\\|^www\.|^-|^[A-Za-z_][\w.-]*=|^[\w.+-]+@[\w-]+(?:\.[\w-]+)+$|\.(?:txt|md|pdf|docx?|xlsx?|pptx?|csv|json|ya?ml|xml|ini|cfg|conf|log|zip|png|jpe?g|exe|dll|sh|py|js|ts|html?)$/i;
-function strongSecret(v: string): boolean {
+export function strongSecret(v: string): boolean {
   if (v.length < 8 || Number(/[a-z]/.test(v) && /[A-Z]/.test(v)) + Number(/\d/.test(v)) + Number(STRONG_SYMBOL.test(v)) < 2) return false;
   return !(JOINED_GROUPS.test(v) || NOT_STRONG.test(v) || DATE_OR_TIME.test(v) || BLANK.test(v) || PLACEHOLDER_VALUE.test(v) || VARIABLE_NAME.test(v) || CODE_TEXT.test(v));
 }
@@ -526,7 +541,8 @@ function groupedList(b: Block, next: string): boolean {
  *  A lead-in's block ends at a heading, at another lead-in line, at a sentence (one that is not an item of the list), or where the shape changes (list items, then a line that is none; plain `name: value` lines, then a blank line and a line of another form).
  *  A heading's section ends at a heading of the same or a higher level; there too another lead-in line starts its own block. An entry left blank ("HMI panel 3:") is no lead-in, and neither is a group line ("Hall 2:")
  *  followed by items of the same form. THIS IS THE SURE SCOPE ONLY: beyond it, up to the next heading, a value with a secret's shape is still `secret.listed` (underLabel). */
-export function endsBlock(b: Block, line: string, next: () => string): boolean {
+export function endsBlock(b: Block, line: string, next: () => string, paragraph?: () => readonly string[]): boolean {
+  if (line === CUT) { b.blank = true; return false; }
   if (!line.trim()) { b.blank = true; return false; }
   const h = HEADING_LINE.exec(line);
   if (h) { if (b.level === 0 || h[1]!.length <= b.level) return true; delete b.list; delete b.named; delete b.first; b.blank = false; return false; }
@@ -534,25 +550,54 @@ export function endsBlock(b: Block, line: string, next: () => string): boolean {
   if (line.trimStart().startsWith('|')) { if (b.level === 0) { if (b.list !== undefined) return true; b.table = true; } return false; }
   const item = LIST_ITEM.test(line); const word = firstWord(line);
   if (leadInLine(line)) {
-    if (boldTitle(line) === undefined && ((item && b.list !== false) || (word !== '' && (word === b.first || word === firstWord(next()))))) { b.blank = false; return false; }
-    if (leadLabel(line) === undefined && groupedList(b, next())) { b.blank = false; return false; }
+    if (boldTitle(line) === undefined && ((item && b.list !== false) || (word !== '' && (word === b.first || word === firstWord(next()))))) { b.blank = false; b.grouped = true; return false; }
+    if (leadLabel(line) === undefined && groupedList(b, next())) { b.blank = false; b.grouped = true; return false; }
     return true;
   }
   const body = bodyOf(line);
   if (b.level === 0) {
     if (b.table) return true;
+    // A BLANK LINE ENDS THE SURE SCOPE of the entries a lead-in introduces (what follows is in the label's reach). A list's items stay one list; a bare token goes on in a block of bare tokens; and a paragraph that is
+    // itself a list of entries, or holds a strong secret after a name, is a further part of the list (`furtherList`). Where blank lines also part the entries from each other (every paragraph of a Word file) or a group line was the last to lead on, a blank line says nothing.
+    if (b.blank && b.seen && b.list !== true) {
+      const bare = !b.named && !/\s/.test(body);
+      if (b.grouped || (b.spaced && !b.tight) ? b.list === false && !(bare || separatorAt(body) > 0) : !(bare || (valueStart(body) !== undefined && furtherList(paragraph?.() ?? [line])))) return true;   // (a further list begins with a name: "Stores and yard" does not)
+    }
     if (!(item && b.list !== false) && !isEntry(body) && isProse(line, body)) {
       // (a `name: value` line directly under plain entries of the same form is an entry, also when it ends in a full stop: "PLC: admin / x, spare unit.")
       const named = !b.blank && separatorAt(body) > 0;
-      if (named && b.list === false && b.named && (word === b.first || nameWords(body) === b.words)) { b.first = word; return false; }
+      if (named && b.list === false && b.named && (word === b.first || nameWords(body) === b.words)) { b.first = word; b.tight = true; return false; }
       if (b.list !== undefined) return true; b.intro = (b.intro ?? 0) + 1; return b.intro > 2 && !(named && nameWords(body) <= 4);
     }
     if (b.list === true && !item && !/^[ \t]{2,}\S/.test(line)) return true;
-    if (b.list === false && b.blank && !(separatorAt(body) > 0 || (!b.named && !/\s/.test(body)))) return true;
   }
-  if (item || separatorAt(body) > 0 || !/\s/.test(body) || isEntry(body)) { if (b.list === undefined) { b.list = item; b.named = separatorAt(body) > 0; } b.first = word; if (separatorAt(body) > 0) b.words = nameWords(body); }
+  const learned = item || separatorAt(body) > 0 || !/\s/.test(body) || isEntry(body);
+  if (learned) { if (b.list === undefined) { b.list = item; b.named = separatorAt(body) > 0; } b.first = word; if (separatorAt(body) > 0) b.words = nameWords(body); }
+  if (learned || valueStart(body) !== undefined) { if (!b.seen) { b.seen = true; if (b.blank) b.spaced = true; } else if (!b.blank) b.tight = true; b.grouped = false; }
   b.blank = false;
   return false;
+}
+/** IS THE PARAGRAPH after a blank line a further part of the list? Yes when a line of it has a strong secret after its name, or when it is a list itself: two lines and more, each a name and ONE value (or `user / value`,
+ *  or a bare token), none of them a mail address or a `+` telephone number. A single ordinary line ("Contact: ...", "Owner: J. Smith") is not. */
+function furtherList(lines: readonly string[]): boolean {
+  let entries = 0; let other = false;
+  for (const line of lines) {
+    const body = bodyOf(line); if (!body) continue;
+    const at = valueStart(body); const value = at === undefined ? body : body.slice(at).trim();
+    // (a telephone number written unbroken is no strong secret)
+    if (at !== undefined && strongPieces(body, at).some((p) => !/^\+?[\d().-]+$/.test(p.value))) return true;
+    if (/^(?:[^\s\/|]+[ \t]+[\/|][ \t]+)?[^\s]+$/.test(value) && !/@[\w-]+\.[\w.-]+[,.;]?$|^\+[\d().\/-]+$/.test(value)) entries++; else other = true;
+  }
+  return entries >= 2 && !other;
+}
+/** The lines of the paragraph that begins at `at`: up to a blank line or a heading; `most` = how many characters on it looks (no more than a passage holds, for a question about the paragraph). */
+function paragraphAt(text: string, at: number, most = 4000): string[] {
+  const out: string[] = [];
+  for (let from = at; from < text.length && from < at + most;) {
+    const nl = text.indexOf('\n', from); const stop = nl < 0 ? text.length : nl; const line = text.slice(from, stop);
+    if (!line.trim() || HEADING_LINE.test(line)) break; out.push(line); from = stop + 1;
+  }
+  return out;
 }
 const DATE_OR_TIME = /^(?:\d{1,4}([./-])\d{1,2}\1\d{1,4}|\d{1,2}:\d{2}(?::\d{2})?)$/;
 /** THE LINES UNDER A LABEL, list items, short plain lines and table rows: each `name: value` or `value`, the value being what follows the last `:`, `=` or ` - `, or the whole line when it is one token; in a table, the cells of
@@ -592,17 +637,30 @@ const USER_LIKE = /(?<![A-Za-z])(?:admin|administrator|user\d{0,3}|username|root
 const SETEXT_UNDER = /^[ \t]{0,3}(?:={3,}|-{3,})[ \t]*\r?$/;
 /** Is `line` (with `under` directly below it) a setext heading? Its depth, else 0. */
 export const setextDepth = (line: string, under: string): number => (SETEXT_UNDER.test(under) && line.trim() && !LIST_ITEM.test(line) && !/^[ \t]*[#|>]/.test(line) && !SETEXT_UNDER.test(line) ? (under.includes('=') ? 1 : 2) : 0);
-function underLabel(text: string, from: number, code: boolean, level: number, push: (start: number, end: number, user: boolean) => void, sure: boolean): { found: number; to: number } {
-  let at = from; const block: Block = { level }; const lines = lineReader(text, code, push, sure);
+function underLabel(text: string, from: number, code: boolean, level: number, push: (start: number, end: number, user: boolean) => void, sure: boolean): { found: number; to: number; parted: boolean } {
+  let at = from; let parted = false; const block: Block = { level }; const lines = lineReader(text, code, push, sure);
   const next = (): string => /[^\n]*\S[^\n]*/.exec(text.slice(at, at + 400))?.[0] ?? '';
   while (at < text.length) {
     const nl = text.indexOf('\n', at); const stop = nl < 0 ? text.length : nl; const line = text.slice(at, stop); const lineAt = at; at = stop + 1;
     const depth = setextDepth(line, lineAfter(text, at));
     if (depth && (level === 0 || depth <= level)) { at = lineAt; break; }
-    if (endsBlock(block, line, next)) { at = lineAt; break; }
+    if (endsBlock(block, line, next, () => paragraphAt(text, lineAt))) { at = lineAt; parted = !!block.blank && !!block.seen && !leadInLine(line); break; }
     lines.read(line, lineAt, at);
   }
-  return { found: lines.found(), to: at };
+  return { found: lines.found(), to: at, parted: parted && level === 0 };
+}
+/** THE FIRST PARAGRAPH AFTER THE BLANK LINE that ended a password label's list: on every line with a name and a separator the whole value part, whatever its shape, is `listed`: kept from models, agents and network callers,
+ *  shown to a person. A line with no name and separator is read as the rest of the reach is; so is a row of a table. */
+function firstAfterList(text: string, at: number, push: (start: number, end: number) => void): void {
+  let lineAt = at;
+  for (const line of paragraphAt(text, at, Infinity)) {
+    const mark = LIST_ITEM.exec(line)?.[0] ?? /^[ \t]{0,12}(?:>[ \t]{0,4})?/.exec(line)![0];
+    if (!line.trimStart().startsWith('|') && !leadInLine(line)) {
+      const body = trimTail(line.slice(mark.length)); const part = valueStart(body);
+      if (part !== undefined) for (const p of wholeValue(body, part)) push(lineAt + mark.length + p.start, lineAt + mark.length + p.end);
+    }
+    lineAt += line.length + 1;
+  }
 }
 const lineAfter = (text: string, at: number): string => { const nl = text.indexOf('\n', at); return text.slice(at, nl < 0 ? Math.min(text.length, at + 200) : nl); };
 /** Beyond the sure scope: from there to the next heading (of the label's level or higher; any heading for a lead-in). Returns where it stopped. */
@@ -626,6 +684,7 @@ function walker(text: string, push: (start: number, end: number, found: 'sure' |
     const w = (done[kind] ??= { from: 0, to: 0, found: 0 }); if (from >= w.from && from < w.to) return w.found;
     const code = kind === 'code';
     const u = underLabel(text, from, code, level, (start, end, user) => push(start, end, kind === 'weak' ? (user ? 'sure' : 'listed') : kind === 'keys' ? 'sure' : kind), kind === 'sure'); done[kind] = { from, to: u.to, found: u.found };
+    if (kind === 'sure' && u.parted) firstAfterList(text, u.to, (a, b) => push(a, b, 'listed'));
     // the reach beyond it (what an earlier label of this kind has read already is not read again)
     const r = (reached[kind] ??= { from: 0, to: 0 }); const covered = u.to >= r.from && u.to < r.to; const start = covered ? r.to : u.to;
     const end = inReach(text, start, code, level, (a, b) => push(a, b, 'listed')); reached[kind] = { from: covered ? r.from : start, to: end };
@@ -738,7 +797,7 @@ function labelled(text: string, out: Span[]): void {
     push('password', 'secret.labelled', start, start + v.length);
   });
   // every line that stands as a label over the lines below it: "Passwords for the north hall:", "## Door codes"
-  if (has(/pass|pwd|secret|token|cred|key|code|pin|combination|kennwort|contrase|clave|certif|qualif/i)) each(LABEL_LINE, text, (m) => {
+  if (has(/pass|pwd|secret|token|cred|key|code|pin|combination|kennwort|contrase|clave|certif|qualif|log-?in/i)) each(LABEL_LINE, text, (m) => {
     const line = m[0].replace(/\r$/, ''); const heading = /^[ \t]{0,3}#{1,6}[ \t]+/.exec(line); const tier = heading ? headingLabel(line.slice(heading[0].length).replace(/[ \t#]+$/, '')) : leadLabel(line);
     if (tier === 'sure' || tier === 'code' || tier === 'weak' || tier === 'listed') under(m.index + m[0].length + 1, tier === 'sure' && keyLabel(heading ? line.slice(heading[0].length) : line) ? 'keys' : tier, heading ? heading[0].trim().length : 0);
   });

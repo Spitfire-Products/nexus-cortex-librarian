@@ -38,6 +38,7 @@ export interface Finding {
   end: number;
   /** only for a finding of a policy label */ label?: string;
   /** only for a label that a PROJECT file added: no exception applies to it */ fromProject?: true;
+  /** only for a span kept because 0.14.0 masked it (guard.ts): it is acted on, whatever `actionFor` would say of its rule */ released?: true;
 }
 
 /** Counts by class and kind. */

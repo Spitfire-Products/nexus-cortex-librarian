@@ -3,8 +3,9 @@
 // Copyright (c) 2025-2026 Spitfire Products. See LICENSE and NOTICE.
 /** `guard`: what may pass from a text to a point, and the notice that says what was done. A result holds the safe text, counts and positions; never a matched value. */
 import { actionFor, defaultPolicy, isCodeTier, hostedAllowed, isLocalDestination, STRICTNESS, type Policy } from './policy.js';
-import { RULES_VERSION } from './rules.js';
-import { scan } from './scan.js';
+import { after, RULES_VERSION, strongSecret } from './rules.js';
+import { scan as releasedScan } from './released-scan.js';
+import { AS_RELEASED, scan } from './scan.js';
 import type { Action, ClassCounts, Counts, DataClass, Destination, Finding, Point, PointName, ScanContext } from './types.js';
 
 // ---- the token map ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -50,8 +51,8 @@ export class Tally {
   }
 }
 
-/** The kinds of the second tier of secrets. */
-const CODE_KINDS: readonly string[] = ['access-code', 'pin', 'listed'];
+/** The kinds of the short codes (`listed`, the other kind of the second tier, is counted apart). */
+const CODE_KINDS: readonly string[] = ['access-code', 'pin'];
 
 export interface RedactionNotice { /** null = the built-in defaults */ policyRevision: number | null; rulesVersion: string; masked: ClassCounts; blocked: number; sentence: string }
 
@@ -59,15 +60,16 @@ const many = (n: number, one: string, more: string): string => `${n} ${n === 1 ?
 /** The sentence and the machine object; undefined when nothing was masked or withheld. */
 export function notice(counts: Counts, policy: Policy = defaultPolicy()): RedactionNotice | undefined {
   if (isQuiet(counts)) return undefined;
-  const parts: string[] = []; const kinds = counts.masked.secret ?? {}; const codes = CODE_KINDS.reduce((n, k) => n + (kinds[k] ?? 0), 0); const secrets = totalOf(counts.masked, 'secret') - codes;
-  if (secrets) parts.push(Object.keys(kinds).filter((k) => !CODE_KINDS.includes(k)).every((k) => k === 'password') ? many(secrets, 'password', 'passwords') : many(secrets, 'secret', 'secrets'));
+  const parts: string[] = []; const kinds = counts.masked.secret ?? {}; const codes = CODE_KINDS.reduce((n, k) => n + (kinds[k] ?? 0), 0); const listed = kinds['listed'] ?? 0; const secrets = totalOf(counts.masked, 'secret') - codes - listed;
+  if (secrets) parts.push(Object.keys(kinds).filter((k) => !CODE_KINDS.includes(k) && k !== 'listed').every((k) => k === 'password') ? many(secrets, 'password', 'passwords') : many(secrets, 'secret', 'secrets'));
+  // what only stands in a label's reach is no password: it is counted apart, by the line
+  if (listed) parts.push(`${many(listed, 'line', 'lines')} listed under a passwords label`);
   const personal = totalOf(counts.masked, 'personal'); if (personal) parts.push(many(personal, 'personal detail', 'personal details'));
   const sensitive = totalOf(counts.masked, 'sensitive'); if (sensitive) parts.push(many(sensitive, 'sensitive item', 'sensitive items'));
   const clauses: string[] = [];
   // the short codes are shown to a person: the sentence says they were kept from models
-  const listed = kinds['listed'] ?? 0;
-  if (codes) clauses.push(`${[...(codes - listed ? [many(codes - listed, 'access code', 'access codes')] : []), ...(listed ? [many(listed, 'listed value', 'listed values')] : [])].join(' and ')} ${codes === 1 ? 'was' : 'were'} masked for models`);
-  if (parts.length) clauses.push(`${parts.length > 1 ? parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1] : parts[0]} ${secrets + personal + sensitive === 1 ? 'was' : 'were'} masked`);
+  if (codes) clauses.push(`${many(codes, 'access code', 'access codes')} ${codes === 1 ? 'was' : 'were'} masked for models`);
+  if (parts.length) clauses.push(`${parts.length > 1 ? parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1] : parts[0]} ${secrets + listed + personal + sensitive === 1 ? 'was' : 'were'} masked`);
   if (counts.blocked) clauses.push(`${many(counts.blocked, 'passage', 'passages')} ${counts.blocked === 1 ? 'was' : 'were'} withheld`);
   const rev = policy.revision === null ? 'built-in policy' : `policy revision ${policy.revision}`;
   return { policyRevision: policy.revision, rulesVersion: RULES_VERSION, masked: counts.masked, blocked: counts.blocked, sentence: `${clauses.join(' and ')} (${rev}).` };
@@ -92,6 +94,46 @@ export function resolvePoint(policy: Policy, point: Point, destination: Destinat
 }
 
 const SEVERITY: Record<DataClass, number> = { secret: 3, personal: 2, sensitive: 1 };
+/** A LISTED value, one that only stands in a label's reach, which is nothing but personal details is those details ("Contact: <mail>" keeps its own kind): each `secret.listed` finding whose letters and digits all stand inside
+ *  personal details is left out. `due` holds only what is acted on HERE: where the personal detail may pass (a listed local model), the listed mask stays, so nothing passes that the listed rule keeps back. */
+function dropPersonalListed<X extends { f: Finding }>(text: string, due: X[]): X[] {
+  if (!due.some((x) => x.f.rule === 'secret.listed')) return due;
+  const spans: Array<[number, number]> = [];   // the personal details, joined where they overlap
+  for (const { f } of due.filter((x) => x.f.class === 'personal' && x.f.rule.startsWith('personal.')).sort((a, b) => a.f.start - b.f.start)) {
+    const last = spans[spans.length - 1]; if (last && f.start <= last[1]) last[1] = Math.max(last[1], f.end); else spans.push([f.start, f.end]);
+  }
+  if (!spans.length) return due;
+  const ends = spans.map((s) => s[1]); const other = /[\p{L}\p{N}]/u;
+  return due.filter(({ f }) => {
+    if (f.rule !== 'secret.listed') return true;
+    let at = f.start; let i = after(ends, f.start); if (i >= spans.length || spans[i]![0] >= f.end) return true;
+    for (; i < spans.length && spans[i]![0] < f.end; i++) { if (other.test(text.slice(at, Math.max(at, spans[i]![0])))) return true; at = spans[i]![1]; }
+    return other.test(text.slice(at, Math.max(at, f.end)));
+  });
+}
+/** A finding with what happens to it here. */
+interface Acted { f: Finding; a: Action; hidden: boolean }
+/** Is a finding wholly inside these (joined where they overlap)? */
+function insideOf(spans: readonly Acted[]): (f: Finding) => boolean {
+  const joined: Array<[number, number]> = [];
+  for (const { f } of [...spans].sort((a, b) => a.f.start - b.f.start)) { const last = joined[joined.length - 1]; if (last && f.start <= last[1]) last[1] = Math.max(last[1], f.end); else joined.push([f.start, f.end]); }
+  const ends = joined.map((s) => s[1]);
+  return (f) => { const s = joined[after(ends, f.end - 1)]; return !!s && s[0] <= f.start; };
+}
+/** WHAT 0.14.0 MASKED HERE AND THIS READING LEAVES IN CLEAR (`was` = its findings acted on at this point, `acted` = this reading's). For every point but a person at the command line each such span is added, whatever its
+ *  kind: a secret as `secret.listed`, a personal or sensitive one as it was. So the characters masked are those of this reading AND those of 0.14.0: nothing removes one afterwards. At the command line only ONE STRONG
+ *  SECRET that 0.14.0 took as labelled is added (no person is shown a strong password that 0.14.0 hid; the rest is what a person gets back in this version). */
+function keptFromReleased(text: string, at: PointName, acted: readonly Acted[], was: readonly Acted[]): Acted[] {
+  if (at === 'terminal') {
+    const sure = insideOf(acted.filter((x) => !isCodeTier(x.f.rule)));
+    // (a telephone number written unbroken is no strong secret)
+    return was.filter(({ f }) => { const v = text.slice(f.start, f.end); return f.rule === 'secret.labelled' && !/\s/.test(v) && !/^\+?[\d().-]+$/.test(v) && strongSecret(v) && !sure(f); }).map((x) => ({ ...x, f: { ...x.f, released: true as const } }));
+  }
+  const masked = insideOf(acted);
+  return was.filter((x) => !masked(x.f)).map((x) => (x.f.class !== 'secret' ? { ...x, f: { ...x.f, released: true as const } }
+    // (a sure secret of 0.14.0 keeps having no way back through a token)
+    : { a: x.a, hidden: x.hidden || !isCodeTier(x.f.rule), f: { ...x.f, kind: 'listed', rule: 'secret.listed', released: true as const } }));
+}
 const placeholderKind = (kind: string): string => kind.replace(/[\[\]\n]/g, ' ');
 
 export function guard(text: string, point: Point, destination: Destination | undefined, role: string | undefined, context: ScanContext = {}, options: GuardOptions = {}): GuardResult {
@@ -103,10 +145,17 @@ export function guard(text: string, point: Point, destination: Destination | und
 
   const findings = scan(text, context, { policy });
   const reader = options.reader && { at: resolvePoint(policy, options.reader.point, undefined), role: options.reader.role };
-  const acted = findings.map((f) => {
+  const judge = (f: Finding): Acted => {
     const a = actionFor(policy, at, f, context, role, options.now); const hidden = !!reader && actionFor(policy, reader.at, f, context, reader.role, options.now) !== 'allow';
     return { f, a: hidden && a === 'allow' ? ('mask' as Action) : a, hidden };
-  }).filter((x) => x.a !== 'allow');
+  };
+  const own = dropPersonalListed(text, findings.map(judge).filter((x) => x.a !== 'allow'));
+  // THE UNION with 0.14.0's reading, run as 0.14.0 ran it (its own rules, its own carried context), on every text
+  const mark = context.above?.indexOf(AS_RELEASED) ?? -1; const { above, ...rest } = context; const old = mark < 0 ? above : above!.slice(mark + 1) || undefined;
+  const was = releasedScan(text, { ...rest, ...(old !== undefined ? { above: old } : {}) }, { policy }).map(judge).filter((x) => x.a !== 'allow');
+  const added = keptFromReleased(text, at, own, was);
+  const acted = added.length ? [...own, ...added].sort((a, b) => a.f.start - b.f.start || b.f.end - a.f.end) : own;
+  if (added.length) findings.push(...added.map((x) => x.f));
   const counts = emptyCounts();
   const hard = acted.filter((x) => x.a === 'block' || x.a === 'refuse').sort((a, b) => STRICTNESS[b.a] - STRICTNESS[a.a] || SEVERITY[b.f.class] - SEVERITY[a.f.class])[0];
   if (hard?.a === 'refuse') return refuse(`a ${hard.f.class} item (rule ${hard.f.rule}) may not pass here`, findings);
@@ -118,14 +167,14 @@ export function guard(text: string, point: Point, destination: Destination | und
     const last = clusters[clusters.length - 1];
     if (last && x.f.start < last.end) { last.end = Math.max(last.end, x.f.end); last.members.push(x); } else clusters.push({ start: x.f.start, end: x.f.end, members: [x] });
   }
-  let out = ''; let from = 0; let used: Action = 'allow';
+  let out = ''; let from = 0; let used: Action = 'allow'; let listedLine = -2;   // (listed values are counted by the LINE: the notice says how many lines)
   for (const c of clusters) {
     const lead = [...c.members].sort((a, b) => SEVERITY[b.f.class] - SEVERITY[a.f.class] || Number(isCodeTier(a.f.rule)) - Number(isCodeTier(b.f.rule)) || (b.f.end - b.f.start) - (a.f.end - a.f.start))[0]!;
     const cls = lead.f.class; const kind = placeholderKind(lead.f.kind);
     // on the way to a model, what a person may see can be mapped back: personal details and short codes. A sure secret has no way back
     const tokenise = !!options.tokens && (at === 'hosted' || at === 'local') && !c.members.some((m) => m.hidden) && (c.members.every((m) => m.f.class === 'personal') || c.members.every((m) => isCodeTier(m.f.rule)));
     out += text.slice(from, c.start) + (tokenise ? options.tokens!.tokenFor(kind, text.slice(c.start, c.end), cls) : `[${cls.toUpperCase()}:${kind}]`); from = c.end;
-    bump(counts.masked, cls, kind, 1); used = tokenise ? 'tokenise' : used === 'tokenise' ? used : 'mask';
+    const line = kind === 'listed' ? text.lastIndexOf('\n', c.start) : -2; if (kind !== 'listed' || line !== listedLine) bump(counts.masked, cls, kind, 1); if (kind === 'listed') listedLine = line; used = tokenise ? 'tokenise' : used === 'tokenise' ? used : 'mask';
   }
   return { text: out + text.slice(from), action: used, point: at, counts, findings, restore };
 }

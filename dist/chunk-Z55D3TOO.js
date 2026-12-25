@@ -10,7 +10,7 @@ import {
   pageReadReport,
   pdfCopyReport,
   probeVisionReport
-} from "./chunk-DCT5T4MM.js";
+} from "./chunk-SYFIYVQH.js";
 import {
   DEFAULT_LOAD_TIMEOUT_MS,
   DEFAULT_WORD_DEPTH,
@@ -68,7 +68,7 @@ import {
   storeRoot,
   toEmbedError,
   withPool
-} from "./chunk-O776MWHL.js";
+} from "./chunk-EKEQS6MP.js";
 import {
   DEFAULT_FIELD_NAMES,
   LEGACY_SETUP_EXTENSIONS,
@@ -1089,4 +1089,4 @@ export {
   documentsCsv,
   formatDocuments
 };
-//# sourceMappingURL=chunk-CAM7YXQC.js.map
+//# sourceMappingURL=chunk-Z55D3TOO.js.map

@@ -6,8 +6,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  actionFor, defaultPolicy, guard, headerClass, isQuiet, normalizeHeader, notice, Tally,
-  type DataClass, type Destination, type GuardResult, type Point, type Policy, type RedactionNotice, type ScanContext, type TokenMap,
+  actionFor, buildPolicy, defaultPolicy, guard, headerClass, invalidPolicy, isQuiet, normalizeHeader, notice, policyProblems, Tally,
+  type DataClass, type Destination, type GuardResult, type Point, type Policy, type PolicyFile, type RedactionNotice, type ScanContext, type TokenMap,
 } from './redact/index.js';
 import { loadPolicy } from './redact/node.js';
 import { resolveMetadata } from './metaConfig.js';
@@ -118,7 +118,7 @@ export function maskedSpans(g: Guarding, reader: Reader, text: string, context: 
   if (off || !text) return [];
   const r = guard(text, reader.point, undefined, reader.role, context, { policy: g.policy });
   if (r.action === 'refuse') return [{ start: 0, end: text.length, value: text, class: 'secret', kind: 'withheld' }];
-  return r.findings.filter((f) => actionFor(g.policy, reader.point, f, context, reader.role) !== 'allow').map((f) => ({ start: f.start, end: f.end, value: text.slice(f.start, f.end), class: f.class, kind: f.kind }));
+  return r.findings.filter((f) => f.released === true || actionFor(g.policy, reader.point, f, context, reader.role) !== 'allow').map((f) => ({ start: f.start, end: f.end, value: text.slice(f.start, f.end), class: f.class, kind: f.kind }));
 }
 
 /** The labels a metadata field is read under, by its name. */
@@ -204,6 +204,24 @@ export function maskPassage(g: Guarding, who: Who, passage: PassageParts, contex
   const text = one(passage.text, context);
   const heading = passage.heading ? passage.heading.split(' › ').map((part) => one(part, beside(context))).join(' › ') : '';
   return { heading, text, ...(blocked ? { blocked } : {}), ...(refused !== undefined ? { refused } : {}) };
+}
+
+export interface RedactTextOptions {
+  /** who the text goes to: `agent` (a program that hands it to a hosted model), `terminal` (a person reading), `person` (a key holder over HTTP, with its `role`) */ reader: Reader;
+  /** what stands above the text: its heading (or heading path, `A › B`) and the name of its file */ context?: { heading?: string; fileName?: string };
+  /** a policy as its file holds it (`nexus.redaction-policy/1`), used INSTEAD of the policy files; unset = the policy the librarian reads */ policy?: PolicyFile;
+}
+/** `text` = what this reader may see ('' when it may not see the text at all); `redaction` only when something was masked or withheld. */
+export interface RedactedText { text: string; redaction?: RedactionNotice }
+/** THE RULES FOR A TEXT THE CALLER RENDERS ITSELF (a page that shows a document, a check before a text is sent to a hosted model): `maskPassage` on that text, with the same context, reader and notice. The heading
+ *  labels what stands under it and is not part of the result. */
+export function redactText(text: string, options: RedactTextOptions): RedactedText {
+  const { reader, context, policy } = options;
+  const problems = policy === undefined ? [] : policyProblems(policy);
+  const g: Guarding = policy === undefined ? guarding() : { policy: problems.length ? invalidPolicy(problems[0]!) : buildPolicy(policy), tally: new Tally() };
+  const m = maskPassage(g, reader, { text }, passageContext({ library: '', path: context?.fileName ?? '', ...(context?.heading ? { heading: context.heading } : {}) }), 'redactText');
+  const redaction = noticeOf(g);
+  return { text: m.blocked ? '' : m.text, ...(redaction ? { redaction } : {}) };
 }
 
 /** The citation of an extracted document, composed from parts that have passed the guard (the file's path, the heading trail, the sheet): undefined for a passage without one. */

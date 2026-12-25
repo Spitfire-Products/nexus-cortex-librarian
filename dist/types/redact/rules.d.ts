@@ -21,6 +21,8 @@ export declare function headingLabel(heading: string): Exclude<LabelTier, 'perso
 export declare const leadInLine: (line: string) => boolean;
 /** What a lead-in line names; undefined = nothing that is masked (or not a lead-in). */
 export declare function leadLabel(line: string): LabelTier | undefined;
+/** In what was carried from above a passage: the cut between two passages, counted here as a blank line (0.14.0 did not see it: released-rules.ts). */
+export declare const CUT = "\u0002";
 /** WHAT A LABEL COVERS. `level` 0 = the block a lead-in (or a label that ends its line) introduces; 1 to 6 = the section of a heading of that depth. The rest is the block's shape, learned from its first entry. */
 export interface Block {
     level: number; /** true = list items; false = plain lines */
@@ -31,13 +33,18 @@ export interface Block {
     blank?: boolean;
     table?: boolean; /** sentences before the first entry */
     intro?: number;
+    /** an entry has been read */ seen?: boolean; /** a blank line stood above the first entry */
+    spaced?: boolean; /** two entries stood with no blank line between them */
+    tight?: boolean; /** the last line that led on was a group line */
+    grouped?: boolean;
 }
 export declare const firstWord: (line: string) => string;
+export declare function strongSecret(v: string): boolean;
 /** Does this line end what the label covers for sure? (The block's shape is learned on the way.) `next` = the next line that holds anything.
  *  A lead-in's block ends at a heading, at another lead-in line, at a sentence (one that is not an item of the list), or where the shape changes (list items, then a line that is none; plain `name: value` lines, then a blank line and a line of another form).
  *  A heading's section ends at a heading of the same or a higher level; there too another lead-in line starts its own block. An entry left blank ("HMI panel 3:") is no lead-in, and neither is a group line ("Hall 2:")
  *  followed by items of the same form. THIS IS THE SURE SCOPE ONLY: beyond it, up to the next heading, a value with a secret's shape is still `secret.listed` (underLabel). */
-export declare function endsBlock(b: Block, line: string, next: () => string): boolean;
+export declare function endsBlock(b: Block, line: string, next: () => string, paragraph?: () => readonly string[]): boolean;
 /** Is `line` (with `under` directly below it) a setext heading? Its depth, else 0. */
 export declare const setextDepth: (line: string, under: string) => number;
 /** The cells of one pipe-table line with their offsets in the line (trimmed). An escaped pipe stays inside its cell. */

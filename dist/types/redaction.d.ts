@@ -1,4 +1,4 @@
-import { Tally, type DataClass, type Destination, type Policy, type RedactionNotice, type ScanContext, type TokenMap } from './redact/index.js';
+import { Tally, type DataClass, type Destination, type Policy, type PolicyFile, type RedactionNotice, type ScanContext, type TokenMap } from './redact/index.js';
 import type { CorpusConfig, LibrarianConfig } from './config.js';
 import type { Hit } from './retrieve.js';
 import { ABOVE } from './carry.js';
@@ -110,6 +110,22 @@ export interface MaskedPassage {
 /** WHAT IS MASKED IN A PASSAGE, for a reader or for a model: the ONE function every route calls (index-time embedding, rerank, the answer model, MCP, HTTP, the command line), with the context of `passageContext`. The text is
  *  guarded with everything that stands above it; the heading is guarded as a heading, its own words only, one trail part at a time. */
 export declare function maskPassage(g: Guarding, who: Who, passage: PassageParts, context: ScanContext, source: string, tokens?: TokenMap): MaskedPassage;
+export interface RedactTextOptions {
+    /** who the text goes to: `agent` (a program that hands it to a hosted model), `terminal` (a person reading), `person` (a key holder over HTTP, with its `role`) */ reader: Reader;
+    /** what stands above the text: its heading (or heading path, `A › B`) and the name of its file */ context?: {
+        heading?: string;
+        fileName?: string;
+    };
+    /** a policy as its file holds it (`nexus.redaction-policy/1`), used INSTEAD of the policy files; unset = the policy the librarian reads */ policy?: PolicyFile;
+}
+/** `text` = what this reader may see ('' when it may not see the text at all); `redaction` only when something was masked or withheld. */
+export interface RedactedText {
+    text: string;
+    redaction?: RedactionNotice;
+}
+/** THE RULES FOR A TEXT THE CALLER RENDERS ITSELF (a page that shows a document, a check before a text is sent to a hosted model): `maskPassage` on that text, with the same context, reader and notice. The heading
+ *  labels what stands under it and is not part of the result. */
+export declare function redactText(text: string, options: RedactTextOptions): RedactedText;
 /** The citation of an extracted document, composed from parts that have passed the guard (the file's path, the heading trail, the sheet): undefined for a passage without one. */
 export declare function guardedCite(g: Guarding, who: Who, h: Pick<Hit, 'rel' | 'loc' | 'cite'>, context: ScanContext, source: string, tokens?: TokenMap): {
     cite: string;

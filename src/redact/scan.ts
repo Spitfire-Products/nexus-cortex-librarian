@@ -55,11 +55,15 @@ const PLACEHOLDER = /\[(?:SECRET|PERSONAL|SENSITIVE|BLOCKED):[^\]\n]{0,120}\]/g;
 
 export interface ScanOptions { policy?: Policy }
 
+/** `context.above` of a passage cut from a file holds this mark, then what 0.14.0 put above the same passage, when the two differ (guard.ts reads that one as 0.14.0 did). */
+export const AS_RELEASED = '\u0003';
+
 /** Every finding in a text, by position. A placeholder a mask left behind is never found again. */
 export function scan(text: string, context: ScanContext = {}, options: ScanOptions = {}): Finding[] {
   const policy = options.policy ?? defaultPolicy();
   const labels = policy.labels.filter((l) => inScope(l, context));
   // WHAT STOOD ABOVE is read with the text: the heading that labels everything under it, a lead-in or a table header the passage was cut from. Only what is found IN the text is kept, at its place in the text.
+  const mark = context.above?.indexOf(AS_RELEASED) ?? -1; if (mark >= 0) context = { ...context, above: context.above!.slice(0, mark) };
   const whole = text; const above = context.column === undefined ? withAbove(context, text) : undefined; if (above) text = above.text;
   // an unbroken card number stands under a card column (structure), next to a card word, or it is not taken for one (rules.ts)
   const table = /[|,;\t]/.test(text); const cardHeader = (h: string): boolean => cardHeaders().has(h);

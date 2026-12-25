@@ -5,5 +5,6 @@
 import type { Chunk } from './chunk.js';
 /** The symbol under which a hit carries it (a symbol: no output, no JSON and no comparison of the public fields changes). */
 export declare const ABOVE: unique symbol;
-/** `chunks`: the library's passages in the order the index holds them (file by file, top to bottom). undefined = nothing above matters. */
+/** `chunks`: the library's passages in the order the index holds them (file by file, top to bottom). undefined = nothing above matters. Where 0.14.0 put something else above the passage (releasedCarry.ts), that follows
+ *  the mark `AS_RELEASED`, so that what it masked for a model stays masked (the rules' guard.ts). */
 export declare function aboveOf(chunks: Chunk[], chunk: Chunk): string | undefined;
