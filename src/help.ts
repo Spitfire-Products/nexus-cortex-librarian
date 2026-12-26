@@ -22,6 +22,7 @@ Ask:
   search <query> [-k N]       nexus-librarian search "lockout tagout" -k 5                  passages only
       options: --corpus <id> (one library), --all (every library, whatever the directory), --json,
                --meta key=value (only documents whose metadata matches), --per-document <n> [--dedupe stem|document] (up to n passages of each document; Manual.docx and Manual.pdf count once with stem),
+               --all-copies (search only: list a text file and its PDF copy both; without it one document is listed once),
                --reader agent|person (who reads the output; default a person. An agent gets secrets and personal details masked and nothing of a "sensitive" library; a nexus-cortex harness agent is always an agent)
 
 Look:

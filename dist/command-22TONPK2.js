@@ -1,13 +1,13 @@
 import {
   CONTRACT_VERSION,
   createLibrarian
-} from "./chunk-MTEVSUZW.js";
+} from "./chunk-BCPHOX5U.js";
 import {
   libraryStatus
-} from "./chunk-OE63S46S.js";
+} from "./chunk-FFSZQ7HT.js";
 import {
   VERSION
-} from "./chunk-ICZLIJCG.js";
+} from "./chunk-EZ4H2EO3.js";
 import "./chunk-3X6XY3NN.js";
 import {
   LibrarianError,
@@ -18,7 +18,7 @@ import {
   noticeOf,
   redactStrings,
   storeRoot
-} from "./chunk-SAN72JPH.js";
+} from "./chunk-LMXCZCGL.js";
 import "./chunk-RRHMZRWC.js";
 import "./chunk-GWO4SI2K.js";
 import "./chunk-DX5GXZY6.js";
@@ -531,6 +531,7 @@ function parseParams(src, limits, wantAnswer) {
     p.dedupe = src["dedupe"];
   }
   if (src["perDocument"] !== void 0) p.perDocument = asInt(src["perDocument"], "perDocument", limits.maxK);
+  if (src["allCopies"] !== void 0) p.allCopies = asFlag(src["allCopies"], "allCopies");
   if (src["lexical"] !== void 0) p.lexical = asFlag(src["lexical"], "lexical");
   if (!wantAnswer && src["answer"] !== void 0) p.answer = asFlag(src["answer"], "answer");
   if (src["mode"] !== void 0) {
@@ -617,7 +618,7 @@ function createHttpServer(o) {
     } catch {
     }
     const token = tokens.issue({ kid: key.id, library: h.corpus, rel: h.rel, cite: h.cite, heading: h.heading, ...target.headingPath ? { headingPath: target.headingPath } : {}, start: h.start, end: h.end, ...h.loc?.page !== void 0 ? { page: h.loc.page } : {}, ...h.loc?.pageEnd !== void 0 ? { pageEnd: h.loc.pageEnd } : {}, ...h.loc?.sheet !== void 0 ? { sheet: h.loc.sheet } : {}, ...h.loc?.range !== void 0 ? { range: h.loc.range } : {}, hint: scrub(hint, cfg), text: h.text });
-    return { n: h.n, library: h.corpus, rel: h.rel, docKey: h.docKey, heading: h.heading, start: h.start, end: h.end, text: h.text, score: h.score, via: h.via, cover: h.cover, cite: h.cite, ...h.loc ? { loc: locOf(h.loc) } : {}, open: { token, hint: scrub(hint, cfg), ...target.page !== void 0 ? { page: target.page } : {}, ...target.sheet !== void 0 ? { sheet: target.sheet } : {}, ...target.range !== void 0 ? { range: target.range } : {}, ...target.kind ? { kind: target.kind } : {} }, ...h.alsoIn ? { alsoIn: h.alsoIn } : {}, ...h.rerankScore !== void 0 ? { rerankScore: h.rerankScore } : {} };
+    return { n: h.n, library: h.corpus, rel: h.rel, docKey: h.docKey, heading: h.heading, start: h.start, end: h.end, text: h.text, score: h.score, via: h.via, cover: h.cover, cite: h.cite, ...h.copies?.length ? { copies: h.copies } : {}, ...h.loc ? { loc: locOf(h.loc) } : {}, open: { token, hint: scrub(hint, cfg), ...target.page !== void 0 ? { page: target.page } : {}, ...target.sheet !== void 0 ? { sheet: target.sheet } : {}, ...target.range !== void 0 ? { range: target.range } : {}, ...target.kind ? { kind: target.kind } : {} }, ...h.alsoIn ? { alsoIn: h.alsoIn } : {}, ...h.rerankScore !== void 0 ? { rerankScore: h.rerankScore } : {} };
   };
   const hostedResult = (h) => {
     const rel = String(h["rel"]);
@@ -640,7 +641,7 @@ function createHttpServer(o) {
   const doSearch = async (key, p, withAnswer) => {
     const t0 = now();
     const { lib, cfg } = librarianFor(key, p.extractive);
-    const opts = { ...p.k ? { k: p.k } : {}, ...p.library ? { corpus: p.library } : {}, ...p.dedupe ? { dedupe: p.dedupe } : {}, ...p.perDocument ? { perDocument: p.perDocument } : {}, ...p.lexical ? { lexical: true } : {} };
+    const opts = { ...p.k ? { k: p.k } : {}, ...p.library ? { corpus: p.library } : {}, ...p.dedupe ? { dedupe: p.dedupe } : {}, ...p.perDocument ? { perDocument: p.perDocument } : {}, ...p.allCopies ? { allCopies: true } : {}, ...p.lexical ? { lexical: true } : {} };
     const common = { query: p.query, library: p.library ?? null, corpus: p.library ?? null, corpora: [...key.libraries] };
     if (!withAnswer) {
       const r2 = await lib.search(p.query, opts);
@@ -1040,4 +1041,4 @@ export {
   looseKeyFileMode,
   runHttpCommand
 };
-//# sourceMappingURL=command-GYMLC7E3.js.map
+//# sourceMappingURL=command-22TONPK2.js.map

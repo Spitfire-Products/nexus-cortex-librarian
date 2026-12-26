@@ -14,7 +14,8 @@ export interface Hit {
     n: number;
     corpus: string;
     file: string;
-    rel: string;
+    rel: string; /** only in a search result list: the PDF copies of this text file that are not listed again (copies.ts) */
+    copies?: string[];
     heading: string;
     start: number;
     end: number;

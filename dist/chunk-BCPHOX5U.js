@@ -4,15 +4,16 @@ import {
   libraryStatus,
   listDocuments,
   metaFieldsOf,
+  oneHitPerDocument,
   verifyAdopt
-} from "./chunk-OE63S46S.js";
+} from "./chunk-FFSZQ7HT.js";
 import {
   LibraryBusyError,
   SetupError,
   isReadOnly,
   refreshCorpus,
   withLibraryLock
-} from "./chunk-ICZLIJCG.js";
+} from "./chunk-EZ4H2EO3.js";
 import {
   DEFAULT_LOAD_TIMEOUT_MS,
   LibrarianError,
@@ -50,7 +51,7 @@ import {
   unknownCorpusError,
   validateMetaFilter,
   vectorCompat
-} from "./chunk-SAN72JPH.js";
+} from "./chunk-LMXCZCGL.js";
 import {
   resolveMetadata
 } from "./chunk-GWO4SI2K.js";
@@ -149,6 +150,10 @@ function parseOptions(o) {
     if (r["dedupe"] !== "none" && r["dedupe"] !== "document" && r["dedupe"] !== "stem") throw invalid("dedupe must be 'none', 'document' or 'stem'.");
     out.dedupe = r["dedupe"];
   }
+  if (r["allCopies"] !== void 0) {
+    if (typeof r["allCopies"] !== "boolean") throw invalid("allCopies must be true or false.");
+    if (r["allCopies"]) out.allCopies = true;
+  }
   if (r["perDocument"] !== void 0) {
     if (typeof r["perDocument"] !== "number" || !Number.isInteger(r["perDocument"]) || r["perDocument"] < 1) throw invalid("perDocument must be a whole number of at least 1.");
     out.perDocument = Math.min(r["perDocument"], 20);
@@ -170,7 +175,7 @@ function parseOptions(o) {
 var copyLoc = (l) => ({ ...l.page !== void 0 ? { page: l.page } : {}, ...l.pageEnd !== void 0 ? { pageEnd: l.pageEnd } : {}, ...l.headingPath ? { headingPath: [...l.headingPath] } : {}, ...l.sheet !== void 0 ? { sheet: l.sheet } : {}, ...l.range !== void 0 ? { range: l.range } : {}, ...l.ocr ? { ocr: true } : {}, ...l.ocr && l.readBy ? { readBy: l.readBy } : {}, ...l.pageSource ? { pageSource: l.pageSource } : {}, ...l.pageApprox ? { pageApprox: true } : {}, ...l.kind ? { kind: l.kind } : {}, src: l.src });
 var copyOpen = (o) => ({ path: o.path, ...o.page !== void 0 ? { page: o.page } : {}, ...o.sheet !== void 0 ? { sheet: o.sheet } : {}, ...o.range !== void 0 ? { range: o.range } : {}, hint: o.hint, ...o.kind ? { kind: o.kind } : {}, ...o.original !== void 0 ? { original: o.original } : {} });
 var textCite = (rel, heading, start, end) => heading ? `${rel} \u203A ${heading}` : `${rel}, lines ${start}-${end}`;
-var toHit = (h) => ({ n: h.n, corpus: h.corpus, file: h.file, rel: h.rel, heading: h.heading, start: h.start, end: h.end, text: h.text, score: h.score, docKey: h.rel, via: [...h.via], cover: h.cover, ...h.admittedBy ? { admittedBy: h.admittedBy } : {}, ...h.loc ? { loc: copyLoc(h.loc) } : {}, cite: h.cite ?? textCite(h.rel, h.heading, h.start, h.end), ...h.open ? { open: copyOpen(h.open) } : {}, ...h.alsoIn?.length ? { alsoIn: [...h.alsoIn] } : {}, ...h.meta ? { meta: copyMeta(h.meta) } : {}, ...h.rerankScore !== void 0 ? { rerankScore: h.rerankScore } : {} });
+var toHit = (h) => ({ n: h.n, corpus: h.corpus, file: h.file, rel: h.rel, heading: h.heading, start: h.start, end: h.end, text: h.text, score: h.score, docKey: h.rel, via: [...h.via], cover: h.cover, ...h.admittedBy ? { admittedBy: h.admittedBy } : {}, ...h.loc ? { loc: copyLoc(h.loc) } : {}, cite: h.cite ?? textCite(h.rel, h.heading, h.start, h.end), ...h.open ? { open: copyOpen(h.open) } : {}, ...h.alsoIn?.length ? { alsoIn: [...h.alsoIn] } : {}, ...h.copies?.length ? { copies: [...h.copies] } : {}, ...h.meta ? { meta: copyMeta(h.meta) } : {}, ...h.rerankScore !== void 0 ? { rerankScore: h.rerankScore } : {} });
 var toSource = (s) => ({ n: s.n, rel: s.rel, heading: s.heading, start: s.start, end: s.end, ...s.loc ? { loc: copyLoc(s.loc) } : {}, cite: s.cite ?? textCite(s.rel, s.heading, s.start, s.end), ...s.open ? { open: copyOpen(s.open) } : {} });
 var toNotExtracted = (p) => p.length ? { notExtracted: p.map((x) => ({ corpus: x.corpus, pending: x.pending, total: x.total })) } : {};
 function originalOfCopy(lib, copies, real) {
@@ -281,7 +286,7 @@ function createLibrarian(opts = {}) {
       const open = openToReader(scoped, searched, opts.reader);
       if (better && !openToReader(scoped, [better.corpus], opts.reader).length) better = null;
       const gv = lib.graph(found.hits, { ...plan, searched: plan.searched.filter((e) => open.includes(e.id)) }, viewer());
-      return { query, hits: found.hits.map(toHit), searched, notSearched: plan.notSearched.map((e) => e.id), ...found.note ? { note: found.note } : {}, ...found.rerank ? { rerank: { ...found.rerank } } : {}, ...found.redaction ? { redaction: found.redaction } : {}, ...toNotExtracted(lib.pending(plan)), ...better ? { better: { corpus: better.corpus, file: better.rel } } : {}, ...gv ? { graph: gv.graph, related: gv.related, ...gv.note ? { graphNote: gv.note } : {} } : {} };
+      return { query, hits: (p.allCopies ? found.hits : oneHitPerDocument(found.hits, scoped, env)).map(toHit), searched, notSearched: plan.notSearched.map((e) => e.id), ...found.note ? { note: found.note } : {}, ...found.rerank ? { rerank: { ...found.rerank } } : {}, ...found.redaction ? { redaction: found.redaction } : {}, ...toNotExtracted(lib.pending(plan)), ...better ? { better: { corpus: better.corpus, file: better.rel } } : {}, ...gv ? { graph: gv.graph, related: gv.related, ...gv.note ? { graphNote: gv.note } : {} } : {} };
     }),
     answer: (query, o) => guard(async () => {
       const q = checkQuery(query);
@@ -477,4 +482,4 @@ export {
   CONTRACT_VERSION,
   createLibrarian
 };
-//# sourceMappingURL=chunk-MTEVSUZW.js.map
+//# sourceMappingURL=chunk-BCPHOX5U.js.map

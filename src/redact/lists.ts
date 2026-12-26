@@ -36,7 +36,7 @@ export function fillers(lines: readonly string[]): (n: number) => boolean {
 
 // ---- which line opens a list ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 /** EVERY FORM THAT OPENS A LIST, closed: the matchers below are built from this table and from nothing else, and the README prints it (a test compares the two). `line`: a line that ends in it opens the list under it, and a
- *  cell that holds it opens its column. Else it is a singular, which opens a column only. (In a form, a space may also be `-` or `_`; upper and lower case are the same.) */
+ *  cell that holds it opens its column. Else it is a singular, which opens a column only. (In a form, a space may also be `-` or `_`; upper and lower case are the same. The `_` spellings are read by a second walk: `underscoreOpener`.) */
 export const OPENER_FORMS: ReadonlyArray<{ readonly form: string; readonly line: boolean }> = [
   ...['passwords', 'pass words', 'passcodes', 'pass codes', 'passphrases', 'pass phrases', 'logins', 'log-ins',
     'password details', 'password data', 'password list', 'password table', 'password sheet', 'password register',
@@ -88,8 +88,10 @@ export function looksLikeAValue(token: string): boolean {
 }
 interface Entry { form: 'named' | 'token' | 'row'; /** places in the line */ spans: Array<[number, number]>; /** it has the shape of a value */ strong: boolean; /** alone it would not make a list one (a plain word on its own line) */ weak: boolean }
 const CONNECTS = /^(?:\/|\||&|,|;|-|–|—|->|=>|→|or|and)$/i;
+/** `text` without the blanks at its end (walked from the end: a pattern is retried along every run of blanks inside a line, which took seconds on a long one). */
+const trimBlanksAtEnd = (text: string): string => { let b = text.length; while (b > 0 && (text[b - 1] === ' ' || text[b - 1] === '\t' || text[b - 1] === '\r')) b--; return text.slice(0, b); };
 function namedEntry(line: string, from: number): Entry | undefined {
-  const body = line.slice(from).replace(/[ \t\r]+$/, ''); if (body.length > 300) return undefined;
+  const body = trimBlanksAtEnd(line.slice(from)); if (body.length > 300) return undefined;
   const open = body.replace(/\([^()]{0,200}\)/g, (m) => ' '.repeat(m.length));
   const m = NAME_MARK.exec(open); if (!m) return undefined;
   const name = open.slice(0, m.index).replace(/[*_`]/g, '').trim(); if (!name || name.split(/\s+/).length > 6 || ABOUT_THE_DOCUMENT.test(name)) return undefined;
@@ -208,29 +210,39 @@ export function columnLabel(cell: string): { sure: boolean } | undefined {
   return { sure: sentence || /[:=][ \t]*[*_`]*[ \t]*$/.test(cell) || !SINGULAR.test(m[1]!) };
 }
 const SHEET_MARK = /^<!-- sheet:(.*) range:[A-Za-z0-9:]+ -->$/;
-function columns(lines: readonly string[], push: (line: number, a: number, b: number) => void): void {
+/** What the columns ask of a line, worked out once however many columns stand under password cells (a wide sheet was read once for every such column). */
+interface SheetLine { text: string; blank: boolean; sheet: string | undefined; row: boolean; rule: () => boolean; trimmed: string; cells: () => ReturnType<typeof cellsOfLine> }
+function sheetLines(lines: readonly string[]): (n: number) => SheetLine {
+  const made: Array<SheetLine | undefined> = [];
+  return (n) => made[n] ?? (made[n] = ((): SheetLine => {
+    const text = lines[n]!.replace(/\r$/, ''); let cells: ReturnType<typeof cellsOfLine> | undefined; const trimmed = text.trim();
+    const sheet = SHEET_MARK.exec(text)?.[1]; const row = trimmed.startsWith('|'); let rule: boolean | undefined;
+    return { text, blank: !trimmed, sheet, row, rule: () => (rule ??= RULE_ROW.test(text)), trimmed, cells: () => (cells ??= cellsOfLine(text)) };
+  })());
+}
+function columns(lines: readonly string[], at: (n: number) => SheetLine, labelOf: typeof columnLabel, words: RegExp, push: (line: number, a: number, b: number) => void): void {
   let sheet: string | undefined; const done: number[] = []; let head = -1; let inTable = false;
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!.replace(/\r$/, ''); const mark = SHEET_MARK.exec(line); if (mark) { sheet = mark[1]; inTable = false; continue; }
-    if (!line.trimStart().startsWith('|')) { inTable = false; continue; }
+    const line = at(i); if (line.sheet !== undefined) { sheet = line.sheet; inTable = false; continue; }
+    if (!line.row) { inTable = false; continue; }
     if (!inTable) { inTable = true; head = i; }   // (the header of the table, found once for all its rows)
-    if (!/pass|log-?in|credential|kennwort/i.test(line)) continue;
-    const cells = cellsOfLine(line);
+    if (!words.test(line.text)) continue;
+    const cells = line.cells(); let filled = 0; for (const c of cells) if (c.text !== '') filled++;
     for (let k = 0; k < cells.length; k++) {
       if (i < (done[k] ?? 0)) continue;
-      const label = columnLabel(cells[k]!.text); if (!label) continue;
+      const label = labelOf(cells[k]!.text); if (!label) continue;
       // (a sheet that is cut into groups of rows repeats its header above every group)
-      const header = lines[head]!.replace(/\r$/, '').trim();
+      const header = at(head).trimmed;
       const under: Array<[number, number, number]> = []; let strong = false; let j = i + 1;
       for (; j < lines.length; j++) {
-        const next = lines[j]!.replace(/\r$/, '');
-        if (!next.trim()) continue;
-        const other = SHEET_MARK.exec(next); if (other) { if (other[1] !== sheet) break; continue; }
-        if (!next.trimStart().startsWith('|')) break;
-        if (RULE_ROW.test(next)) continue;
+        const next = at(j);
+        if (next.blank) continue;
+        if (next.sheet !== undefined) { if (next.sheet !== sheet) break; continue; }
+        if (!next.row) break;
+        if (next.rule()) continue;
         // (a row with a rule under it is a header: the same one again is the next group of the sheet, another one is another table)
-        if (RULE_ROW.test(lines[j + 1] ?? '')) { if (next.trim() === header) continue; break; }
-        const row = cellsOfLine(next); if (row.length !== cells.length) break;
+        if (j + 1 < lines.length && at(j + 1).rule()) { if (next.trimmed === header) continue; break; }
+        const row = next.cells(); if (row.length !== cells.length) break;
         const c = row[k]!; if (!c.text) break;
         const tokens = c.text.split(/\s+/); const value = tokens.some(looksLikeAValue);
         if (tokens.length >= 8 && !value && /[.!?]$/.test(c.text)) continue;   // (a long sentence is left)
@@ -238,23 +250,45 @@ function columns(lines: readonly string[], push: (line: number, a: number, b: nu
       }
       done[k] = j;
       // (beside other columns the singular "Password" is a header: whatever stands under it counts)
-      const named = cells.some((c, n) => n !== k && c.text !== '');
+      const named = filled > (cells[k]!.text !== '' ? 1 : 0);
       if (label.sure || named || strong) for (const [n, a, b] of under) push(n, a, b);
     }
   }
 }
 
-/** Every span these rules add to a text. The cost is the length of the text: no line is read by more than one list or column of its place. */
+// ---- the same words written with `_` --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+/** A line or a cell with every `_` between two letters written as a space (`log_in` as `log-in`), at the same places: `password_list` as `password list`. */
+const spaced = (text: string): string => text.replace(/(?<![\p{L}])(log)_(ins?)(?![\p{L}])/giu, '$1-$2').replace(/(?<=\p{L})_(?=\p{L})/gu, ' ');
+/** A line that opens a list ONLY when its `_` are read as spaces (a mark of emphasis hides them otherwise). */
+function underscoreOpener(line: string): ListOpener | undefined {
+  if (line.length > 300 || !line.includes('_') || listOpener(line)) return undefined;
+  return listOpener(spaced(line));
+}
+function underscoreColumn(cell: string): { sure: boolean } | undefined {
+  if (cell.length > 160 || !cell.includes('_') || columnLabel(cell)) return undefined;
+  return columnLabel(spaced(cell));
+}
+
+/** Every span these rules add to a text. The cost is the length of the text: no line is read by more than one list or column of its place in a walk, and there are at most two walks. */
 export function openedLists(text: string): Span[] {
-  const out: Span[] = []; if (!/pass|log-?in|credential|kennwort/i.test(text)) return out;
+  const out: Span[] = [];
+  const written = /pass|log-?in|credential|kennwort/i; const joined = /pass|log[-_]?in|credential|kennwort/i;
+  const plain = written.test(text); const underscored = text.includes('_') && joined.test(text);
+  if (!plain && !underscored) return out;
   const lines = text.split('\n'); const starts: number[] = []; let at = 0; for (const l of lines) { starts.push(at); at += l.length + 1; }
   const push = (n: number, a: number, b: number): void => { out.push({ class: 'secret', kind: 'password', rule: 'secret.labelled', start: starts[n]! + a, end: starts[n]! + b }); };
   const filler = fillers(lines);
   // UNDER A HEADING OR A BOLD LEAD-IN THAT THE OLDER RULES ALREADY READ AS A LABEL, they decide what a person sees: what these rules add there is `listed` (kept from models, agents and network callers, shown to a person)
   const older = (i: number): boolean => { const line = lines[i]!.replace(/\r$/, ''); const mark = /^[ \t]{0,3}#{1,6}[ \t]+/.exec(line); if (mark) return headingLabel(line.slice(mark[0].length).replace(/[ \t#]+$/, '')) !== undefined; return setextDepth(line, lines[i + 1] ?? '') ? headingLabel(line.trim()) !== undefined : leadLabel(line) !== undefined; };
   const listed = (n: number, a: number, b: number): void => { out.push({ class: 'secret', kind: 'listed', rule: 'secret.listed', start: starts[n]! + a, end: starts[n]! + b }); };
+  const sheet = sheetLines(lines);
   // (a line that stands inside an opened list is its entry and opens no list of its own: every line is walked once)
-  for (let i = 0, read = 0; i < lines.length; i++) if (i >= read && listOpener(lines[i]!.replace(/\r$/, ''))) read = listUnder(lines, i, filler, older(i) ? listed : push);
-  columns(lines, push);
+  const walk = (opens: typeof listOpener, labelOf: typeof columnLabel, words: RegExp): void => {
+    for (let i = 0, read = 0; i < lines.length; i++) if (i >= read && opens(lines[i]!.replace(/\r$/, ''))) read = listUnder(lines, i, filler, older(i) ? listed : push);
+    columns(lines, sheet, labelOf, words, push);
+  };
+  if (plain) walk(listOpener, columnLabel, written);
+  // THE `_` SPELLINGS ARE A WALK OF THEIR OWN, beside the first and after it: the first is what it was, so this one can only add
+  if (underscored) walk(underscoreOpener, underscoreColumn, joined);
   return out;
 }

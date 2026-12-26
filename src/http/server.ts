@@ -121,7 +121,7 @@ const asFlag = (v: unknown, what: string): boolean => {
   throw bad('invalid_argument', `${what} must be true or false.`);
 };
 
-interface Params { query: string; library?: string; k?: number; dedupe?: 'none' | 'document' | 'stem'; perDocument?: number; lexical: boolean; answer: boolean; extractive: boolean; hosted: boolean }
+interface Params { query: string; library?: string; k?: number; dedupe?: 'none' | 'document' | 'stem'; perDocument?: number; allCopies?: boolean; lexical: boolean; answer: boolean; extractive: boolean; hosted: boolean }
 function parseParams(src: Record<string, unknown>, limits: HttpLimits, wantAnswer: boolean): Params {
   const first = (...names: string[]): unknown => { for (const n of names) if (src[n] !== undefined) return src[n]; return undefined; };
   const q = first('query', 'q', 'question');
@@ -132,6 +132,7 @@ function parseParams(src: Record<string, unknown>, limits: HttpLimits, wantAnswe
   if (src['k'] !== undefined) p.k = asInt(src['k'], 'k', limits.maxK);
   if (src['dedupe'] !== undefined) { if (src['dedupe'] !== 'none' && src['dedupe'] !== 'document' && src['dedupe'] !== 'stem') throw bad('invalid_argument', "dedupe must be 'none', 'document' or 'stem'."); p.dedupe = src['dedupe']; }
   if (src['perDocument'] !== undefined) p.perDocument = asInt(src['perDocument'], 'perDocument', limits.maxK);
+  if (src['allCopies'] !== undefined) p.allCopies = asFlag(src['allCopies'], 'allCopies');
   if (src['lexical'] !== undefined) p.lexical = asFlag(src['lexical'], 'lexical');
   if (!wantAnswer && src['answer'] !== undefined) p.answer = asFlag(src['answer'], 'answer');
   if (src['mode'] !== undefined) { if (src['mode'] !== 'auto' && src['mode'] !== 'extractive') throw bad('invalid_argument', "mode must be 'auto' (the library's configuration decides, as on the command line) or 'extractive' (never ask a model)."); p.extractive = src['mode'] === 'extractive'; }
@@ -179,7 +180,7 @@ export function createHttpServer(o: HttpServerOptions): LibrarianHttpServer {
     let hint = `Open ${h.rel.split('/').pop()}.`; let target: { page?: number; sheet?: string; range?: string; kind?: string; headingPath?: string[] } = {};
     try { const t = lib.open(h); hint = t.hint; target = { ...(t.page !== undefined ? { page: t.page } : {}), ...(t.sheet !== undefined ? { sheet: t.sheet } : {}), ...(t.range !== undefined ? { range: t.range } : {}), ...(t.kind ? { kind: t.kind } : {}), ...(t.headingPath ? { headingPath: t.headingPath } : {}) }; } catch { /* a hint is a convenience */ }
     const token = tokens.issue({ kid: key.id, library: h.corpus, rel: h.rel, cite: h.cite, heading: h.heading, ...(target.headingPath ? { headingPath: target.headingPath } : {}), start: h.start, end: h.end, ...(h.loc?.page !== undefined ? { page: h.loc.page } : {}), ...(h.loc?.pageEnd !== undefined ? { pageEnd: h.loc.pageEnd } : {}), ...(h.loc?.sheet !== undefined ? { sheet: h.loc.sheet } : {}), ...(h.loc?.range !== undefined ? { range: h.loc.range } : {}), hint: scrub(hint, cfg), text: h.text });
-    return { n: h.n, library: h.corpus, rel: h.rel, docKey: h.docKey, heading: h.heading, start: h.start, end: h.end, text: h.text, score: h.score, via: h.via, cover: h.cover, cite: h.cite, ...(h.loc ? { loc: locOf(h.loc) } : {}), open: { token, hint: scrub(hint, cfg), ...(target.page !== undefined ? { page: target.page } : {}), ...(target.sheet !== undefined ? { sheet: target.sheet } : {}), ...(target.range !== undefined ? { range: target.range } : {}), ...(target.kind ? { kind: target.kind } : {}) }, ...(h.alsoIn ? { alsoIn: h.alsoIn } : {}), ...(h.rerankScore !== undefined ? { rerankScore: h.rerankScore } : {}) };
+    return { n: h.n, library: h.corpus, rel: h.rel, docKey: h.docKey, heading: h.heading, start: h.start, end: h.end, text: h.text, score: h.score, via: h.via, cover: h.cover, cite: h.cite, ...(h.copies?.length ? { copies: h.copies } : {}), ...(h.loc ? { loc: locOf(h.loc) } : {}), open: { token, hint: scrub(hint, cfg), ...(target.page !== undefined ? { page: target.page } : {}), ...(target.sheet !== undefined ? { sheet: target.sheet } : {}), ...(target.range !== undefined ? { range: target.range } : {}), ...(target.kind ? { kind: target.kind } : {}) }, ...(h.alsoIn ? { alsoIn: h.alsoIn } : {}), ...(h.rerankScore !== undefined ? { rerankScore: h.rerankScore } : {}) };
   };
   /** the result shape of the hosted search service this route is modelled on (chunkId, documentId, title, kind, page, heading, passage, drivePath, score), for a client that already reads it */
   const hostedResult = (h: Record<string, unknown>): Record<string, unknown> => {
@@ -199,7 +200,7 @@ export function createHttpServer(o: HttpServerOptions): LibrarianHttpServer {
   const graphFields = (r: { graph?: unknown; related?: unknown; graphNote?: string }): Record<string, unknown> => (r.graph ? { graph: r.graph, related: r.related ?? [], ...(r.graphNote ? { graphNote: r.graphNote } : {}) } : {});
   const doSearch = async (key: AuthKey, p: Params, withAnswer: boolean): Promise<Record<string, unknown>> => {
     const t0 = now(); const { lib, cfg } = librarianFor(key, p.extractive);
-    const opts: LibrarianSearchOptions = { ...(p.k ? { k: p.k } : {}), ...(p.library ? { corpus: p.library } : {}), ...(p.dedupe ? { dedupe: p.dedupe } : {}), ...(p.perDocument ? { perDocument: p.perDocument } : {}), ...(p.lexical ? { lexical: true } : {}) };
+    const opts: LibrarianSearchOptions = { ...(p.k ? { k: p.k } : {}), ...(p.library ? { corpus: p.library } : {}), ...(p.dedupe ? { dedupe: p.dedupe } : {}), ...(p.perDocument ? { perDocument: p.perDocument } : {}), ...(p.allCopies ? { allCopies: true } : {}), ...(p.lexical ? { lexical: true } : {}) };
     const common = { query: p.query, library: p.library ?? null, corpus: p.library ?? null, corpora: [...key.libraries] };
     if (!withAnswer) {
       const r: SearchResult = await lib.search(p.query, opts); const hits = r.hits.map((h) => shapeHit(h, lib, key, cfg));

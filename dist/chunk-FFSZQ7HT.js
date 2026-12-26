@@ -10,7 +10,7 @@ import {
   pageReadReport,
   pdfCopyReport,
   probeVisionReport
-} from "./chunk-ICZLIJCG.js";
+} from "./chunk-EZ4H2EO3.js";
 import {
   DEFAULT_LOAD_TIMEOUT_MS,
   DEFAULT_WORD_DEPTH,
@@ -68,7 +68,7 @@ import {
   storeRoot,
   toEmbedError,
   withPool
-} from "./chunk-SAN72JPH.js";
+} from "./chunk-LMXCZCGL.js";
 import {
   DEFAULT_FIELD_NAMES,
   LEGACY_SETUP_EXTENSIONS,
@@ -430,6 +430,7 @@ Ask:
   search <query> [-k N]       nexus-librarian search "lockout tagout" -k 5                  passages only
       options: --corpus <id> (one library), --all (every library, whatever the directory), --json,
                --meta key=value (only documents whose metadata matches), --per-document <n> [--dedupe stem|document] (up to n passages of each document; Manual.docx and Manual.pdf count once with stem),
+               --all-copies (search only: list a text file and its PDF copy both; without it one document is listed once),
                --reader agent|person (who reads the output; default a person. An agent gets secrets and personal details masked and nothing of a "sensitive" library; a nexus-cortex harness agent is always an agent)
 
 Look:
@@ -934,9 +935,106 @@ async function verifyAdopt(corpus, cfg, store, env, o = {}) {
   return res({ state: "adopted", rows, checked: sample.length, identical, minCosine: cos, lines: [`${id}: adopted ${rows.toLocaleString("en-US")} stored rows: all ${sample.length} sampled rows are identical to the ones the service made (lowest cosine ${cos}). Only vectors.meta.json was rewritten; the vectors are as they were. Questions are now embedded inside this process.`] });
 }
 
-// src/documents.ts
-import path3 from "node:path";
+// src/copies.ts
 import fs4 from "node:fs";
+import path3 from "node:path";
+var TEXT_COPIES = /* @__PURE__ */ new Set([".md", ".mdx", ".markdown", ".txt"]);
+var MAX_COMPARED = 1024 * 1024;
+var LIGATURES = { "\uFB00": "ff", "\uFB01": "fi", "\uFB02": "fl", "\uFB03": "ffi", "\uFB04": "ffl" };
+var RULE_LINE = /^[ \t]*(?:[-*_=][ \t]*){3,}$/;
+var TABLE_RULE = /^[ \t|:-]+$/;
+var PAGE_NUMBER = /^[ \t]*(?:page|pg\.?)[ \t]*\d{1,4}(?:[ \t]*(?:of|\/)[ \t]*\d{1,4})?[ \t]*$/i;
+var PAGE_MARK = /^<!-- p:(?:\d+|-) -->$/;
+function comparedText(text, pdf = false) {
+  const out = [];
+  for (let line of text.replace(/^﻿/, "").split(/\r?\n/)) {
+    if (pdf && (PAGE_MARK.test(line.trim()) || PAGE_NUMBER.test(line.trim()))) continue;
+    if (RULE_LINE.test(line) || line.includes("|") && TABLE_RULE.test(line)) continue;
+    line = line.replace(/`/g, "").replace(/(?<![\p{L}\p{N}])(\*\*|__)(?=\S)(.{0,300}?\S)\1(?![\p{L}\p{N}])/gu, "$2").replace(/^[ \t]{0,3}#{1,6}[ \t]+/, "").replace(new RegExp("^[ \\t]*(?:[\u2022\u25AA\u25E6\u2023][ \\t]*|[-*+][ \\t]+(?=\\p{L}))", "u"), "").replace(/\|(?=[ \t]*\|)/g, "| \u2205 ").replace(/\\([\\`*_{}[\]()#+\-.!|<>~])/g, "$1").replace(/\|/g, " ");
+    out.push(line);
+  }
+  return out.join(" ").replace(/[ﬀ-ﬄ]/g, (c) => LIGATURES[c]).normalize("NFC").replace(/\s+/g, " ").trim();
+}
+function fromTextFile(file) {
+  try {
+    return fs4.statSync(file).size > MAX_COMPARED ? void 0 : comparedText(fs4.readFileSync(file, "utf8"));
+  } catch {
+    return void 0;
+  }
+}
+function fromPdf(index, file) {
+  const e = index?.files[file];
+  if (!e?.mirror || e.status !== "ok" || e.textTruncated || e.pageRead || e.pages?.noText || e.pages?.sparse || e.pages?.cut) return void 0;
+  try {
+    const st = fs4.statSync(file);
+    if (st.mtimeMs !== e.mtimeMs || st.size !== e.size || fs4.statSync(e.mirror).size > MAX_COMPARED) return void 0;
+    const text = fs4.readFileSync(e.mirror, "utf8");
+    return /Header\/footer: /.test(text) ? void 0 : comparedText(text, true);
+  } catch {
+    return void 0;
+  }
+}
+var documentOf = (h) => `${h.corpus}\0${h.rel}`;
+function oneHitPerDocument(hits, cfg, env = process.env) {
+  const claimed = /* @__PURE__ */ new Map();
+  for (const h of hits) {
+    const id = h.meta?.doc_id;
+    const revision = h.meta?.revision;
+    if (typeof id !== "string" || typeof revision !== "string" || !id.trim() || !revision) continue;
+    const ext = path3.extname(h.file).toLowerCase();
+    const side = ext === ".pdf" ? "pdfs" : TEXT_COPIES.has(ext) ? "texts" : void 0;
+    if (!side) continue;
+    const key = JSON.stringify([h.corpus, id.trim().toUpperCase(), revision]);
+    const group = claimed.get(key) ?? claimed.set(key, { texts: /* @__PURE__ */ new Map(), pdfs: /* @__PURE__ */ new Map() }).get(key);
+    if (!group[side].has(documentOf(h))) group[side].set(documentOf(h), h);
+  }
+  const into = /* @__PURE__ */ new Map();
+  const copies = /* @__PURE__ */ new Map();
+  const indexes = /* @__PURE__ */ new Map();
+  const read = /* @__PURE__ */ new Map();
+  const textOf = (h, pdf) => {
+    if (!read.has(h.file)) {
+      if (pdf && !indexes.has(h.corpus)) indexes.set(h.corpus, readIndexFile(indexPath(storeRoot(cfg, env), h.corpus)));
+      read.set(h.file, pdf ? fromPdf(indexes.get(h.corpus), h.file) : fromTextFile(h.file));
+    }
+    return read.get(h.file);
+  };
+  for (const { texts, pdfs } of claimed.values()) {
+    if (!texts.size) continue;
+    for (const [pdfKey, pdf] of pdfs) {
+      const a = textOf(pdf, true);
+      if (!a) continue;
+      for (const [textKey, text] of texts) if (textOf(text, false) === a) {
+        into.set(pdfKey, textKey);
+        const l = copies.get(textKey) ?? copies.set(textKey, []).get(textKey);
+        l.push(pdf.rel);
+        break;
+      }
+    }
+  }
+  if (!into.size) return hits;
+  const best = /* @__PURE__ */ new Map();
+  for (const h of hits) if (copies.has(documentOf(h)) && !best.has(documentOf(h))) best.set(documentOf(h), h);
+  const out = [];
+  const placed = /* @__PURE__ */ new Set();
+  const put = (h) => {
+    if (placed.has(h)) return;
+    placed.add(h);
+    const also = copies.get(documentOf(h));
+    out.push(also ? { ...h, copies: [...also] } : h);
+  };
+  for (const h of hits) {
+    const folded = into.get(documentOf(h));
+    const target = folded ?? (copies.has(documentOf(h)) ? documentOf(h) : void 0);
+    if (target) put(best.get(target));
+    if (!folded) put(h);
+  }
+  return out.map((h, i) => ({ ...h, n: i + 1 }));
+}
+
+// src/documents.ts
+import path4 from "node:path";
+import fs5 from "node:fs";
 var BASE_SORT = ["corpus", "rel", "file", "size", "mtime"];
 var FLAGS = ["blank_template", "revisionIsDefault", "patternMiss"];
 function copyMeta(m) {
@@ -969,7 +1067,7 @@ var iso = (ms) => new Date(ms).toISOString();
 function pdfCopyOf(e, dir) {
   if (!e) return { status: "pending" };
   if (e.status === "failed") return { status: "failed", ...e.reason ? { reason: e.reason } : {} };
-  return { status: "ok", ...e.pdf ? { path: path3.join(dir, e.pdf) } : {}, ...e.pages !== void 0 ? { pages: e.pages } : {} };
+  return { status: "ok", ...e.pdf ? { path: path4.join(dir, e.pdf) } : {}, ...e.pages !== void 0 ? { pages: e.pages } : {} };
 }
 function listDocuments(cfg, corpora, env, o = {}) {
   const store = storeRoot(cfg, env);
@@ -986,7 +1084,7 @@ function listDocuments(cfg, corpora, env, o = {}) {
     for (const f of listFiles(c)) {
       let st;
       try {
-        st = fs4.lstatSync(f);
+        st = fs5.lstatSync(f);
       } catch {
         continue;
       }
@@ -995,7 +1093,7 @@ function listDocuments(cfg, corpora, env, o = {}) {
       const meta = rm ? view?.docs.get(f) : void 0;
       if (test && !test(meta)) continue;
       const rel = relTo(c.paths, f);
-      rows.push({ corpus: c.id, file: f, rel, docKey: rel, size: st.size, mtime: iso(st.mtimeMs), ...isExtractExt(path3.extname(f)) ? { extraction: current ? e.status ?? "ok" : "pending" } : {}, ...meta ? { meta: copyMeta(meta) } : {}, ...pc && pc.extensions.includes(path3.extname(f).toLowerCase()) ? { pdfCopy: pdfCopyOf(pcView?.entries[copyNameFor(c, f).rel], pdfCopyDir(store, c.id)) } : {} });
+      rows.push({ corpus: c.id, file: f, rel, docKey: rel, size: st.size, mtime: iso(st.mtimeMs), ...isExtractExt(path4.extname(f)) ? { extraction: current ? e.status ?? "ok" : "pending" } : {}, ...meta ? { meta: copyMeta(meta) } : {}, ...pc && pc.extensions.includes(path4.extname(f).toLowerCase()) ? { pdfCopy: pdfCopyOf(pcView?.entries[copyNameFor(c, f).rel], pdfCopyDir(store, c.id)) } : {} });
     }
   }
   return o.sort !== void 0 ? sortDocuments(rows, o.sort, metaFieldsOf(cfg, corpora).names) : rows;
@@ -1081,6 +1179,7 @@ export {
   ADOPT_SAMPLE,
   sampleKeys,
   verifyAdopt,
+  oneHitPerDocument,
   copyMeta,
   metaFieldsOf,
   listDocuments,
@@ -1089,4 +1188,4 @@ export {
   documentsCsv,
   formatDocuments
 };
-//# sourceMappingURL=chunk-OE63S46S.js.map
+//# sourceMappingURL=chunk-FFSZQ7HT.js.map

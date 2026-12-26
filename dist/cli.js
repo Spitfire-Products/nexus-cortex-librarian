@@ -20,9 +20,10 @@ import {
   listDocuments,
   metaFieldsOf,
   metadataHelp,
+  oneHitPerDocument,
   verifyAdopt,
   visionHelp
-} from "./chunk-OE63S46S.js";
+} from "./chunk-FFSZQ7HT.js";
 import {
   LibraryBusyError,
   SetupError,
@@ -48,7 +49,7 @@ import {
   scopeNote,
   setCorpusScope,
   withLibraryLock
-} from "./chunk-ICZLIJCG.js";
+} from "./chunk-EZ4H2EO3.js";
 import "./chunk-3X6XY3NN.js";
 import {
   DEFAULT_LOAD_TIMEOUT_MS,
@@ -97,7 +98,7 @@ import {
   validateMetaFilter,
   withheldSentence,
   withoutFolders
-} from "./chunk-SAN72JPH.js";
+} from "./chunk-LMXCZCGL.js";
 import "./chunk-RRHMZRWC.js";
 import "./chunk-GWO4SI2K.js";
 import "./chunk-DX5GXZY6.js";
@@ -121,7 +122,7 @@ if (cmd === "documents" && (args.includes("--help") || args.includes("-h"))) {
   process.exit(0);
 }
 if (cmd === "serve" || cmd === "key") {
-  const { runHttpCommand } = await import("./command-GYMLC7E3.js");
+  const { runHttpCommand } = await import("./command-22TONPK2.js");
   process.exit(await runHttpCommand(args));
 }
 if (cmd === void 0 || args.includes("--help") || args.includes("-h") || cmd === "help") {
@@ -399,9 +400,11 @@ try {
       const pend = lib.pending(plan);
       const open = openToReader(lib.cfg, plan.searched.map((e) => e.id), reader);
       const gv = graphOn ? lib.graph(hits, { ...plan, searched: plan.searched.filter((e) => open.includes(e.id)) }, { g: shield, reader }) : null;
-      const printed = printedHits(hits);
-      console.log(has("--json") ? JSON.stringify(redactStrings({ hits: refine ? hits.map((h) => ({ ...h, docKey: h.rel })) : hits, ...planJson(plan, hidden), ...pend.length ? { notExtracted: pend } : {}, ...better ? { better: { corpus: better.corpus, file: better.rel } } : {}, ...found.note ? { note: found.note } : {}, ...found.rerank ? { rerank: found.rerank } : {}, ...found.redaction ? { redaction: found.redaction } : {}, ...gv ? { graph: gv.graph, related: gv.related, ...gv.note ? { graphNote: gv.note } : {} } : {} }, shield, reader), null, 2) : safeText(`${hits.map((h, i) => `[${h.n}] ${printed.cites[i]}  (${h.score}, ${h.via.join("+")}${h.rerankScore !== void 0 ? `, rerank ${h.rerankScore}` : ""})
-    ${printed.lines[i]}`).join("\n") || (found.redaction?.blocked ? withheldSentence(shield) : "No matches.")}
+      const shown = has("--all-copies") ? hits : oneHitPerDocument(hits, lib.cfg);
+      const printed = printedHits(shown);
+      console.log(has("--json") ? JSON.stringify(redactStrings({ hits: refine ? shown.map((h) => ({ ...h, docKey: h.rel })) : shown, ...planJson(plan, hidden), ...pend.length ? { notExtracted: pend } : {}, ...better ? { better: { corpus: better.corpus, file: better.rel } } : {}, ...found.note ? { note: found.note } : {}, ...found.rerank ? { rerank: found.rerank } : {}, ...found.redaction ? { redaction: found.redaction } : {}, ...gv ? { graph: gv.graph, related: gv.related, ...gv.note ? { graphNote: gv.note } : {} } : {} }, shield, reader), null, 2) : safeText(`${shown.map((h, i) => `[${h.n}] ${printed.cites[i]}  (${h.score}, ${h.via.join("+")}${h.rerankScore !== void 0 ? `, rerank ${h.rerankScore}` : ""})
+    ${printed.lines[i]}${h.copies?.length ? `
+    same document, not listed again: ${h.copies.join(", ")}` : ""}`).join("\n") || (found.redaction?.blocked ? withheldSentence(shield) : "No matches.")}
 
 ${describePlan(plan, "cli", better, pend).join("\n")}${found.note ? `
 ${found.note}` : ""}${found.rerank?.state === "ok" ? `

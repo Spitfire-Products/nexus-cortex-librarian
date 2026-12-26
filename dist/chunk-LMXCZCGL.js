@@ -3205,8 +3205,13 @@ function looksLikeAValue(token) {
   return /\d|[!@#$%^&*+=?~{}\\£€§]/.test(v) || /.[A-Z]/.test(v) && /[a-z]/.test(v);
 }
 var CONNECTS = /^(?:\/|\||&|,|;|-|–|—|->|=>|→|or|and)$/i;
+var trimBlanksAtEnd = (text2) => {
+  let b = text2.length;
+  while (b > 0 && (text2[b - 1] === " " || text2[b - 1] === "	" || text2[b - 1] === "\r")) b--;
+  return text2.slice(0, b);
+};
 function namedEntry(line, from) {
-  const body = line.slice(from).replace(/[ \t\r]+$/, "");
+  const body = trimBlanksAtEnd(line.slice(from));
   if (body.length > 300) return void 0;
   const open = body.replace(/\([^()]{0,200}\)/g, (m2) => " ".repeat(m2.length));
   const m = NAME_MARK2.exec(open);
@@ -3357,20 +3362,31 @@ function columnLabel(cell) {
   return { sure: sentence || /[:=][ \t]*[*_`]*[ \t]*$/.test(cell) || !SINGULAR.test(m[1]) };
 }
 var SHEET_MARK = /^<!-- sheet:(.*) range:[A-Za-z0-9:]+ -->$/;
-function columns(lines, push) {
+function sheetLines(lines) {
+  const made = [];
+  return (n3) => made[n3] ?? (made[n3] = (() => {
+    const text2 = lines[n3].replace(/\r$/, "");
+    let cells;
+    const trimmed = text2.trim();
+    const sheet = SHEET_MARK.exec(text2)?.[1];
+    const row2 = trimmed.startsWith("|");
+    let rule;
+    return { text: text2, blank: !trimmed, sheet, row: row2, rule: () => rule ??= RULE_ROW.test(text2), trimmed, cells: () => cells ??= cellsOfLine(text2) };
+  })());
+}
+function columns(lines, at, labelOf, words, push) {
   let sheet;
   const done = [];
   let head = -1;
   let inTable = false;
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i].replace(/\r$/, "");
-    const mark = SHEET_MARK.exec(line);
-    if (mark) {
-      sheet = mark[1];
+    const line = at(i);
+    if (line.sheet !== void 0) {
+      sheet = line.sheet;
       inTable = false;
       continue;
     }
-    if (!line.trimStart().startsWith("|")) {
+    if (!line.row) {
       inTable = false;
       continue;
     }
@@ -3378,31 +3394,32 @@ function columns(lines, push) {
       inTable = true;
       head = i;
     }
-    if (!/pass|log-?in|credential|kennwort/i.test(line)) continue;
-    const cells = cellsOfLine(line);
+    if (!words.test(line.text)) continue;
+    const cells = line.cells();
+    let filled = 0;
+    for (const c of cells) if (c.text !== "") filled++;
     for (let k = 0; k < cells.length; k++) {
       if (i < (done[k] ?? 0)) continue;
-      const label = columnLabel(cells[k].text);
+      const label = labelOf(cells[k].text);
       if (!label) continue;
-      const header = lines[head].replace(/\r$/, "").trim();
+      const header = at(head).trimmed;
       const under = [];
       let strong = false;
       let j = i + 1;
       for (; j < lines.length; j++) {
-        const next = lines[j].replace(/\r$/, "");
-        if (!next.trim()) continue;
-        const other = SHEET_MARK.exec(next);
-        if (other) {
-          if (other[1] !== sheet) break;
+        const next = at(j);
+        if (next.blank) continue;
+        if (next.sheet !== void 0) {
+          if (next.sheet !== sheet) break;
           continue;
         }
-        if (!next.trimStart().startsWith("|")) break;
-        if (RULE_ROW.test(next)) continue;
-        if (RULE_ROW.test(lines[j + 1] ?? "")) {
-          if (next.trim() === header) continue;
+        if (!next.row) break;
+        if (next.rule()) continue;
+        if (j + 1 < lines.length && at(j + 1).rule()) {
+          if (next.trimmed === header) continue;
           break;
         }
-        const row2 = cellsOfLine(next);
+        const row2 = next.cells();
         if (row2.length !== cells.length) break;
         const c = row2[k];
         if (!c.text) break;
@@ -3413,14 +3430,27 @@ function columns(lines, push) {
         under.push([j, c.start, c.end]);
       }
       done[k] = j;
-      const named = cells.some((c, n3) => n3 !== k && c.text !== "");
+      const named = filled > (cells[k].text !== "" ? 1 : 0);
       if (label.sure || named || strong) for (const [n3, a, b] of under) push(n3, a, b);
     }
   }
 }
+var spaced = (text2) => text2.replace(/(?<![\p{L}])(log)_(ins?)(?![\p{L}])/giu, "$1-$2").replace(new RegExp("(?<=\\p{L})_(?=\\p{L})", "gu"), " ");
+function underscoreOpener(line) {
+  if (line.length > 300 || !line.includes("_") || listOpener(line)) return void 0;
+  return listOpener(spaced(line));
+}
+function underscoreColumn(cell) {
+  if (cell.length > 160 || !cell.includes("_") || columnLabel(cell)) return void 0;
+  return columnLabel(spaced(cell));
+}
 function openedLists(text2) {
   const out = [];
-  if (!/pass|log-?in|credential|kennwort/i.test(text2)) return out;
+  const written = /pass|log-?in|credential|kennwort/i;
+  const joined = /pass|log[-_]?in|credential|kennwort/i;
+  const plain2 = written.test(text2);
+  const underscored = text2.includes("_") && joined.test(text2);
+  if (!plain2 && !underscored) return out;
   const lines = text2.split("\n");
   const starts = [];
   let at = 0;
@@ -3441,8 +3471,13 @@ function openedLists(text2) {
   const listed = (n3, a, b) => {
     out.push({ class: "secret", kind: "listed", rule: "secret.listed", start: starts[n3] + a, end: starts[n3] + b });
   };
-  for (let i = 0, read2 = 0; i < lines.length; i++) if (i >= read2 && listOpener(lines[i].replace(/\r$/, ""))) read2 = listUnder(lines, i, filler, older(i) ? listed : push);
-  columns(lines, push);
+  const sheet = sheetLines(lines);
+  const walk = (opens, labelOf, words) => {
+    for (let i = 0, read2 = 0; i < lines.length; i++) if (i >= read2 && opens(lines[i].replace(/\r$/, ""))) read2 = listUnder(lines, i, filler, older(i) ? listed : push);
+    columns(lines, sheet, labelOf, words, push);
+  };
+  if (plain2) walk(listOpener, columnLabel, written);
+  if (underscored) walk(underscoreOpener, underscoreColumn, joined);
   return out;
 }
 
@@ -11324,4 +11359,4 @@ export {
   formatEntityResult,
   formatRelatedResult
 };
-//# sourceMappingURL=chunk-SAN72JPH.js.map
+//# sourceMappingURL=chunk-LMXCZCGL.js.map

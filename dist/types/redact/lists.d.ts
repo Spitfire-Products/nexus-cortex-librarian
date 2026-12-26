@@ -3,7 +3,7 @@
 import { type Span } from './rules.js';
 export declare function fillers(lines: readonly string[]): (n: number) => boolean;
 /** EVERY FORM THAT OPENS A LIST, closed: the matchers below are built from this table and from nothing else, and the README prints it (a test compares the two). `line`: a line that ends in it opens the list under it, and a
- *  cell that holds it opens its column. Else it is a singular, which opens a column only. (In a form, a space may also be `-` or `_`; upper and lower case are the same.) */
+ *  cell that holds it opens its column. Else it is a singular, which opens a column only. (In a form, a space may also be `-` or `_`; upper and lower case are the same. The `_` spellings are read by a second walk: `underscoreOpener`.) */
 export declare const OPENER_FORMS: ReadonlyArray<{
     readonly form: string;
     readonly line: boolean;
@@ -23,5 +23,5 @@ export declare function looksLikeAValue(token: string): boolean;
 export declare function columnLabel(cell: string): {
     sure: boolean;
 } | undefined;
-/** Every span these rules add to a text. The cost is the length of the text: no line is read by more than one list or column of its place. */
+/** Every span these rules add to a text. The cost is the length of the text: no line is read by more than one list or column of its place in a walk, and there are at most two walks. */
 export declare function openedLists(text: string): Span[];

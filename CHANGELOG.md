@@ -2,6 +2,14 @@
 
 Releases before 0.12.1 are described in the README, one section per version.
 
+## 0.14.4
+
+- **One document, one hit.** A search result list (API, HTTP, `search` on the command line) shows a text file and its PDF copy once, with `copies` on the hit, when both have the same document number and revision and the same text apart from layout (the README lists what is set aside; the column of a figure in a space-aligned `.txt` is not compared). `allCopies: true` / `--all-copies` (now in `--help`) gives the list as before. `ask` / `answer`, embeddings and the MCP tool are unchanged.
+- **The `_` spellings of the opener words open a list** (`password_list`, `Login_data`, `admin_credentials`), on a line and in a sheet cell. Only adds to what 0.14.3 masks. More false masks to expect where a table or setting name of that kind stands on its own line over entries.
+- **Faster:** a long run of spaces inside a line under an opener (several seconds at 100,000 spaces before), and a sheet of 1,000 password columns by 100 rows (about 10 s before).
+- **Not changed:** a PDF's extracted text. A title that wraps onto a second line in large type is read as two headings, and a file name wrapped at a hyphen keeps a space there, so such passages from a PDF still look cut.
+- **Known:** several fields written on ONE line after a full stop are read as 0.14.3 read them (for example the line `Owner: Saw Cell Lead. Revision A.` gives the whole text after the colon as the owner); an attempt to end a value at its sentence was withdrawn before release because it cut names that hold an abbreviation or the word Rev. A text file and its PDF copy are folded only in a library with a `metadata` block; a multi-page PDF whose repeated header or footer the extractor set apart is never folded; the MCP search tool lists both files.
+
 ## 0.14.3
 
 - **More is masked, nothing less than 0.14.2.** A list under a line that ends in one of a closed set of password words (the table in the README: `Passwords`, `HMI password list`, `Logins` ...) with no colon, or under a sentence such as `The panel passwords are`. It opens with at least two entries of one form; once open, every line down to a blank line, a heading, another label or the end of the table is masked. Every version before this showed such lists to a model and an agent.
