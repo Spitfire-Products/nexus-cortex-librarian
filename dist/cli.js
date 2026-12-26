@@ -22,7 +22,7 @@ import {
   metadataHelp,
   verifyAdopt,
   visionHelp
-} from "./chunk-L7HUYQQW.js";
+} from "./chunk-OE63S46S.js";
 import {
   LibraryBusyError,
   SetupError,
@@ -48,7 +48,7 @@ import {
   scopeNote,
   setCorpusScope,
   withLibraryLock
-} from "./chunk-BUYJFYIF.js";
+} from "./chunk-ICZLIJCG.js";
 import "./chunk-3X6XY3NN.js";
 import {
   DEFAULT_LOAD_TIMEOUT_MS,
@@ -97,7 +97,7 @@ import {
   validateMetaFilter,
   withheldSentence,
   withoutFolders
-} from "./chunk-TYLWZCQR.js";
+} from "./chunk-SAN72JPH.js";
 import "./chunk-RRHMZRWC.js";
 import "./chunk-GWO4SI2K.js";
 import "./chunk-DX5GXZY6.js";
@@ -121,7 +121,7 @@ if (cmd === "documents" && (args.includes("--help") || args.includes("-h"))) {
   process.exit(0);
 }
 if (cmd === "serve" || cmd === "key") {
-  const { runHttpCommand } = await import("./command-EQNDR6UE.js");
+  const { runHttpCommand } = await import("./command-GYMLC7E3.js");
   process.exit(await runHttpCommand(args));
 }
 if (cmd === void 0 || args.includes("--help") || args.includes("-h") || cmd === "help") {

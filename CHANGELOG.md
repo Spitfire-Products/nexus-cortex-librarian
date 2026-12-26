@@ -2,6 +2,18 @@
 
 Releases before 0.12.1 are described in the README, one section per version.
 
+## 0.14.3
+
+- **More is masked, nothing less than 0.14.2.** A list under a line that ends in one of a closed set of password words (the table in the README: `Passwords`, `HMI password list`, `Logins` ...) with no colon, or under a sentence such as `The panel passwords are`. It opens with at least two entries of one form; once open, every line down to a blank line, a heading, another label or the end of the table is masked. Every version before this showed such lists to a model and an agent.
+- **A column under a password cell** in a spreadsheet, CSV or Word table is masked, wherever the cell stands. A one-column sheet's values went to the embedding endpoint in clear before.
+- **`index --force`** rebuilds vectors that were made from text which is masked only now; a plain refresh keeps them. What was sent to a service was sent.
+- **A `sentence` (a lead-in a person may clear) holds a finite verb**; `... passwords as follows` is a `label`, also behind an abbreviation.
+- A clearance also leaves the line after `(1)`, a picture line, a note in brackets without digits, "here they are" and "these are".
+- **False masks** to expect: every line inside an opened list; in a table, the names under a row called `Password` (key/value and comparison tables). See the README.
+- **Not covered:** a PDF whose text is extracted with its lines joined gets none of the line forms (as in every version); a label with a colon and tables are read as before.
+- **Known, unchanged:** a checksum or a git hash directly after `token`, `secret` or `access key` is masked; a table row followed by 100,000 spaces is very slow (also in 0.14.2).
+- Known (found by the second pre-publish pass): a form written with `_` (`password_list`) opens nothing; a line under an opener with tens of thousands of spaces between two words is slow; a sheet with hundreds of password columns costs more; in a list of one word a line a second line of two characters or a time keeps it from opening; mixed-case field names one a line under an opener are masked.
+
 ## 0.14.2
 
 - **Fixed (also in 0.14.0 and 0.14.1): a passage could mask less than its whole file.** Where a long list was cut into a second passage, a label line with no colon (`Password is`, `The admin password is`, a sentence that ends "the password is"), a blank line, then the list: the values of the second passage went in clear to the embedding endpoint, an agent search and the other routes. Now the whole file is read for every passage, on every route, and what that reading masks in a passage is masked there. **No refresh is needed** for what is returned or sent from now on: the file (or the stored passages, when the file is gone) is read again when a passage is used, so an index built by 0.14.1 is covered as it is. What 0.14.1 already sent to an embedding service was sent; `nexus-librarian index --force` makes new vectors from masked text (a plain `refresh` keeps the old vectors).

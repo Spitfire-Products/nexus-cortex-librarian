@@ -6,6 +6,8 @@
  *  by something else and stays. */
 import { headingLabel, leadInLine, leadLabel, setextDepth } from './rules.js';
 import type { Finding } from './types.js';
+import { cellsOfLine } from './rules.js';
+import { columnLabel, fillers, hasVerb, LEADS_IN, listOpener } from './lists.js';
 
 export type OpenerKind = 'label' | 'heading' | 'sentence';
 /** A lead-in that opened a list: its line number in the text given, what it is, and on how many lines something is masked because of it. `id` belongs to this line of THIS text: it is made from the line, its number and a
@@ -25,31 +27,23 @@ const FINISHED = /(?:[^\s.!?]+[ \t]+){3}[^\s.!?]+[.!?]["'”’)\]*_]{0,3}[ \t]/
 const COLON_END = /[:=][ \t]*[*_"'”’)\]]*$/;
 const MARK = /^[ \t]{0,12}(?:(?:[-*+]|>|\d{1,3}[.)])[ \t]{1,4})?/;
 const HEADING = /^[ \t]{0,3}#{1,6}[ \t]+(.*)$/;
+/** A line that ENDS with its label word (a number, a note in brackets and marks aside). */
+const ENDS_WITH_LABEL = /(?<![\p{L}])(?:pass[ _-]?words?|passwd|pwd|pass[ _-]?phrases?|pass[ _-]?codes?|passwort|kennwort|contrase(?:ñ|n)a|mot[ _-]de[ _-]passe|clave|secrets?|tokens?|credentials?|keys?|codes?|pins?|combinations?|combo|log-?ins?)$/iu;
+/** ONLY A LABEL: the line ends with its label word and no verb of the closed list stands before it ("Panels of hall no. 2 passwords"). Such a line is no sentence, whatever stands in front, and cannot be cleared. */
+const onlyALabel = (t: string): boolean => {
+  const open = t.replace(/\([^()]{0,200}\)/g, ' ');
+  let end = open.length; while (end > 0 && /[\s\d*_`"'”’)\]>.:;,!?…|#–—-]/u.test(open[end - 1]!)) end--;   // (walked from the end: no pattern is retried along a long run of marks)
+  const core = open.slice(0, end);
+  const word = ENDS_WITH_LABEL.exec(core); return !!word && !hasVerb(core.slice(0, word.index));
+};
+/** "Here are the passwords": a short line with a verb that ends in the word. */
+const onlyHere = (t: string): boolean => /^(?:here|these|below) (?:are|is) /i.test(t.replace(/[*_`]/g, ''));
+/** The word a line of logins opens with is none of the label words above: taken out only for a line these rules add. */
+const LOGIN_WORD = /log-?ins?/gi;
 /** At most this many lines of a kind are read one at a time, to say exactly what each one holds; the others are given what stands below them. */
 const ONE_BY_ONE = 12;
 
-interface Candidate { id: string; index: number; kind: OpenerKind }
-/** The lines that hold no value of their own, so that none of them is a list's first entry: a non-breaking-space or other entity, a tag, a comment, a code fence, "as follows", a group line that ends in a colon, a table's
- *  header or rule, a bare list number, punctuation only (a blank line is one of these). (A line taken for one of these in error is only held together with the line after it: more stays masked, never less.) */
-const ENTITY = /&(?:#\d{1,7}|#x[0-9a-f]{1,6}|[a-z][a-z0-9]{1,30});/gi;
-const INTRODUCES = /^(?:(?:these|they|it|which) (?:is|are) )?(?:as follows|as below|see below|listed below|shown below|below|the following|following|as shown(?: below)?)$/i;
-function fillers(lines: readonly string[]): (n: number) => boolean {
-  let commented: Set<number> | undefined;
-  /** the lines that a comment over several lines holds whole */
-  const inComment = (): Set<number> => {
-    const out = new Set<number>(); let open = false;
-    for (let i = 0; i < lines.length; i++) { const l = lines[i]!; const rest = open ? (l.includes('-->') ? l.slice(l.indexOf('-->') + 3) : '') : l; if (open && !rest.trim()) out.add(i); if (open && l.includes('-->')) open = false; if (rest.lastIndexOf('<!--') > rest.lastIndexOf('-->')) open = true; }
-    return out;
-  };
-  return (n) => {
-    const line = lines[n]!.replace(/\r$/, ''); if (line.length > 2000) return false;
-    if (/^[ \t>]*(?:```|~~~)/.test(line) || (commented ??= inComment()).has(n)) return true;
-    const t = line.replace(/<!--.*?(?:-->|$)/g, ' ').replace(/<\/?[A-Za-z][^<>]{0,200}>/g, ' ').replace(ENTITY, ' ').replace(/[*_`]/g, '').trim();
-    if (!/[\p{L}\p{N}]/u.test(t) || t.endsWith(':') || /^(?:[-+>] ?)?(?:\d{1,3}|[A-Za-z])[.)]$/.test(t)) return true;
-    if (INTRODUCES.test(t.replace(/^[-+>(] ?|[\s.…:)-]+$/g, ''))) return true;
-    return t.startsWith('|') && /^\s*\|?\s*:?-{2,}/.test(lines[n + 1] ?? '');
-  };
-}
+interface Candidate { id: string; index: number; kind: OpenerKind; /** it holds no label word but a word for logins */ login?: true }
 /** SHA-256 (no `node:` import: this module runs in a browser and in a Worker too). The input is JSON, so that every code unit counts. */
 const ROUND = /* @__PURE__ */ (() => { const out: number[] = []; for (let n = 2; out.length < 64; n++) { let prime = true; for (let d = 2; d * d <= n; d++) if (n % d === 0) { prime = false; break; } if (prime) out.push((Math.cbrt(n) % 1) * 2 ** 32 >>> 0); } return out; })();
 const START = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
@@ -74,20 +68,28 @@ function candidates(lines: readonly string[], digest: string): Candidate[] {
   const out: Candidate[] = [];
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!.replace(/\r$/, ''); if (line.length > 2000) continue;
-    WORD.lastIndex = 0; const word = WORD.exec(line); if (!word) continue;
+    // a line that opens a list by the rules of lists.ts, and a cell that opens its column: reported like every other (a column, and a label, cannot be cleared)
+    const list = listOpener(line); const column = line.trimStart().startsWith('|') && (() => { const cells = cellsOfLine(line); return cells.some((c) => columnLabel(c.text) !== undefined); })();
+    WORD.lastIndex = 0; let word = WORD.exec(line); let login: true | undefined;
+    if (!word) { if (!list && !column) continue; LOGIN_WORD.lastIndex = 0; word = LOGIN_WORD.exec(line); if (!word) continue; login = true; }
     const t = line.trim(); const heading = HEADING.exec(line); const under = !heading && setextDepth(line, lines[i + 1] ?? '') > 0;
     let kind: OpenerKind;
     if (heading || under) { if (headingLabel(heading ? heading[1]! : t) === undefined) continue; kind = 'heading'; }
     else {
       const words = t.replace(MARK, '').split(/\s+/).length;
-      if (!(COLON_END.test(t) || VERB_END.test(t) || words <= 4 || (leadInLine(t) && leadLabel(t) !== undefined))) continue;
+      if (!(list || column || COLON_END.test(t) || VERB_END.test(t) || words <= 4 || (leadInLine(t) && leadLabel(t) !== undefined))) continue;
       // a sentence: no colon after the label word, and running text that is no part of the label: the line goes on as a sentence does ("... the password is"), with running text before the label word ("Password is" and
       // "The admin password is" are labels), or a finished sentence stands before the label word. A line that is only the label is a label however long it is, bold or not
       const before = line.slice(0, word.index).replace(MARK, '');
       const running = /[.!?]["'”’)\]*_]{0,3}[ \t]/.test(before) || (before.match(/(?:^|[ \t])["'“‘(\[*_]{0,3}[\p{L}\p{N}]/gu)?.length ?? 0) >= 4;
       kind = !/[:=]/.test(line.slice(word.index)) && ((running && GOES_ON.test(t)) || FINISHED.test(before)) ? 'sentence' : 'label';
+      // only from 'sentence' to 'label' (the safe direction), and for the sentences these rules add, which no other rule reads
+      if (kind === 'sentence' && onlyALabel(t)) kind = 'label';
+      if (list?.sentence && !leadInLine(t) && !/[:=]/.test(line.slice(word.index)) && (LEADS_IN.test(t.replace(/[*_`]/g, '')) || onlyHere(t))) kind = 'sentence';
+      // A SENTENCE HOLDS A VERB of the closed list: "… passwords as follows" behind an abbreviation is a label and cannot be cleared
+      if (column || (kind === 'sentence' && !hasVerb(t))) kind = 'label';
     }
-    out.push({ id: `op-${sha256(JSON.stringify([digest, i + 1, line])).slice(0, 24)}`, index: i, kind });
+    out.push({ id: `op-${sha256(JSON.stringify([digest, i + 1, line])).slice(0, 24)}`, index: i, kind, ...(login ? { login } : {}) });
   }
   return out;
 }
@@ -98,7 +100,7 @@ export function readOpeners<X extends Span>(text: string, acted: readonly X[], a
   const lineOf = (p: number): number => { let lo = 0; let hi = starts.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (starts[mid]! <= p) lo = mid + 1; else hi = mid; } return lo - 1; };
   const all = acted.some((x) => x.f.class === 'secret') ? candidates(lines, sha256(JSON.stringify([above ?? null, text]))) : [];
   /** the text with the label words of these lines taken out (same length, same lines) */
-  const without = (these: readonly Candidate[]): string => { const copy = [...lines]; for (const c of these) copy[c.index] = copy[c.index]!.replace(WORD, (w) => 'q'.repeat(w.length)); return copy.join('\n'); };
+  const without = (these: readonly Candidate[]): string => { const copy = [...lines]; const q = (w: string): string => 'q'.repeat(w.length); for (const c of these) { const line = copy[c.index]!.replace(WORD, q); copy[c.index] = c.login ? line.replace(LOGIN_WORD, q) : line; } return copy.join('\n'); };
   /** the lines on which a mask of this reading is no longer there when those lines open nothing */
   const gone = (these: readonly Candidate[]): Set<number> => {
     const other = again(without(these)); const own = new Set(these.map((c) => c.index)); const out = new Set<number>();

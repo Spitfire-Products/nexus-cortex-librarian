@@ -290,7 +290,9 @@ describe('6b. a clearance belongs to one text, never lifts the line directly aft
     const text = 'WLAN security. The password is\nthe real key to security!\n\nNOTE: Guest Access (Hall 2).\n'; expect(redactText(text, { reader: agent }).text).toContain('NOTE: [SECRET:'); expect(clear(text, idOf(text)).text).toBe(text);
   });
   it('a note that is no filler is the protected line, so the value after it is shown to whom a person cleared it for (stated in the README)', () => {
-    const text = `As agreed last week. The password is\n(see the sticker)\n${a}\n`; expect(redactText(text, { reader: agent }).text).not.toContain(a); expect(clear(text, idOf(text)).text).toBe(text);
+    const text = `As agreed last week. The password is\nask Sam for the sheet\n${a}\n`; expect(redactText(text, { reader: agent }).text).not.toContain(a); expect(clear(text, idOf(text)).text).toBe(text);
+    // (0.14.3: a note in brackets with no digit and no symbol is a filler too, so the value after it stays hidden)
+    const bracketed = `As agreed last week. The password is\n(see the sticker)\n${a}\n`; expect(clear(bracketed, idOf(bracketed)).text).not.toContain(a);
   });
   const LABELS = ['Passwords for all', 'Admin passwords', 'Admin and service passwords', 'Admin and service account passwords', 'All the HMI panel account passwords', 'Panel and HMI service passwords (hall 2)', 'Login data for the plant passwords', 'Unit No. 4 passwords', 'Ver. 2 passwords', 'Contact Bob. Passwords', 'Passwords for all the panels', 'Note: the admin and service passwords', 'Zugangsdaten und alle Passwort', 'Night shift panel login and password', 'Door codes for the outside yard', 'Wi-Fi and guest network password', 'Service technician access codes', 'Backup admin account password', 'The panel passwords', 'Press line two HMI passwords'];
   it('a line that is only the label is no sentence, bold or not', () => {

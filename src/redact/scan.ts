@@ -3,6 +3,7 @@
 // Copyright (c) 2025-2026 Spitfire Products. See LICENSE and NOTICE.
 /** `scan`: the pattern rules, the declared columns and the policy's labels over one text. It returns places and rule names, never values. */
 import { defaultPolicy, type Label, type Policy } from './policy.js';
+import { openedLists } from './lists.js';
 import { after, cardHeaders, patternSpans, type Span } from './rules.js';
 import { declaredCells, declaredRows, headerClass, normalizeHeader } from './structure.js';
 import { headingLabel, keyLabel, loneValue, notAValue } from './rules.js';
@@ -71,6 +72,9 @@ export function scan(text: string, context: ScanContext = {}, options: ScanOptio
   const cardStarts = cardCells.map((c) => c.start);
   const oneCardCell = context.column !== undefined && cardHeader(normalizeHeader(context.column));
   const found: Array<Span & { label?: string; fromProject?: true }> = [...patternSpans(text, policy.allow, (start, end) => { if (oneCardCell) return true; const c = cardCells[after(cardStarts, start) - 1]; return !!c && end <= c.end; })];
+
+  // the lists no rule above opens: under a bare label line or a lead-in, and in a column under a password cell (lists.ts). They only add
+  if (context.column === undefined) for (const s of openedLists(text)) found.push(s);
 
   // declared columns: the built-in headers and those of the labels in scope (only where the text can hold a table or a delimited block, or is one named cell)
   if (table || context.column !== undefined) {
