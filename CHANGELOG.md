@@ -2,6 +2,17 @@
 
 Releases before 0.12.1 are described in the README, one section per version.
 
+## 0.15.0
+
+For a program that shows documents on its own pages. All of it is off unless asked for; README: "Pages of your own".
+
+- **Items.** `redactText(..., { reader: { point: 'terminal' }, items: true })` also returns one item per masked place: `id`, `line`, `start`, `end`, `class`, `kind`, `rule`, `approvable`, `opener?`. The id is made from the masked text, the places and the rules, never from a hidden value.
+- **`publish: true`** gives the printed form (the `published` row; short codes and personal details masked). It is never looser than what a person is shown.
+- **`listRedactionRules(policy?)`** lists 20 built-in rules, the site rules and the declared labels, with an invented example each (none for a site rule of literal `values`: the listing never prints a value it hides). **`testRedactionRule(rule, text)`** is a dry run.
+- **The policy** takes `site_rules` (label words, literal values or a character template; no regular expression; they only add masks, for every reader) and `disabled_defaults` (for a person and for printed text only). A rule that finds sure passwords or keys cannot be switched off (`canDisable` in the listing): a policy that names one is not valid. A policy that cannot be used gives the built-in rules.
+- **`policy.approved`** prints one item in the clear when two different non-empty names approved it, and reports what was printed and what was not applied. Short codes, listed values, personal and sensitive places and a site rule's masks can be approved (`item.approvable`); a sure secret (a key, a private key, a password after its label or in its column) never can, and is reported as `not_approvable`.
+- **Known:** an id names a place, not a value (keep approvals with the document revision); a site rule reads one line (no value on the next line or in the next cell, no running text); in the printed form the page numbers of a table of contents are masked; a password written after its label (`secret.labelled`) can neither be approved nor switched off in this version; switching off `secret.code` or `secret.listed` needs one person's entry, not two; a listed value that can be approved may be a password the rules are not sure of; items are of the text given (for a table or list broken across parts the ids are those of the part). The limits listed under 0.14.4 and in the README's Known parts still hold.
+
 ## 0.14.4
 
 - **One document, one hit.** A search result list (API, HTTP, `search` on the command line) shows a text file and its PDF copy once, with `copies` on the hit, when both have the same document number and revision and the same text apart from layout (the README lists what is set aside; the column of a figure in a space-aligned `.txt` is not compared). `allCopies: true` / `--all-copies` (now in `--help`) gives the list as before. `ask` / `answer`, embeddings and the MCP tool are unchanged.

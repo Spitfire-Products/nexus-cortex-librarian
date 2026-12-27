@@ -4,14 +4,12 @@
 /** The policy `nexus.redaction-policy/1`: its shape, its strict check, the built-in actions, the rule that a project file may only TIGHTEN, and which destinations are local or allowed.
  *  Pure: reading the files is node.ts. No message made here holds a value of the file: a problem names the field. */
 import { RULES_VERSION, type Allow } from './rules.js';
+import { canDisableRule, CODE_RULE, DEFAULT_RULE_IDS, isCodeTier, LISTED_RULE } from './catalogue.js';
+import { siteRulesProblems, type DisabledDefault, type SiteRule } from './site.js';
 import type { Action, DataClass, Destination, Finding, PointName, ScanContext } from './types.js';
 
 export const POLICY_SCHEMA = 'nexus.redaction-policy/1';
-/** The rules of the second tier of secrets (rules.ts): a short code under an access label, and a value with a secret's shape that only stands within a label's REACH (not in the block the label introduces). Neither can be told from a
- *  figure or a part number for certain: kept from models, agents and network callers, shown to a person at a terminal, and each granted to a network role only by its own rule name. */
-export const CODE_RULE = 'secret.code';
-export const LISTED_RULE = 'secret.listed';
-export const isCodeTier = (rule: string): boolean => rule === CODE_RULE || rule === LISTED_RULE;
+export { CODE_RULE, LISTED_RULE, isCodeTier };
 
 type Names = string | string[];
 export interface LabelMatch { library?: Names; folder?: Names; heading?: Names; department?: Names; documentClass?: Names; column?: Names; words?: Names; /** `table.column` of a database: kept for the ontology, not applied here */ tableColumn?: Names }
@@ -21,6 +19,8 @@ export type ActionTable = Partial<Record<PointName, Partial<Record<DataClass, Ac
 export interface PolicyFile {
   schema: string; revision: number; rules?: string; actions?: ActionTable; hostedProviders?: string[]; localModels?: string[]; labels?: Label[]; exceptions?: Exception[];
   roles?: Record<string, string[]>; allow?: Allow; pictures?: { libraries?: string[]; documents?: string[] };
+  /** rules of the site: they only add masks, for every reader */ site_rules?: SiteRule[];
+  /** built-in rules the site switched off: for a person and for a printed text only */ disabled_defaults?: DisabledDefault[];
 }
 
 /** The policy in force. */
@@ -31,6 +31,8 @@ export interface Policy {
   hostedProviders?: string[]; localModels: string[]; labels: Array<Label & { fromProject?: true }>; exceptions: Exception[]; roles: Record<string, string[]>; allow: Allow; pictures: { libraries?: string[]; documents?: string[] };
   /** set when a policy could not be used: hosted requests are refused; everything else runs on the built-in defaults */ invalid?: string;
   /** entries of the files that were not applied, by field name */ warnings: string[];
+  /** only where the policy has them */ siteRules?: SiteRule[]; disabled?: string[];
+  /** an invalid policy that used `site_rules` or `disabled_defaults`: the notice says that it was not used */ extended?: true;
 }
 
 export const CLASSES: readonly DataClass[] = ['secret', 'personal', 'sensitive'];
@@ -65,12 +67,28 @@ const ACTIONS = Object.keys(STRICTNESS);
 const HOST_PORT = /^(?:\[[0-9a-fA-F:.]+\]|[A-Za-z0-9][A-Za-z0-9._-]*):\d{1,5}$/;
 const DAY = /^\d{4}-\d{2}-\d{2}/;
 
+/** Does a parsed file try to use what 0.15.0 added? */
+export const usesExtensions = (doc: unknown): boolean => isObject(doc) && Object.keys(doc).some((k) => /^(?:site|disabled)/i.test(k));
+
 /** The problems of a parsed policy file, each naming a field and never a value; an empty list = the file can be used. */
 export function policyProblems(doc: unknown): string[] {
   const out: string[] = [];
   if (!isObject(doc)) return ['the file is not a JSON object'];
   const only = (o: Record<string, unknown>, keys: readonly string[], at: string): void => { if (Object.keys(o).some((k) => !keys.includes(k))) out.push(`${at} has a field that is not part of the schema (allowed: ${keys.join(', ')})`); };
-  only(doc, ['$schema', 'schema', 'revision', 'rules', 'actions', 'hostedProviders', 'localModels', 'labels', 'exceptions', 'roles', 'allow', 'pictures'], 'the file');
+  // (the two fields of 0.15.0 are named in the message only where the file tries to use them: an older file is answered word for word as before)
+  only(doc, ['$schema', 'schema', 'revision', 'rules', 'actions', 'hostedProviders', 'localModels', 'labels', 'exceptions', 'roles', 'allow', 'pictures', ...(usesExtensions(doc) ? ['site_rules', 'disabled_defaults'] : [])], 'the file');
+  if (doc['site_rules'] !== undefined) out.push(...siteRulesProblems(doc['site_rules']));
+  const disabled = doc['disabled_defaults'];
+  if (disabled !== undefined) {
+    if (!Array.isArray(disabled) || disabled.length > 100) out.push('disabled_defaults must be a list of at most 100 entries');
+    else disabled.forEach((d, i) => {
+      if (!isObject(d)) { out.push(`disabled_defaults[${i}] must be an object`); return; }
+      only(d, ['rule', 'by', 'at'], `disabled_defaults[${i}]`);
+      if (!DEFAULT_RULE_IDS.includes(d['rule'] as string)) out.push(`disabled_defaults[${i}].rule must be the id of a built-in rule`);
+      else if (!canDisableRule(d['rule'] as string)) out.push(`disabled_defaults[${i}].rule names a rule that cannot be switched off (it finds sure passwords and keys)`);
+      for (const k of ['by', 'at'] as const) if (!isText(d[k])) out.push(`disabled_defaults[${i}].${k} is required`);
+    });
+  }
   if (doc['schema'] !== POLICY_SCHEMA) out.push(`schema must be "${POLICY_SCHEMA}"`);
   if (!Number.isInteger(doc['revision']) || (doc['revision'] as number) < 0) out.push('revision must be a whole number');
   if (doc['rules'] !== undefined && doc['rules'] !== RULES_VERSION) out.push(`rules must be "${RULES_VERSION}" (this version knows no other rule set)`);
@@ -141,6 +159,8 @@ export function buildPolicy(user?: PolicyFile, project?: PolicyFile): Policy {
     if (user.hostedProviders) p.hostedProviders = [...user.hostedProviders];
     p.localModels = [...(user.localModels ?? [])]; p.labels = [...(user.labels ?? [])]; p.exceptions = [...(user.exceptions ?? [])];
     p.roles = user.roles ?? {}; p.allow = user.allow ?? {}; p.pictures = user.pictures ?? {};
+    if (user.site_rules?.length) p.siteRules = [...user.site_rules];
+    if (user.disabled_defaults?.length) p.disabled = [...new Set(user.disabled_defaults.map((d) => d.rule))];
     for (const [point, byClass] of Object.entries(p.actions)) { const a = byClass?.secret; if (a !== undefined && STRICTNESS[a] < STRICTNESS[DEFAULT_ACTIONS[point as PointName].secret]) warnings.push(`actions.${point}.secret is not applied: a secret can only be treated more strictly`); }
     if (p.exceptions.some((e) => e.class === 'secret')) warnings.push('an exception for the class secret is not applied: no exception can send a secret anywhere');
   }
@@ -148,7 +168,8 @@ export function buildPolicy(user?: PolicyFile, project?: PolicyFile): Policy {
     p.projectRevision = project.revision; p.projectActions = project.actions ?? {};
     if (project.hostedProviders) p.hostedProviders = p.hostedProviders ? p.hostedProviders.filter((x) => project.hostedProviders!.includes(x)) : [...project.hostedProviders];
     p.labels = [...p.labels, ...(project.labels ?? []).map((l) => ({ ...l, fromProject: true as const }))];
-    for (const k of ['localModels', 'exceptions', 'roles', 'allow', 'pictures'] as const) { const v = project[k]; if (v !== undefined && (Array.isArray(v) ? v.length : Object.keys(v).length)) warnings.push(`the project file's ${k} is not applied: a project file may only tighten`); }
+    if (project.site_rules?.length) p.siteRules = [...(p.siteRules ?? []), ...project.site_rules];
+    for (const k of ['localModels', 'exceptions', 'roles', 'allow', 'pictures', 'disabled_defaults'] as const) { const v = project[k]; if (v !== undefined && (Array.isArray(v) ? v.length : Object.keys(v).length)) warnings.push(`the project file's ${k} is not applied: a project file may only tighten`); }
   }
   return p;
 }

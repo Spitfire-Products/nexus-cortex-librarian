@@ -42,6 +42,7 @@ export interface Finding {
     /** only for a finding of a policy label */ label?: string;
     /** only for a label that a PROJECT file added: no exception applies to it */ fromProject?: true;
     /** only for a span kept because 0.14.0 masked it (guard.ts): it is acted on, whatever `actionFor` would say of its rule */ released?: true;
+    /** only for a span of a site rule: it is masked for every reader, whatever `actionFor` would say of its class */ site?: true;
 }
 /** Counts by class and kind. */
 export type ClassCounts = Partial<Record<DataClass, Record<string, number>>>;

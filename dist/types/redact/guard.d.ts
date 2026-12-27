@@ -1,5 +1,6 @@
 import { type Policy } from './policy.js';
 import { type Clearance, type Cleared, type Opener } from './openers.js';
+import { type Approval, type Item, type Printed } from './items.js';
 import type { Action, ClassCounts, Counts, DataClass, Destination, Finding, Point, PointName, ScanContext } from './types.js';
 /** Placeholders this process can map back, `[PERSONAL:phone:A]` or `[SECRET:access-code:A]` (letters, never digits): personal details and the short codes a person may see. A sure secret never gets one. The map lives in memory only: it is not serialised. */
 export interface TokenMap {
@@ -42,6 +43,9 @@ export interface GuardOptions {
         cleared?: readonly Clearance[];
     };
     /** the lines that stand directly above the text in its document. READ FOR SCOPE ONLY: never returned, never counted, and the places of the findings are places in the text */ before?: string;
+    /** say what is masked place by place, and leave in clear what two named people approved. Only at the points `terminal` (a person at a page) and `published`; ignored at every other */ items?: {
+        approved?: readonly Approval[];
+    };
 }
 export interface GuardResult {
     /** the text that may pass */ text: string;
@@ -53,6 +57,8 @@ export interface GuardResult {
     restore(answer: string): string;
     openers?: Opener[];
     cleared?: Cleared[];
+    /** only with `options.items`: one for every place that is masked, in text order; and the places printed by two approvals */ items?: Item[];
+    printed?: Printed[];
 }
 /** Which row of the table a call means. `model` (and `hosted` / `local`) are decided by the destination: only an in-process engine or a listed host:port is local. */
 export declare function resolvePoint(policy: Policy, point: Point, destination: Destination | undefined): PointName;

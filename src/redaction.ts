@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   actionFor, buildPolicy, defaultPolicy, guard, headerClass, invalidPolicy, isQuiet, normalizeHeader, notice, policyProblems, RULES_VERSION, Tally,
+  listRules, readApprovals, siteRuleProblem, type RuleInfo, type SiteRule, type Item, type Approval, type Approvals, type Printed, type NotApplied, type NotAppliedReason,
   type DataClass, type Destination, type GuardResult, type Point, type Policy, type PolicyFile, type RedactionNotice, type ScanContext, type TokenMap, type Within, type Clearance, type Cleared, type Opener,
 } from './redact/index.js';
 import { loadPolicy } from './redact/node.js';
@@ -21,7 +22,8 @@ import { WHOLE, withinOf, type PassageOf } from './wholeDocument.js';
 /** Who reads a result. `agent` = a program that hands it to a hosted model (MCP, or the command line run by an agent); `terminal` = a person's command line (a terminal, a pipe or a script); `person` = a key holder over HTTP, with no more rights than the policy's `role` gives. */
 export interface Reader { point: 'agent' | 'terminal' | 'person'; role?: string }
 
-export interface Guarding { policy: Policy; tally: Tally; /** `redactText` only: ask for the lead-ins that opened a list, with a named person's clearance. No route of the librarian sets it */ openers?: { cleared: readonly Clearance[]; found?: Opener[]; lifted?: Cleared[] } }
+export interface Guarding { policy: Policy; tally: Tally; /** `redactText` only: ask for the lead-ins that opened a list, with a named person's clearance. No route of the librarian sets it */ openers?: { cleared: readonly Clearance[]; found?: Opener[]; lifted?: Cleared[] };
+  /** `redactText` only, for a person: ask for the places masked, as a page shows them or as the text is printed. No route of the librarian sets it */ page?: { printed: boolean; approved: readonly Approval[]; items?: Item[]; unmasked?: Printed[] } }
 /** One operation's guard and who reads what it returns. */
 export interface Viewer { g: Guarding; reader: Reader }
 
@@ -49,7 +51,8 @@ export function guarding(env: NodeJS.ProcessEnv = process.env, cwd: string = pro
 
 const run = (g: Guarding, point: Point, destination: Destination | undefined, role: string | undefined, text: string, context: ScanContext, source: string, tokens?: TokenMap, reader?: Reader, before?: string): GuardResult => {
   if (off) return { text, action: 'allow', point: 'local', counts: { masked: {}, blocked: 0 }, findings: [], restore: (a) => a };
-  const r = guard(text, point, destination, role, context, { policy: g.policy, ...(before ? { before } : {}), ...(tokens ? { tokens } : {}), ...(reader ? { reader: { point: reader.point, ...(reader.role !== undefined ? { role: reader.role } : {}) } } : {}), ...(g.openers ? { openers: { cleared: g.openers.cleared } } : {}) });
+  const r = guard(text, g.page?.printed ? 'published' : point, destination, role, context, { ...(g.page ? { items: { approved: g.page.approved } } : {}), policy: g.policy, ...(before ? { before } : {}), ...(tokens ? { tokens } : {}), ...(reader ? { reader: { point: reader.point, ...(reader.role !== undefined ? { role: reader.role } : {}) } } : {}), ...(g.openers ? { openers: { cleared: g.openers.cleared } } : {}) });
+  if (g.page && r.items) { g.page.items = r.items; g.page.unmasked = r.printed; }
   if (g.openers) { if (r.openers) g.openers.found = r.openers; if (r.cleared) g.openers.lifted = r.cleared; }
   g.tally.add(source, r.counts);
   return r;
@@ -120,7 +123,7 @@ export function maskedSpans(g: Guarding, reader: Reader, text: string, context: 
   if (off || !text) return [];
   const r = guard(text, reader.point, undefined, reader.role, context, { policy: g.policy });
   if (r.action === 'refuse') return [{ start: 0, end: text.length, value: text, class: 'secret', kind: 'withheld' }];
-  return r.findings.filter((f) => f.released === true || actionFor(g.policy, reader.point, f, context, reader.role) !== 'allow').map((f) => ({ start: f.start, end: f.end, value: text.slice(f.start, f.end), class: f.class, kind: f.kind }));
+  return r.findings.filter((f) => f.released === true || f.site === true || actionFor(g.policy, reader.point, f, context, reader.role) !== 'allow').map((f) => ({ start: f.start, end: f.end, value: text.slice(f.start, f.end), class: f.class, kind: f.kind }));
 }
 
 /** The labels a metadata field is read under, by its name. */
@@ -212,11 +215,15 @@ export function maskPassage(g: Guarding, who: Who, passage: PassageParts, contex
 export interface RedactTextOptions {
   /** who the text goes to: `agent` (a program that hands it to a hosted model), `terminal` (a person reading), `person` (a key holder over HTTP, with its `role`) */ reader: Reader;
   /** what stands above the text: its heading (or heading path, `A › B`), the name of its file, and `before`, the lines that stand directly above it in its document (any length). `before` is read for scope only: a password label or list in it reaches into the text as in place; it is never returned or counted */ context?: { heading?: string; fileName?: string; before?: string };
+  /** a person at a page only (`reader.point` 'terminal'; ignored for every other reader): also return `items`, one for every masked place */ items?: boolean;
+  /** a person at a page only (ignored for every other reader): the text as it is PRINTED for publishing: the policy's `published` row, never looser than what the person is shown. Short codes and personal details are masked */ publish?: boolean;
   /** a policy as its file holds it (`nexus.redaction-policy/1`), used INSTEAD of the policy files; unset = the policy the librarian reads. `cleared` (only here: a policy FILE may not hold it) = a named person has looked at
-   *  the lead-ins `redaction.openers` reported and says these sentences open no password list. `{ cleared }` alone keeps the policy the librarian reads */ policy?: PolicyFile & { cleared?: readonly Clearance[] } | { cleared: readonly Clearance[] };
+   *  the lead-ins `redaction.openers` reported and says these sentences open no password list. `{ cleared }` alone keeps the policy the librarian reads. `approved` (only here too) = the items two named people approved for printing; it implies `publish`. `{ approved }` alone keeps the policy the librarian reads */ policy?: PolicyFile & { cleared?: readonly Clearance[]; approved?: readonly Approval[] } | { cleared?: readonly Clearance[]; approved?: readonly Approval[] };
 }
 /** `text` = what this reader may see ('' when it may not see the text at all); `redaction` only when something was masked or withheld. */
-export interface RedactedText { text: string; redaction?: RedactionNotice }
+export interface RedactedText { text: string; redaction?: RedactionNotice
+  /** only with `items: true` for a person: one for every masked place, in text order */ items?: Item[];
+  /** only when the caller gave `policy.approved`: what was printed in the clear and by whom, and what was not applied and why */ approvals?: Approvals }
 const READERS: readonly string[] = ['agent', 'terminal', 'person'];
 /** Why a policy handed over by the caller cannot be used: each problem with the field it is about and what is allowed. A field's VALUE is never quoted, and nothing of the text. */
 function policyWhy(policy: unknown, problems: readonly string[]): string {
@@ -246,13 +253,21 @@ function clearancesOf(given: unknown): { cleared: Clearance[]; problem?: string 
  *  labels what stands under it and is not part of the result; `context.before` is read the same way. Throws for a reader that is none of the three. */
 export function redactText(text: string, options: RedactTextOptions): RedactedText {
   const { reader, context } = options;
-  let policy = options.policy as PolicyFile | undefined; let given: unknown;
-  if (policy && typeof policy === 'object' && 'cleared' in policy) { const { cleared: c, ...rest } = policy as PolicyFile & { cleared?: unknown }; given = c ?? null; policy = Object.keys(rest).length ? (rest as PolicyFile) : undefined; }
+  let policy = options.policy as PolicyFile | undefined; let given: unknown; let approved: unknown;
+  if (policy && typeof policy === 'object' && ('cleared' in policy || 'approved' in policy)) {
+    const { cleared: c, approved: a, ...rest } = policy as PolicyFile & { cleared?: unknown; approved?: unknown };
+    if ('cleared' in policy) given = c ?? null; if ('approved' in policy) approved = a ?? null;
+    policy = Object.keys(rest).length ? (rest as PolicyFile) : undefined;
+  }
   const clearances = clearancesOf(given);
+  // A PERSON AT A PAGE is the one reader who is given items, the printed form and approvals
+  const person = reader?.point === 'terminal'; const approvals = readApprovals(approved);
   if (!READERS.includes(reader?.point)) { const given: unknown = reader?.point; throw new TypeError(`redactText: reader.point: ${typeof given === 'string' && /^[\w-]{1,40}$/.test(given) ? `"${given}"` : 'the value given'} is not one of ${READERS.join(', ')}`); }
   const problems = [...(clearances.problem ? [clearances.problem] : []), ...(policy === undefined ? [] : policyProblems(policy))];
   const g: Guarding = policy === undefined && !problems.length ? guarding() : { policy: problems.length ? invalidPolicy(problems[0]!) : buildPolicy(policy!), tally: new Tally() };
   g.openers = { cleared: problems.length ? [] : clearances.cleared };
+  const usable = !problems.length && g.policy.invalid === undefined;
+  if (person && (options.items === true || options.publish === true || approved !== undefined)) g.page = { printed: options.publish === true || approved !== undefined, approved: usable ? approvals.usable : [] };
   const m = maskPassage(g, reader, { text, ...(context?.before ? { before: context.before } : {}) }, passageContext({ library: '', path: context?.fileName ?? '', ...(context?.heading ? { heading: context.heading } : {}) }), 'redactText');
   let redaction = noticeOf(g);
   // a text that is withheld, or a policy that cannot be used: no clearance was applied, and the result says so
@@ -275,7 +290,48 @@ export function redactText(text: string, options: RedactTextOptions): RedactedTe
     const sentence = m.blocked ? `The text is withheld: ${why}.${unapplied ? ' A clearance was not applied.' : ''}` : `${redaction ? `${redaction.sentence} ` : ''}Note: ${why}; the built-in rules were applied.`;
     redaction = { policyRevision: null, rulesVersion: RULES_VERSION, masked: counts.masked, blocked: counts.blocked, ...redaction, sentence, problem: why };
   }
-  return { text: m.blocked ? '' : m.text, ...(redaction ? { redaction } : {}) };
+  // a policy FILE that tried to use site rules or switched-off defaults and cannot be used: the result says so, also where nothing was masked
+  if (!problems.length && g.policy.extended && g.policy.invalid !== undefined) {
+    const why = `the redaction policy cannot be used (${g.policy.invalid})`; const counts = g.tally.counts();
+    redaction = { policyRevision: null, rulesVersion: RULES_VERSION, masked: counts.masked, blocked: counts.blocked, ...redaction, sentence: redaction?.sentence ?? `Note: ${why}; the built-in rules were applied.`, problem: why };
+  }
+  const items = person && options.items === true ? (m.blocked ? [] : (g.page?.items ?? [])) : undefined;
+  let result: Approvals | undefined;
+  if (approved !== undefined) {
+    const printed = m.blocked ? [] : (g.page?.unmasked ?? []); const done = new Set(printed.map((p) => p.item));
+    const why: NotAppliedReason | undefined = !person ? 'not_a_person' : m.blocked ? 'withheld' : !usable ? 'policy_not_usable' : undefined;
+    const sure = new Set((g.page?.items ?? []).filter((i) => !i.approvable).map((i) => i.id));
+    const rest: NotApplied[] = approvals.usable.filter((a) => !done.has(a.item)).map((a) => ({ item: a.item, reason: why ?? (sure.has(a.item) ? 'not_approvable' : 'unknown_item') }));
+    result = { printed, notApplied: [...approvals.notApplied, ...rest] };
+  }
+  return { text: m.blocked ? '' : m.text, ...(redaction ? { redaction } : {}), ...(items ? { items } : {}), ...(result ? { approvals: result } : {}) };
+}
+
+/** A policy a caller hands to `listRedactionRules` or `testRedactionRule`, built and checked; throws nothing of its values. */
+function handed(policy: unknown): { policy: Policy } | { why: string } {
+  const problems = policyProblems(policy);
+  return problems.length ? { why: policyWhy(policy, problems) } : { policy: buildPolicy(policy as PolicyFile) };
+}
+
+/** THE RULES IN FORCE under a policy (a policy file's content; unset = the policy files the librarian reads): every built-in rule with `on`, then the site rules and the declared labels. Each has an invented `example`.
+ *  Throws for a policy object that cannot be used. A policy FILE that cannot be used gives the built-in rules (`status` says why). */
+export function listRedactionRules(policy?: PolicyFile): RuleInfo[] {
+  if (policy === undefined) return listRules(guarding().policy);
+  const h = handed(policy); if ('why' in h) throw new TypeError(`listRedactionRules: the redaction policy cannot be used (${h.why})`);
+  return listRules(h.policy);
+}
+
+/** A DRY RUN of a candidate site rule: the items it would ADD to a text as it is printed, or why the rule is refused. No file is read or written: `policy` unset = the built-in defaults. A rule of the policy with the same id
+ *  is replaced by the candidate (a change). */
+export function testRedactionRule(rule: unknown, text: string, options: { policy?: PolicyFile } = {}): { items: Item[] } | { refused: string } {
+  const problem = siteRuleProblem(rule); if (problem) return { refused: problem };
+  const base = options.policy ?? { schema: 'nexus.redaction-policy/1', revision: 0 };
+  const before = handed(base); if ('why' in before) return { refused: `the policy cannot be used (${before.why})` };
+  const others = (base.site_rules ?? []).filter((r) => r.id !== (rule as SiteRule).id);
+  const after = handed({ ...base, site_rules: [...others, rule as SiteRule] }); if ('why' in after) return { refused: after.why };
+  const run = (policy: Policy): Item[] => guard(text, 'published', undefined, undefined, {}, { policy, items: {} }).items ?? [];
+  const covered = new Uint8Array(text.length); for (const i of run(buildPolicy({ ...base, site_rules: others }))) covered.fill(1, i.start, i.end);
+  return { items: run(after.policy).filter((i) => covered.subarray(i.start, i.end).includes(0)) };
 }
 
 /** The citation of an extracted document, composed from parts that have passed the guard (the file's path, the heading trail, the sheet): undefined for a passage without one. */

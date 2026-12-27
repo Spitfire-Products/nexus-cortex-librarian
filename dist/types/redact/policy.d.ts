@@ -1,13 +1,11 @@
 /** The policy `nexus.redaction-policy/1`: its shape, its strict check, the built-in actions, the rule that a project file may only TIGHTEN, and which destinations are local or allowed.
  *  Pure: reading the files is node.ts. No message made here holds a value of the file: a problem names the field. */
 import { type Allow } from './rules.js';
+import { CODE_RULE, isCodeTier, LISTED_RULE } from './catalogue.js';
+import { type DisabledDefault, type SiteRule } from './site.js';
 import type { Action, DataClass, Destination, Finding, PointName, ScanContext } from './types.js';
 export declare const POLICY_SCHEMA = "nexus.redaction-policy/1";
-/** The rules of the second tier of secrets (rules.ts): a short code under an access label, and a value with a secret's shape that only stands within a label's REACH (not in the block the label introduces). Neither can be told from a
- *  figure or a part number for certain: kept from models, agents and network callers, shown to a person at a terminal, and each granted to a network role only by its own rule name. */
-export declare const CODE_RULE = "secret.code";
-export declare const LISTED_RULE = "secret.listed";
-export declare const isCodeTier: (rule: string) => boolean;
+export { CODE_RULE, LISTED_RULE, isCodeTier };
 type Names = string | string[];
 export interface LabelMatch {
     library?: Names;
@@ -53,6 +51,8 @@ export interface PolicyFile {
         libraries?: string[];
         documents?: string[];
     };
+    /** rules of the site: they only add masks, for every reader */ site_rules?: SiteRule[];
+    /** built-in rules the site switched off: for a person and for a printed text only */ disabled_defaults?: DisabledDefault[];
 }
 /** The policy in force. */
 export interface Policy {
@@ -75,6 +75,9 @@ export interface Policy {
     };
     /** set when a policy could not be used: hosted requests are refused; everything else runs on the built-in defaults */ invalid?: string;
     /** entries of the files that were not applied, by field name */ warnings: string[];
+    /** only where the policy has them */ siteRules?: SiteRule[];
+    disabled?: string[];
+    /** an invalid policy that used `site_rules` or `disabled_defaults`: the notice says that it was not used */ extended?: true;
 }
 export declare const CLASSES: readonly DataClass[];
 export declare const POINTS: readonly PointName[];
@@ -84,6 +87,8 @@ export declare const DEFAULT_ACTIONS: Readonly<Record<PointName, Readonly<Record
 export declare function defaultPolicy(): Policy;
 /** A policy that could not be used: the defaults, with hosted requests refused. */
 export declare function invalidPolicy(reason: string): Policy;
+/** Does a parsed file try to use what 0.15.0 added? */
+export declare const usesExtensions: (doc: unknown) => boolean;
 /** The problems of a parsed policy file, each naming a field and never a value; an empty list = the file can be used. */
 export declare function policyProblems(doc: unknown): string[];
 /** The policy in force from the user's (or the named) file and a project file, both already checked. The project file only tightens: its labels are added, its actions count only where stricter, its provider list only narrows,
@@ -95,4 +100,3 @@ export declare function isLocalDestination(policy: Policy, destination: Destinat
 export declare function hostedAllowed(policy: Policy, destination: Destination | undefined): boolean;
 /** What happens to one finding at one point. */
 export declare function actionFor(policy: Policy, point: PointName, finding: Pick<Finding, 'class' | 'rule' | 'label' | 'fromProject'>, context?: ScanContext, role?: string, now?: number): Action;
-export {};

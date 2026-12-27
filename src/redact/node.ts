@@ -5,7 +5,7 @@
  *  The home directory is a PARAMETER: this module never asks the system for it. A file that cannot be read or used gives a policy that refuses hosted requests; no message holds text of the file. */
 import fs from 'node:fs';
 import path from 'node:path';
-import { buildPolicy, invalidPolicy, policyProblems, type Policy, type PolicyFile } from './policy.js';
+import { buildPolicy, invalidPolicy, policyProblems, usesExtensions, type Policy, type PolicyFile } from './policy.js';
 
 export const POLICY_ENV = 'NEXUS_REDACTION_POLICY';
 export const POLICY_FILE_NAME = 'redaction.policy.json';
@@ -14,7 +14,7 @@ const MAX_BYTES = 1_000_000;
 export interface LoadPolicyOptions { home: string; /** the project folder whose `.cortex/` file may tighten */ cwd?: string; env?: Readonly<Record<string, string | undefined>> }
 export interface LoadedPolicy extends Policy { /** the files that were read */ files: string[] }
 
-type Read = { file: PolicyFile; path: string } | { problem: string } | null;
+type Read = { file: PolicyFile; path: string } | { problem: string; extended?: true } | null;
 function readPolicy(file: string, name: string, required: boolean): Read {
   let text: string;
   try {
@@ -29,7 +29,7 @@ function readPolicy(file: string, name: string, required: boolean): Read {
   }
   let doc: unknown; try { doc = JSON.parse(text); } catch { return { problem: `${name} is not valid JSON` }; }   // (the parser's own message quotes the file: it is not kept)
   const problems = policyProblems(doc);
-  return problems.length ? { problem: `${name}: ${problems.slice(0, 3).join('; ')}` } : { file: doc as PolicyFile, path: file };
+  return problems.length ? { problem: `${name}: ${problems.slice(0, 3).join('; ')}`, ...(usesExtensions(doc) ? { extended: true as const } : {}) } : { file: doc as PolicyFile, path: file };
 }
 
 export function loadPolicy(o: LoadPolicyOptions): LoadedPolicy {
@@ -38,7 +38,7 @@ export function loadPolicy(o: LoadPolicyOptions): LoadedPolicy {
   const user = userPath ? readPolicy(userPath, named ? `the file named by ${POLICY_ENV}` : 'the user policy file', !!named) : null;
   const projectPath = o.cwd ? path.join(o.cwd, '.cortex', POLICY_FILE_NAME) : undefined;
   const project = projectPath && (!userPath || path.resolve(projectPath) !== path.resolve(userPath)) ? readPolicy(projectPath, 'the project policy file', false) : null;
-  for (const r of [user, project]) if (r && 'problem' in r) return { ...invalidPolicy(r.problem), files: [] };
+  for (const r of [user, project]) if (r && 'problem' in r) return { ...invalidPolicy(r.problem), ...(r.extended ? { extended: true as const } : {}), files: [] };
   const u = user as { file: PolicyFile; path: string } | null; const p = project as { file: PolicyFile; path: string } | null;
   return { ...buildPolicy(u?.file, p?.file), files: [...(u ? [u.path] : []), ...(p ? [p.path] : [])] };
 }

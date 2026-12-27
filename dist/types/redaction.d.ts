@@ -1,4 +1,4 @@
-import { Tally, type DataClass, type Destination, type Policy, type PolicyFile, type RedactionNotice, type ScanContext, type TokenMap, type Within, type Clearance, type Cleared, type Opener } from './redact/index.js';
+import { Tally, type RuleInfo, type Item, type Approval, type Approvals, type Printed, type DataClass, type Destination, type Policy, type PolicyFile, type RedactionNotice, type ScanContext, type TokenMap, type Within, type Clearance, type Cleared, type Opener } from './redact/index.js';
 import type { CorpusConfig, LibrarianConfig } from './config.js';
 import type { Hit } from './retrieve.js';
 import { ABOVE } from './carry.js';
@@ -15,6 +15,12 @@ export interface Guarding {
         cleared: readonly Clearance[];
         found?: Opener[];
         lifted?: Cleared[];
+    };
+    /** `redactText` only, for a person: ask for the places masked, as a page shows them or as the text is printed. No route of the librarian sets it */ page?: {
+        printed: boolean;
+        approved: readonly Approval[];
+        items?: Item[];
+        unmasked?: Printed[];
     };
 }
 /** One operation's guard and who reads what it returns. */
@@ -126,21 +132,39 @@ export interface RedactTextOptions {
         fileName?: string;
         before?: string;
     };
+    /** a person at a page only (`reader.point` 'terminal'; ignored for every other reader): also return `items`, one for every masked place */ items?: boolean;
+    /** a person at a page only (ignored for every other reader): the text as it is PRINTED for publishing: the policy's `published` row, never looser than what the person is shown. Short codes and personal details are masked */ publish?: boolean;
     /** a policy as its file holds it (`nexus.redaction-policy/1`), used INSTEAD of the policy files; unset = the policy the librarian reads. `cleared` (only here: a policy FILE may not hold it) = a named person has looked at
-     *  the lead-ins `redaction.openers` reported and says these sentences open no password list. `{ cleared }` alone keeps the policy the librarian reads */ policy?: PolicyFile & {
+     *  the lead-ins `redaction.openers` reported and says these sentences open no password list. `{ cleared }` alone keeps the policy the librarian reads. `approved` (only here too) = the items two named people approved for printing; it implies `publish`. `{ approved }` alone keeps the policy the librarian reads */ policy?: PolicyFile & {
         cleared?: readonly Clearance[];
+        approved?: readonly Approval[];
     } | {
-        cleared: readonly Clearance[];
+        cleared?: readonly Clearance[];
+        approved?: readonly Approval[];
     };
 }
 /** `text` = what this reader may see ('' when it may not see the text at all); `redaction` only when something was masked or withheld. */
 export interface RedactedText {
     text: string;
     redaction?: RedactionNotice;
+    /** only with `items: true` for a person: one for every masked place, in text order */ items?: Item[];
+    /** only when the caller gave `policy.approved`: what was printed in the clear and by whom, and what was not applied and why */ approvals?: Approvals;
 }
 /** THE RULES FOR A TEXT THE CALLER RENDERS ITSELF (a page that shows a document, a check before a text is sent to a hosted model): `maskPassage` on that text, with the same context, reader and notice. The heading
  *  labels what stands under it and is not part of the result; `context.before` is read the same way. Throws for a reader that is none of the three. */
 export declare function redactText(text: string, options: RedactTextOptions): RedactedText;
+/** THE RULES IN FORCE under a policy (a policy file's content; unset = the policy files the librarian reads): every built-in rule with `on`, then the site rules and the declared labels. Each has an invented `example`.
+ *  Throws for a policy object that cannot be used. A policy FILE that cannot be used gives the built-in rules (`status` says why). */
+export declare function listRedactionRules(policy?: PolicyFile): RuleInfo[];
+/** A DRY RUN of a candidate site rule: the items it would ADD to a text as it is printed, or why the rule is refused. No file is read or written: `policy` unset = the built-in defaults. A rule of the policy with the same id
+ *  is replaced by the candidate (a change). */
+export declare function testRedactionRule(rule: unknown, text: string, options?: {
+    policy?: PolicyFile;
+}): {
+    items: Item[];
+} | {
+    refused: string;
+};
 /** The citation of an extracted document, composed from parts that have passed the guard (the file's path, the heading trail, the sheet): undefined for a passage without one. */
 export declare function guardedCite(g: Guarding, who: Who, h: Pick<Hit, 'rel' | 'loc' | 'cite'>, context: ScanContext, source: string, tokens?: TokenMap): {
     cite: string;

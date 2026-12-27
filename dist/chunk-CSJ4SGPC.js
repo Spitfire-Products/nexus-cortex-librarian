@@ -888,13 +888,13 @@ function noiseRanges(text2) {
       blankUpTo = pos;
       let eol = text2.indexOf("\n", pos);
       if (eol < 0) eol = text2.length;
-      const line = text2.slice(pos, eol);
-      const blank = line.trim() === "";
-      const indented = INDENTED.test(line);
+      const line2 = text2.slice(pos, eol);
+      const blank = line2.trim() === "";
+      const indented = INDENTED.test(line2);
       inCode = !blank && indented && !inList && (previousBlank || inCode);
       previousBlank = blank;
-      if (!blank && !indented) inList = LIST_ITEM.test(line);
-      const fence = inCode ? null : FENCE_OPEN.exec(line);
+      if (!blank && !indented) inList = LIST_ITEM.test(line2);
+      const fence = inCode ? null : FENCE_OPEN.exec(line2);
       if (fence) {
         const close = new RegExp(`\\n[ \\t]*(?:>[ \\t]*)*${fence[1][0]}{${fence[1].length},}[ \\t]*(?=\\n|$)`, "g");
         close.lastIndex = eol;
@@ -978,8 +978,8 @@ function markdownLines(lines) {
   const out = head;
   let from = 0;
   let r = 0;
-  for (const line of body) {
-    const to = from + line.length;
+  for (const line2 of body) {
+    const to = from + line2.length;
     while (r < ranges.length && ranges[r][1] <= from) r++;
     const pieces = [];
     let cursor = from;
@@ -991,12 +991,12 @@ function markdownLines(lines) {
       if (a > cursor) addPiece(pieces, text2.slice(cursor, a));
       cursor = Math.max(cursor, Math.min(b, to));
     }
-    if (!touched) out.push(line);
+    if (!touched) out.push(line2);
     else {
       if (cursor < to) addPiece(pieces, text2.slice(cursor, to));
       const kept2 = pieces.join("");
       if (!kept2.trim()) out.push(null);
-      else out.push((/^\s/.test(line) ? kept2 : kept2.trimStart()).trimEnd());
+      else out.push((/^\s/.test(line2) ? kept2 : kept2.trimStart()).trimEnd());
     }
     from = to + 1;
   }
@@ -1086,8 +1086,8 @@ function chunkText(file, raw, ext = ".md", maxChars = MAX, opts = {}) {
     }
     push();
   };
-  lines.forEach((line, i) => {
-    const m = line === null ? null : (ext === ".adoc" ? ADOC_HEADING : MD_HEADING).exec(line);
+  lines.forEach((line2, i) => {
+    const m = line2 === null ? null : (ext === ".adoc" ? ADOC_HEADING : MD_HEADING).exec(line2);
     if (m) {
       flush(i);
       const depth = m[1].length;
@@ -1095,7 +1095,7 @@ function chunkText(file, raw, ext = ".md", maxChars = MAX, opts = {}) {
       trail[depth - 1] = m[2].trim();
       heading = trail.filter(Boolean).join(" \u203A ");
     }
-    buf.push(line);
+    buf.push(line2);
   });
   flush(lines.length);
   if (opts.src === void 0) return out.map((c, n3) => ({ ...c, id: file + "#" + n3 }));
@@ -1220,7 +1220,7 @@ function listFilesDetailed(corpus) {
   const out = [];
   const skippedLinks = [];
   const roots = corpus.paths.map(realOrSelf);
-  const walk = (p, base, ancestors) => {
+  const walk2 = (p, base, ancestors) => {
     let st;
     try {
       st = fs2.lstatSync(p);
@@ -1250,13 +1250,13 @@ function listFilesDetailed(corpus) {
       } catch {
         return;
       }
-      for (const n3 of names) walk(path3.join(p, n3), base, [...ancestors, here]);
+      for (const n3 of names) walk2(path3.join(p, n3), base, [...ancestors, here]);
     } else if (st.isFile() && exts.has(path3.extname(p).toLowerCase()) && (isExtractExt(path3.extname(p)) ? st.size <= resolveExtractConfig(corpus).maxFileMB * 1024 * 1024 && !formatSwitchedOff(path3.extname(p), corpus) : st.size <= MAX_FILE_BYTES)) {
       const low = p.toLowerCase();
       if (!excl.some((e) => low.includes(path3.sep + e + path3.sep) || low.endsWith(path3.sep + e))) out.push(p);
     }
   };
-  for (const root of corpus.paths) walk(root, root, []);
+  for (const root of corpus.paths) walk2(root, root, []);
   return { files: out, skippedLinks };
 }
 function formatSkippedLinks(links) {
@@ -1297,8 +1297,8 @@ function headOf(file) {
 }
 function readIndexFile(file) {
   try {
-    const j = JSON.parse(fs2.readFileSync(file, "utf8"));
-    return j && j.version === INDEX_VERSION && j.files && typeof j.files === "object" ? j : null;
+    const j2 = JSON.parse(fs2.readFileSync(file, "utf8"));
+    return j2 && j2.version === INDEX_VERSION && j2.files && typeof j2.files === "object" ? j2 : null;
   } catch {
     return null;
   }
@@ -1453,14 +1453,14 @@ function readJson2(file) {
   }
 }
 function readMetaFile(file, corpusId) {
-  const j = readJson2(file);
-  if (!isObj3(j) || j["version"] !== META_FILE_VERSION || j["corpus"] !== corpusId || !isObj3(j["docs"]) || typeof j["cfg"] !== "string") return null;
-  return j;
+  const j2 = readJson2(file);
+  if (!isObj3(j2) || j2["version"] !== META_FILE_VERSION || j2["corpus"] !== corpusId || !isObj3(j2["docs"]) || typeof j2["cfg"] !== "string") return null;
+  return j2;
 }
 function readSrcFile(file, corpusId) {
-  const j = readJson2(file);
-  if (!isObj3(j) || j["version"] !== META_FILE_VERSION || j["corpus"] !== corpusId || j["reader"] !== READER_VERSION || !isObj3(j["docs"])) return null;
-  return j;
+  const j2 = readJson2(file);
+  if (!isObj3(j2) || j2["version"] !== META_FILE_VERSION || j2["corpus"] !== corpusId || j2["reader"] !== READER_VERSION || !isObj3(j2["docs"])) return null;
+  return j2;
 }
 function writePrivateJson(file, data) {
   fs3.mkdirSync(path4.dirname(file), { recursive: true });
@@ -1509,14 +1509,14 @@ var PDF_COPY_FILE_VERSION = 1;
 var pdfCopyJsonPath = (storeDir, corpusId) => path5.join(path5.dirname(indexPath(storeDir, corpusId)), "pdfcopy.json");
 var isObj4 = (x) => typeof x === "object" && x !== null && !Array.isArray(x);
 function readPdfCopyFile(file, corpusId) {
-  let j;
+  let j2;
   try {
-    j = JSON.parse(fs4.readFileSync(file, "utf8"));
+    j2 = JSON.parse(fs4.readFileSync(file, "utf8"));
   } catch {
     return null;
   }
-  if (!isObj4(j) || j["version"] !== PDF_COPY_FILE_VERSION || j["corpus"] !== corpusId || !isObj4(j["entries"])) return null;
-  return j;
+  if (!isObj4(j2) || j2["version"] !== PDF_COPY_FILE_VERSION || j2["corpus"] !== corpusId || !isObj4(j2["entries"])) return null;
+  return j2;
 }
 var writePdfCopyFile = (file, data) => writePrivateJson(file, data);
 function relInLibrary(corpus, file) {
@@ -1570,7 +1570,7 @@ function removeCopyFile(dir, file) {
 }
 function sweepCopies(dir, keep) {
   let n3 = 0;
-  const walk = (d) => {
+  const walk2 = (d) => {
     let names;
     try {
       names = fs4.readdirSync(d, { withFileTypes: true });
@@ -1580,7 +1580,7 @@ function sweepCopies(dir, keep) {
     for (const e of names) {
       const p = path5.join(d, e.name);
       if (e.isDirectory()) {
-        walk(p);
+        walk2(p);
         try {
           fs4.rmdirSync(p);
         } catch {
@@ -1594,7 +1594,7 @@ function sweepCopies(dir, keep) {
       }
     }
   };
-  walk(dir);
+  walk2(dir);
   return n3;
 }
 var views2 = /* @__PURE__ */ new Map();
@@ -1704,24 +1704,24 @@ function shapedKeys(text2, out) {
 var KEY_MARK = /-----(BEGIN|END) [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----/;
 var B64_TOKEN = /^[A-Za-z0-9+/]+={0,2}$/;
 var PEM_HEADER = /^(?:Proc-Type|DEK-Info|Version|Comment|MessageID|Charset):/;
-function keyBodyLine(line) {
-  const t = line.trim();
+function keyBodyLine(line2) {
+  const t = line2.trim();
   if (!t || PEM_HEADER.test(t)) return true;
   const tokens = t.split(/(?:[ \t]|\\[rn])+/).filter(Boolean);
   return tokens.every((x) => B64_TOKEN.test(x) && (tokens.length === 1 || x.length >= 16));
 }
 function bodyAfter(text2, from) {
-  const same4 = /(?:\\[rn]|[A-Za-z0-9+/=]{16,}|[A-Za-z0-9+/=]+(?=\\[rn]|\r?\n|$)|[ \t\r])*/y;
-  same4.lastIndex = from;
-  same4.exec(text2);
-  let end = same4.lastIndex;
+  const same5 = /(?:\\[rn]|[A-Za-z0-9+/=]{16,}|[A-Za-z0-9+/=]+(?=\\[rn]|\r?\n|$)|[ \t\r])*/y;
+  same5.lastIndex = from;
+  same5.exec(text2);
+  let end = same5.lastIndex;
   if (end < text2.length && text2[end] !== "\n") return end;
   for (let at = end + 1; at <= text2.length; ) {
     const nl = text2.indexOf("\n", at);
     const stop = nl < 0 ? text2.length : nl;
-    const line = text2.slice(at, stop);
-    if (!keyBodyLine(line)) break;
-    if (line.trim()) end = stop;
+    const line2 = text2.slice(at, stop);
+    if (!keyBodyLine(line2)) break;
+    if (line2.trim()) end = stop;
     at = stop + 1;
   }
   return end;
@@ -1733,14 +1733,14 @@ function bodyBefore(text2, at, floor) {
   let first = true;
   for (; ; ) {
     const nl = to > 0 ? seg.lastIndexOf("\n", to - 1) : -1;
-    const line = seg.slice(nl + 1, to);
-    if (keyBodyLine(line)) {
-      if (line.trim() || first) start = nl + 1;
+    const line2 = seg.slice(nl + 1, to);
+    if (keyBodyLine(line2)) {
+      if (line2.trim() || first) start = nl + 1;
     } else {
       if (first) {
-        let i = line.length;
-        while (i > 0 && /[A-Za-z0-9+/=\\]/.test(line[i - 1])) i--;
-        if (line.length - i >= 16) start = nl + 1 + i;
+        let i = line2.length;
+        while (i > 0 && /[A-Za-z0-9+/=\\]/.test(line2[i - 1])) i--;
+        if (line2.length - i >= 16) start = nl + 1 + i;
       }
       break;
     }
@@ -1839,17 +1839,17 @@ function keyMaterial(text2, out) {
       continue;
     }
     if (!is(i)) continue;
-    let j = i;
-    while (j + 1 < lines.length && is(j + 1)) j++;
-    if (j - i >= 2 && random64(lines.slice(i, j + 1).map((x) => x.t).join(""))) {
+    let j2 = i;
+    while (j2 + 1 < lines.length && is(j2 + 1)) j2++;
+    if (j2 - i >= 2 && random64(lines.slice(i, j2 + 1).map((x) => x.t).join(""))) {
       const a = i > 0 && fragment(lines[i - 1].t) ? i - 1 : i;
-      const b = j + 1 < lines.length && fragment(lines[j + 1].t) ? j + 1 : j;
+      const b = j2 + 1 < lines.length && fragment(lines[j2 + 1].t) ? j2 + 1 : j2;
       let whole = true;
       for (let k = a; k <= b; k++) whole &&= lines[k].whole;
       if (whole) push(lines[a].start, lines[b].end);
       else for (let k = a; k <= b; k++) push(lines[k].start, lines[k].end);
     }
-    i = j;
+    i = j2;
   }
 }
 var URL_PASSWORD = /\b[a-z][a-z0-9+.-]{1,30}:\/\/[^\s/:@'"<>]*:([^\s/@'"<>]{1,200})@/i;
@@ -1861,13 +1861,13 @@ var BARE_AFTER_WORD = /(?<![A-Za-z0-9])(token|bearer|secret|(?:api|access|secret
 var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function bareTokens(text2, out) {
   each(BARE_AFTER_WORD, text2, (m) => {
-    const word = m[1].toLowerCase();
+    const word2 = m[1].toLowerCase();
     const v = m[2];
     const end = m.index + m[0].length;
     const start = end - v.length;
     if (!/[A-Za-z]/.test(v) || !/\d/.test(v) || /^[/-]/.test(v) || PLACEHOLDER_KEY.test(v) || VARIABLE_NAME.test(v) || /^\.[a-z]{1,5}(?![A-Za-z0-9])/.test(text2.slice(end, end + 7))) return;
     if (!UUID.test(v) && !v.split(/[-_]/).some((piece) => piece.length >= 20)) return;
-    out.push({ class: "secret", kind: /token|bearer/.test(word) ? "token" : "api-key", rule: "secret.labelled", start, end });
+    out.push({ class: "secret", kind: /token|bearer/.test(word2) ? "token" : "api-key", rule: "secret.labelled", start, end });
   });
 }
 var prose = lazy(() => new Set("to the a an is are and or of for in on by at with from as if it this that your you be been being not no can will must may should has have had when which who see required needed protected protection used set changed entered requested correct incorrect wrong lost forgotten displayed shown enabled disabled contact ask refer obtain request provided available kept stored issued held given sent listed found located managed reset updated rotated same unique their our his her its none na tbd blank leave empty unknown different confidential secret sensitive private never always only also then than so but per via using use uses should would could might do does did done any all each every other another new old current previous there here where what how why yes optional mandatory default custom strong weak long short valid invalid expired active inactive".split(/\s+/)));
@@ -1922,9 +1922,9 @@ function sureValue(text2, at, separator, head, nextLine) {
   const endsHere = /^[.!)\]"'”’\x60*]*[ \t]*(?:\r?$|\r?\n|\||,|;|\()/.test(after5) || /^\.[ \t]+[A-Z]/.test(after5);
   const phrase = /phrase/i.test(head);
   if (phrase && separator !== "is") {
-    const line = /^[^\n|]{3,200}/.exec(rest)?.[0].replace(/[.;,)]?\s*$/, "") ?? "";
-    const words = line.split(/[ \t]+/);
-    if (words.length >= 3 && words.length <= 10 && words.every((w) => /^[A-Za-z][A-Za-z-]*\d{0,4}$/.test(w)) && !INSTRUCTION.test(words[0]) && words.slice(1).every((w) => !prose().has(w.toLowerCase()))) return [at, at + line.length];
+    const line2 = /^[^\n|]{3,200}/.exec(rest)?.[0].replace(/[.;,)]?\s*$/, "") ?? "";
+    const words = line2.split(/[ \t]+/);
+    if (words.length >= 3 && words.length <= 10 && words.every((w) => /^[A-Za-z][A-Za-z-]*\d{0,4}$/.test(w)) && !INSTRUCTION.test(words[0]) && words.slice(1).every((w) => !prose().has(w.toLowerCase()))) return [at, at + line2.length];
   }
   if (prose().has(bare2)) return null;
   if (strongShape(token)) return [at, at + token.length];
@@ -2006,17 +2006,17 @@ var STRONG_BESIDE = /pass[ _-]?(?:word|phrase|code)|passwd|pwd|log[ _-]?ins?|(?<
 var weakLabel = (h) => WEAK_WORD.test(h) && !STRONG_BESIDE.test(h);
 var COLON_END = /:[ \t*_]*\r?$/;
 var BOLD_ALONE = /^[ \t]{0,3}(?:\*\*|__)([^\n*_]{1,80})(?:\*\*|__)[ \t]*\r?$/;
-var boldTitle = (line) => {
-  const v = BOLD_ALONE.exec(line)?.[1]?.trim();
+var boldTitle = (line2) => {
+  const v = BOLD_ALONE.exec(line2)?.[1]?.trim();
   return v === void 0 || !/\s/.test(v) && notAWord(v) ? void 0 : v;
 };
-var leadInLine = (line) => line.length <= 160 && COLON_END.test(line) || boldTitle(line) !== void 0;
-function leadLabel(line) {
-  if (line.length > 160) return void 0;
-  const bold = boldTitle(line);
+var leadInLine = (line2) => line2.length <= 160 && COLON_END.test(line2) || boldTitle(line2) !== void 0;
+function leadLabel(line2) {
+  if (line2.length > 160) return void 0;
+  const bold = boldTitle(line2);
   if (bold !== void 0) return headingLabel(bold);
-  if (!COLON_END.test(line)) return void 0;
-  const t = bareLabel(line.replace(/^[ \t>]{0,8}(?:(?:[-*+]|\d{1,3}[.)])[ \t]{1,4})?/, ""));
+  if (!COLON_END.test(line2)) return void 0;
+  const t = bareLabel(line2.replace(/^[ \t>]{0,8}(?:(?:[-*+]|\d{1,3}[.)])[ \t]{1,4})?/, ""));
   if (!t) return void 0;
   const h = headingLabel(t);
   if (h && h !== "listed") return h;
@@ -2033,8 +2033,8 @@ var trimTail = (s) => {
   while (i > 0 && " 	\r.;,".includes(s[i - 1])) i--;
   return s.slice(0, i);
 };
-var bodyOf = (line) => trimTail(line.replace(LIST_ITEM2, "").replace(/^[ \t>]+/, ""));
-var firstWord = (line) => (/[\p{L}\p{N}]+/u.exec(bodyOf(line))?.[0] ?? "").toLowerCase();
+var bodyOf = (line2) => trimTail(line2.replace(LIST_ITEM2, "").replace(/^[ \t>]+/, ""));
+var firstWord = (line2) => (/[\p{L}\p{N}]+/u.exec(bodyOf(line2))?.[0] ?? "").toLowerCase();
 var separatorAt = (body) => Math.max(body.lastIndexOf(":"), body.lastIndexOf("="), body.lastIndexOf(" - "), body.lastIndexOf(" \u2013 "), body.lastIndexOf(" \u2014 "));
 var NAME_SEPARATOR = /->|=>|→|:(?!\/\/)|=|\||(?<=[ \t])(?:[-–—]|\/)(?=[ \t])/g;
 var QUALIFIER_WORD = /^(?:old|new|current|previous|temp|temporary|initial|is|was|now)$/i;
@@ -2219,9 +2219,9 @@ var isEntry = (body) => {
   return at > 0 && /^[^\s]+$/.test(body.slice(at + 1).replace(/^[ \t\-–—]+/, "")) || valuePieces(body, false).length > 0 || valuePieces(body, true).length > 0;
 };
 var nameWords = (body) => body.split(/->|=>|→|:|=|\||[ \t][-–—/][ \t]/, 1)[0].trim().split(/[ \t]+/).length;
-var isProse = (line, body) => {
+var isProse = (line2, body) => {
   const words = body.split(/\s+/).length;
-  return words >= 8 && !body.includes(":") || words >= 3 && /[.?!]["'”’)\]*_]{0,3}$/.test(line.trimEnd());
+  return words >= 8 && !body.includes(":") || words >= 3 && /[.?!]["'”’)\]*_]{0,3}$/.test(line2.trimEnd());
 };
 function groupedList(b, next) {
   if (!next.trim()) return false;
@@ -2231,16 +2231,16 @@ function groupedList(b, next) {
   if (b.list === void 0) return item || isEntry(body);
   return item === b.list && isEntry(body) && (b.named ? separatorAt(body) > 0 && (firstWord(next) === b.first || nameWords(body) === b.words) : separatorAt(body) <= 0 || valuePieces(body, false)[0]?.start === 0);
 }
-function endsBlock(b, line, next, paragraph) {
-  if (line === CUT) {
+function endsBlock(b, line2, next, paragraph) {
+  if (line2 === CUT) {
     b.blank = true;
     return false;
   }
-  if (!line.trim()) {
+  if (!line2.trim()) {
     b.blank = true;
     return false;
   }
-  const h = HEADING_LINE.exec(line);
+  const h = HEADING_LINE.exec(line2);
   if (h) {
     if (b.level === 0 || h[1].length <= b.level) return true;
     delete b.list;
@@ -2249,40 +2249,40 @@ function endsBlock(b, line, next, paragraph) {
     b.blank = false;
     return false;
   }
-  if (FENCE.test(line)) return true;
-  if (line.trimStart().startsWith("|")) {
+  if (FENCE.test(line2)) return true;
+  if (line2.trimStart().startsWith("|")) {
     if (b.level === 0) {
       if (b.list !== void 0) return true;
       b.table = true;
     }
     return false;
   }
-  const item = LIST_ITEM2.test(line);
-  const word = firstWord(line);
-  if (leadInLine(line)) {
-    if (boldTitle(line) === void 0 && (item && b.list !== false || word !== "" && (word === b.first || word === firstWord(next())))) {
+  const item = LIST_ITEM2.test(line2);
+  const word2 = firstWord(line2);
+  if (leadInLine(line2)) {
+    if (boldTitle(line2) === void 0 && (item && b.list !== false || word2 !== "" && (word2 === b.first || word2 === firstWord(next())))) {
       b.blank = false;
       b.grouped = true;
       return false;
     }
-    if (leadLabel(line) === void 0 && groupedList(b, next())) {
+    if (leadLabel(line2) === void 0 && groupedList(b, next())) {
       b.blank = false;
       b.grouped = true;
       return false;
     }
     return true;
   }
-  const body = bodyOf(line);
+  const body = bodyOf(line2);
   if (b.level === 0) {
     if (b.table) return true;
     if (b.blank && b.seen && b.list !== true) {
       const bare2 = !b.named && !/\s/.test(body);
-      if (b.grouped || b.spaced && !b.tight ? b.list === false && !(bare2 || separatorAt(body) > 0) : !(bare2 || valueStart(body) !== void 0 && furtherList(paragraph?.() ?? [line]))) return true;
+      if (b.grouped || b.spaced && !b.tight ? b.list === false && !(bare2 || separatorAt(body) > 0) : !(bare2 || valueStart(body) !== void 0 && furtherList(paragraph?.() ?? [line2]))) return true;
     }
-    if (!(item && b.list !== false) && !isEntry(body) && isProse(line, body)) {
+    if (!(item && b.list !== false) && !isEntry(body) && isProse(line2, body)) {
       const named = !b.blank && separatorAt(body) > 0;
-      if (named && b.list === false && b.named && (word === b.first || nameWords(body) === b.words)) {
-        b.first = word;
+      if (named && b.list === false && b.named && (word2 === b.first || nameWords(body) === b.words)) {
+        b.first = word2;
         b.tight = true;
         return false;
       }
@@ -2290,7 +2290,7 @@ function endsBlock(b, line, next, paragraph) {
       b.intro = (b.intro ?? 0) + 1;
       return b.intro > 2 && !(named && nameWords(body) <= 4);
     }
-    if (b.list === true && !item && !/^[ \t]{2,}\S/.test(line)) return true;
+    if (b.list === true && !item && !/^[ \t]{2,}\S/.test(line2)) return true;
   }
   const learned = item || separatorAt(body) > 0 || !/\s/.test(body) || isEntry(body);
   if (learned) {
@@ -2298,7 +2298,7 @@ function endsBlock(b, line, next, paragraph) {
       b.list = item;
       b.named = separatorAt(body) > 0;
     }
-    b.first = word;
+    b.first = word2;
     if (separatorAt(body) > 0) b.words = nameWords(body);
   }
   if (learned || valueStart(body) !== void 0) {
@@ -2314,8 +2314,8 @@ function endsBlock(b, line, next, paragraph) {
 function furtherList(lines) {
   let entries = 0;
   let other = false;
-  for (const line of lines) {
-    const body = bodyOf(line);
+  for (const line2 of lines) {
+    const body = bodyOf(line2);
     if (!body) continue;
     const at = valueStart(body);
     const value = at === void 0 ? body : body.slice(at).trim();
@@ -2330,9 +2330,9 @@ function paragraphAt(text2, at, most = 4e3) {
   for (let from = at; from < text2.length && from < at + most; ) {
     const nl = text2.indexOf("\n", from);
     const stop = nl < 0 ? text2.length : nl;
-    const line = text2.slice(from, stop);
-    if (!line.trim() || HEADING_LINE.test(line)) break;
-    out.push(line);
+    const line2 = text2.slice(from, stop);
+    if (!line2.trim() || HEADING_LINE.test(line2)) break;
+    out.push(line2);
     from = stop + 1;
   }
   return out;
@@ -2354,11 +2354,11 @@ function lineReader(text2, code, push, sure = false) {
       found++;
     }
   };
-  const read2 = (line, lineAt2, after5) => {
-    if (!line.trim() || HEADING_LINE.test(line) || SETEXT_UNDER.test(line)) return;
-    if (line.trimStart().startsWith("|")) {
-      if (SEPARATOR_LINE.test(line)) return;
-      const cells = cellsOfLine(line);
+  const read2 = (line2, lineAt2, after5) => {
+    if (!line2.trim() || HEADING_LINE.test(line2) || SETEXT_UNDER.test(line2)) return;
+    if (line2.trimStart().startsWith("|")) {
+      if (SEPARATOR_LINE.test(line2)) return;
+      const cells = cellsOfLine(line2);
       const nl = text2.indexOf("\n", after5);
       if (SEPARATOR_LINE.test(text2.slice(after5, nl < 0 ? text2.length : nl))) {
         declared = cells.some((c) => headerClass(normalizeHeader(c.text))?.class === "secret");
@@ -2369,15 +2369,15 @@ function lineReader(text2, code, push, sure = false) {
       }
       return;
     }
-    if (leadInLine(line)) return;
-    const mark = LIST_ITEM2.exec(line)?.[0] ?? /^[ \t]{0,12}(?:>[ \t]{0,4})?/.exec(line)[0];
-    take(trimTail(line.slice(mark.length)), lineAt2 + mark.length);
+    if (leadInLine(line2)) return;
+    const mark = LIST_ITEM2.exec(line2)?.[0] ?? /^[ \t]{0,12}(?:>[ \t]{0,4})?/.exec(line2)[0];
+    take(trimTail(line2.slice(mark.length)), lineAt2 + mark.length);
   };
   return { read: read2, found: () => found };
 }
 var USER_LIKE = /(?<![A-Za-z])(?:admin|administrator|user\d{0,3}|username|root|operator|service|guest|login|superuser|supervisor|engineer|maintenance|sysadmin|dba|manager|technician|hmi|plc|panel|server|router|switch|database|db|vpn|wi-?fi|account)(?![A-Za-z])/i;
 var SETEXT_UNDER = /^[ \t]{0,3}(?:={3,}|-{3,})[ \t]*\r?$/;
-var setextDepth = (line, under) => SETEXT_UNDER.test(under) && line.trim() && !LIST_ITEM2.test(line) && !/^[ \t]*[#|>]/.test(line) && !SETEXT_UNDER.test(line) ? under.includes("=") ? 1 : 2 : 0;
+var setextDepth = (line2, under) => SETEXT_UNDER.test(under) && line2.trim() && !LIST_ITEM2.test(line2) && !/^[ \t]*[#|>]/.test(line2) && !SETEXT_UNDER.test(line2) ? under.includes("=") ? 1 : 2 : 0;
 function underLabel(text2, from, code, level, push, sure) {
   let at = from;
   let parted = false;
@@ -2387,33 +2387,33 @@ function underLabel(text2, from, code, level, push, sure) {
   while (at < text2.length) {
     const nl = text2.indexOf("\n", at);
     const stop = nl < 0 ? text2.length : nl;
-    const line = text2.slice(at, stop);
+    const line2 = text2.slice(at, stop);
     const lineAt2 = at;
     at = stop + 1;
-    const depth = setextDepth(line, lineAfter(text2, at));
+    const depth = setextDepth(line2, lineAfter(text2, at));
     if (depth && (level === 0 || depth <= level)) {
       at = lineAt2;
       break;
     }
-    if (endsBlock(block, line, next, () => paragraphAt(text2, lineAt2))) {
+    if (endsBlock(block, line2, next, () => paragraphAt(text2, lineAt2))) {
       at = lineAt2;
-      parted = !!block.blank && !!block.seen && !leadInLine(line);
+      parted = !!block.blank && !!block.seen && !leadInLine(line2);
       break;
     }
-    lines.read(line, lineAt2, at);
+    lines.read(line2, lineAt2, at);
   }
   return { found: lines.found(), to: at, parted: parted && level === 0 };
 }
 function firstAfterList(text2, at, push) {
   let lineAt2 = at;
-  for (const line of paragraphAt(text2, at, Infinity)) {
-    const mark = LIST_ITEM2.exec(line)?.[0] ?? /^[ \t]{0,12}(?:>[ \t]{0,4})?/.exec(line)[0];
-    if (!line.trimStart().startsWith("|") && !leadInLine(line)) {
-      const body = trimTail(line.slice(mark.length));
+  for (const line2 of paragraphAt(text2, at, Infinity)) {
+    const mark = LIST_ITEM2.exec(line2)?.[0] ?? /^[ \t]{0,12}(?:>[ \t]{0,4})?/.exec(line2)[0];
+    if (!line2.trimStart().startsWith("|") && !leadInLine(line2)) {
+      const body = trimTail(line2.slice(mark.length));
       const part = valueStart(body);
       if (part !== void 0) for (const p of wholeValue(body, part)) push(lineAt2 + mark.length + p.start, lineAt2 + mark.length + p.end);
     }
-    lineAt2 += line.length + 1;
+    lineAt2 += line2.length + 1;
   }
 }
 var lineAfter = (text2, at) => {
@@ -2426,11 +2426,11 @@ function inReach(text2, from, code, level, push) {
   while (at < text2.length) {
     const nl = text2.indexOf("\n", at);
     const stop = nl < 0 ? text2.length : nl;
-    const line = text2.slice(at, stop);
-    const h = HEADING_LINE.exec(line);
-    const depth = h ? h[1].length : setextDepth(line, lineAfter(text2, stop + 1));
+    const line2 = text2.slice(at, stop);
+    const h = HEADING_LINE.exec(line2);
+    const depth = h ? h[1].length : setextDepth(line2, lineAfter(text2, stop + 1));
     if (depth && (level === 0 || depth <= level)) break;
-    lines.read(line, at, stop + 1);
+    lines.read(line2, at, stop + 1);
     at = stop + 1;
   }
   return at;
@@ -2469,12 +2469,12 @@ var cellLabel = (cell) => {
 };
 function secretRows(text2, out) {
   let at = 0;
-  for (const line of text2.split("\n")) {
+  for (const line2 of text2.split("\n")) {
     const lineAt2 = at;
-    at += line.length + 1;
-    const t = line.trim();
+    at += line2.length + 1;
+    const t = line2.trim();
     if (!t.startsWith("|") || !t.endsWith("|")) continue;
-    const cells = cellsOfLine(line);
+    const cells = cellsOfLine(line2);
     if (cells.length < 2) continue;
     const d = cellLabel(cells[0].text);
     if (!d) continue;
@@ -2487,16 +2487,16 @@ function secretRows(text2, out) {
     }
   }
 }
-function cellsOfLine(line) {
+function cellsOfLine(line2) {
   const cells = [];
   let from = 0;
   let first = true;
-  for (let i = 0; i <= line.length; i++) {
-    if (i < line.length && (line[i] !== "|" || line[i - 1] === "\\")) continue;
-    const raw = line.slice(from, i);
+  for (let i = 0; i <= line2.length; i++) {
+    if (i < line2.length && (line2[i] !== "|" || line2[i - 1] === "\\")) continue;
+    const raw = line2.slice(from, i);
     const lead = raw.length - raw.trimStart().length;
     const text2 = raw.trim();
-    const edge = first && !text2 || i === line.length && !text2;
+    const edge = first && !text2 || i === line2.length && !text2;
     if (!edge) cells.push({ text: text2, start: from + lead, end: from + lead + text2.length });
     first = false;
     from = i + 1;
@@ -2621,10 +2621,10 @@ function labelled(text2, out) {
     push("password", "secret.labelled", start, start + v.length);
   });
   if (has(/pass|pwd|secret|token|cred|key|code|pin|combination|kennwort|contrase|clave|certif|qualif|log-?in/i)) each(LABEL_LINE, text2, (m) => {
-    const line = m[0].replace(/\r$/, "");
-    const heading = /^[ \t]{0,3}#{1,6}[ \t]+/.exec(line);
-    const tier = heading ? headingLabel(line.slice(heading[0].length).replace(/[ \t#]+$/, "")) : leadLabel(line);
-    if (tier === "sure" || tier === "code" || tier === "weak" || tier === "listed") under(m.index + m[0].length + 1, tier === "sure" && keyLabel(heading ? line.slice(heading[0].length) : line) ? "keys" : tier, heading ? heading[0].trim().length : 0);
+    const line2 = m[0].replace(/\r$/, "");
+    const heading = /^[ \t]{0,3}#{1,6}[ \t]+/.exec(line2);
+    const tier = heading ? headingLabel(line2.slice(heading[0].length).replace(/[ \t#]+$/, "")) : leadLabel(line2);
+    if (tier === "sure" || tier === "code" || tier === "weak" || tier === "listed") under(m.index + m[0].length + 1, tier === "sure" && keyLabel(heading ? line2.slice(heading[0].length) : line2) ? "keys" : tier, heading ? heading[0].trim().length : 0);
   });
   if (has(/^[ \t]{0,3}(?:={3,}|-{3,})[ \t]*\r?$/m)) each(SETEXT_HEADING, text2, (m) => {
     const depth = setextDepth(m[1], m[2]);
@@ -2717,13 +2717,13 @@ function cardLabels(text2) {
   return (at) => {
     const end = labels[after(labels, at) - 1];
     if (end === void 0) return false;
-    const line = lines[after(lines, at) - 1];
-    if (end <= line) return false;
-    let row2 = rows.get(line);
+    const line2 = lines[after(lines, at) - 1];
+    if (end <= line2) return false;
+    let row2 = rows.get(line2);
     if (row2 === void 0) {
-      let i = line;
+      let i = line2;
       while (text2[i] === " " || text2[i] === "	") i++;
-      rows.set(line, row2 = text2[i] === "|");
+      rows.set(line2, row2 = text2[i] === "|");
     }
     if (!row2 && at - end > 40) return false;
     const other = others[after(others, end - 1)];
@@ -2884,11 +2884,452 @@ function patternSpans(text2, allow = {}, inCardColumn = () => false) {
   return out;
 }
 
-// src/redact/policy.ts
-var POLICY_SCHEMA = "nexus.redaction-policy/1";
+// src/redact/catalogue.ts
 var CODE_RULE = "secret.code";
 var LISTED_RULE = "secret.listed";
 var isCodeTier = (rule) => rule === CODE_RULE || rule === LISTED_RULE;
+var isSureCredential = (cls, rule) => cls === "secret" && !isCodeTier(rule);
+var j = (...parts) => parts.join("");
+var word = () => j("Qv", "7#", "mt", "R2", "x!");
+var many = (unit, length) => unit.repeat(Math.ceil(length / unit.length)).slice(0, length);
+var DEFAULTS = [
+  { id: "secret.key-shape", title: "Access keys and tokens recognised by their shape", kind: "token", class: "secret", example: () => j("gh", "p_", many("a1B2c3D4", 36)) },
+  { id: "secret.private-key", title: "Private key blocks", kind: "private-key", class: "secret", example: () => j("-----BEGIN ", "PRIVATE KEY-----\n", many("Ab3dEf6hIj9kLm2n", 64), "\n-----END ", "PRIVATE KEY-----") },
+  { id: "secret.key-material", title: "Long runs of key bytes without their frame lines", kind: "key-material", class: "secret", example: () => [1, 2, 3, 4].map((n3) => many(j("Ab3dEf6hIj", String(n3), "kLm2nPq8Rs"), 64)).join("\n") },
+  { id: "secret.url-password", title: "A password inside a web or database address", kind: "password", class: "secret", example: () => j("postgres", "://", "svc:", word().replace("#", "-"), "@", "db.internal.test/app") },
+  { id: "secret.auth-header", title: "Sign-in headers of a web request", kind: "token", class: "secret", example: () => j("Authori", "zation: ", "Bear", "er ", many("Zx9Qw8Er7T", 30)) },
+  { id: "secret.labelled", title: "A password written after its label", kind: "password", class: "secret", example: () => j("Pass", "word: ", word()) },
+  { id: "secret.listed", title: "Values listed under a passwords label", kind: "listed", class: "secret", example: () => j("Pass", "words:\nalice / ", word(), "\nbob / ", word(), "z\n\nThe rest of this page is about the line.\n\nSpare unit: ", word()) },
+  { id: "secret.code", title: "Door, alarm and PIN codes", kind: "access-code", class: "secret", example: () => j("Door ", "code: ", "48", "15") },
+  { id: "structure.column.secret", title: "A table column of passwords or safe combinations", kind: "combination", class: "secret", example: () => j("| Area | Combi", "nation |\n|---|---|\n| store | ", "12", "-34", "-56", " |") },
+  { id: "structure.column.personal", title: "A table column of personal details (home phone, date of birth and the like)", kind: "phone", class: "personal", example: () => j("| Name | Home ", "phone |\n|---|---|\n| A. Example | ", "555", " 0142 ", "887", " |") },
+  { id: "personal.us-ssn", title: "US social security numbers", kind: "ssn", class: "personal", example: () => j("SSN: ", "536", "-", "22", "-", "8714") },
+  { id: "personal.card", title: "Payment card numbers", kind: "card", class: "personal", example: () => j("Card number: ", "4111", " 1111", " 1111", " 1111") },
+  { id: "personal.iban", title: "Bank account numbers (IBAN)", kind: "iban", class: "personal", example: () => j("IBAN: ", "DE89", " 3704", " 0044", " 0532", " 0130", " 00") },
+  { id: "personal.passport", title: "Passport numbers", kind: "passport", class: "personal", example: () => j("Passport number: ", "X", "48151", "623") },
+  { id: "personal.national-id", title: "National identity and driving licence numbers", kind: "national-id", class: "personal", example: () => j("National ID number: ", "AB", "48151", "62C") },
+  { id: "personal.email", title: "Personal e-mail addresses", kind: "email", class: "personal", example: () => j("Contact: ", "ana.example", "@", "mail.example.org") },
+  { id: "personal.phone", title: "Private telephone numbers", kind: "phone", class: "personal", example: () => j("Mobile: ", "+1 ", "202", " 555 ", "0143") },
+  { id: "personal.dob", title: "Dates of birth", kind: "date-of-birth", class: "personal", example: () => j("Date of birth: ", "1984", "-03-", "12") },
+  { id: "personal.address", title: "Home addresses", kind: "home-address", class: "personal", example: () => j("Home address: ", "12 ", "Invented ", "Street, ", "Sampletown") },
+  { id: "personal.ip", title: "Network (IP) addresses", kind: "ip-address", class: "personal", example: () => j("IP address: ", "10", ".20", ".30", ".40") }
+];
+var DEFAULT_RULE_IDS = DEFAULTS.map((d) => d.id);
+var canDisableRule = (id) => DEFAULTS.some((d) => d.id === id && !isSureCredential(d.class, d.id));
+function ruleIdOf(f) {
+  if (f.label !== void 0) return `label:${f.label}`;
+  return f.rule === "structure.column" ? `structure.column.${f.class === "secret" ? "secret" : "personal"}` : f.rule;
+}
+function ruleNamed(policy, id) {
+  const d = DEFAULTS.find((x) => x.id === id);
+  if (d) return { id, title: d.title, origin: "default" };
+  const site = id.startsWith("site.") ? policy.siteRules?.find((r) => `site.${r.id}` === id) : void 0;
+  return { id, title: site?.title ?? (id.startsWith("label:") ? `Declared in this site's policy: ${id.slice(6)}` : id), origin: "site" };
+}
+var fromTemplate = (t) => t.replace(/[9AX]/g, (c) => c === "A" ? "K" : "7");
+function listRules(policy) {
+  const off2 = new Set(policy.disabled ?? []);
+  const out = DEFAULTS.map((d) => ({ id: d.id, title: d.title, kind: d.kind, class: d.class, origin: "default", on: !(off2.has(d.id) && canDisableRule(d.id)), canDisable: canDisableRule(d.id), example: d.example() }));
+  for (const r of policy.siteRules ?? []) {
+    const example = r.labels?.length ? `${r.labels[0]}: ${j("blue", "-", "42")}` : r.values?.length ? "" : fromTemplate(r.template ?? "");
+    out.push({ id: `site.${r.id}`, title: r.title, kind: r.kind ?? "site", class: r.class ?? "secret", origin: "site", on: true, canDisable: false, example });
+  }
+  for (const l of policy.labels) {
+    const words = l.match.words === void 0 ? [] : [l.match.words].flat();
+    const columns2 = l.match.column === void 0 ? [] : [l.match.column].flat();
+    const example = words.length ? words[0] : columns2.length ? `| Item | ${columns2[0]} |
+|---|---|
+| one | ${j("blue", "-", "42")} |` : "";
+    out.push({ id: `label:${l.name}`, title: `Declared in this site's policy: ${l.name}`, kind: l.name, class: l.class, origin: "site", on: true, canDisable: false, example });
+  }
+  return out;
+}
+
+// src/redact/structure.ts
+var SEPARATOR_ROW = /^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+var EMPTY_VALUE = /^(?:|-+|–|—|n\/?a|none|tbd|\.\.\.)$/i;
+function fieldsOfLine(line2, sep) {
+  const out = [];
+  let i = 0;
+  while (i <= line2.length) {
+    let start = i;
+    let end;
+    while (line2[start] === " ") start++;
+    if (line2[start] === '"') {
+      let j2 = start + 1;
+      while (j2 < line2.length && !(line2[j2] === '"' && line2[j2 + 1] !== '"')) j2 += line2[j2] === '"' ? 2 : 1;
+      out.push({ text: line2.slice(start + 1, j2), start: start + 1, end: Math.min(j2, line2.length) });
+      const next2 = line2.indexOf(sep, j2);
+      if (next2 < 0) break;
+      i = next2 + 1;
+      continue;
+    }
+    const next = line2.indexOf(sep, start);
+    end = next < 0 ? line2.length : next;
+    const raw = line2.slice(start, end).trimEnd();
+    out.push({ text: raw, start, end: start + raw.length });
+    if (next < 0) break;
+    i = next + 1;
+  }
+  return out;
+}
+function dataRow(line2, sep, columns2) {
+  if (/[.!?]$/.test(line2.trimEnd())) return false;
+  const fields = fieldsOfLine(line2, sep);
+  return fields.length === columns2 && fields.every((f) => f.text.split(/\s+/).length <= 5) && fields.some((f) => /[\d@!#$%^&*+=]|[a-z][A-Z]/.test(f.text));
+}
+function delimitedHeader(line2) {
+  if (line2.length > 400 || !/[,;\t]/.test(line2) || !/pass|pwd|secret|token|key|cred|pin|comb|code|phone|tel|mobile|contact|address|birth|dob|mail|ssn|social|national/i.test(line2) || /^[ \t]*[|#{[]|"[ \t]*:/.test(line2)) return void 0;
+  for (const sep of [",", "	", ";"]) {
+    const names = fieldsOfLine(line2.replace(/\r$/, ""), sep);
+    if (names.length >= 2 && names.every((n3) => n3.text.split(/\s+/).length <= 4 && !/[\d:=.!?{}]/.test(n3.text)) && names.some((n3) => headerClass(normalizeHeader(n3.text)))) return { sep, columns: names.length };
+  }
+  return void 0;
+}
+function declaredCells(text2, wanted) {
+  const lines = text2.split("\n");
+  const offsets = [];
+  let at = 0;
+  for (const l of lines) {
+    offsets.push(at);
+    at += l.length + 1;
+  }
+  const out = [];
+  const used = new Array(lines.length).fill(false);
+  let blankFrom = -1;
+  let blankTo = -1;
+  const afterBlanks = (j2) => {
+    if (j2 >= blankFrom && j2 < blankTo) return blankTo;
+    let k = j2;
+    while (k < lines.length && !lines[k].trim()) k++;
+    blankFrom = j2;
+    blankTo = k;
+    return k;
+  };
+  for (let i = 1; i < lines.length; i++) {
+    if (!SEPARATOR_ROW.test(lines[i]) || !lines[i].includes("-") || !lines[i - 1].includes("|")) continue;
+    const headers = cellsOfLine(lines[i - 1]).map((c) => normalizeHeader(c.text));
+    used[i - 1] = used[i] = true;
+    const mine = headers.map((h) => h && wanted(h) ? h : null);
+    let j2 = i + 1;
+    for (; j2 < lines.length; j2++) {
+      if (!lines[j2].trim()) {
+        const k = afterBlanks(j2);
+        if (lines[k]?.trim().startsWith("|") && cellsOfLine(lines[k]).length === headers.length && !SEPARATOR_ROW.test(lines[k + 1] ?? "")) {
+          j2 = k - 1;
+          continue;
+        }
+        break;
+      }
+      if (!lines[j2].includes("|")) break;
+      used[j2] = true;
+      cellsOfLine(lines[j2]).forEach((c, k) => {
+        const h = mine[k];
+        if (h && !EMPTY_VALUE.test(c.text)) out.push({ header: h, start: offsets[j2] + c.start, end: offsets[j2] + c.end });
+      });
+    }
+    i = j2 - 1;
+  }
+  for (let i = 0; i < lines.length; i++) {
+    if (used[i]) continue;
+    const head = lines[i].replace(/\r$/, "");
+    if (!head.trim() || head.trim().startsWith("|")) continue;
+    for (const sep of [",", "	", ";"]) {
+      const names = fieldsOfLine(head, sep);
+      if (names.length < 2) continue;
+      if (/"\s*:|^\s*[{[]/.test(head)) continue;
+      if (names.some((n3) => n3.text.split(/\s+/).length > 5 || /[.!?]$/.test(n3.text) && !/\bno\.$/i.test(n3.text))) continue;
+      if (names.some((n3) => /[:=](?!\s*$)|[{}]/.test(n3.text))) continue;
+      const mine = names.map((n3) => {
+        const h = normalizeHeader(n3.text);
+        return h && wanted(h) ? h : null;
+      });
+      if (!mine.some(Boolean)) continue;
+      let j2 = i + 1;
+      for (; j2 < lines.length && !used[j2]; j2++) {
+        const row2 = lines[j2].replace(/\r$/, "");
+        if (!row2.trim()) {
+          const k = afterBlanks(j2);
+          if (k < lines.length && !used[k] && dataRow(lines[k].replace(/\r$/, ""), sep, names.length)) {
+            j2 = k - 1;
+            continue;
+          }
+          break;
+        }
+        const fields = fieldsOfLine(row2, sep);
+        if (fields.length < 2 || Math.abs(fields.length - names.length) > 1) break;
+        used[j2] = true;
+        fields.forEach((f, k) => {
+          const h = mine[k];
+          if (h && !EMPTY_VALUE.test(f.text)) out.push({ header: h, start: offsets[j2] + f.start, end: offsets[j2] + f.end });
+        });
+      }
+      used[i] = true;
+      i = j2 - 1;
+      break;
+    }
+  }
+  return out;
+}
+function declaredRows(text2, wanted) {
+  const lines = text2.split("\n");
+  let at = 0;
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line2 = lines[i];
+    const lineAt2 = at;
+    at += line2.length + 1;
+    const t = line2.trim();
+    if (!t.startsWith("|") || !t.endsWith("|")) continue;
+    if (SEPARATOR_ROW.test(lines[i + 1] ?? "")) continue;
+    const cells = cellsOfLine(line2);
+    if (cells.length !== 2) continue;
+    const h = normalizeHeader(cells[0].text);
+    const v = cells[1];
+    if (h && wanted(h) && !EMPTY_VALUE.test(v.text) && !wanted(normalizeHeader(v.text))) out.push({ header: h, start: lineAt2 + v.start, end: lineAt2 + v.end });
+  }
+  return out;
+}
+
+// src/redact/site.ts
+var SITE_LIMITS = { rules: 200, words: 1e3, wordLength: 100, templates: 20, templateLength: 32 };
+var CLASSES_ = ["secret", "personal", "sensitive"];
+var KEYS = ["id", "title", "class", "kind", "labels", "values", "template", "by", "at"];
+var RESERVED = ["listed", "contents_page", "access-code", "pin"];
+var ID = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+var KIND = /^[a-z][a-z0-9 -]{0,30}$/;
+var EDGE = /^[\p{L}\p{N}](?:.*[\p{L}\p{N}])?$/u;
+var line = (v, most) => typeof v === "string" && v.length <= most && v.trim().length > 0 && !/[\r\n\u2028\u2029]/.test(v);
+function siteRuleProblem(rule) {
+  if (!rule || typeof rule !== "object" || Array.isArray(rule)) return "a rule must be an object";
+  const r = rule;
+  if (Object.keys(r).some((k) => !KEYS.includes(k))) return `a rule has a field that is not part of the schema (allowed: ${KEYS.join(", ")})`;
+  if (typeof r["id"] !== "string" || !ID.test(r["id"])) return 'id must be 1 to 64 of a-z, 0-9, ".", "_", "-", beginning with a letter or digit';
+  if (!line(r["title"], 120)) return "title must be one line of 1 to 120 characters";
+  if (r["class"] !== void 0 && !CLASSES_.includes(r["class"])) return `class must be one of ${CLASSES_.join(", ")}`;
+  const kind = r["kind"];
+  if (kind !== void 0 && (typeof kind !== "string" || !KIND.test(kind) || RESERVED.includes(kind) || kind in {})) return `kind must be 1 to 31 of a-z, 0-9, space or "-", and none of ${RESERVED.join(", ")}`;
+  if (!line(r["by"], 500)) return "by is required (who added the rule)";
+  if (!line(r["at"], 500)) return "at is required (when the rule was added)";
+  const given = ["labels", "values", "template"].filter((k) => r[k] !== void 0);
+  if (given.length !== 1) return "a rule needs exactly one of labels, values, template";
+  if (given[0] === "template") {
+    const t = r["template"];
+    if (!line(t, SITE_LIMITS.templateLength) || t.length < 3 || t !== t.trim() || !/[9AX]/.test(t)) return `template must be one line of 3 to ${SITE_LIMITS.templateLength} characters with at least one of 9 (a digit), A (a letter), X (either), no space at its ends`;
+    return void 0;
+  }
+  const list3 = r[given[0]];
+  const labels = given[0] === "labels";
+  if (!Array.isArray(list3) || !list3.length) return `${given[0]} must be a list with at least one entry`;
+  if (list3.length > SITE_LIMITS.words) return `${given[0]} has more than ${SITE_LIMITS.words} entries`;
+  for (const w of list3) {
+    if (!line(w, SITE_LIMITS.wordLength) || w !== w.trim()) return `every entry of ${given[0]} must be one line of at most ${SITE_LIMITS.wordLength} characters with no space at its ends`;
+    if (labels ? !(w.length >= 2 && EDGE.test(w)) : !(w.length >= 3 && /[\p{L}\p{N}]/u.test(w))) return labels ? "a label word has at least 2 characters and begins and ends with a letter or digit" : "a value has at least 3 characters and holds a letter or digit";
+  }
+  return void 0;
+}
+function siteRulesProblems(list3) {
+  if (!Array.isArray(list3)) return ["site_rules must be a list"];
+  if (list3.length > SITE_LIMITS.rules) return [`site_rules has more than ${SITE_LIMITS.rules} rules`];
+  const out = [];
+  const ids = /* @__PURE__ */ new Set();
+  let words = 0;
+  let templates = 0;
+  for (const [i, r] of list3.entries()) {
+    const problem = siteRuleProblem(r);
+    if (problem) {
+      out.push(`site_rules[${i}]: ${problem}`);
+      if (out.length >= 3) break;
+      continue;
+    }
+    const rule = r;
+    if (ids.has(rule.id)) out.push(`site_rules[${i}].id is used twice`);
+    ids.add(rule.id);
+    words += (rule.labels?.length ?? 0) + (rule.values?.length ?? 0);
+    if (rule.template !== void 0) templates++;
+    if (words > SITE_LIMITS.words) break;
+  }
+  if (words > SITE_LIMITS.words) out.push(`site_rules holds more than ${SITE_LIMITS.words} label words and values together`);
+  if (templates > SITE_LIMITS.templates) out.push(`site_rules holds more than ${SITE_LIMITS.templates} templates`);
+  return out;
+}
+var fold = (t) => t.replace(/[\t\u00a0]/g, " ").replace(/[\p{Lu}\p{Lt}]/gu, (c) => {
+  const l = c.toLowerCase();
+  return l.length === c.length ? l : c;
+});
+function automaton(words) {
+  const root = { next: /* @__PURE__ */ new Map() };
+  for (const { word: word2, rule } of words) {
+    let at = root;
+    for (let i = 0; i < word2.length; i++) {
+      const c = word2.charCodeAt(i);
+      let n3 = at.next.get(c);
+      if (!n3) at.next.set(c, n3 = { next: /* @__PURE__ */ new Map() });
+      at = n3;
+    }
+    at.end ??= { length: word2.length, rule };
+  }
+  const queue = [];
+  for (const n3 of root.next.values()) {
+    n3.fail = root;
+    queue.push(n3);
+  }
+  for (let q = 0; q < queue.length; q++) {
+    const at = queue[q];
+    for (const [c, n3] of at.next) {
+      let f = at.fail;
+      while (f !== root && !f.next.has(c)) f = f.fail;
+      n3.fail = f.next.get(c) ?? root;
+      const short2 = n3.fail.end ? n3.fail : n3.fail.shorter;
+      if (short2) n3.shorter = short2;
+      queue.push(n3);
+    }
+  }
+  return root;
+}
+function walk(root, text2, found) {
+  let at = root;
+  for (let i = 0; i < text2.length; i++) {
+    const c = text2.charCodeAt(i);
+    while (at !== root && !at.next.has(c)) at = at.fail;
+    at = at.next.get(c) ?? root;
+    const hit = at.end ? at : at.shorter;
+    if (hit) found(hit, i + 1);
+  }
+}
+var compiled = /* @__PURE__ */ new WeakMap();
+function compile(rules) {
+  let c = compiled.get(rules);
+  if (c) return c;
+  const labels = [];
+  const values = [];
+  const headers = /* @__PURE__ */ new Map();
+  const templates = [];
+  rules.forEach((r, i) => {
+    for (const w of r.labels ?? []) {
+      labels.push({ word: fold(w), rule: i });
+      const h = normalizeHeader(w);
+      if (!headers.has(h)) headers.set(h, i);
+    }
+    for (const w of r.values ?? []) values.push({ word: fold(w), rule: i });
+    if (r.template !== void 0) templates.push({ t: r.template, rule: i });
+  });
+  c = { ...labels.length ? { labels: automaton(labels) } : {}, ...values.length ? { values: automaton(values) } : {}, headers, templates };
+  compiled.set(rules, c);
+  return c;
+}
+var DIGIT = 1;
+var LETTER = 2;
+var PLACEHOLDER = /\[(?:SECRET|PERSONAL|SENSITIVE|BLOCKED):[^\]\n]{0,120}\]/g;
+var CLOSING = " 	\xA0*_`\"'\u201D\u2019)]";
+function siteSpans(text2, rules, column) {
+  if (!text2 || !rules.length) return [];
+  const c = compile(rules);
+  const out = [];
+  const span = (i, start, end) => ({ class: rules[i].class ?? "secret", kind: rules[i].kind ?? "site", rule: `site.${rules[i].id}`, start, end });
+  if (column !== void 0) {
+    const i = c.headers.get(normalizeHeader(column));
+    if (i !== void 0) out.push(span(i, 0, text2.length));
+  }
+  const folded = c.labels || c.values || c.templates.length ? fold(text2) : "";
+  if (c.labels) {
+    let done = 0;
+    let lineStart = 0;
+    let lineEnd = -1;
+    let row2 = false;
+    walk(c.labels, folded, (node, to) => {
+      if (to <= done) return;
+      let hit = node;
+      while (hit) {
+        const from = to - hit.end.length;
+        if (from === 0 || !/[\p{L}\p{N}]/u.test(text2[from - 1])) break;
+        hit = hit.shorter;
+      }
+      if (!hit) return;
+      let j2 = to;
+      while (j2 < text2.length && CLOSING.includes(text2[j2])) j2++;
+      if (text2[j2] !== ":" && text2[j2] !== "=" && text2[j2] !== "\uFF1A") return;
+      j2++;
+      let marks = j2;
+      while (marks < text2.length && "*_`".includes(text2[marks])) marks++;
+      if (marks === text2.length || /\s/.test(text2[marks])) j2 = marks;
+      while (j2 < text2.length && text2[j2] !== "\n" && /\s/.test(text2[j2])) j2++;
+      if (to > lineEnd) {
+        lineStart = text2.lastIndexOf("\n", to - 1) + 1;
+        lineEnd = text2.indexOf("\n", to);
+        if (lineEnd < 0) lineEnd = text2.length;
+        let head = lineStart;
+        while (head < lineEnd && (text2[head] === " " || text2[head] === "	")) head++;
+        row2 = text2[head] === "|";
+      }
+      let stop = lineEnd;
+      if (row2) {
+        for (let k = j2; k < lineEnd; k++) if (text2[k] === "|") {
+          stop = k;
+          break;
+        }
+      }
+      let end = stop;
+      while (end > j2 && /\s/.test(text2[end - 1])) end--;
+      if (end > j2) {
+        out.push(span(hit.end.rule, j2, end));
+        done = end;
+      }
+    });
+  }
+  if (c.values) {
+    const taken = [];
+    walk(c.values, folded, (node, to) => {
+      const s = span(node.end.rule, to - node.end.length, to);
+      for (let last = taken[taken.length - 1]; last && last.end >= s.start && last.class === s.class && last.kind === s.kind; last = taken[taken.length - 1]) {
+        s.start = Math.min(s.start, last.start);
+        s.rule = last.rule;
+        taken.pop();
+      }
+      taken.push(s);
+    });
+    for (const s of taken) out.push(s);
+  }
+  if (c.templates.length) {
+    const kind = new Uint8Array(text2.length + 1);
+    for (const re of [[new RegExp("\\p{Nd}", "gu"), DIGIT], [new RegExp("\\p{L}", "gu"), LETTER]]) for (const m of text2.matchAll(re[0])) kind.fill(re[1], m.index, m.index + m[0].length);
+    const all = c.templates.map(({ t, rule }) => ({ t, low: fold(t), rule }));
+    const rank = (s) => s.class === "secret" ? 3 : s.class === "personal" ? 2 : 1;
+    let last;
+    for (let s = 0; s < text2.length; s++) {
+      if (s > 0 && kind[s - 1]) continue;
+      for (const { t, low, rule } of all) {
+        if (s + t.length > text2.length) continue;
+        let i = 0;
+        for (; i < t.length; i++) {
+          const want = t[i];
+          const have = kind[s + i];
+          if (want === "9" ? have !== DIGIT : want === "A" ? have !== LETTER : want === "X" ? !have : folded[s + i] !== low[i]) break;
+        }
+        if (i !== t.length || kind[s + t.length]) continue;
+        const found = span(rule, s, s + t.length);
+        if (!last || s >= last.end) out.push(last = found);
+        else {
+          const end = Math.max(last.end, found.end);
+          if (rank(found) > rank(last)) Object.assign(last, found, { start: last.start });
+          last.end = end;
+        }
+      }
+    }
+  }
+  if (out.length && text2.includes("[")) {
+    const marks = [...text2.matchAll(PLACEHOLDER)].map((m) => [m.index, m.index + m[0].length]);
+    const starts = marks.map((m) => m[0]);
+    if (marks.length) return out.filter((s) => {
+      const m = marks[after(starts, s.start) - 1];
+      return !(m && s.end <= m[1]);
+    });
+  }
+  return out;
+}
+
+// src/redact/policy.ts
+var POLICY_SCHEMA = "nexus.redaction-policy/1";
 var CLASSES = ["secret", "personal", "sensitive"];
 var POINTS = ["ingest", "index", "hosted", "local", "person", "published", "log", "agent", "terminal", "fixture"];
 var STRICTNESS = { allow: 0, tokenise: 1, mask: 2, block: 3, refuse: 4 };
@@ -2918,13 +3359,29 @@ var isTexts = (v) => Array.isArray(v) && v.every(isText);
 var ACTIONS = Object.keys(STRICTNESS);
 var HOST_PORT = /^(?:\[[0-9a-fA-F:.]+\]|[A-Za-z0-9][A-Za-z0-9._-]*):\d{1,5}$/;
 var DAY = /^\d{4}-\d{2}-\d{2}/;
+var usesExtensions = (doc2) => isObject(doc2) && Object.keys(doc2).some((k) => /^(?:site|disabled)/i.test(k));
 function policyProblems(doc2) {
   const out = [];
   if (!isObject(doc2)) return ["the file is not a JSON object"];
   const only = (o, keys, at) => {
     if (Object.keys(o).some((k) => !keys.includes(k))) out.push(`${at} has a field that is not part of the schema (allowed: ${keys.join(", ")})`);
   };
-  only(doc2, ["$schema", "schema", "revision", "rules", "actions", "hostedProviders", "localModels", "labels", "exceptions", "roles", "allow", "pictures"], "the file");
+  only(doc2, ["$schema", "schema", "revision", "rules", "actions", "hostedProviders", "localModels", "labels", "exceptions", "roles", "allow", "pictures", ...usesExtensions(doc2) ? ["site_rules", "disabled_defaults"] : []], "the file");
+  if (doc2["site_rules"] !== void 0) out.push(...siteRulesProblems(doc2["site_rules"]));
+  const disabled = doc2["disabled_defaults"];
+  if (disabled !== void 0) {
+    if (!Array.isArray(disabled) || disabled.length > 100) out.push("disabled_defaults must be a list of at most 100 entries");
+    else disabled.forEach((d, i) => {
+      if (!isObject(d)) {
+        out.push(`disabled_defaults[${i}] must be an object`);
+        return;
+      }
+      only(d, ["rule", "by", "at"], `disabled_defaults[${i}]`);
+      if (!DEFAULT_RULE_IDS.includes(d["rule"])) out.push(`disabled_defaults[${i}].rule must be the id of a built-in rule`);
+      else if (!canDisableRule(d["rule"])) out.push(`disabled_defaults[${i}].rule names a rule that cannot be switched off (it finds sure passwords and keys)`);
+      for (const k of ["by", "at"]) if (!isText(d[k])) out.push(`disabled_defaults[${i}].${k} is required`);
+    });
+  }
   if (doc2["schema"] !== POLICY_SCHEMA) out.push(`schema must be "${POLICY_SCHEMA}"`);
   if (!Number.isInteger(doc2["revision"]) || doc2["revision"] < 0) out.push("revision must be a whole number");
   if (doc2["rules"] !== void 0 && doc2["rules"] !== RULES_VERSION) out.push(`rules must be "${RULES_VERSION}" (this version knows no other rule set)`);
@@ -3022,6 +3479,8 @@ function buildPolicy(user, project) {
     p.roles = user.roles ?? {};
     p.allow = user.allow ?? {};
     p.pictures = user.pictures ?? {};
+    if (user.site_rules?.length) p.siteRules = [...user.site_rules];
+    if (user.disabled_defaults?.length) p.disabled = [...new Set(user.disabled_defaults.map((d) => d.rule))];
     for (const [point, byClass] of Object.entries(p.actions)) {
       const a = byClass?.secret;
       if (a !== void 0 && STRICTNESS[a] < STRICTNESS[DEFAULT_ACTIONS[point].secret]) warnings.push(`actions.${point}.secret is not applied: a secret can only be treated more strictly`);
@@ -3033,7 +3492,8 @@ function buildPolicy(user, project) {
     p.projectActions = project.actions ?? {};
     if (project.hostedProviders) p.hostedProviders = p.hostedProviders ? p.hostedProviders.filter((x) => project.hostedProviders.includes(x)) : [...project.hostedProviders];
     p.labels = [...p.labels, ...(project.labels ?? []).map((l) => ({ ...l, fromProject: true }))];
-    for (const k of ["localModels", "exceptions", "roles", "allow", "pictures"]) {
+    if (project.site_rules?.length) p.siteRules = [...p.siteRules ?? [], ...project.site_rules];
+    for (const k of ["localModels", "exceptions", "roles", "allow", "pictures", "disabled_defaults"]) {
       const v = project[k];
       if (v !== void 0 && (Array.isArray(v) ? v.length : Object.keys(v).length)) warnings.push(`the project file's ${k} is not applied: a project file may only tighten`);
     }
@@ -3120,12 +3580,12 @@ function fillers(lines) {
     return out;
   };
   return (n3) => {
-    const line = lines[n3].replace(/\r$/, "");
-    if (line.length > 2e3) return false;
-    if (/^[ \t>]*(?:```|~~~)/.test(line) || (commented ??= inComment()).has(n3)) return true;
-    const t = line.replace(/<!--.*?(?:-->|$)/g, " ").replace(/<\/?[A-Za-z][^<>]{0,200}>/g, " ").replace(ENTITY, " ").replace(/[*_`]/g, "").trim();
+    const line2 = lines[n3].replace(/\r$/, "");
+    if (line2.length > 2e3) return false;
+    if (/^[ \t>]*(?:```|~~~)/.test(line2) || (commented ??= inComment()).has(n3)) return true;
+    const t = line2.replace(/<!--.*?(?:-->|$)/g, " ").replace(/<\/?[A-Za-z][^<>]{0,200}>/g, " ").replace(ENTITY, " ").replace(/[*_`]/g, "").trim();
     if (!/[\p{L}\p{N}]/u.test(t) || t.endsWith(":") || /^(?:[-+>] ?)?(?:\d{1,3}|[A-Za-z])[.)]$/.test(t)) return true;
-    if (/^(?:[-+>] ?)?\(\d{1,3}\)$/.test(t) || PICTURE.test(line.trim()) || WORDS_IN_BRACKETS.test(t)) return true;
+    if (/^(?:[-+>] ?)?\(\d{1,3}\)$/.test(t) || PICTURE.test(line2.trim()) || WORDS_IN_BRACKETS.test(t)) return true;
     const said = t.replace(/^[-+>(] ?|[\s.…:)-]+$/g, "");
     if (INTRODUCES.test(said) || HERE.test(said)) return true;
     return t.startsWith("|") && /^\s*\|?\s*:?-{2,}/.test(lines[n3 + 1] ?? "");
@@ -3183,9 +3643,9 @@ var POINTS_DOWN = /(?<![\p{L}])(?:as follows|as below|(?:listed|shown|given) bel
 var hasVerb = (text2) => VERB.test(text2.replace(POINTS_DOWN, " "));
 var LEADS_IN = /(?<![\p{L}])(?:are|(?:are|is) (?:as follows|as below|listed below|shown below|given below|the following))[.…]?[ \t]*[*_"'”’)\]]*$/iu;
 var AS_FOLLOWS = /[ \t]+(?:as follows|as below|listed below|shown below|given below|below)[ \t]*$/i;
-function listOpener(line) {
-  if (line.length > 300 || !HOLDS_MANY.test(line)) return void 0;
-  const t = line.trim().replace(/^(?:(?:[-*+]|>|\d{1,3}(?:\.\d{1,3}){0,4}[.)]?)[ \t]+|>[ \t]*|#{1,6}[ \t]+)+/, "").replace(/[ \t#]+$/, "").replace(/[*_`]/g, "").trim();
+function listOpener(line2) {
+  if (line2.length > 300 || !HOLDS_MANY.test(line2)) return void 0;
+  const t = line2.trim().replace(/^(?:(?:[-*+]|>|\d{1,3}(?:\.\d{1,3}){0,4}[.)]?)[ \t]+|>[ \t]*|#{1,6}[ \t]+)+/, "").replace(/[ \t#]+$/, "").replace(/[*_`]/g, "").trim();
   if (!t || t.startsWith("|") || /[:=]$/.test(t)) return void 0;
   if (LEADS_IN.test(t)) return { sentence: true };
   const core = t.replace(/\([^()]{0,80}\)/g, " ").trim().replace(AS_FOLLOWS, "").replace(/[ \t]+\d{1,4}$/, "").trim();
@@ -3210,8 +3670,8 @@ var trimBlanksAtEnd = (text2) => {
   while (b > 0 && (text2[b - 1] === " " || text2[b - 1] === "	" || text2[b - 1] === "\r")) b--;
   return text2.slice(0, b);
 };
-function namedEntry(line, from) {
-  const body = trimBlanksAtEnd(line.slice(from));
+function namedEntry(line2, from) {
+  const body = trimBlanksAtEnd(line2.slice(from));
   if (body.length > 300) return void 0;
   const open = body.replace(/\([^()]{0,200}\)/g, (m2) => " ".repeat(m2.length));
   const m = NAME_MARK2.exec(open);
@@ -3225,21 +3685,21 @@ function namedEntry(line, from) {
   if (!strong && (tokens.length > 1 ? !/(?:^|\s)\/(?:\s|$)/.test(open.slice(after5)) : new RegExp("^\\p{L}+$", "u").test(tokens[0]) && /[.!?]$/.test(open.trimEnd()))) return void 0;
   let a = from + after5;
   let b = from + body.length;
-  while (a < b && /[ \t*_]/.test(line[a])) a++;
-  while (b > a && /[*_]/.test(line[b - 1])) b--;
+  while (a < b && /[ \t*_]/.test(line2[a])) a++;
+  while (b > a && /[*_]/.test(line2[b - 1])) b--;
   return b > a ? { form: "named", spans: [[a, b]], strong, weak: false } : void 0;
 }
-function tokenEntry(line, from) {
-  const body = line.slice(from).trim();
+function tokenEntry(line2, from) {
+  const body = line2.slice(from).trim();
   if (/\s/.test(body) || body.length > 200) return void 0;
   const v = bare(body);
   if (v.length < 3 || !/[\p{L}\p{N}]/u.test(v) || HOLDS_MANY.test(v)) return void 0;
-  const a = line.indexOf(v, from);
+  const a = line2.indexOf(v, from);
   const strong = looksLikeAValue(v);
   return { form: "token", spans: [[a, a + v.length]], strong, weak: !strong };
 }
-function rowEntry(line, ruled) {
-  const cells = cellsOfLine(line.replace(/\r$/, ""));
+function rowEntry(line2, ruled) {
+  const cells = cellsOfLine(line2.replace(/\r$/, ""));
   if (!cells.length) return void 0;
   const spans = [];
   let strong = false;
@@ -3257,29 +3717,29 @@ var RULE_ROW = /^[ \t]*\|?[ \t]*:?-{2,}:?[ \t]*(?:\|[ \t]*:?-{2,}:?[ \t]*)*\|?[ 
 var HEADING = /^[ \t]{0,3}#{1,6}[ \t]/;
 var MARKUP_ONLY = /&(?:#\d{1,7}|#x[0-9a-fA-F]{1,6}|[a-zA-Z][a-zA-Z0-9]{1,30});|!\[[^\]\n]{0,200}\]\([^)\n]{0,400}\)|<\/?(?:br|p|div|span|b|i|u|em|strong|hr|wbr)(?![A-Za-z0-9])[^<>]{0,200}>|<!--[^\n]{0,2000}?-->/g;
 var FENCE2 = /^[ \t]{0,3}(?:`{3}|~{3})/;
-function valueOf(line, row2, push) {
+function valueOf(line2, row2, push) {
   if (row2) {
-    const cells = cellsOfLine(line);
+    const cells = cellsOfLine(line2);
     for (const c of cells.length === 1 ? cells : cells.slice(1)) if (HOLDS.test(c.text)) push(c.start, c.end);
     return;
   }
-  let a = MARK.exec(line)[0].length;
-  let b = line.length;
-  const open = line.length > 2e3 ? line : line.replace(/\([^()]{0,200}\)/g, (m2) => " ".repeat(m2.length));
+  let a = MARK.exec(line2)[0].length;
+  let b = line2.length;
+  const open = line2.length > 2e3 ? line2 : line2.replace(/\([^()]{0,200}\)/g, (m2) => " ".repeat(m2.length));
   const m = NAME_MARK2.exec(open.slice(a));
   if (m) a += m.index + m[0].length;
-  while (a < b && " 	*_".includes(line[a])) a++;
-  while (b > a && " 	\r*_".includes(line[b - 1])) b--;
-  if (b > a && HOLDS.test(line.slice(a, b))) push(a, b);
+  while (a < b && " 	*_".includes(line2[a])) a++;
+  while (b > a && " 	\r*_".includes(line2[b - 1])) b--;
+  if (b > a && HOLDS.test(line2.slice(a, b))) push(a, b);
 }
 var HOLDS = /[\p{L}\p{N}!@#$%^&+?~]/u;
-var asEntry = (line) => {
-  if (line.length > 300) return line;
-  const m = NAME_MARK2.exec(line);
-  if (!m) return line;
-  const name2 = line.slice(MARK.exec(line)[0].length, m.index).replace(/[*_`]/g, "").trim();
-  const value = line.slice(m.index + m[0].length).trim();
-  return !name2 || !value || /\s/.test(value) || ABOUT_THE_DOCUMENT.test(name2) ? line : "x: Zz9#zz9Q";
+var asEntry = (line2) => {
+  if (line2.length > 300) return line2;
+  const m = NAME_MARK2.exec(line2);
+  if (!m) return line2;
+  const name2 = line2.slice(MARK.exec(line2)[0].length, m.index).replace(/[*_`]/g, "").trim();
+  const value = line2.slice(m.index + m[0].length).trim();
+  return !name2 || !value || /\s/.test(value) || ABOUT_THE_DOCUMENT.test(name2) ? line2 : "x: Zz9#zz9Q";
 };
 function listUnder(lines, from, filler, push) {
   const block = { level: 0 };
@@ -3292,56 +3752,56 @@ function listUnder(lines, from, filler, push) {
   let asList = false;
   const item = ITEM.exec(lines[from])?.[1]?.length;
   const next = (i2) => {
-    for (let j = i2 + 1; j < lines.length && j < i2 + 6; j++) if (lines[j].trim()) return lines[j];
+    for (let j2 = i2 + 1; j2 < lines.length && j2 < i2 + 6; j2++) if (lines[j2].trim()) return lines[j2];
     return "";
   };
   const paragraph = (i2) => {
     const out = [];
-    for (let j = i2; j < lines.length && out.length < 200 && lines[j].trim(); j++) out.push(asEntry(lines[j]));
+    for (let j2 = i2; j2 < lines.length && out.length < 200 && lines[j2].trim(); j2++) out.push(asEntry(lines[j2]));
     return out;
   };
   let i = from + 1;
   for (; i < lines.length; i++) {
-    const line = lines[i].replace(/\r$/, "");
-    if (!line.trim()) {
-      endsBlock(block, line, () => next(i));
+    const line2 = lines[i].replace(/\r$/, "");
+    if (!line2.trim()) {
+      endsBlock(block, line2, () => next(i));
       blank = true;
       continue;
     }
-    const row2 = line.trimStart().startsWith("|");
-    if (row2 && RULE_ROW.test(line)) {
+    const row2 = line2.trimStart().startsWith("|");
+    if (row2 && RULE_ROW.test(line2)) {
       ruled = true;
       continue;
     }
-    const named = !row2 && NAME_MARK2.test(line);
-    const fill = !row2 && filler(i) && (line.trimStart().startsWith("<!--") || /:[ \t*_]*$/.test(line) || !line.replace(MARKUP_ONLY, " ").split(/\s+/).some(looksLikeAValue));
-    if (HEADING.test(line) || FENCE2.test(line) || setextDepth(line, lines[i + 1] ?? "") || !named && !fill && listOpener(line)) break;
-    if (!row2 && leadInLine(line) && (leadLabel(line) !== void 0 || !/:[ \t*_]*$/.test(line) && line.trim().split(/\s+/).length > 1)) break;
-    if (item !== void 0 && (ITEM.exec(line)?.[1]?.length ?? Infinity) <= item) break;
+    const named = !row2 && NAME_MARK2.test(line2);
+    const fill = !row2 && filler(i) && (line2.trimStart().startsWith("<!--") || /:[ \t*_]*$/.test(line2) || !line2.replace(MARKUP_ONLY, " ").split(/\s+/).some(looksLikeAValue));
+    if (HEADING.test(line2) || FENCE2.test(line2) || setextDepth(line2, lines[i + 1] ?? "") || !named && !fill && listOpener(line2)) break;
+    if (!row2 && leadInLine(line2) && (leadLabel(line2) !== void 0 || !/:[ \t*_]*$/.test(line2) && line2.trim().split(/\s+/).length > 1)) break;
+    if (item !== void 0 && (ITEM.exec(line2)?.[1]?.length ?? Infinity) <= item) break;
     if (row2 && RULE_ROW.test(lines[i + 1] ?? "")) {
-      if (cellsOfLine(line).some((c) => headerClass(normalizeHeader(c.text))?.class === "secret")) break;
+      if (cellsOfLine(line2).some((c) => headerClass(normalizeHeader(c.text))?.class === "secret")) break;
       ruled = true;
       if (opening > 0) break;
     }
-    if (row2 ? form !== void 0 && form !== "row" : form === "row" && !line.trimStart().startsWith("<!--")) break;
+    if (row2 ? form !== void 0 && form !== "row" : form === "row" && !line2.trimStart().startsWith("<!--")) break;
     if (fill) {
-      if (opening === 0 && listOpener(line)) break;
+      if (opening === 0 && listOpener(line2)) break;
       continue;
     }
-    const at = MARK.exec(line)[0].length;
-    const listed = ITEM.test(line);
+    const at = MARK.exec(line2)[0].length;
+    const listed = ITEM.test(line2);
     if (found.length === 0) asList = listed;
     const mark = (blank ? listed : asList) ? "- " : "";
-    const shown2 = row2 ? "| a | b |" : named ? `${mark}x: y` : !/\s/.test(line.slice(at).trim()) ? `${mark}x1` : blank ? line : `${mark}x: y`;
+    const shown2 = row2 ? "| a | b |" : named ? `${mark}x: y` : !/\s/.test(line2.slice(at).trim()) ? `${mark}x1` : blank ? line2 : `${mark}x: y`;
     if (endsBlock(block, shown2, () => next(i), () => paragraph(i))) break;
     blank = false;
     if (opening < 2) {
-      const e = row2 ? rowEntry(line, ruled) : namedEntry(line, at) ?? tokenEntry(line, at);
+      const e = row2 ? rowEntry(line2, ruled) : namedEntry(line2, at) ?? tokenEntry(line2, at);
       if (!e || form && e.form !== form) break;
       form = e.form;
       strong ||= !e.weak;
       if (e.spans.length) opening++;
-    } else strong ||= line.split(/\s+/).some(looksLikeAValue);
+    } else strong ||= line2.split(/\s+/).some(looksLikeAValue);
     found.push([i, row2]);
   }
   if (opening < 2) return from + 1;
@@ -3380,13 +3840,13 @@ function columns(lines, at, labelOf, words, push) {
   let head = -1;
   let inTable = false;
   for (let i = 0; i < lines.length; i++) {
-    const line = at(i);
-    if (line.sheet !== void 0) {
-      sheet = line.sheet;
+    const line2 = at(i);
+    if (line2.sheet !== void 0) {
+      sheet = line2.sheet;
       inTable = false;
       continue;
     }
-    if (!line.row) {
+    if (!line2.row) {
       inTable = false;
       continue;
     }
@@ -3394,8 +3854,8 @@ function columns(lines, at, labelOf, words, push) {
       inTable = true;
       head = i;
     }
-    if (!words.test(line.text)) continue;
-    const cells = line.cells();
+    if (!words.test(line2.text)) continue;
+    const cells = line2.cells();
     let filled = 0;
     for (const c of cells) if (c.text !== "") filled++;
     for (let k = 0; k < cells.length; k++) {
@@ -3405,9 +3865,9 @@ function columns(lines, at, labelOf, words, push) {
       const header = at(head).trimmed;
       const under = [];
       let strong = false;
-      let j = i + 1;
-      for (; j < lines.length; j++) {
-        const next = at(j);
+      let j2 = i + 1;
+      for (; j2 < lines.length; j2++) {
+        const next = at(j2);
         if (next.blank) continue;
         if (next.sheet !== void 0) {
           if (next.sheet !== sheet) break;
@@ -3415,7 +3875,7 @@ function columns(lines, at, labelOf, words, push) {
         }
         if (!next.row) break;
         if (next.rule()) continue;
-        if (j + 1 < lines.length && at(j + 1).rule()) {
+        if (j2 + 1 < lines.length && at(j2 + 1).rule()) {
           if (next.trimmed === header) continue;
           break;
         }
@@ -3427,18 +3887,18 @@ function columns(lines, at, labelOf, words, push) {
         const value = tokens.some(looksLikeAValue);
         if (tokens.length >= 8 && !value && /[.!?]$/.test(c.text)) continue;
         strong ||= value;
-        under.push([j, c.start, c.end]);
+        under.push([j2, c.start, c.end]);
       }
-      done[k] = j;
+      done[k] = j2;
       const named = filled > (cells[k].text !== "" ? 1 : 0);
       if (label.sure || named || strong) for (const [n3, a, b] of under) push(n3, a, b);
     }
   }
 }
 var spaced = (text2) => text2.replace(/(?<![\p{L}])(log)_(ins?)(?![\p{L}])/giu, "$1-$2").replace(new RegExp("(?<=\\p{L})_(?=\\p{L})", "gu"), " ");
-function underscoreOpener(line) {
-  if (line.length > 300 || !line.includes("_") || listOpener(line)) return void 0;
-  return listOpener(spaced(line));
+function underscoreOpener(line2) {
+  if (line2.length > 300 || !line2.includes("_") || listOpener(line2)) return void 0;
+  return listOpener(spaced(line2));
 }
 function underscoreColumn(cell) {
   if (cell.length > 160 || !cell.includes("_") || columnLabel(cell)) return void 0;
@@ -3463,167 +3923,21 @@ function openedLists(text2) {
   };
   const filler = fillers(lines);
   const older = (i) => {
-    const line = lines[i].replace(/\r$/, "");
-    const mark = /^[ \t]{0,3}#{1,6}[ \t]+/.exec(line);
-    if (mark) return headingLabel(line.slice(mark[0].length).replace(/[ \t#]+$/, "")) !== void 0;
-    return setextDepth(line, lines[i + 1] ?? "") ? headingLabel(line.trim()) !== void 0 : leadLabel(line) !== void 0;
+    const line2 = lines[i].replace(/\r$/, "");
+    const mark = /^[ \t]{0,3}#{1,6}[ \t]+/.exec(line2);
+    if (mark) return headingLabel(line2.slice(mark[0].length).replace(/[ \t#]+$/, "")) !== void 0;
+    return setextDepth(line2, lines[i + 1] ?? "") ? headingLabel(line2.trim()) !== void 0 : leadLabel(line2) !== void 0;
   };
   const listed = (n3, a, b) => {
     out.push({ class: "secret", kind: "listed", rule: "secret.listed", start: starts[n3] + a, end: starts[n3] + b });
   };
   const sheet = sheetLines(lines);
-  const walk = (opens, labelOf, words) => {
+  const walk2 = (opens, labelOf, words) => {
     for (let i = 0, read2 = 0; i < lines.length; i++) if (i >= read2 && opens(lines[i].replace(/\r$/, ""))) read2 = listUnder(lines, i, filler, older(i) ? listed : push);
     columns(lines, sheet, labelOf, words, push);
   };
-  if (plain2) walk(listOpener, columnLabel, written);
-  if (underscored) walk(underscoreOpener, underscoreColumn, joined);
-  return out;
-}
-
-// src/redact/structure.ts
-var SEPARATOR_ROW = /^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)*\|?\s*$/;
-var EMPTY_VALUE = /^(?:|-+|–|—|n\/?a|none|tbd|\.\.\.)$/i;
-function fieldsOfLine(line, sep) {
-  const out = [];
-  let i = 0;
-  while (i <= line.length) {
-    let start = i;
-    let end;
-    while (line[start] === " ") start++;
-    if (line[start] === '"') {
-      let j = start + 1;
-      while (j < line.length && !(line[j] === '"' && line[j + 1] !== '"')) j += line[j] === '"' ? 2 : 1;
-      out.push({ text: line.slice(start + 1, j), start: start + 1, end: Math.min(j, line.length) });
-      const next2 = line.indexOf(sep, j);
-      if (next2 < 0) break;
-      i = next2 + 1;
-      continue;
-    }
-    const next = line.indexOf(sep, start);
-    end = next < 0 ? line.length : next;
-    const raw = line.slice(start, end).trimEnd();
-    out.push({ text: raw, start, end: start + raw.length });
-    if (next < 0) break;
-    i = next + 1;
-  }
-  return out;
-}
-function dataRow(line, sep, columns2) {
-  if (/[.!?]$/.test(line.trimEnd())) return false;
-  const fields = fieldsOfLine(line, sep);
-  return fields.length === columns2 && fields.every((f) => f.text.split(/\s+/).length <= 5) && fields.some((f) => /[\d@!#$%^&*+=]|[a-z][A-Z]/.test(f.text));
-}
-function delimitedHeader(line) {
-  if (line.length > 400 || !/[,;\t]/.test(line) || !/pass|pwd|secret|token|key|cred|pin|comb|code|phone|tel|mobile|contact|address|birth|dob|mail|ssn|social|national/i.test(line) || /^[ \t]*[|#{[]|"[ \t]*:/.test(line)) return void 0;
-  for (const sep of [",", "	", ";"]) {
-    const names = fieldsOfLine(line.replace(/\r$/, ""), sep);
-    if (names.length >= 2 && names.every((n3) => n3.text.split(/\s+/).length <= 4 && !/[\d:=.!?{}]/.test(n3.text)) && names.some((n3) => headerClass(normalizeHeader(n3.text)))) return { sep, columns: names.length };
-  }
-  return void 0;
-}
-function declaredCells(text2, wanted) {
-  const lines = text2.split("\n");
-  const offsets = [];
-  let at = 0;
-  for (const l of lines) {
-    offsets.push(at);
-    at += l.length + 1;
-  }
-  const out = [];
-  const used = new Array(lines.length).fill(false);
-  let blankFrom = -1;
-  let blankTo = -1;
-  const afterBlanks = (j) => {
-    if (j >= blankFrom && j < blankTo) return blankTo;
-    let k = j;
-    while (k < lines.length && !lines[k].trim()) k++;
-    blankFrom = j;
-    blankTo = k;
-    return k;
-  };
-  for (let i = 1; i < lines.length; i++) {
-    if (!SEPARATOR_ROW.test(lines[i]) || !lines[i].includes("-") || !lines[i - 1].includes("|")) continue;
-    const headers = cellsOfLine(lines[i - 1]).map((c) => normalizeHeader(c.text));
-    used[i - 1] = used[i] = true;
-    const mine = headers.map((h) => h && wanted(h) ? h : null);
-    let j = i + 1;
-    for (; j < lines.length; j++) {
-      if (!lines[j].trim()) {
-        const k = afterBlanks(j);
-        if (lines[k]?.trim().startsWith("|") && cellsOfLine(lines[k]).length === headers.length && !SEPARATOR_ROW.test(lines[k + 1] ?? "")) {
-          j = k - 1;
-          continue;
-        }
-        break;
-      }
-      if (!lines[j].includes("|")) break;
-      used[j] = true;
-      cellsOfLine(lines[j]).forEach((c, k) => {
-        const h = mine[k];
-        if (h && !EMPTY_VALUE.test(c.text)) out.push({ header: h, start: offsets[j] + c.start, end: offsets[j] + c.end });
-      });
-    }
-    i = j - 1;
-  }
-  for (let i = 0; i < lines.length; i++) {
-    if (used[i]) continue;
-    const head = lines[i].replace(/\r$/, "");
-    if (!head.trim() || head.trim().startsWith("|")) continue;
-    for (const sep of [",", "	", ";"]) {
-      const names = fieldsOfLine(head, sep);
-      if (names.length < 2) continue;
-      if (/"\s*:|^\s*[{[]/.test(head)) continue;
-      if (names.some((n3) => n3.text.split(/\s+/).length > 5 || /[.!?]$/.test(n3.text) && !/\bno\.$/i.test(n3.text))) continue;
-      if (names.some((n3) => /[:=](?!\s*$)|[{}]/.test(n3.text))) continue;
-      const mine = names.map((n3) => {
-        const h = normalizeHeader(n3.text);
-        return h && wanted(h) ? h : null;
-      });
-      if (!mine.some(Boolean)) continue;
-      let j = i + 1;
-      for (; j < lines.length && !used[j]; j++) {
-        const row2 = lines[j].replace(/\r$/, "");
-        if (!row2.trim()) {
-          const k = afterBlanks(j);
-          if (k < lines.length && !used[k] && dataRow(lines[k].replace(/\r$/, ""), sep, names.length)) {
-            j = k - 1;
-            continue;
-          }
-          break;
-        }
-        const fields = fieldsOfLine(row2, sep);
-        if (fields.length < 2 || Math.abs(fields.length - names.length) > 1) break;
-        used[j] = true;
-        fields.forEach((f, k) => {
-          const h = mine[k];
-          if (h && !EMPTY_VALUE.test(f.text)) out.push({ header: h, start: offsets[j] + f.start, end: offsets[j] + f.end });
-        });
-      }
-      used[i] = true;
-      i = j - 1;
-      break;
-    }
-  }
-  return out;
-}
-function declaredRows(text2, wanted) {
-  const lines = text2.split("\n");
-  let at = 0;
-  const out = [];
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    const lineAt2 = at;
-    at += line.length + 1;
-    const t = line.trim();
-    if (!t.startsWith("|") || !t.endsWith("|")) continue;
-    if (SEPARATOR_ROW.test(lines[i + 1] ?? "")) continue;
-    const cells = cellsOfLine(line);
-    if (cells.length !== 2) continue;
-    const h = normalizeHeader(cells[0].text);
-    const v = cells[1];
-    if (h && wanted(h) && !EMPTY_VALUE.test(v.text) && !wanted(normalizeHeader(v.text))) out.push({ header: h, start: lineAt2 + v.start, end: lineAt2 + v.end });
-  }
+  if (plain2) walk2(listOpener, columnLabel, written);
+  if (underscored) walk2(underscoreOpener, underscoreColumn, joined);
   return out;
 }
 
@@ -3688,7 +4002,7 @@ function withAbove(context, text2) {
   } };
 }
 var HEAD_ALONE = /^(?:\*{0,2})(?:(?:admin|user|root|login|default|new|wi-?fi|network|panel|hmi) )?(?:password|passwd|passphrase|passcode|passwort|kennwort)s?(?:\*{0,2}):?$/i;
-var PLACEHOLDER = /\[(?:SECRET|PERSONAL|SENSITIVE|BLOCKED):[^\]\n]{0,120}\]/g;
+var PLACEHOLDER2 = /\[(?:SECRET|PERSONAL|SENSITIVE|BLOCKED):[^\]\n]{0,120}\]/g;
 var AS_RELEASED = "";
 function scan(text2, context = {}, options = {}) {
   const policy = options.policy ?? defaultPolicy();
@@ -3740,14 +4054,14 @@ function scan(text2, context = {}, options = {}) {
   }
   for (const l of labels) {
     const extra = { class: l.class, kind: l.name, label: l.name, ...l.fromProject ? { fromProject: true } : {} };
-    for (const word of list(l.match.words)) {
-      const re = new RegExp(`(?<![\\p{L}\\p{N}])${escape(word.trim()).replace(/\s+/g, "\\s+")}(?![\\p{L}\\p{N}])`, "giu");
+    for (const word2 of list(l.match.words)) {
+      const re = new RegExp(`(?<![\\p{L}\\p{N}])${escape(word2.trim()).replace(/\s+/g, "\\s+")}(?![\\p{L}\\p{N}])`, "giu");
       for (let m = re.exec(text2); m; m = re.exec(text2)) found.push({ ...extra, rule: "policy.words", start: m.index, end: m.index + m[0].length });
     }
     if (l.match.column === void 0 && l.match.words === void 0 && l.match.tableColumn === void 0 && text2.length) found.push({ ...extra, rule: "policy.label", start: 0, end: text2.length });
   }
   const taken = [];
-  if (text2.includes("[")) for (let m = new RegExp(PLACEHOLDER.source, "g"), x = m.exec(text2); x; x = m.exec(text2)) taken.push([x.index, x.index + x[0].length]);
+  if (text2.includes("[")) for (let m = new RegExp(PLACEHOLDER2.source, "g"), x = m.exec(text2); x; x = m.exec(text2)) taken.push([x.index, x.index + x[0].length]);
   const phrases = new Set((policy.allow.phrases ?? []).map((p) => p.toLowerCase()));
   const takenStarts = taken.map(([a]) => a);
   const meets = (f) => {
@@ -3770,31 +4084,31 @@ var HEADING2 = /^[ \t]{0,3}(#{1,6})[ \t]+(.*)$/;
 var PROOF_HEADING = /^(?:table of contents|contents|index)$/i;
 var UNDERLINE = /^[ \t]{0,3}(?:={3,}|-{3,})[ \t]*$/;
 var leader = (c) => c === " " || c === "	" || c === "." || c === "\u2026" || c === "\xB7" || c === "\xA0";
-function entryOf(line, at, index) {
-  if (line.length > 300) return void 0;
-  let end = line.length;
-  while (end > 0 && /\s/.test(line[end - 1])) end--;
+function entryOf(line2, at, index) {
+  if (line2.length > 300) return void 0;
+  let end = line2.length;
+  while (end > 0 && /\s/.test(line2[end - 1])) end--;
   let from = end;
-  while (from > 0 && line.charCodeAt(from - 1) >= 48 && line.charCodeAt(from - 1) <= 57) from--;
+  while (from > 0 && line2.charCodeAt(from - 1) >= 48 && line2.charCodeAt(from - 1) <= 57) from--;
   const digits = end - from;
-  if (digits < 1 || digits > 4 || digits > 1 && line[from] === "0") return void 0;
+  if (digits < 1 || digits > 4 || digits > 1 && line2[from] === "0") return void 0;
   let cut2 = from;
   let dots = 0;
   let gap = false;
-  while (cut2 > 0 && leader(line[cut2 - 1])) {
-    const c = line[--cut2];
+  while (cut2 > 0 && leader(line2[cut2 - 1])) {
+    const c = line2[--cut2];
     if (c === ".") dots++;
     else gap = true;
   }
   if (!gap && dots < 2) return void 0;
-  let head = line.slice(0, cut2).trim().replace(BULLET, "");
+  let head = line2.slice(0, cut2).trim().replace(BULLET, "");
   if (!head || head.startsWith("|") || head.startsWith("#") || head.includes("=")) return void 0;
   const m = NUMBER.exec(head);
   const number = m ? m[1].split(".") : void 0;
   if (m) head = head.slice(m[0].length);
   const title = head.trim();
   if (title.length > 150 || !new RegExp(`^["'\u201C(\\[]?\\p{L}`, "u").test(title) || /[:\-–—]$/.test(title)) return void 0;
-  return { line: index, title, ...number ? { number } : {}, page: Number(line.slice(from, end)), start: at + from, end: at + end };
+  return { line: index, title, ...number ? { number } : {}, page: Number(line2.slice(from, end)), start: at + from, end: at + end };
 }
 function follows(a, b) {
   const ones = (from) => b.slice(from).every((x) => x === "1" || x === "0");
@@ -3845,16 +4159,16 @@ function contentsPages(text2, headings = []) {
   let led = false;
   let above;
   for (let i = 0; i < lines.length; ) {
-    const line = lines[i];
-    const t = line.trim();
+    const line2 = lines[i];
+    const t = line2.trim();
     if (!t) {
       i++;
       continue;
     }
-    const first = entryOf(line, offsets[i], i);
+    const first = entryOf(line2, offsets[i], i);
     if (!first) {
-      const h = HEADING2.exec(line.replace(/\r$/, ""));
-      const depth = h ? h[1].length : setextDepth(line, lines[i + 1] ?? "");
+      const h = HEADING2.exec(line2.replace(/\r$/, ""));
+      const depth = h ? h[1].length : setextDepth(line2, lines[i + 1] ?? "");
       if (depth) {
         while (open.length && open[open.length - 1].depth >= depth) open.pop();
         const words = (h ? h[2] : t).replace(/[ \t#]+$/, "");
@@ -3864,20 +4178,20 @@ function contentsPages(text2, headings = []) {
         i += h ? 1 : 2;
         continue;
       }
-      if (leadLabel(line.replace(/\r$/, "")) !== void 0) led = true;
-      if (!UNDERLINE.test(line)) above = t;
+      if (leadLabel(line2.replace(/\r$/, "")) !== void 0) led = true;
+      if (!UNDERLINE.test(line2)) above = t;
       i++;
       continue;
     }
     const entries = [first];
-    let j = i + 1;
-    for (; j < lines.length; j++) {
-      if (!lines[j].trim()) continue;
-      const e = entryOf(lines[j], offsets[j], j);
+    let j2 = i + 1;
+    for (; j2 < lines.length; j2++) {
+      if (!lines[j2].trim()) continue;
+      const e = entryOf(lines[j2], offsets[j2], j2);
       if (!e) break;
       entries.push(e);
     }
-    i = j;
+    i = j2;
     const covered = led || open.some((o) => o.labels);
     const head = (above ?? headings[headings.length - 1] ?? "").replace(/^[#* \t]+|[#*: \t]+$/g, "");
     above = lines[entries[entries.length - 1].line].trim();
@@ -3976,24 +4290,24 @@ function shapedKeys2(text2, out) {
 var KEY_MARK2 = /-----(BEGIN|END) [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----/;
 var B64_TOKEN2 = /^[A-Za-z0-9+/]+={0,2}$/;
 var PEM_HEADER2 = /^(?:Proc-Type|DEK-Info|Version|Comment|MessageID|Charset):/;
-function keyBodyLine2(line) {
-  const t = line.trim();
+function keyBodyLine2(line2) {
+  const t = line2.trim();
   if (!t || PEM_HEADER2.test(t)) return true;
   const tokens = t.split(/(?:[ \t]|\\[rn])+/).filter(Boolean);
   return tokens.every((x) => B64_TOKEN2.test(x) && (tokens.length === 1 || x.length >= 16));
 }
 function bodyAfter2(text2, from) {
-  const same4 = /(?:\\[rn]|[A-Za-z0-9+/=]{16,}|[A-Za-z0-9+/=]+(?=\\[rn]|\r?\n|$)|[ \t\r])*/y;
-  same4.lastIndex = from;
-  same4.exec(text2);
-  let end = same4.lastIndex;
+  const same5 = /(?:\\[rn]|[A-Za-z0-9+/=]{16,}|[A-Za-z0-9+/=]+(?=\\[rn]|\r?\n|$)|[ \t\r])*/y;
+  same5.lastIndex = from;
+  same5.exec(text2);
+  let end = same5.lastIndex;
   if (end < text2.length && text2[end] !== "\n") return end;
   for (let at = end + 1; at <= text2.length; ) {
     const nl = text2.indexOf("\n", at);
     const stop = nl < 0 ? text2.length : nl;
-    const line = text2.slice(at, stop);
-    if (!keyBodyLine2(line)) break;
-    if (line.trim()) end = stop;
+    const line2 = text2.slice(at, stop);
+    if (!keyBodyLine2(line2)) break;
+    if (line2.trim()) end = stop;
     at = stop + 1;
   }
   return end;
@@ -4005,14 +4319,14 @@ function bodyBefore2(text2, at, floor) {
   let first = true;
   for (; ; ) {
     const nl = to > 0 ? seg.lastIndexOf("\n", to - 1) : -1;
-    const line = seg.slice(nl + 1, to);
-    if (keyBodyLine2(line)) {
-      if (line.trim() || first) start = nl + 1;
+    const line2 = seg.slice(nl + 1, to);
+    if (keyBodyLine2(line2)) {
+      if (line2.trim() || first) start = nl + 1;
     } else {
       if (first) {
-        let i = line.length;
-        while (i > 0 && /[A-Za-z0-9+/=\\]/.test(line[i - 1])) i--;
-        if (line.length - i >= 16) start = nl + 1 + i;
+        let i = line2.length;
+        while (i > 0 && /[A-Za-z0-9+/=\\]/.test(line2[i - 1])) i--;
+        if (line2.length - i >= 16) start = nl + 1 + i;
       }
       break;
     }
@@ -4111,17 +4425,17 @@ function keyMaterial2(text2, out) {
       continue;
     }
     if (!is(i)) continue;
-    let j = i;
-    while (j + 1 < lines.length && is(j + 1)) j++;
-    if (j - i >= 2 && random642(lines.slice(i, j + 1).map((x) => x.t).join(""))) {
+    let j2 = i;
+    while (j2 + 1 < lines.length && is(j2 + 1)) j2++;
+    if (j2 - i >= 2 && random642(lines.slice(i, j2 + 1).map((x) => x.t).join(""))) {
       const a = i > 0 && fragment2(lines[i - 1].t) ? i - 1 : i;
-      const b = j + 1 < lines.length && fragment2(lines[j + 1].t) ? j + 1 : j;
+      const b = j2 + 1 < lines.length && fragment2(lines[j2 + 1].t) ? j2 + 1 : j2;
       let whole = true;
       for (let k = a; k <= b; k++) whole &&= lines[k].whole;
       if (whole) push(lines[a].start, lines[b].end);
       else for (let k = a; k <= b; k++) push(lines[k].start, lines[k].end);
     }
-    i = j;
+    i = j2;
   }
 }
 var URL_PASSWORD2 = /\b[a-z][a-z0-9+.-]{1,30}:\/\/[^\s/:@'"<>]*:([^\s/@'"<>]{1,200})@/i;
@@ -4181,9 +4495,9 @@ function sureValue2(text2, at, separator, head, nextLine) {
   const endsHere = /^[.!)\]"'”’\x60*]*[ \t]*(?:\r?$|\r?\n|\||,|;|\()/.test(after5) || /^\.[ \t]+[A-Z]/.test(after5);
   const phrase = /phrase/i.test(head);
   if (phrase && separator !== "is") {
-    const line = /^[^\n|]{3,200}/.exec(rest)?.[0].replace(/[.;,)]?\s*$/, "") ?? "";
-    const words = line.split(/[ \t]+/);
-    if (words.length >= 3 && words.length <= 10 && words.every((w) => /^[A-Za-z][A-Za-z-]*\d{0,4}$/.test(w)) && !INSTRUCTION2.test(words[0]) && words.slice(1).every((w) => !prose2().has(w.toLowerCase()))) return [at, at + line.length];
+    const line2 = /^[^\n|]{3,200}/.exec(rest)?.[0].replace(/[.;,)]?\s*$/, "") ?? "";
+    const words = line2.split(/[ \t]+/);
+    if (words.length >= 3 && words.length <= 10 && words.every((w) => /^[A-Za-z][A-Za-z-]*\d{0,4}$/.test(w)) && !INSTRUCTION2.test(words[0]) && words.slice(1).every((w) => !prose2().has(w.toLowerCase()))) return [at, at + line2.length];
   }
   if (prose2().has(bare2)) return null;
   if (strongShape2(token)) return [at, at + token.length];
@@ -4253,17 +4567,17 @@ var STRONG_BESIDE2 = /pass[ _-]?(?:word|phrase|code)|passwd|pwd|log[ _-]?ins?|(?
 var weakLabel2 = (h) => WEAK_WORD2.test(h) && !STRONG_BESIDE2.test(h);
 var COLON_END2 = /:[ \t*_]*\r?$/;
 var BOLD_ALONE2 = /^[ \t]{0,3}(?:\*\*|__)([^\n*_]{1,80})(?:\*\*|__)[ \t]*\r?$/;
-var boldTitle2 = (line) => {
-  const v = BOLD_ALONE2.exec(line)?.[1]?.trim();
+var boldTitle2 = (line2) => {
+  const v = BOLD_ALONE2.exec(line2)?.[1]?.trim();
   return v === void 0 || !/\s/.test(v) && notAWord2(v) ? void 0 : v;
 };
-var leadInLine2 = (line) => line.length <= 160 && COLON_END2.test(line) || boldTitle2(line) !== void 0;
-function leadLabel2(line) {
-  if (line.length > 160) return void 0;
-  const bold = boldTitle2(line);
+var leadInLine2 = (line2) => line2.length <= 160 && COLON_END2.test(line2) || boldTitle2(line2) !== void 0;
+function leadLabel2(line2) {
+  if (line2.length > 160) return void 0;
+  const bold = boldTitle2(line2);
   if (bold !== void 0) return headingLabel2(bold);
-  if (!COLON_END2.test(line)) return void 0;
-  const t = bareLabel2(line.replace(/^[ \t>]{0,8}(?:(?:[-*+]|\d{1,3}[.)])[ \t]{1,4})?/, ""));
+  if (!COLON_END2.test(line2)) return void 0;
+  const t = bareLabel2(line2.replace(/^[ \t>]{0,8}(?:(?:[-*+]|\d{1,3}[.)])[ \t]{1,4})?/, ""));
   if (!t) return void 0;
   const h = headingLabel2(t);
   if (h && h !== "listed") return h;
@@ -4279,8 +4593,8 @@ var trimTail2 = (s) => {
   while (i > 0 && " 	\r.;,".includes(s[i - 1])) i--;
   return s.slice(0, i);
 };
-var bodyOf2 = (line) => trimTail2(line.replace(LIST_ITEM3, "").replace(/^[ \t>]+/, ""));
-var firstWord2 = (line) => (/[\p{L}\p{N}]+/u.exec(bodyOf2(line))?.[0] ?? "").toLowerCase();
+var bodyOf2 = (line2) => trimTail2(line2.replace(LIST_ITEM3, "").replace(/^[ \t>]+/, ""));
+var firstWord2 = (line2) => (/[\p{L}\p{N}]+/u.exec(bodyOf2(line2))?.[0] ?? "").toLowerCase();
 var separatorAt2 = (body) => Math.max(body.lastIndexOf(":"), body.lastIndexOf("="), body.lastIndexOf(" - "), body.lastIndexOf(" \u2013 "), body.lastIndexOf(" \u2014 "));
 var NAME_SEPARATOR2 = /->|=>|→|:(?!\/\/)|=|\||(?<=[ \t])(?:[-–—]|\/)(?=[ \t])/g;
 var QUALIFIER_WORD2 = /^(?:old|new|current|previous|temp|temporary|initial|is|was|now)$/i;
@@ -4465,9 +4779,9 @@ var isEntry2 = (body) => {
   return at > 0 && /^[^\s]+$/.test(body.slice(at + 1).replace(/^[ \t\-–—]+/, "")) || valuePieces2(body, false).length > 0 || valuePieces2(body, true).length > 0;
 };
 var nameWords2 = (body) => body.split(/->|=>|→|:|=|\||[ \t][-–—/][ \t]/, 1)[0].trim().split(/[ \t]+/).length;
-var isProse2 = (line, body) => {
+var isProse2 = (line2, body) => {
   const words = body.split(/\s+/).length;
-  return words >= 8 && !body.includes(":") || words >= 3 && /[.?!]["'”’)\]*_]{0,3}$/.test(line.trimEnd());
+  return words >= 8 && !body.includes(":") || words >= 3 && /[.?!]["'”’)\]*_]{0,3}$/.test(line2.trimEnd());
 };
 function groupedList2(b, next) {
   if (!next.trim()) return false;
@@ -4477,12 +4791,12 @@ function groupedList2(b, next) {
   if (b.list === void 0) return item || isEntry2(body);
   return item === b.list && isEntry2(body) && (b.named ? separatorAt2(body) > 0 && (firstWord2(next) === b.first || nameWords2(body) === b.words) : separatorAt2(body) <= 0 || valuePieces2(body, false)[0]?.start === 0);
 }
-function endsBlock2(b, line, next) {
-  if (!line.trim()) {
+function endsBlock2(b, line2, next) {
+  if (!line2.trim()) {
     b.blank = true;
     return false;
   }
-  const h = HEADING_LINE2.exec(line);
+  const h = HEADING_LINE2.exec(line2);
   if (h) {
     if (b.level === 0 || h[1].length <= b.level) return true;
     delete b.list;
@@ -4491,41 +4805,41 @@ function endsBlock2(b, line, next) {
     b.blank = false;
     return false;
   }
-  if (FENCE3.test(line)) return true;
-  if (line.trimStart().startsWith("|")) {
+  if (FENCE3.test(line2)) return true;
+  if (line2.trimStart().startsWith("|")) {
     if (b.level === 0) {
       if (b.list !== void 0) return true;
       b.table = true;
     }
     return false;
   }
-  const item = LIST_ITEM3.test(line);
-  const word = firstWord2(line);
-  if (leadInLine2(line)) {
-    if (boldTitle2(line) === void 0 && (item && b.list !== false || word !== "" && (word === b.first || word === firstWord2(next())))) {
+  const item = LIST_ITEM3.test(line2);
+  const word2 = firstWord2(line2);
+  if (leadInLine2(line2)) {
+    if (boldTitle2(line2) === void 0 && (item && b.list !== false || word2 !== "" && (word2 === b.first || word2 === firstWord2(next())))) {
       b.blank = false;
       return false;
     }
-    if (leadLabel2(line) === void 0 && groupedList2(b, next())) {
+    if (leadLabel2(line2) === void 0 && groupedList2(b, next())) {
       b.blank = false;
       return false;
     }
     return true;
   }
-  const body = bodyOf2(line);
+  const body = bodyOf2(line2);
   if (b.level === 0) {
     if (b.table) return true;
-    if (!(item && b.list !== false) && !isEntry2(body) && isProse2(line, body)) {
+    if (!(item && b.list !== false) && !isEntry2(body) && isProse2(line2, body)) {
       const named = !b.blank && separatorAt2(body) > 0;
-      if (named && b.list === false && b.named && (word === b.first || nameWords2(body) === b.words)) {
-        b.first = word;
+      if (named && b.list === false && b.named && (word2 === b.first || nameWords2(body) === b.words)) {
+        b.first = word2;
         return false;
       }
       if (b.list !== void 0) return true;
       b.intro = (b.intro ?? 0) + 1;
       return b.intro > 2 && !(named && nameWords2(body) <= 4);
     }
-    if (b.list === true && !item && !/^[ \t]{2,}\S/.test(line)) return true;
+    if (b.list === true && !item && !/^[ \t]{2,}\S/.test(line2)) return true;
     if (b.list === false && b.blank && !(separatorAt2(body) > 0 || !b.named && !/\s/.test(body))) return true;
   }
   if (item || separatorAt2(body) > 0 || !/\s/.test(body) || isEntry2(body)) {
@@ -4533,7 +4847,7 @@ function endsBlock2(b, line, next) {
       b.list = item;
       b.named = separatorAt2(body) > 0;
     }
-    b.first = word;
+    b.first = word2;
     if (separatorAt2(body) > 0) b.words = nameWords2(body);
   }
   b.blank = false;
@@ -4556,11 +4870,11 @@ function lineReader2(text2, code, push, sure = false) {
       found++;
     }
   };
-  const read2 = (line, lineAt2, after5) => {
-    if (!line.trim() || HEADING_LINE2.test(line) || SETEXT_UNDER2.test(line)) return;
-    if (line.trimStart().startsWith("|")) {
-      if (SEPARATOR_LINE2.test(line)) return;
-      const cells = cellsOfLine2(line);
+  const read2 = (line2, lineAt2, after5) => {
+    if (!line2.trim() || HEADING_LINE2.test(line2) || SETEXT_UNDER2.test(line2)) return;
+    if (line2.trimStart().startsWith("|")) {
+      if (SEPARATOR_LINE2.test(line2)) return;
+      const cells = cellsOfLine2(line2);
       const nl = text2.indexOf("\n", after5);
       if (SEPARATOR_LINE2.test(text2.slice(after5, nl < 0 ? text2.length : nl))) {
         declared = cells.some((c) => headerClass2(normalizeHeader2(c.text))?.class === "secret");
@@ -4571,15 +4885,15 @@ function lineReader2(text2, code, push, sure = false) {
       }
       return;
     }
-    if (leadInLine2(line)) return;
-    const mark = LIST_ITEM3.exec(line)?.[0] ?? /^[ \t]{0,12}(?:>[ \t]{0,4})?/.exec(line)[0];
-    take(trimTail2(line.slice(mark.length)), lineAt2 + mark.length);
+    if (leadInLine2(line2)) return;
+    const mark = LIST_ITEM3.exec(line2)?.[0] ?? /^[ \t]{0,12}(?:>[ \t]{0,4})?/.exec(line2)[0];
+    take(trimTail2(line2.slice(mark.length)), lineAt2 + mark.length);
   };
   return { read: read2, found: () => found };
 }
 var USER_LIKE2 = /(?<![A-Za-z])(?:admin|administrator|user\d{0,3}|username|root|operator|service|guest|login|superuser|supervisor|engineer|maintenance|sysadmin|dba|manager|technician|hmi|plc|panel|server|router|switch|database|db|vpn|wi-?fi|account)(?![A-Za-z])/i;
 var SETEXT_UNDER2 = /^[ \t]{0,3}(?:={3,}|-{3,})[ \t]*\r?$/;
-var setextDepth2 = (line, under) => SETEXT_UNDER2.test(under) && line.trim() && !LIST_ITEM3.test(line) && !/^[ \t]*[#|>]/.test(line) && !SETEXT_UNDER2.test(line) ? under.includes("=") ? 1 : 2 : 0;
+var setextDepth2 = (line2, under) => SETEXT_UNDER2.test(under) && line2.trim() && !LIST_ITEM3.test(line2) && !/^[ \t]*[#|>]/.test(line2) && !SETEXT_UNDER2.test(line2) ? under.includes("=") ? 1 : 2 : 0;
 function underLabel2(text2, from, code, level, push, sure) {
   let at = from;
   const block = { level };
@@ -4588,19 +4902,19 @@ function underLabel2(text2, from, code, level, push, sure) {
   while (at < text2.length) {
     const nl = text2.indexOf("\n", at);
     const stop = nl < 0 ? text2.length : nl;
-    const line = text2.slice(at, stop);
+    const line2 = text2.slice(at, stop);
     const lineAt2 = at;
     at = stop + 1;
-    const depth = setextDepth2(line, lineAfter2(text2, at));
+    const depth = setextDepth2(line2, lineAfter2(text2, at));
     if (depth && (level === 0 || depth <= level)) {
       at = lineAt2;
       break;
     }
-    if (endsBlock2(block, line, next)) {
+    if (endsBlock2(block, line2, next)) {
       at = lineAt2;
       break;
     }
-    lines.read(line, lineAt2, at);
+    lines.read(line2, lineAt2, at);
   }
   return { found: lines.found(), to: at };
 }
@@ -4614,11 +4928,11 @@ function inReach2(text2, from, code, level, push) {
   while (at < text2.length) {
     const nl = text2.indexOf("\n", at);
     const stop = nl < 0 ? text2.length : nl;
-    const line = text2.slice(at, stop);
-    const h = HEADING_LINE2.exec(line);
-    const depth = h ? h[1].length : setextDepth2(line, lineAfter2(text2, stop + 1));
+    const line2 = text2.slice(at, stop);
+    const h = HEADING_LINE2.exec(line2);
+    const depth = h ? h[1].length : setextDepth2(line2, lineAfter2(text2, stop + 1));
     if (depth && (level === 0 || depth <= level)) break;
-    lines.read(line, at, stop + 1);
+    lines.read(line2, at, stop + 1);
     at = stop + 1;
   }
   return at;
@@ -4656,12 +4970,12 @@ var cellLabel2 = (cell) => {
 };
 function secretRows2(text2, out) {
   let at = 0;
-  for (const line of text2.split("\n")) {
+  for (const line2 of text2.split("\n")) {
     const lineAt2 = at;
-    at += line.length + 1;
-    const t = line.trim();
+    at += line2.length + 1;
+    const t = line2.trim();
     if (!t.startsWith("|") || !t.endsWith("|")) continue;
-    const cells = cellsOfLine2(line);
+    const cells = cellsOfLine2(line2);
     if (cells.length < 2) continue;
     const d = cellLabel2(cells[0].text);
     if (!d) continue;
@@ -4674,16 +4988,16 @@ function secretRows2(text2, out) {
     }
   }
 }
-function cellsOfLine2(line) {
+function cellsOfLine2(line2) {
   const cells = [];
   let from = 0;
   let first = true;
-  for (let i = 0; i <= line.length; i++) {
-    if (i < line.length && (line[i] !== "|" || line[i - 1] === "\\")) continue;
-    const raw = line.slice(from, i);
+  for (let i = 0; i <= line2.length; i++) {
+    if (i < line2.length && (line2[i] !== "|" || line2[i - 1] === "\\")) continue;
+    const raw = line2.slice(from, i);
     const lead = raw.length - raw.trimStart().length;
     const text2 = raw.trim();
-    const edge = first && !text2 || i === line.length && !text2;
+    const edge = first && !text2 || i === line2.length && !text2;
     if (!edge) cells.push({ text: text2, start: from + lead, end: from + lead + text2.length });
     first = false;
     from = i + 1;
@@ -4808,10 +5122,10 @@ function labelled2(text2, out) {
     push("password", "secret.labelled", start, start + v.length);
   });
   if (has(/pass|pwd|secret|token|cred|key|code|pin|combination|kennwort|contrase|clave|certif|qualif/i)) each2(LABEL_LINE2, text2, (m) => {
-    const line = m[0].replace(/\r$/, "");
-    const heading = /^[ \t]{0,3}#{1,6}[ \t]+/.exec(line);
-    const tier = heading ? headingLabel2(line.slice(heading[0].length).replace(/[ \t#]+$/, "")) : leadLabel2(line);
-    if (tier === "sure" || tier === "code" || tier === "weak" || tier === "listed") under(m.index + m[0].length + 1, tier === "sure" && keyLabel2(heading ? line.slice(heading[0].length) : line) ? "keys" : tier, heading ? heading[0].trim().length : 0);
+    const line2 = m[0].replace(/\r$/, "");
+    const heading = /^[ \t]{0,3}#{1,6}[ \t]+/.exec(line2);
+    const tier = heading ? headingLabel2(line2.slice(heading[0].length).replace(/[ \t#]+$/, "")) : leadLabel2(line2);
+    if (tier === "sure" || tier === "code" || tier === "weak" || tier === "listed") under(m.index + m[0].length + 1, tier === "sure" && keyLabel2(heading ? line2.slice(heading[0].length) : line2) ? "keys" : tier, heading ? heading[0].trim().length : 0);
   });
   if (has(/^[ \t]{0,3}(?:={3,}|-{3,})[ \t]*\r?$/m)) each2(SETEXT_HEADING2, text2, (m) => {
     const depth = setextDepth2(m[1], m[2]);
@@ -4904,13 +5218,13 @@ function cardLabels2(text2) {
   return (at) => {
     const end = labels[after2(labels, at) - 1];
     if (end === void 0) return false;
-    const line = lines[after2(lines, at) - 1];
-    if (end <= line) return false;
-    let row2 = rows.get(line);
+    const line2 = lines[after2(lines, at) - 1];
+    if (end <= line2) return false;
+    let row2 = rows.get(line2);
     if (row2 === void 0) {
-      let i = line;
+      let i = line2;
       while (text2[i] === " " || text2[i] === "	") i++;
-      rows.set(line, row2 = text2[i] === "|");
+      rows.set(line2, row2 = text2[i] === "|");
     }
     if (!row2 && at - end > 40) return false;
     const other = others[after2(others, end - 1)];
@@ -5073,40 +5387,40 @@ function patternSpans2(text2, allow = {}, inCardColumn = () => false) {
 // src/redact/released-structure.ts
 var SEPARATOR_ROW2 = /^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)*\|?\s*$/;
 var EMPTY_VALUE2 = /^(?:|-+|–|—|n\/?a|none|tbd|\.\.\.)$/i;
-function fieldsOfLine2(line, sep) {
+function fieldsOfLine2(line2, sep) {
   const out = [];
   let i = 0;
-  while (i <= line.length) {
+  while (i <= line2.length) {
     let start = i;
     let end;
-    while (line[start] === " ") start++;
-    if (line[start] === '"') {
-      let j = start + 1;
-      while (j < line.length && !(line[j] === '"' && line[j + 1] !== '"')) j += line[j] === '"' ? 2 : 1;
-      out.push({ text: line.slice(start + 1, j), start: start + 1, end: Math.min(j, line.length) });
-      const next2 = line.indexOf(sep, j);
+    while (line2[start] === " ") start++;
+    if (line2[start] === '"') {
+      let j2 = start + 1;
+      while (j2 < line2.length && !(line2[j2] === '"' && line2[j2 + 1] !== '"')) j2 += line2[j2] === '"' ? 2 : 1;
+      out.push({ text: line2.slice(start + 1, j2), start: start + 1, end: Math.min(j2, line2.length) });
+      const next2 = line2.indexOf(sep, j2);
       if (next2 < 0) break;
       i = next2 + 1;
       continue;
     }
-    const next = line.indexOf(sep, start);
-    end = next < 0 ? line.length : next;
-    const raw = line.slice(start, end).trimEnd();
+    const next = line2.indexOf(sep, start);
+    end = next < 0 ? line2.length : next;
+    const raw = line2.slice(start, end).trimEnd();
     out.push({ text: raw, start, end: start + raw.length });
     if (next < 0) break;
     i = next + 1;
   }
   return out;
 }
-function dataRow2(line, sep, columns2) {
-  if (/[.!?]$/.test(line.trimEnd())) return false;
-  const fields = fieldsOfLine2(line, sep);
+function dataRow2(line2, sep, columns2) {
+  if (/[.!?]$/.test(line2.trimEnd())) return false;
+  const fields = fieldsOfLine2(line2, sep);
   return fields.length === columns2 && fields.every((f) => f.text.split(/\s+/).length <= 5) && fields.some((f) => /[\d@!#$%^&*+=]|[a-z][A-Z]/.test(f.text));
 }
-function delimitedHeader2(line) {
-  if (line.length > 400 || !/[,;\t]/.test(line) || !/pass|pwd|secret|token|key|cred|pin|comb|code|phone|tel|mobile|contact|address|birth|dob|mail|ssn|social|national/i.test(line) || /^[ \t]*[|#{[]|"[ \t]*:/.test(line)) return void 0;
+function delimitedHeader2(line2) {
+  if (line2.length > 400 || !/[,;\t]/.test(line2) || !/pass|pwd|secret|token|key|cred|pin|comb|code|phone|tel|mobile|contact|address|birth|dob|mail|ssn|social|national/i.test(line2) || /^[ \t]*[|#{[]|"[ \t]*:/.test(line2)) return void 0;
   for (const sep of [",", "	", ";"]) {
-    const names = fieldsOfLine2(line.replace(/\r$/, ""), sep);
+    const names = fieldsOfLine2(line2.replace(/\r$/, ""), sep);
     if (names.length >= 2 && names.every((n3) => n3.text.split(/\s+/).length <= 4 && !/[\d:=.!?{}]/.test(n3.text)) && names.some((n3) => headerClass2(normalizeHeader2(n3.text)))) return { sep, columns: names.length };
   }
   return void 0;
@@ -5123,11 +5437,11 @@ function declaredCells2(text2, wanted) {
   const used = new Array(lines.length).fill(false);
   let blankFrom = -1;
   let blankTo = -1;
-  const afterBlanks = (j) => {
-    if (j >= blankFrom && j < blankTo) return blankTo;
-    let k = j;
+  const afterBlanks = (j2) => {
+    if (j2 >= blankFrom && j2 < blankTo) return blankTo;
+    let k = j2;
     while (k < lines.length && !lines[k].trim()) k++;
-    blankFrom = j;
+    blankFrom = j2;
     blankTo = k;
     return k;
   };
@@ -5136,24 +5450,24 @@ function declaredCells2(text2, wanted) {
     const headers = cellsOfLine2(lines[i - 1]).map((c) => normalizeHeader2(c.text));
     used[i - 1] = used[i] = true;
     const mine = headers.map((h) => h && wanted(h) ? h : null);
-    let j = i + 1;
-    for (; j < lines.length; j++) {
-      if (!lines[j].trim()) {
-        const k = afterBlanks(j);
+    let j2 = i + 1;
+    for (; j2 < lines.length; j2++) {
+      if (!lines[j2].trim()) {
+        const k = afterBlanks(j2);
         if (lines[k]?.trim().startsWith("|") && cellsOfLine2(lines[k]).length === headers.length && !SEPARATOR_ROW2.test(lines[k + 1] ?? "")) {
-          j = k - 1;
+          j2 = k - 1;
           continue;
         }
         break;
       }
-      if (!lines[j].includes("|")) break;
-      used[j] = true;
-      cellsOfLine2(lines[j]).forEach((c, k) => {
+      if (!lines[j2].includes("|")) break;
+      used[j2] = true;
+      cellsOfLine2(lines[j2]).forEach((c, k) => {
         const h = mine[k];
-        if (h && !EMPTY_VALUE2.test(c.text)) out.push({ header: h, start: offsets[j] + c.start, end: offsets[j] + c.end });
+        if (h && !EMPTY_VALUE2.test(c.text)) out.push({ header: h, start: offsets[j2] + c.start, end: offsets[j2] + c.end });
       });
     }
-    i = j - 1;
+    i = j2 - 1;
   }
   for (let i = 0; i < lines.length; i++) {
     if (used[i]) continue;
@@ -5170,27 +5484,27 @@ function declaredCells2(text2, wanted) {
         return h && wanted(h) ? h : null;
       });
       if (!mine.some(Boolean)) continue;
-      let j = i + 1;
-      for (; j < lines.length && !used[j]; j++) {
-        const row2 = lines[j].replace(/\r$/, "");
+      let j2 = i + 1;
+      for (; j2 < lines.length && !used[j2]; j2++) {
+        const row2 = lines[j2].replace(/\r$/, "");
         if (!row2.trim()) {
-          const k = afterBlanks(j);
+          const k = afterBlanks(j2);
           if (k < lines.length && !used[k] && dataRow2(lines[k].replace(/\r$/, ""), sep, names.length)) {
-            j = k - 1;
+            j2 = k - 1;
             continue;
           }
           break;
         }
         const fields = fieldsOfLine2(row2, sep);
         if (fields.length < 2 || Math.abs(fields.length - names.length) > 1) break;
-        used[j] = true;
+        used[j2] = true;
         fields.forEach((f, k) => {
           const h = mine[k];
-          if (h && !EMPTY_VALUE2.test(f.text)) out.push({ header: h, start: offsets[j] + f.start, end: offsets[j] + f.end });
+          if (h && !EMPTY_VALUE2.test(f.text)) out.push({ header: h, start: offsets[j2] + f.start, end: offsets[j2] + f.end });
         });
       }
       used[i] = true;
-      i = j - 1;
+      i = j2 - 1;
       break;
     }
   }
@@ -5201,13 +5515,13 @@ function declaredRows2(text2, wanted) {
   let at = 0;
   const out = [];
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
+    const line2 = lines[i];
     const lineAt2 = at;
-    at += line.length + 1;
-    const t = line.trim();
+    at += line2.length + 1;
+    const t = line2.trim();
     if (!t.startsWith("|") || !t.endsWith("|")) continue;
     if (SEPARATOR_ROW2.test(lines[i + 1] ?? "")) continue;
-    const cells = cellsOfLine2(line);
+    const cells = cellsOfLine2(line2);
     if (cells.length !== 2) continue;
     const h = normalizeHeader2(cells[0].text);
     const v = cells[1];
@@ -5277,7 +5591,7 @@ function withAbove2(context, text2) {
   } };
 }
 var HEAD_ALONE2 = /^(?:\*{0,2})(?:(?:admin|user|root|login|default|new|wi-?fi|network|panel|hmi) )?(?:password|passwd|passphrase|passcode|passwort|kennwort)s?(?:\*{0,2}):?$/i;
-var PLACEHOLDER2 = /\[(?:SECRET|PERSONAL|SENSITIVE|BLOCKED):[^\]\n]{0,120}\]/g;
+var PLACEHOLDER3 = /\[(?:SECRET|PERSONAL|SENSITIVE|BLOCKED):[^\]\n]{0,120}\]/g;
 function scan2(text2, context = {}, options = {}) {
   const policy = options.policy ?? defaultPolicy();
   const labels = policy.labels.filter((l) => inScope2(l, context));
@@ -5325,14 +5639,14 @@ function scan2(text2, context = {}, options = {}) {
   }
   for (const l of labels) {
     const extra = { class: l.class, kind: l.name, label: l.name, ...l.fromProject ? { fromProject: true } : {} };
-    for (const word of list2(l.match.words)) {
-      const re = new RegExp(`(?<![\\p{L}\\p{N}])${escape2(word.trim()).replace(/\s+/g, "\\s+")}(?![\\p{L}\\p{N}])`, "giu");
+    for (const word2 of list2(l.match.words)) {
+      const re = new RegExp(`(?<![\\p{L}\\p{N}])${escape2(word2.trim()).replace(/\s+/g, "\\s+")}(?![\\p{L}\\p{N}])`, "giu");
       for (let m = re.exec(text2); m; m = re.exec(text2)) found.push({ ...extra, rule: "policy.words", start: m.index, end: m.index + m[0].length });
     }
     if (l.match.column === void 0 && l.match.words === void 0 && l.match.tableColumn === void 0 && text2.length) found.push({ ...extra, rule: "policy.label", start: 0, end: text2.length });
   }
   const taken = [];
-  if (text2.includes("[")) for (let m = new RegExp(PLACEHOLDER2.source, "g"), x = m.exec(text2); x; x = m.exec(text2)) taken.push([x.index, x.index + x[0].length]);
+  if (text2.includes("[")) for (let m = new RegExp(PLACEHOLDER3.source, "g"), x = m.exec(text2); x; x = m.exec(text2)) taken.push([x.index, x.index + x[0].length]);
   const phrases = new Set((policy.allow.phrases ?? []).map((p) => p.toLowerCase()));
   const takenStarts = taken.map(([a]) => a);
   const meets = (f) => {
@@ -5358,8 +5672,8 @@ var onlyALabel = (t) => {
   let end = open.length;
   while (end > 0 && /[\s\d*_`"'”’)\]>.:;,!?…|#–—-]/u.test(open[end - 1])) end--;
   const core = open.slice(0, end);
-  const word = ENDS_WITH_LABEL.exec(core);
-  return !!word && !hasVerb(core.slice(0, word.index));
+  const word2 = ENDS_WITH_LABEL.exec(core);
+  return !!word2 && !hasVerb(core.slice(0, word2.index));
 };
 var onlyHere = (t) => /^(?:here|these|below) (?:are|is) /i.test(t.replace(/[*_`]/g, ""));
 var LOGIN_WORD = /log-?ins?/gi;
@@ -5412,26 +5726,26 @@ function sha256(text2) {
 function candidates(lines, digest) {
   const out = [];
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i].replace(/\r$/, "");
-    if (line.length > 2e3) continue;
-    const list3 = listOpener(line);
-    const column = line.trimStart().startsWith("|") && (() => {
-      const cells = cellsOfLine(line);
+    const line2 = lines[i].replace(/\r$/, "");
+    if (line2.length > 2e3) continue;
+    const list3 = listOpener(line2);
+    const column = line2.trimStart().startsWith("|") && (() => {
+      const cells = cellsOfLine(line2);
       return cells.some((c) => columnLabel(c.text) !== void 0);
     })();
     WORD.lastIndex = 0;
-    let word = WORD.exec(line);
+    let word2 = WORD.exec(line2);
     let login;
-    if (!word) {
+    if (!word2) {
       if (!list3 && !column) continue;
       LOGIN_WORD.lastIndex = 0;
-      word = LOGIN_WORD.exec(line);
-      if (!word) continue;
+      word2 = LOGIN_WORD.exec(line2);
+      if (!word2) continue;
       login = true;
     }
-    const t = line.trim();
-    const heading = HEADING3.exec(line);
-    const under = !heading && setextDepth(line, lines[i + 1] ?? "") > 0;
+    const t = line2.trim();
+    const heading = HEADING3.exec(line2);
+    const under = !heading && setextDepth(line2, lines[i + 1] ?? "") > 0;
     let kind;
     if (heading || under) {
       if (headingLabel(heading ? heading[1] : t) === void 0) continue;
@@ -5439,14 +5753,14 @@ function candidates(lines, digest) {
     } else {
       const words = t.replace(MARK2, "").split(/\s+/).length;
       if (!(list3 || column || COLON_END3.test(t) || VERB_END.test(t) || words <= 4 || leadInLine(t) && leadLabel(t) !== void 0)) continue;
-      const before = line.slice(0, word.index).replace(MARK2, "");
+      const before = line2.slice(0, word2.index).replace(MARK2, "");
       const running = /[.!?]["'”’)\]*_]{0,3}[ \t]/.test(before) || (before.match(/(?:^|[ \t])["'“‘(\[*_]{0,3}[\p{L}\p{N}]/gu)?.length ?? 0) >= 4;
-      kind = !/[:=]/.test(line.slice(word.index)) && (running && GOES_ON.test(t) || FINISHED.test(before)) ? "sentence" : "label";
+      kind = !/[:=]/.test(line2.slice(word2.index)) && (running && GOES_ON.test(t) || FINISHED.test(before)) ? "sentence" : "label";
       if (kind === "sentence" && onlyALabel(t)) kind = "label";
-      if (list3?.sentence && !leadInLine(t) && !/[:=]/.test(line.slice(word.index)) && (LEADS_IN.test(t.replace(/[*_`]/g, "")) || onlyHere(t))) kind = "sentence";
+      if (list3?.sentence && !leadInLine(t) && !/[:=]/.test(line2.slice(word2.index)) && (LEADS_IN.test(t.replace(/[*_`]/g, "")) || onlyHere(t))) kind = "sentence";
       if (column || kind === "sentence" && !hasVerb(t)) kind = "label";
     }
-    out.push({ id: `op-${sha256(JSON.stringify([digest, i + 1, line])).slice(0, 24)}`, index: i, kind, ...login ? { login } : {} });
+    out.push({ id: `op-${sha256(JSON.stringify([digest, i + 1, line2])).slice(0, 24)}`, index: i, kind, ...login ? { login } : {} });
   }
   return out;
 }
@@ -5473,8 +5787,8 @@ function readOpeners(text2, acted, again, clearances = [], above) {
     const copy = [...lines];
     const q = (w) => "q".repeat(w.length);
     for (const c of these) {
-      const line = copy[c.index].replace(WORD, q);
-      copy[c.index] = c.login ? line.replace(LOGIN_WORD, q) : line;
+      const line2 = copy[c.index].replace(WORD, q);
+      copy[c.index] = c.login ? line2.replace(LOGIN_WORD, q) : line2;
     }
     return copy.join("\n");
   };
@@ -5495,6 +5809,8 @@ function readOpeners(text2, acted, again, clearances = [], above) {
     return out2;
   };
   const openers = [];
+  const byLine = /* @__PURE__ */ new Map();
+  const lead = (c) => ({ line: c.index + 1, kind: c.kind });
   if (all.length) {
     const any = gone(all);
     if (any.size) {
@@ -5505,7 +5821,10 @@ function readOpeners(text2, acted, again, clearances = [], above) {
         const own = all.length === 1 ? any : gone([c]);
         if (own.size) {
           count.set(c, own.size);
-          for (const n3 of own) given.add(n3);
+          for (const n3 of own) {
+            given.add(n3);
+            byLine.set(n3, lead(c));
+          }
         }
       }
       for (const n3 of any) {
@@ -5518,7 +5837,10 @@ function readOpeners(text2, acted, again, clearances = [], above) {
           else hi = mid;
         }
         const c = all[lo - 1];
-        if (c) count.set(c, (count.get(c) ?? 0) + 1);
+        if (c) {
+          count.set(c, (count.get(c) ?? 0) + 1);
+          byLine.set(n3, lead(c));
+        }
       }
       for (const c of all) {
         const masks = count.get(c);
@@ -5533,7 +5855,7 @@ function readOpeners(text2, acted, again, clearances = [], above) {
     const reason = !reported.has(c.opener) ? "not_reported" : chosen.some((x) => x.id === c.opener) ? void 0 : "not_a_sentence";
     return { opener: c.opener, by: c.by, lifted: 0, applied: reason === void 0, ...reason ? { reason } : {} };
   });
-  if (!chosen.length) return { acted: [...acted], openers, cleared };
+  if (!chosen.length) return { acted: [...acted], openers, cleared, byLine };
   const rest = again(without(chosen));
   const kept2 = /* @__PURE__ */ new Set();
   let from = lines.length;
@@ -5570,7 +5892,7 @@ function readOpeners(text2, acted, again, clearances = [], above) {
     const by = [...chosen].reverse().find((c) => c.index < n3) ?? chosen[0];
     cleared.find((c) => c.opener === by.id).lifted++;
   }
-  return { acted: out.sort((a, b) => a.f.start - b.f.start || b.f.end - a.f.end), openers, cleared };
+  return { acted: out.sort((a, b) => a.f.start - b.f.start || b.f.end - a.f.end), openers, cleared, byLine };
 }
 
 // src/redact/within.ts
@@ -5599,10 +5921,10 @@ function places(read2, document, from, text2) {
     for (let at2 = 0; at2 <= document.length; ) {
       const nl = document.indexOf("\n", at2);
       const end = nl < 0 ? document.length : nl;
-      const line = document.slice(at2, end);
-      const body = line.trim();
+      const line2 = document.slice(at2, end);
+      const body = line2.trim();
       if (body) {
-        const where = at2 + line.indexOf(body);
+        const where = at2 + line2.indexOf(body);
         const have = read2.lines.get(body);
         if (have) have.push(where);
         else read2.lines.set(body, [where]);
@@ -5613,8 +5935,8 @@ function places(read2, document, from, text2) {
   const out = [];
   let at = from;
   let pos = 0;
-  for (const line of text2.split("\n")) {
-    const body = line.trim();
+  for (const line2 of text2.split("\n")) {
+    const body = line2.trim();
     const have = body ? read2.lines.get(body) : void 0;
     if (have) {
       let lo = 0;
@@ -5626,11 +5948,11 @@ function places(read2, document, from, text2) {
       }
       const where = have[lo];
       if (where !== void 0) {
-        out.push([pos + line.indexOf(body), where, body.length]);
+        out.push([pos + line2.indexOf(body), where, body.length]);
         at = where + body.length;
       }
     }
-    pos += line.length + 1;
+    pos += line2.length + 1;
   }
   return out;
 }
@@ -5677,6 +5999,38 @@ function fromDocuments(within3, text2, context, policy) {
     for (const [start, end] of labelled3 ? [] : read2.pages) for (const [here, there, length] of at) if (start >= there && end <= there + length) pages.set(start - there + here, end - there + here);
   }
   return { found, was, pages };
+}
+
+// src/redact/items.ts
+var itemDigest = (masked, places4) => sha256(JSON.stringify(["nexus.redaction-item/1", masked, places4]));
+var itemId = (digest, line2, start, end, rule) => `it-${sha256(JSON.stringify([digest, line2, start, end, rule])).slice(0, 32)}`;
+var ITEM2 = /^it-[0-9a-f]{32}$/;
+var nameOf = (v) => typeof v === "string" && v.length <= 500 && /[\p{L}\p{N}]/u.test(v.replace(new RegExp("\\p{Default_Ignorable_Code_Point}", "gu"), "")) ? v.trim() : void 0;
+var same2 = (a, b) => {
+  const n3 = (s) => s.normalize("NFKC").replace(/[^\p{L}\p{N}]/gu, "").toLowerCase();
+  return n3(a) === n3(b);
+};
+var echo = (v) => typeof v === "string" && ITEM2.test(v) ? v : "";
+function readApprovals(given) {
+  if (given === void 0) return { usable: [], notApplied: [] };
+  if (!Array.isArray(given)) return { usable: [], notApplied: [{ item: "", reason: "malformed" }] };
+  const usable = [];
+  const notApplied = [];
+  for (const a of given) {
+    const o = a && typeof a === "object" ? a : {};
+    const item = o["item"];
+    if (typeof item !== "string" || !item) {
+      notApplied.push({ item: "", reason: "malformed" });
+      continue;
+    }
+    const by_writer = nameOf(o["by_writer"]);
+    const by_publisher = nameOf(o["by_publisher"]);
+    if (by_writer === void 0 || by_publisher === void 0) notApplied.push({ item: echo(item), reason: "name_missing" });
+    else if (same2(by_writer, by_publisher)) notApplied.push({ item: echo(item), reason: "same_name" });
+    else if (!ITEM2.test(item)) notApplied.push({ item: "", reason: "unknown_item" });
+    else usable.push({ item, by_writer, by_publisher });
+  }
+  return { usable, notApplied };
 }
 
 // src/redact/guard.ts
@@ -5741,7 +6095,7 @@ var Tally = class {
 };
 var CODE_KINDS = ["access-code", "pin"];
 var PAGE_KIND = "contents_page";
-var many = (n3, one, more) => `${n3} ${n3 === 1 ? one : more}`;
+var many2 = (n3, one, more) => `${n3} ${n3 === 1 ? one : more}`;
 function notice(counts, policy = defaultPolicy()) {
   if (isQuiet(counts)) return void 0;
   const parts = [];
@@ -5750,19 +6104,20 @@ function notice(counts, policy = defaultPolicy()) {
   const listed = kinds["listed"] ?? 0;
   const pages = kinds[PAGE_KIND] ?? 0;
   const secrets = totalOf(counts.masked, "secret") - codes - listed - pages;
-  if (secrets) parts.push(Object.keys(kinds).filter((k) => !CODE_KINDS.includes(k) && k !== "listed" && k !== PAGE_KIND).every((k) => k === "password") ? many(secrets, "password", "passwords") : many(secrets, "secret", "secrets"));
-  if (listed) parts.push(`${many(listed, "line", "lines")} listed under a passwords label`);
-  if (pages) parts.push(`${many(pages, "page number", "page numbers")} of a table of contents`);
+  if (secrets) parts.push(Object.keys(kinds).filter((k) => !CODE_KINDS.includes(k) && k !== "listed" && k !== PAGE_KIND).every((k) => k === "password") ? many2(secrets, "password", "passwords") : many2(secrets, "secret", "secrets"));
+  if (listed) parts.push(`${many2(listed, "line", "lines")} listed under a passwords label`);
+  if (pages) parts.push(`${many2(pages, "page number", "page numbers")} of a table of contents`);
   const personal3 = totalOf(counts.masked, "personal");
-  if (personal3) parts.push(many(personal3, "personal detail", "personal details"));
+  if (personal3) parts.push(many2(personal3, "personal detail", "personal details"));
   const sensitive = totalOf(counts.masked, "sensitive");
-  if (sensitive) parts.push(many(sensitive, "sensitive item", "sensitive items"));
+  if (sensitive) parts.push(many2(sensitive, "sensitive item", "sensitive items"));
   const clauses = [];
-  if (codes) clauses.push(`${many(codes, "access code", "access codes")} ${codes === 1 ? "was" : "were"} masked for models`);
+  if (codes) clauses.push(`${many2(codes, "access code", "access codes")} ${codes === 1 ? "was" : "were"} masked for models`);
   if (parts.length) clauses.push(`${parts.length > 1 ? parts.slice(0, -1).join(", ") + " and " + parts[parts.length - 1] : parts[0]} ${secrets + listed + pages + personal3 + sensitive === 1 ? "was" : "were"} masked`);
-  if (counts.blocked) clauses.push(`${many(counts.blocked, "passage", "passages")} ${counts.blocked === 1 ? "was" : "were"} withheld`);
+  if (counts.blocked) clauses.push(`${many2(counts.blocked, "passage", "passages")} ${counts.blocked === 1 ? "was" : "were"} withheld`);
   const rev = policy.revision === null ? "built-in policy" : `policy revision ${policy.revision}`;
-  return { policyRevision: policy.revision, rulesVersion: RULES_VERSION, masked: counts.masked, blocked: counts.blocked, sentence: `${clauses.join(" and ")} (${rev}).` };
+  const unused = policy.extended && policy.invalid !== void 0 ? " The redaction policy cannot be used; the built-in rules were applied." : "";
+  return { policyRevision: policy.revision, rulesVersion: RULES_VERSION, masked: counts.masked, blocked: counts.blocked, sentence: `${clauses.join(" and ")} (${rev}).${unused}` };
 }
 function resolvePoint(policy, point, destination) {
   if (point !== "model" && point !== "local" && point !== "hosted") return point;
@@ -5815,7 +6170,7 @@ function keptFromReleased(text2, at, acted, was) {
     }).map((x) => ({ ...x, f: { ...x.f, released: true } }));
   }
   const masked = insideOf(acted);
-  return was.filter((x) => !masked(x.f)).map((x) => x.f.class !== "secret" ? { ...x, f: { ...x.f, released: true } } : { a: x.a, hidden: x.hidden || !isCodeTier(x.f.rule), f: { ...x.f, kind: "listed", rule: "secret.listed", released: true } });
+  return was.filter((x) => !masked(x.f)).map((x) => x.f.class !== "secret" ? { ...x, f: { ...x.f, released: true } } : { a: x.a, hidden: x.hidden || !isCodeTier(x.f.rule), from: x.f.rule, f: { ...x.f, kind: "listed", rule: "secret.listed", released: true } });
 }
 var BY_A_LABEL = ["secret.labelled", "secret.listed", "secret.code"];
 function contentsRead(text2, at, context, findings, acted, proven) {
@@ -5836,54 +6191,72 @@ function guard(text2, point, destination, role, context = {}, options = {}) {
   if (at === "hosted" && !hostedAllowed(policy, destination)) return refuse("the redaction policy does not allow requests to this provider");
   const reader = options.reader && { at: resolvePoint(policy, options.reader.point, void 0), role: options.reader.role };
   const judge = (f) => {
-    const a = actionFor(policy, at, f, context, role, options.now);
+    const printed2 = at === "published" && !!options.items;
+    const a = printed2 ? stricter(actionFor(policy, at, f, context, role, options.now), actionFor(policy, "terminal", f, context, role, options.now)) : actionFor(policy, at, f, context, role, options.now);
     const hidden = !!reader && actionFor(policy, reader.at, f, context, reader.role, options.now) !== "allow";
     return { f, a: hidden && a === "allow" ? "mask" : a, hidden };
   };
+  const off2 = (at === "terminal" || at === "published") && policy.disabled?.length ? new Set(policy.disabled.filter(canDisableRule)) : void 0;
+  const on = (x) => !off2 || !off2.has(ruleIdOf(x.f));
+  const isSure = (f) => isSureCredential(f.class, f.rule);
+  const byForm = (rule) => isSureCredential("secret", rule) && rule !== "secret.labelled";
   const read2 = (whole2) => {
     const documents = at === "terminal" ? context.within?.filter((w) => !w.rebuilt) : context.within;
     const around = whole2 === text2 && context.column === void 0 && documents?.length ? fromDocuments(documents, text2, context, policy) : void 0;
     const findings2 = scan(whole2, context, { policy });
     if (around) for (const f of around.found) findings2.push(f);
-    const own = dropPersonalListed(whole2, findings2.map(judge).filter((x) => x.a !== "allow"));
+    const own = dropPersonalListed(whole2, findings2.map(judge).filter((x) => x.a !== "allow" && on(x)));
     const mark = context.above?.indexOf(AS_RELEASED) ?? -1;
     const { above: above2, ...rest } = context;
     const old = mark < 0 ? above2 : above2.slice(mark + 1) || void 0;
     const before = scan2(whole2, { ...rest, ...old !== void 0 ? { above: old } : {} }, { policy });
     if (around) for (const f of around.was) before.push(f);
-    const was = before.map(judge).filter((x) => x.a !== "allow");
+    const was = before.map(judge).filter((x) => x.a !== "allow" && on(x));
+    const sure2 = [];
+    if (options.items) {
+      for (const f of findings2) if (isSure(f)) sure2.push(f);
+      for (const f of before) if (f.class === "secret" && byForm(f.rule)) sure2.push(f);
+    }
     if (around) {
       const order = (a, b) => a.f.start - b.f.start || b.f.end - a.f.end;
       own.sort(order);
       was.sort(order);
       findings2.sort((a, b) => a.start - b.start || b.end - a.end);
     }
-    const added = keptFromReleased(whole2, at, own, was);
+    const added = keptFromReleased(whole2, at, own, was).filter((x) => on(x) || x.from !== void 0 && byForm(x.from));
     const acted2 = added.length ? [...own, ...added].sort((a, b) => a.f.start - b.f.start || b.f.end - a.f.end) : own;
     if (added.length) findings2.push(...added.map((x) => x.f));
-    return contentsRead(whole2, at, context, findings2, acted2, around?.pages);
+    return { ...contentsRead(whole2, at, context, findings2, acted2, around?.pages), sure: sure2 };
   };
   const inPlace = (before, body) => {
     const got = read2(before + body);
     const skip = before.length;
     const cut2 = (f) => ({ ...f, start: Math.max(0, f.start - skip), end: f.end - skip });
-    return { findings: got.findings.filter((f) => f.end > skip).map(cut2), acted: got.acted.filter((x) => x.f.end > skip).map((x) => ({ ...x, f: cut2(x.f) })) };
+    return { findings: got.findings.filter((f) => f.end > skip).map(cut2), acted: got.acted.filter((x) => x.f.end > skip).map((x) => ({ ...x, f: cut2(x.f) })), sure: got.sure.filter((f) => f.end > skip).map(cut2) };
   };
   const above = options.before ? options.before.endsWith("\n") ? options.before : `${options.before}
 ` : void 0;
   const whole = (body) => {
-    let { findings: findings2, acted: acted2 } = above === void 0 ? read2(body) : inPlace(above, body);
+    let { findings: findings2, acted: acted2, sure: sure2 } = above === void 0 ? read2(body) : inPlace(above, body);
     if (above !== void 0 && at !== "terminal") {
       const more = [read2(body), ...options.before.endsWith("\n") ? [inPlace(`${options.before}
 `, body)] : []];
       findings2 = [...findings2, ...more.flatMap((m) => m.findings)].sort((a, b) => a.start - b.start || b.end - a.end);
       acted2 = [...acted2, ...more.flatMap((m) => m.acted)].sort((a, b) => a.f.start - b.f.start || b.f.end - a.f.end);
+      sure2 = [...sure2, ...more.flatMap((m) => m.sure)];
     }
-    return { findings: findings2, acted: acted2 };
+    return { findings: findings2, acted: acted2, sure: sure2 };
   };
-  let { findings, acted } = whole(text2);
+  let { findings, acted, sure } = whole(text2);
   const opened = options.openers ? readOpeners(text2, acted, (other) => whole(other).acted, options.openers.cleared, options.before) : void 0;
   if (opened) acted = opened.acted;
+  if (policy.siteRules?.length && at !== "ingest") {
+    const added = siteSpans(text2, policy.siteRules, context.column).map((s) => ({ f: { ...s, site: true }, a: at === "fixture" ? "refuse" : "mask", hidden: true }));
+    if (added.length) {
+      for (const x of added) findings.push(x.f);
+      acted = [...acted, ...added].sort((a, b) => a.f.start - b.f.start || b.f.end - a.f.end);
+    }
+  }
   const said = opened ? { ...opened.openers.length ? { openers: opened.openers } : {}, ...opened.cleared.length ? { cleared: opened.cleared } : {} } : {};
   const counts = emptyCounts();
   const hard = acted.filter((x) => x.a === "block" || x.a === "refuse").sort((a, b) => STRICTNESS[b.a] - STRICTNESS[a.a] || SEVERITY[b.f.class] - SEVERITY[a.f.class])[0];
@@ -5901,8 +6274,48 @@ function guard(text2, point, destination, role, context = {}, options = {}) {
   let from = 0;
   let used = "allow";
   let listedLine = -2;
-  for (const c of clusters) {
-    const lead = [...c.members].sort((a, b) => SEVERITY[b.f.class] - SEVERITY[a.f.class] || Number(isCodeTier(a.f.rule)) - Number(isCodeTier(b.f.rule)) || b.f.end - b.f.start - (a.f.end - a.f.start))[0];
+  const leadOf = (c) => [...c.members].sort((a, b) => SEVERITY[b.f.class] - SEVERITY[a.f.class] || Number(isCodeTier(a.f.rule)) - Number(isCodeTier(b.f.rule)) || b.f.end - b.f.start - (a.f.end - a.f.start))[0];
+  const items = [];
+  const printed = [];
+  const clear = /* @__PURE__ */ new Set();
+  if (options.items && (at === "terminal" || at === "published")) {
+    let masked = "";
+    let last = 0;
+    const marks = clusters.map((c) => {
+      const lead = leadOf(c);
+      const kind = placeholderKind(lead.f.kind);
+      masked += text2.slice(last, c.start) + `[${lead.f.class.toUpperCase()}:${kind}]`;
+      last = c.end;
+      return { c, lead, kind };
+    });
+    const digest = itemDigest(masked + text2.slice(last), marks.map(({ c, lead }) => [c.start, c.end, ruleIdOf(lead.f)]));
+    const approved = new Map((options.items.approved ?? []).map((a) => [a.item, a]));
+    const credential = new Uint8Array(sure.length ? text2.length : 0);
+    for (const f of sure) credential.fill(1, f.start, f.end);
+    const approvable = (c) => c.members.every((m) => m.page) || !c.members.some((m) => !m.page && !m.f.site && isSure(m.f)) && !credential.subarray(c.start, c.end).includes(1);
+    let line2 = 1;
+    let next = text2.indexOf("\n");
+    marks.forEach(({ c, lead, kind }, n3) => {
+      while (next >= 0 && next < c.start) {
+        line2++;
+        next = text2.indexOf("\n", next + 1);
+      }
+      const rule = ruleIdOf(lead.f);
+      const id = itemId(digest, line2, c.start, c.end, rule);
+      const may = approvable(c);
+      const two = may ? approved.get(id) : void 0;
+      if (two) {
+        clear.add(n3);
+        printed.push({ item: id, line: line2, start: c.start, end: c.end, by_writer: two.by_writer, by_publisher: two.by_publisher });
+        return;
+      }
+      const opener = lead.f.class === "secret" ? opened?.byLine.get(line2 - 1) : void 0;
+      items.push({ id, line: line2, start: c.start, end: c.end, class: lead.f.class, kind, rule: ruleNamed(policy, rule), approvable: may, ...opener ? { opener } : {} });
+    });
+  }
+  for (const [index, c] of clusters.entries()) {
+    if (clear.has(index)) continue;
+    const lead = leadOf(c);
     const cls = lead.f.class;
     const kind = placeholderKind(lead.f.kind);
     const counted = c.members.some((m) => m.page && m.f.start === c.start && m.f.end === c.end) ? PAGE_KIND : kind;
@@ -5910,12 +6323,12 @@ function guard(text2, point, destination, role, context = {}, options = {}) {
     out += text2.slice(from, c.start) + (tokenise ? options.tokens.tokenFor(kind, text2.slice(c.start, c.end), cls) : `[${cls.toUpperCase()}:${kind}]`);
     from = c.end;
     const byLine = counted === "listed";
-    const line = byLine ? text2.lastIndexOf("\n", c.start) : -2;
-    if (!byLine || line !== listedLine) bump(counts.masked, cls, counted, 1);
-    if (byLine) listedLine = line;
+    const line2 = byLine ? text2.lastIndexOf("\n", c.start) : -2;
+    if (!byLine || line2 !== listedLine) bump(counts.masked, cls, counted, 1);
+    if (byLine) listedLine = line2;
     used = tokenise ? "tokenise" : used === "tokenise" ? used : "mask";
   }
-  return { text: out + text2.slice(from), action: used, point: at, counts, findings, restore, ...said };
+  return { text: out + text2.slice(from), action: used, point: at, counts, findings, restore, ...said, ...options.items && (at === "terminal" || at === "published") ? { items, printed } : {} };
 }
 
 // src/redact/node.ts
@@ -5943,7 +6356,7 @@ function readPolicy(file, name2, required) {
     return { problem: `${name2} is not valid JSON` };
   }
   const problems = policyProblems(doc2);
-  return problems.length ? { problem: `${name2}: ${problems.slice(0, 3).join("; ")}` } : { file: doc2, path: file };
+  return problems.length ? { problem: `${name2}: ${problems.slice(0, 3).join("; ")}`, ...usesExtensions(doc2) ? { extended: true } : {} } : { file: doc2, path: file };
 }
 function loadPolicy(o) {
   const env = o.env ?? {};
@@ -5952,7 +6365,7 @@ function loadPolicy(o) {
   const user = userPath ? readPolicy(userPath, named ? `the file named by ${POLICY_ENV}` : "the user policy file", !!named) : null;
   const projectPath = o.cwd ? path6.join(o.cwd, ".cortex", POLICY_FILE_NAME) : void 0;
   const project = projectPath && (!userPath || path6.resolve(projectPath) !== path6.resolve(userPath)) ? readPolicy(projectPath, "the project policy file", false) : null;
-  for (const r of [user, project]) if (r && "problem" in r) return { ...invalidPolicy(r.problem), files: [] };
+  for (const r of [user, project]) if (r && "problem" in r) return { ...invalidPolicy(r.problem), ...r.extended ? { extended: true } : {}, files: [] };
   const u = user;
   const p = project;
   return { ...buildPolicy(u?.file, p?.file), files: [...u ? [u.path] : [], ...p ? [p.path] : []] };
@@ -5980,7 +6393,7 @@ var LABEL = /^(?:[A-Za-z][A-Za-z .\/-]{0,24}:\s*\S|(?:document|doc|revision|rev|
 var CONTROL = /^(?:document|doc|revision|rev|owner|issued|approved|approver|author|version|page|date|status|effective|supersedes|next review|classification)\b/i;
 var DOCUMENT_NUMBER = /^(?:document|doc)\b\.?\s*(?:no\b|number\b|#)/i;
 var wordsOf = (f) => f.split(/\s+/).filter(Boolean).length;
-var fieldsOf = (line) => line.split("|").map((f) => f.trim()).filter(Boolean);
+var fieldsOf = (line2) => line2.split("|").map((f) => f.trim()).filter(Boolean);
 var isHeaderField = (f) => wordsOf(f) <= 6 && (!/[.!?]$/.test(f) || /\b(?:no|rev)\.$/i.test(f)) && (LABEL.test(f) || /\d/.test(f));
 function headerLines(lines) {
   const head = lines.map((l) => /^#{1,6}\s/.test(l));
@@ -5988,8 +6401,8 @@ function headerLines(lines) {
   for (let i = 0; i < lines.length; i++) {
     if (!field[i]) continue;
     const run2 = [i];
-    let j = i + 1;
-    for (; j < lines.length && (field[j] || !lines[j]); j++) if (field[j]) run2.push(j);
+    let j2 = i + 1;
+    for (; j2 < lines.length && (field[j2] || !lines[j2]); j2++) if (field[j2]) run2.push(j2);
     const fields = run2.flatMap((k) => fieldsOf(lines[k]));
     if (fields.some((f) => DOCUMENT_NUMBER.test(f)) || fields.filter((f) => CONTROL.test(f)).length >= 2) {
       for (const k of run2) head[k] = true;
@@ -5997,7 +6410,7 @@ function headerLines(lines) {
       while (p >= 0 && !lines[p]) p--;
       if (p >= 0 && wordsOf(lines[p]) <= 8 && !/[.!?:]$/.test(lines[p])) head[p] = true;
     }
-    i = j - 1;
+    i = j2 - 1;
   }
   return head;
 }
@@ -6039,7 +6452,7 @@ function extractiveAnswer(query, hits, searched) {
   const anyProse = proseOf.some((p) => p.length > 0);
   for (let i = 0; i < hits.length && used < 3; i++) {
     const h = hits[i];
-    if (isHeaderBlock(h.text) && hits.some((x, j) => j > i && x.file === h.file && !isHeaderBlock(x.text) && proseOf[j].length > 0)) continue;
+    if (isHeaderBlock(h.text) && hits.some((x, j2) => j2 > i && x.file === h.file && !isHeaderBlock(x.text) && proseOf[j2].length > 0)) continue;
     if (anyProse && cuts[i].length > 0 && proseOf[i].length === 0) continue;
     const first = used === 0;
     used++;
@@ -6111,8 +6524,8 @@ function settingsLabel(s) {
 function refusedSettings(body, sent) {
   let named = "";
   try {
-    const j = JSON.parse(body);
-    if (typeof j?.error?.param === "string") named = j.error.param;
+    const j2 = JSON.parse(body);
+    if (typeof j2?.error?.param === "string") named = j2.error.param;
   } catch {
   }
   const lower3 = body.toLowerCase();
@@ -6232,10 +6645,10 @@ var states = /* @__PURE__ */ new WeakMap();
 var places2 = /* @__PURE__ */ new WeakMap();
 var SEPARATOR3 = /^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)*\|?\s*$/;
 var CANON = { sure: "Passwords:", code: "Door codes:", weak: "Certificates:", listed: "**Secrets overview**" };
-var KEYS = "API keys:";
-var canon = (tier, line) => tier === "sure" && keyLabel2(line) ? KEYS : CANON[tier];
-var isLabel = (lead) => lead !== void 0 && (lead === KEYS || Object.values(CANON).includes(lead));
-var same2 = (a, b) => a.file === b.file && a.heading === b.heading && a.loc?.sheet === b.loc?.sheet;
+var KEYS2 = "API keys:";
+var canon = (tier, line2) => tier === "sure" && keyLabel2(line2) ? KEYS2 : CANON[tier];
+var isLabel = (lead) => lead !== void 0 && (lead === KEYS2 || Object.values(CANON).includes(lead));
+var same3 = (a, b) => a.file === b.file && a.heading === b.heading && a.loc?.sheet === b.loc?.sheet;
 var headed = (c) => (c.loc?.headingPath ?? (c.heading ? c.heading.split(" \u203A ") : [])).some((h) => headingLabel2(h) !== void 0);
 function after3(before, text2, labelled3, following) {
   let { lead, closed, table, delimited } = before;
@@ -6244,8 +6657,8 @@ function after3(before, text2, labelled3, following) {
   let section = before.section && { ...before.section };
   const lines = text2.split("\n");
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i].replace(/\r$/, "");
-    const t = line.trim();
+    const line2 = lines[i].replace(/\r$/, "");
+    const t = line2.trim();
     if (!t) {
       if (block) block.blank = true;
       continue;
@@ -6262,7 +6675,7 @@ function after3(before, text2, labelled3, following) {
       section = void 0;
       continue;
     }
-    const depth = setextDepth2(line, lines[i + 1] ?? "");
+    const depth = setextDepth2(line2, lines[i + 1] ?? "");
     if (depth) {
       reach.clear();
       closed = void 0;
@@ -6280,17 +6693,17 @@ function after3(before, text2, labelled3, following) {
 ${follows2.trim()}`;
       }
     } else table = void 0;
-    if (delimited && !dataRow2(line, delimited.sep, delimited.columns)) delimited = void 0;
+    if (delimited && !dataRow2(line2, delimited.sep, delimited.columns)) delimited = void 0;
     if (!delimited && !t.startsWith("|")) {
-      const h = delimitedHeader2(line);
+      const h = delimitedHeader2(line2);
       if (h && dataRow2(next(), h.sep, h.columns)) delimited = { line: t, ...h };
     }
     if (t.startsWith("|") && SEPARATOR3.test(t)) continue;
     if (labelled3 && !closed) {
       section ??= { level: 6 };
-      closed = endsBlock2(section, line, next) || void 0;
+      closed = endsBlock2(section, line2, next) || void 0;
     }
-    if (lead !== void 0 && block && endsBlock2(block, line, next)) {
+    if (lead !== void 0 && block && endsBlock2(block, line2, next)) {
       if (isLabel(lead)) reach.add(lead);
       lead = void 0;
       block = void 0;
@@ -6309,8 +6722,8 @@ ${follows2.trim()}`;
 var ENDED = ["zz zz zz zz zz zz zz zz zz: y", "qzq:"];
 function shapeOf(b) {
   if (!b || b.list === void 0) return [];
-  const word = b.named ? b.first || "x" : "x";
-  return [`${b.list ? "- " : ""}${word}${b.named ? `${" x".repeat(Math.max(0, (b.words ?? 2) - 1))}: y` : ""}`, ...b.blank ? [""] : []];
+  const word2 = b.named ? b.first || "x" : "x";
+  return [`${b.list ? "- " : ""}${word2}${b.named ? `${" x".repeat(Math.max(0, (b.words ?? 2) - 1))}: y` : ""}`, ...b.blank ? [""] : []];
 }
 function aboveOf(chunks, chunk) {
   const first = chunk.text.split("\n", 3);
@@ -6320,12 +6733,12 @@ function aboveOf(chunks, chunk) {
   let place = places2.get(chunks);
   if (!place) places2.set(chunks, place = new Map(chunks.map((c, i) => [c, i])));
   const at = place.get(chunk);
-  if (at === void 0 || at === 0 || !same2(chunks[at - 1], chunk)) return void 0;
+  if (at === void 0 || at === 0 || !same3(chunks[at - 1], chunk)) return void 0;
   let memo4 = states.get(chunks);
   if (!memo4) states.set(chunks, memo4 = []);
   const labelled3 = headed(chunk);
   let from = at - 1;
-  while (from > 0 && memo4[from] === void 0 && same2(chunks[from - 1], chunk)) from--;
+  while (from > 0 && memo4[from] === void 0 && same3(chunks[from - 1], chunk)) from--;
   const following = (i) => chunks[i + 1].text.split("\n", 1)[0];
   let state = memo4[from] ?? after3({}, chunks[from].text, labelled3, following(from));
   memo4[from] = state;
@@ -6344,10 +6757,10 @@ var states2 = /* @__PURE__ */ new WeakMap();
 var places3 = /* @__PURE__ */ new WeakMap();
 var SEPARATOR4 = /^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)*\|?\s*$/;
 var CANON2 = { sure: "Passwords:", code: "Door codes:", weak: "Certificates:", listed: "**Secrets overview**" };
-var KEYS2 = "API keys:";
-var canon2 = (tier, line) => tier === "sure" && keyLabel(line) ? KEYS2 : CANON2[tier];
-var isLabel2 = (lead) => lead !== void 0 && (lead === KEYS2 || Object.values(CANON2).includes(lead));
-var same3 = (a, b) => a.file === b.file && a.heading === b.heading && a.loc?.sheet === b.loc?.sheet;
+var KEYS3 = "API keys:";
+var canon2 = (tier, line2) => tier === "sure" && keyLabel(line2) ? KEYS3 : CANON2[tier];
+var isLabel2 = (lead) => lead !== void 0 && (lead === KEYS3 || Object.values(CANON2).includes(lead));
+var same4 = (a, b) => a.file === b.file && a.heading === b.heading && a.loc?.sheet === b.loc?.sheet;
 var headed2 = (c) => (c.loc?.headingPath ?? (c.heading ? c.heading.split(" \u203A ") : [])).some((h) => headingLabel(h) !== void 0);
 function after4(before, text2, labelled3, following) {
   let { lead, closed, table, delimited } = before;
@@ -6357,8 +6770,8 @@ function after4(before, text2, labelled3, following) {
   const lines = text2.split("\n");
   if (block) endsBlock(block, CUT, () => "");
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i].replace(/\r$/, "");
-    const t = line.trim();
+    const line2 = lines[i].replace(/\r$/, "");
+    const t = line2.trim();
     if (!t) {
       if (block) block.blank = true;
       continue;
@@ -6380,7 +6793,7 @@ function after4(before, text2, labelled3, following) {
       section = void 0;
       continue;
     }
-    const depth = setextDepth(line, lines[i + 1] ?? "");
+    const depth = setextDepth(line2, lines[i + 1] ?? "");
     if (depth) {
       reach.clear();
       closed = void 0;
@@ -6398,17 +6811,17 @@ function after4(before, text2, labelled3, following) {
 ${follows2.trim()}`;
       }
     } else table = void 0;
-    if (delimited && !dataRow(line, delimited.sep, delimited.columns)) delimited = void 0;
+    if (delimited && !dataRow(line2, delimited.sep, delimited.columns)) delimited = void 0;
     if (!delimited && !t.startsWith("|")) {
-      const h = delimitedHeader(line);
+      const h = delimitedHeader(line2);
       if (h && dataRow(next(), h.sep, h.columns)) delimited = { line: t, ...h };
     }
     if (t.startsWith("|") && SEPARATOR4.test(t)) continue;
     if (labelled3 && !closed) {
       section ??= { level: 6 };
-      closed = endsBlock(section, line, next) || void 0;
+      closed = endsBlock(section, line2, next) || void 0;
     }
-    if (lead !== void 0 && block && endsBlock(block, line, next, paragraph)) {
+    if (lead !== void 0 && block && endsBlock(block, line2, next, paragraph)) {
       if (isLabel2(lead)) reach.add(lead);
       lead = void 0;
       block = void 0;
@@ -6427,8 +6840,8 @@ ${follows2.trim()}`;
 var ENDED2 = ["zz zz zz zz zz zz zz zz zz: y", "qzq:"];
 function shapeOf2(b) {
   if (!b || b.list === void 0) return [];
-  const word = b.named ? b.first || "x" : "x";
-  return [`${b.list ? "- " : ""}${word}${b.named ? `${" x".repeat(Math.max(0, (b.words ?? 2) - 1))}: y` : ""}`, ...b.blank ? [""] : []];
+  const word2 = b.named ? b.first || "x" : "x";
+  return [`${b.list ? "- " : ""}${word2}${b.named ? `${" x".repeat(Math.max(0, (b.words ?? 2) - 1))}: y` : ""}`, ...b.blank ? [""] : []];
 }
 function leadShapeOf(b) {
   if (!b) return [];
@@ -6450,12 +6863,12 @@ function carriedOf(chunks, chunk) {
   let place = places3.get(chunks);
   if (!place) places3.set(chunks, place = new Map(chunks.map((c, i) => [c, i])));
   const at = place.get(chunk);
-  if (at === void 0 || at === 0 || !same3(chunks[at - 1], chunk)) return void 0;
+  if (at === void 0 || at === 0 || !same4(chunks[at - 1], chunk)) return void 0;
   let memo4 = states2.get(chunks);
   if (!memo4) states2.set(chunks, memo4 = []);
   const labelled3 = headed2(chunk);
   let from = at - 1;
-  while (from > 0 && memo4[from] === void 0 && same3(chunks[from - 1], chunk)) from--;
+  while (from > 0 && memo4[from] === void 0 && same4(chunks[from - 1], chunk)) from--;
   const following = (i) => chunks[i + 1].text.split("\n", 1)[0];
   let state = memo4[from] ?? after4({}, chunks[from].text, labelled3, following(from));
   memo4[from] = state;
@@ -6562,7 +6975,11 @@ function guarding(env = process.env, cwd = process.cwd()) {
 }
 var run = (g, point, destination, role, text2, context, source, tokens, reader, before) => {
   if (off) return { text: text2, action: "allow", point: "local", counts: { masked: {}, blocked: 0 }, findings: [], restore: (a) => a };
-  const r = guard(text2, point, destination, role, context, { policy: g.policy, ...before ? { before } : {}, ...tokens ? { tokens } : {}, ...reader ? { reader: { point: reader.point, ...reader.role !== void 0 ? { role: reader.role } : {} } } : {}, ...g.openers ? { openers: { cleared: g.openers.cleared } } : {} });
+  const r = guard(text2, g.page?.printed ? "published" : point, destination, role, context, { ...g.page ? { items: { approved: g.page.approved } } : {}, policy: g.policy, ...before ? { before } : {}, ...tokens ? { tokens } : {}, ...reader ? { reader: { point: reader.point, ...reader.role !== void 0 ? { role: reader.role } : {} } } : {}, ...g.openers ? { openers: { cleared: g.openers.cleared } } : {} });
+  if (g.page && r.items) {
+    g.page.items = r.items;
+    g.page.unmasked = r.printed;
+  }
   if (g.openers) {
     if (r.openers) g.openers.found = r.openers;
     if (r.cleared) g.openers.lifted = r.cleared;
@@ -6606,9 +7023,9 @@ function composed(g, reader, text2) {
 }
 function guardPrinted(g, reader, text2, parts = []) {
   const aside = [...new Set(parts)].filter((p) => p.length > 1).sort((a, b) => b.length - a.length);
-  return text2.split("\n").map((line) => {
+  return text2.split("\n").map((line2) => {
     const taken = [];
-    let shown2 = line;
+    let shown2 = line2;
     for (const p of aside) if (shown2.includes(p)) {
       shown2 = shown2.split(p).join(`\uE000${taken.length}\uE001`);
       taken.push(p);
@@ -6645,7 +7062,7 @@ function maskedSpans(g, reader, text2, context = {}) {
   if (off || !text2) return [];
   const r = guard(text2, reader.point, void 0, reader.role, context, { policy: g.policy });
   if (r.action === "refuse") return [{ start: 0, end: text2.length, value: text2, class: "secret", kind: "withheld" }];
-  return r.findings.filter((f) => f.released === true || actionFor(g.policy, reader.point, f, context, reader.role) !== "allow").map((f) => ({ start: f.start, end: f.end, value: text2.slice(f.start, f.end), class: f.class, kind: f.kind }));
+  return r.findings.filter((f) => f.released === true || f.site === true || actionFor(g.policy, reader.point, f, context, reader.role) !== "allow").map((f) => ({ start: f.start, end: f.end, value: text2.slice(f.start, f.end), class: f.class, kind: f.kind }));
 }
 function fieldLabels(cfg, corpus) {
   const fields = corpus ? resolveMetadata(cfg, corpus)?.fields : void 0;
@@ -6750,12 +7167,16 @@ function redactText(text2, options) {
   const { reader, context } = options;
   let policy = options.policy;
   let given;
-  if (policy && typeof policy === "object" && "cleared" in policy) {
-    const { cleared: c, ...rest } = policy;
-    given = c ?? null;
+  let approved;
+  if (policy && typeof policy === "object" && ("cleared" in policy || "approved" in policy)) {
+    const { cleared: c, approved: a, ...rest } = policy;
+    if ("cleared" in policy) given = c ?? null;
+    if ("approved" in policy) approved = a ?? null;
     policy = Object.keys(rest).length ? rest : void 0;
   }
   const clearances = clearancesOf(given);
+  const person = reader?.point === "terminal";
+  const approvals = readApprovals(approved);
   if (!READERS.includes(reader?.point)) {
     const given2 = reader?.point;
     throw new TypeError(`redactText: reader.point: ${typeof given2 === "string" && /^[\w-]{1,40}$/.test(given2) ? `"${given2}"` : "the value given"} is not one of ${READERS.join(", ")}`);
@@ -6763,6 +7184,8 @@ function redactText(text2, options) {
   const problems = [...clearances.problem ? [clearances.problem] : [], ...policy === void 0 ? [] : policyProblems(policy)];
   const g = policy === void 0 && !problems.length ? guarding() : { policy: problems.length ? invalidPolicy(problems[0]) : buildPolicy(policy), tally: new Tally() };
   g.openers = { cleared: problems.length ? [] : clearances.cleared };
+  const usable = !problems.length && g.policy.invalid === void 0;
+  if (person && (options.items === true || options.publish === true || approved !== void 0)) g.page = { printed: options.publish === true || approved !== void 0, approved: usable ? approvals.usable : [] };
   const m = maskPassage(g, reader, { text: text2, ...context?.before ? { before: context.before } : {} }, passageContext({ library: "", path: context?.fileName ?? "", ...context?.heading ? { heading: context.heading } : {} }), "redactText");
   let redaction = noticeOf(g);
   const unapplied = clearances.cleared.length && (m.blocked || problems.length) ? m.blocked ? "withheld" : "policy_not_usable" : void 0;
@@ -6789,7 +7212,46 @@ function redactText(text2, options) {
     const sentence = m.blocked ? `The text is withheld: ${why}.${unapplied ? " A clearance was not applied." : ""}` : `${redaction ? `${redaction.sentence} ` : ""}Note: ${why}; the built-in rules were applied.`;
     redaction = { policyRevision: null, rulesVersion: RULES_VERSION, masked: counts.masked, blocked: counts.blocked, ...redaction, sentence, problem: why };
   }
-  return { text: m.blocked ? "" : m.text, ...redaction ? { redaction } : {} };
+  if (!problems.length && g.policy.extended && g.policy.invalid !== void 0) {
+    const why = `the redaction policy cannot be used (${g.policy.invalid})`;
+    const counts = g.tally.counts();
+    redaction = { policyRevision: null, rulesVersion: RULES_VERSION, masked: counts.masked, blocked: counts.blocked, ...redaction, sentence: redaction?.sentence ?? `Note: ${why}; the built-in rules were applied.`, problem: why };
+  }
+  const items = person && options.items === true ? m.blocked ? [] : g.page?.items ?? [] : void 0;
+  let result;
+  if (approved !== void 0) {
+    const printed = m.blocked ? [] : g.page?.unmasked ?? [];
+    const done = new Set(printed.map((p) => p.item));
+    const why = !person ? "not_a_person" : m.blocked ? "withheld" : !usable ? "policy_not_usable" : void 0;
+    const sure = new Set((g.page?.items ?? []).filter((i) => !i.approvable).map((i) => i.id));
+    const rest = approvals.usable.filter((a) => !done.has(a.item)).map((a) => ({ item: a.item, reason: why ?? (sure.has(a.item) ? "not_approvable" : "unknown_item") }));
+    result = { printed, notApplied: [...approvals.notApplied, ...rest] };
+  }
+  return { text: m.blocked ? "" : m.text, ...redaction ? { redaction } : {}, ...items ? { items } : {}, ...result ? { approvals: result } : {} };
+}
+function handed(policy) {
+  const problems = policyProblems(policy);
+  return problems.length ? { why: policyWhy(policy, problems) } : { policy: buildPolicy(policy) };
+}
+function listRedactionRules(policy) {
+  if (policy === void 0) return listRules(guarding().policy);
+  const h = handed(policy);
+  if ("why" in h) throw new TypeError(`listRedactionRules: the redaction policy cannot be used (${h.why})`);
+  return listRules(h.policy);
+}
+function testRedactionRule(rule, text2, options = {}) {
+  const problem = siteRuleProblem(rule);
+  if (problem) return { refused: problem };
+  const base = options.policy ?? { schema: "nexus.redaction-policy/1", revision: 0 };
+  const before = handed(base);
+  if ("why" in before) return { refused: `the policy cannot be used (${before.why})` };
+  const others = (base.site_rules ?? []).filter((r) => r.id !== rule.id);
+  const after5 = handed({ ...base, site_rules: [...others, rule] });
+  if ("why" in after5) return { refused: after5.why };
+  const run2 = (policy) => guard(text2, "published", void 0, void 0, {}, { policy, items: {} }).items ?? [];
+  const covered = new Uint8Array(text2.length);
+  for (const i of run2(buildPolicy({ ...base, site_rules: others }))) covered.fill(1, i.start, i.end);
+  return { items: run2(after5.policy).filter((i) => covered.subarray(i.start, i.end).includes(0)) };
 }
 function guardedCite(g, who, h, context, source, tokens) {
   if (h.cite === void 0 || !h.loc) return void 0;
@@ -6996,7 +7458,7 @@ var LocalEmbedder = class {
       const wait = !cold ? timeoutMs : coldWaitMs === void 0 ? short2 : track.loadStart === null ? coldWaitMs : Math.max(short2, coldWaitMs - (Date.now() - track.loadStart));
       const job = { req: { ...req, id }, priority, track, resolve, reject, state: "queued", timer: setTimeout(() => {
         const behindLoad = coldWaitMs !== void 0 && !track.info && job.state === "queued" && !!this.current && !this.current.track.info && this.current.track.loadStart !== null;
-        if (job.state === "queued") this.queue = this.queue.filter((j) => j !== job);
+        if (job.state === "queued") this.queue = this.queue.filter((j2) => j2 !== job);
         else job.state = "abandoned";
         const loading = !track.info && track.loadStart !== null;
         const soFar = loading ? Math.round((Date.now() - track.loadStart) / 100) / 10 : 0;
@@ -7004,7 +7466,7 @@ var LocalEmbedder = class {
         reject(new LocalEmbedError("timeout", loading || behindLoad ? stillLoading : `the local ${track.kind === "reranking" ? "reranker" : "embedder"} did not answer within ${Math.round(wait / 100) / 10} s`));
       }, wait) };
       if (priority === "query") {
-        const at = this.queue.findIndex((j) => j.priority === "index");
+        const at = this.queue.findIndex((j2) => j2.priority === "index");
         if (at < 0) this.queue.push(job);
         else this.queue.splice(at, 0, job);
       } else this.queue.push(job);
@@ -7112,9 +7574,9 @@ var LocalEmbedder = class {
     this.onClosed?.();
     this.onClosed = null;
     const stopped = () => new LocalEmbedError("stopped", "the embedder was closed");
-    for (const j of this.queue.splice(0)) {
-      clearTimeout(j.timer);
-      j.reject(stopped());
+    for (const j2 of this.queue.splice(0)) {
+      clearTimeout(j2.timer);
+      j2.reject(stopped());
     }
     const cur = this.current;
     this.current = null;
@@ -7366,8 +7828,8 @@ function requestOf(s, texts, o, key2) {
   return { url: `${method}:batchEmbedContents`, headers, body: JSON.stringify({ requests: texts.map((t, i) => ({ model: `models/${s.model}`, content: content(t), taskType, ...o.task !== "query" && o.titles?.[i] ? { title: o.titles[i].slice(0, GEMINI_MAX_TITLE_CHARS) } : {}, ...size })) }) };
 }
 function fromGemini(json, single) {
-  const j = json;
-  const rows = single ? [j?.embedding] : j?.embeddings;
+  const j2 = json;
+  const rows = single ? [j2?.embedding] : j2?.embeddings;
   return { data: Array.isArray(rows) ? rows.map((r) => ({ embedding: r?.values })) : void 0 };
 }
 var embeddingDestination = (s) => s.provider === "local" ? { inProcess: true } : { url: s.baseUrl };
@@ -7844,9 +8306,9 @@ function topK(set, q, al, k, min, allow) {
     const score = set.dot(q, r);
     if (score < min) continue;
     if (best.length >= k && score <= best[best.length - 1].score) continue;
-    let j = best.length;
-    while (j > 0 && best[j - 1].score < score) j--;
-    best.splice(j, 0, { index: i, score });
+    let j2 = best.length;
+    while (j2 > 0 && best[j2 - 1].score < score) j2--;
+    best.splice(j2, 0, { index: i, score });
     if (best.length > k) best.pop();
   }
   return best;
@@ -8267,7 +8729,7 @@ async function embedIndex(corpus, cfg, store, env, o = {}) {
       const d = vecs[0].length;
       if (!dim) dim = d;
       else if (d !== dim) throw new EmbedError("error", `the ${isLocal ? "model" : "endpoint"} returned ${d}-dimension vectors and the stored ones have ${dim}: run nexus-librarian index ${id} --force to embed everything again`);
-      batch.forEach(([k], j) => keep.set(k, encodeRow(vecs[j], s.quantize)));
+      batch.forEach(([k], j2) => keep.set(k, encodeRow(vecs[j2], s.quantize)));
       done += batch.length;
       o.onProgress?.({ done, total: todo.length, ms: Date.now() - tb });
       if (++batches % flushEvery === 0) flush();
@@ -8784,9 +9246,9 @@ function parseScores(json, want) {
   return out;
 }
 function parseWorkersAiScores(json, want) {
-  const j = json;
-  if (j?.success === false) throw new RerankError("error", "the endpoint answered that the request failed");
-  const rows = j?.result?.response ?? j?.response;
+  const j2 = json;
+  if (j2?.success === false) throw new RerankError("error", "the endpoint answered that the request failed");
+  const rows = j2?.result?.response ?? j2?.response;
   if (!Array.isArray(rows)) throw new RerankError("error", "the reply holds no list of scores");
   return parseScores(rows.map((r) => ({ index: r?.id, score: r?.score })), want);
 }
@@ -8948,9 +9410,9 @@ function documentWindow(all, listed, owed, reduce, topN, slots) {
     }
     for (const [document, i] of best) {
       const places4 = /* @__PURE__ */ new Map();
-      for (const j of [...picked].sort((a, b) => a - b)) if (j < listed) {
-        const d = documentOf(all[j]);
-        places4.set(d, [...places4.get(d) ?? [], j]);
+      for (const j2 of [...picked].sort((a, b) => a - b)) if (j2 < listed) {
+        const d = documentOf(all[j2]);
+        places4.set(d, [...places4.get(d) ?? [], j2]);
       }
       if (!places4.has(document)) {
         const most = [...places4.values()].sort((a, b) => b.length - a.length || b[b.length - 1] - a[a.length - 1])[0];
@@ -8982,7 +9444,7 @@ async function rerankHits(resolved, query, pool, k, o) {
     const own = scores.slice(0, admitted).sort((a, b) => a - b);
     const mid = Math.floor(own.length / 2);
     const bar = own.length < RERANK_MIN_LISTED_TO_ADMIT ? Number.POSITIVE_INFINITY : own.length % 2 ? own[mid] : (own[mid - 1] + own[mid]) / 2;
-    const passing = Array.from({ length: head.length - admitted }, (_, j) => admitted + j).filter((i) => scores[i] > bar).sort((a, b) => scores[b] - scores[a] || a - b).slice(0, RERANK_MAX_ADMITTED);
+    const passing = Array.from({ length: head.length - admitted }, (_, j2) => admitted + j2).filter((i) => scores[i] > bar).sort((a, b) => scores[b] - scores[a] || a - b).slice(0, RERANK_MAX_ADMITTED);
     const dropped = /* @__PURE__ */ new Set();
     for (let i = admitted; i < head.length; i++) if (!passing.includes(i)) dropped.add(i);
     const keep = head.map((_, i) => i).filter((i) => !dropped.has(i));
@@ -9133,24 +9595,24 @@ function writeJsonAtomic(file, value) {
 }
 var isObj5 = (x) => !!x && typeof x === "object" && !Array.isArray(x);
 function readGraphFile(file) {
-  let j;
+  let j2;
   try {
-    j = JSON.parse(fs13.readFileSync(file, "utf8"));
+    j2 = JSON.parse(fs13.readFileSync(file, "utf8"));
   } catch {
     return null;
   }
-  if (!isObj5(j) || j["version"] !== GRAPH_VERSION || !isObj5(j["entities"]) || !isObj5(j["mentions"]) || !isObj5(j["chunks"]) || !Array.isArray(j["relations"]) || !Array.isArray(j["documents"]) || !isObj5(j["counts"])) return null;
-  return j;
+  if (!isObj5(j2) || j2["version"] !== GRAPH_VERSION || !isObj5(j2["entities"]) || !isObj5(j2["mentions"]) || !isObj5(j2["chunks"]) || !Array.isArray(j2["relations"]) || !Array.isArray(j2["documents"]) || !isObj5(j2["counts"])) return null;
+  return j2;
 }
 function readDocsCache(file) {
-  let j;
+  let j2;
   try {
-    j = JSON.parse(fs13.readFileSync(file, "utf8"));
+    j2 = JSON.parse(fs13.readFileSync(file, "utf8"));
   } catch {
     return null;
   }
-  if (!isObj5(j) || j["version"] !== 1 || j["rulesVersion"] !== GRAPH_RULES_VERSION || typeof j["settingsKey"] !== "string" || !isObj5(j["docs"])) return null;
-  return j;
+  if (!isObj5(j2) || j2["version"] !== 1 || j2["rulesVersion"] !== GRAPH_RULES_VERSION || typeof j2["settingsKey"] !== "string" || !isObj5(j2["docs"])) return null;
+  return j2;
 }
 var memo3 = /* @__PURE__ */ new Map();
 function loadGraphFile(storeDir, corpusId) {
@@ -9187,20 +9649,20 @@ function closerOf(t, i) {
   const o = t[i];
   const c = CLOSE_OF[o];
   let d = 0;
-  for (let j = i; j < t.length; j++) {
-    if (t[j] === o) d++;
-    else if (t[j] === c) {
+  for (let j2 = i; j2 < t.length; j2++) {
+    if (t[j2] === o) d++;
+    else if (t[j2] === c) {
       d--;
-      if (d === 0) return j;
+      if (d === 0) return j2;
     }
   }
   return -1;
 }
-function hasOpener(t, j) {
-  const c = t[j];
+function hasOpener(t, j2) {
+  const c = t[j2];
   const o = OPEN_OF[c];
   let d = 0;
-  for (let k = j; k >= 0; k--) {
+  for (let k = j2; k >= 0; k--) {
     if (t[k] === c) d++;
     else if (t[k] === o) {
       d--;
@@ -9423,8 +9885,8 @@ function abbreviations(text2, out) {
     }
   }
 }
-function splitRow(line) {
-  const t = line.trim();
+function splitRow(line2) {
+  const t = line2.trim();
   if (!t.startsWith("|") || t.length < 3) return null;
   return t.replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
 }
@@ -9436,10 +9898,10 @@ function glossaryTables(text2, glossary, out) {
   let termCol = false;
   let pos = 0;
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
+    const line2 = lines[i];
     const here = pos;
-    pos += line.length + 1;
-    const cells = splitRow(line);
+    pos += line2.length + 1;
+    const cells = splitRow(line2);
     if (!cells) {
       abbrCol = false;
       termCol = false;
@@ -9626,13 +10088,13 @@ function joinSpaced(raw) {
     }
     const toks = [first];
     const gaps = [];
-    let j = i;
-    while (!toks[toks.length - 1][3] && j + 2 < parts.length) {
-      const nx = LETTER_TOKEN.exec(parts[j + 2]);
+    let j2 = i;
+    while (!toks[toks.length - 1][3] && j2 + 2 < parts.length) {
+      const nx = LETTER_TOKEN.exec(parts[j2 + 2]);
       if (!nx || nx[1]) break;
       toks.push(nx);
-      gaps.push(parts[j + 1]);
-      j += 2;
+      gaps.push(parts[j2 + 1]);
+      j2 += 2;
     }
     if (toks.length < 3) {
       out.push(parts[i]);
@@ -9665,7 +10127,7 @@ function joinSpaced(raw) {
     let w = toks[0][1] + toks[0][2];
     for (let k = 1; k < toks.length; k++) w += (cut2[k - 1] ? " " : "") + toks[k][2];
     out.push(w + toks[toks.length - 1][3]);
-    i = j + 1;
+    i = j2 + 1;
   }
   return out.join("");
 }
@@ -10153,7 +10615,7 @@ function relatedOf(cfg, store, env, target, only, viewer) {
     if (m) attempts.push({ ...base.lib ? { lib: base.lib } : {}, rest: m[1], lines: [Number(m[2]), Number(m[3] ?? m[2])] });
     attempts.push({ ...base.lib ? { lib: base.lib } : {}, rest: base.rest });
   }
-  const many2 = [];
+  const many3 = [];
   for (const a of attempts) {
     for (const { L } of loaded) {
       if (a.lib && L.c.id !== a.lib.id) continue;
@@ -10161,7 +10623,7 @@ function relatedOf(cfg, store, env, target, only, viewer) {
       if (hits.length > 1) {
         for (const i of hits) {
           const d2 = docOf(L, i);
-          if (d2 && !many2.some((x) => x.id === d2.id)) many2.push({ id: d2.id, drivePath: d2.drivePath ?? d2.id });
+          if (d2 && !many3.some((x) => x.id === d2.id)) many3.push({ id: d2.id, drivePath: d2.drivePath ?? d2.id });
         }
         continue;
       }
@@ -10176,7 +10638,7 @@ function relatedOf(cfg, store, env, target, only, viewer) {
       return { found: true, target: { library: L.c.id, documentId: d.id, ...a.lines ? { passage: `${a.lines[0]}-${a.lines[1]}` } : {} }, graph: v.graph, related: v.related, ...note ? { note } : {} };
     }
   }
-  if (many2.length) return { ...none, matches: many2.sort((x, y) => x.id < y.id ? -1 : 1).slice(0, 10), ...note ? { note } : {} };
+  if (many3.length) return { ...none, matches: many3.sort((x, y) => x.id < y.id ? -1 : 1).slice(0, 10), ...note ? { note } : {} };
   return { ...none, ...note ? { note } : {} };
 }
 
@@ -10845,7 +11307,7 @@ function mergeGraph(corpus, docs, textOf, s, meta) {
           }
         }
         const named = [...here.values()].filter((x) => x.ent.kind !== TOPIC_KIND && x.ent.id !== own).sort((a, b) => a.pos - b.pos || (a.ent.id < b.ent.id ? -1 : 1)).slice(0, COMENTION_PER_PASSAGE);
-        for (let i = 0; i < named.length; i++) for (let j = i + 1; j < named.length; j++) addRel("related_to", named[i].ent.id, named[j].ent.id, c.k, ev(c.k, named[i].pos), gi, ci);
+        for (let i = 0; i < named.length; i++) for (let j2 = i + 1; j2 < named.length; j2++) addRel("related_to", named[i].ent.id, named[j2].ent.id, c.k, ev(c.k, named[i].pos), gi, ci);
         chunkInfo.set(c.k, [gi, c.s, c.e, c.t.join(" \u203A ")]);
       }
     });
@@ -11106,12 +11568,12 @@ function formatEntityResult(ref, r) {
   const e = r.entity;
   if (r.withheld) return oneLine(r.note ?? "", 300);
   if (!e) return [`No entity "${q}" in the libraries searched.`, ...r.note ? [oneLine(r.note, 300)] : []].join("\n");
-  const nameOf = new Map(r.nodes.map((x) => [x.id, `${oneLine(x.kind, 30)} ${oneLine(x.name, 80)}`]));
+  const nameOf2 = new Map(r.nodes.map((x) => [x.id, `${oneLine(x.kind, 30)} ${oneLine(x.name, 80)}`]));
   const lines = [`${oneLine(e.kind, 30)}  ${oneLine(e.name, 100)}  (${oneLine(e.id, 200)})`];
   if (e.aliases?.length) lines.push(`  also written: ${e.aliases.map((a) => oneLine(a, 80)).join(", ")}`);
   const total = e.documentCount ?? r.documents.length;
   lines.push(`  named in ${e.mentions ?? 0} ${e.mentions === 1 ? "passage" : "passages"}${total ? ` of ${n2(total)} ${total === 1 ? "document" : "documents"}` : ""}`);
-  if (r.edges.length) lines.push(`  connected to: ${neighbours(e.id, r.edges).slice(0, 12).map((x) => `${nameOf.get(x.id) ?? "?"} (${x.kinds.length === 1 ? `${oneLine(x.kinds[0], 30)}${x.total > 1 ? `, ${x.total}` : ""}` : `${x.kinds.map((k) => oneLine(k, 30)).join(", ")}; ${x.total} in all`})`).join("; ")}`);
+  if (r.edges.length) lines.push(`  connected to: ${neighbours(e.id, r.edges).slice(0, 12).map((x) => `${nameOf2.get(x.id) ?? "?"} (${x.kinds.length === 1 ? `${oneLine(x.kinds[0], 30)}${x.total > 1 ? `, ${x.total}` : ""}` : `${x.kinds.map((k) => oneLine(k, 30)).join(", ")}; ${x.total} in all`})`).join("; ")}`);
   if (r.documents.length) {
     const shown2 = Math.min(10, r.documents.length);
     lines.push(`  documents${shown2 < total ? ` (first ${shown2} of ${n2(total)})` : ""}: ${r.documents.slice(0, shown2).map((d) => `${docLabel(d)}${d.shared ? ` (${d.shared})` : ""}`).join("; ")}`);
@@ -11227,6 +11689,8 @@ export {
   hiddenLibraries,
   withoutFolders,
   redactText,
+  listRedactionRules,
+  testRedactionRule,
   noticeOf,
   withheldSentence,
   isPrivateEndpoint,
@@ -11359,4 +11823,4 @@ export {
   formatEntityResult,
   formatRelatedResult
 };
-//# sourceMappingURL=chunk-LMXCZCGL.js.map
+//# sourceMappingURL=chunk-CSJ4SGPC.js.map

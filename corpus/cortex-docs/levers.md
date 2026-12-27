@@ -1,6 +1,6 @@
 # nexus-cortex settings reference (every environment variable)
 
-Every setting of the nexus-cortex harness is an environment variable: 518 are documented here, grouped as the shipped defaults file groups them. Each section gives what the variable does and its shipped default. A line that is active in the shipped defaults is the default; a variable whose line is commented out is not set by default and the built-in default applies (the value shown is the documented or example value). How the layers combine (process environment, `~/.cortex/.env`, profiles) is explained in the configuration guide (docs/configuration.md). API keys can also live in the encrypted secrets vault (docs/secrets.md).
+Every setting of the nexus-cortex harness is an environment variable: 520 are documented here, grouped as the shipped defaults file groups them. Each section gives what the variable does and its shipped default. A line that is active in the shipped defaults is the default; a variable whose line is commented out is not set by default and the built-in default applies (the value shown is the documented or example value). How the layers combine (process environment, `~/.cortex/.env`, profiles) is explained in the configuration guide (docs/configuration.md). API keys can also live in the encrypted secrets vault (docs/secrets.md).
 
 ## API KEYS
 
@@ -3405,6 +3405,27 @@ is not dropped locally (the server holds it). Fallback: if the provider reports 
 invalid; store off) the chain is dropped and the request is resent ONCE with the full history and NO previous_response_id
 (responses_chain_fallback event) — send-loop initial request, continuations, gate, retries, synthesis. Streaming initial/continuation
 (streamRequest) have no fallback yet.
+
+**Shipped default:** not set (commented out in the defaults file)
+
+### CORTEX_RESPONSES_STATELESS
+
+CORTEX_RESPONSES_STATELESS — EMBEDDED USE (opt-in). The stateless form of the OpenAI Responses API. unset | off (default): the chained
+form (previous_response_id, state stored at the provider). openai: for provider openai never send previous_response_id, store:false on
+every request (title / helper requests too), the full history every time, no response chain in the session meta; on reasoning cards
+include:[reasoning.encrypted_content] and each output item replayed as received; a reasoning item without encrypted content is left out,
+never invented. Any other value is refused at start. Never applies to xAI. Factory option: responsesStateless (wins over this).
+See docs/embedded.md.
+
+**Shipped default:** not set (commented out in the defaults file)
+
+### CORTEX_CLOSED_TOOLS
+
+CORTEX_CLOSED_TOOLS — EMBEDDED USE (opt-in). A closed tool list: comma-separated exact tool names; an MCP tool is <server>__<tool>;
+<server>__* is the only wildcard. unset | off (default): no restriction. When set: the request lists exactly the named tools that
+exist (no SearchTools / EndTurn / management / hosted tools), every other name is refused at execution, only the named MCP servers are
+connected (no Auto-start / auto-inject settings needed), finish gates, mentor, lift plan, project system messages and the decision
+ledger are off; the system text is CORTEX_SYSTEM_PROMPT_FILE or one neutral line. Factory option: closedTools (wins over this).
 
 **Shipped default:** not set (commented out in the defaults file)
 

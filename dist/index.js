@@ -2,7 +2,7 @@ import {
   CONTRACT_VERSION,
   createLibrarian,
   embeddingStatusOf
-} from "./chunk-BCPHOX5U.js";
+} from "./chunk-VNVGEXWE.js";
 import {
   evaluate,
   evaluateAsync,
@@ -34,10 +34,10 @@ import {
   sortDocuments,
   summarizeLevels,
   verifyAdopt
-} from "./chunk-FFSZQ7HT.js";
+} from "./chunk-MWVJVN6H.js";
 import {
   createLibrarianMCP
-} from "./chunk-BJNGYLKV.js";
+} from "./chunk-V6ZNHJYH.js";
 import {
   BATCH_MAX,
   DEFAULT_LOCK_WAIT_SEC,
@@ -120,9 +120,9 @@ import {
   tokenize as tokenize2,
   validateRoot,
   withLibraryLock
-} from "./chunk-EZ4H2EO3.js";
+} from "./chunk-ZC5LXT7X.js";
 import "./chunk-3X6XY3NN.js";
-import "./chunk-J4TDBR72.js";
+import "./chunk-DRTE2E3D.js";
 import {
   BUILTIN_CORPUS_ID,
   Bm25,
@@ -227,6 +227,7 @@ import {
   isInside,
   isPrivateHost,
   listFiles,
+  listRedactionRules,
   loadConfig,
   loadConfigFile,
   localRerankFacts,
@@ -283,11 +284,12 @@ import {
   sgrepTimeoutMs,
   staticProblem,
   storeRoot,
+  testRedactionRule,
   tokenize,
   validateMetaFilter,
   vectorCompat,
   writeVectors
-} from "./chunk-LMXCZCGL.js";
+} from "./chunk-CSJ4SGPC.js";
 import "./chunk-RRHMZRWC.js";
 import {
   DEFAULT_CLASS_MAP,
@@ -553,6 +555,7 @@ export {
   libraryStatus,
   listDocuments,
   listFiles,
+  listRedactionRules,
   loadCases,
   loadConfig,
   loadConfigFile,
@@ -661,6 +664,7 @@ export {
   storeRoot,
   stripOcrPages,
   summarizeLevels,
+  testRedactionRule,
   textToBlocks,
   tokenize,
   validateMetaFilter,

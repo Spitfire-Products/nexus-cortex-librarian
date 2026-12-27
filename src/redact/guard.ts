@@ -3,12 +3,15 @@
 // Copyright (c) 2025-2026 Spitfire Products. See LICENSE and NOTICE.
 /** `guard`: what may pass from a text to a point, and the notice that says what was done. A result holds the safe text, counts and positions; never a matched value. */
 import { contentsPages } from './contents.js';
-import { actionFor, defaultPolicy, isCodeTier, hostedAllowed, isLocalDestination, STRICTNESS, type Policy } from './policy.js';
+import { actionFor, defaultPolicy, isCodeTier, hostedAllowed, isLocalDestination, stricter, STRICTNESS, type Policy } from './policy.js';
 import { after, RULES_VERSION, strongSecret } from './rules.js';
 import { scan as releasedScan } from './released-scan.js';
 import { AS_RELEASED, scan } from './scan.js';
 import { readOpeners, type Clearance, type Cleared, type Opener } from './openers.js';
 import { fromDocuments } from './within.js';
+import { canDisableRule, isSureCredential, ruleIdOf, ruleNamed } from './catalogue.js';
+import { itemDigest, itemId, type Approval, type Item, type Printed } from './items.js';
+import { siteSpans } from './site.js';
 import type { Action, ClassCounts, Counts, DataClass, Destination, Finding, Point, PointName, ScanContext } from './types.js';
 
 // ---- the token map ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -78,7 +81,9 @@ export function notice(counts: Counts, policy: Policy = defaultPolicy()): Redact
   if (parts.length) clauses.push(`${parts.length > 1 ? parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1] : parts[0]} ${secrets + listed + pages + personal + sensitive === 1 ? 'was' : 'were'} masked`);
   if (counts.blocked) clauses.push(`${many(counts.blocked, 'passage', 'passages')} ${counts.blocked === 1 ? 'was' : 'were'} withheld`);
   const rev = policy.revision === null ? 'built-in policy' : `policy revision ${policy.revision}`;
-  return { policyRevision: policy.revision, rulesVersion: RULES_VERSION, masked: counts.masked, blocked: counts.blocked, sentence: `${clauses.join(' and ')} (${rev}).` };
+  // a policy with site rules that could not be used: nothing of it is in force, and the notice says so
+  const unused = policy.extended && policy.invalid !== undefined ? ' The redaction policy cannot be used; the built-in rules were applied.' : '';
+  return { policyRevision: policy.revision, rulesVersion: RULES_VERSION, masked: counts.masked, blocked: counts.blocked, sentence: `${clauses.join(' and ')} (${rev}).${unused}` };
 }
 
 // ---- guard ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -86,13 +91,15 @@ export function notice(counts: Counts, policy: Policy = defaultPolicy()): Redact
 export interface GuardOptions { policy?: Policy; /** give one to have personal details at a hosted model tokenised, so the answer can be mapped back */ tokens?: TokenMap; now?: number
   /** whoever reads what comes back from a model: what this reader may not be shown is masked for the model too, and gets no way back */ reader?: { point: Point; role?: string }
   /** say which lead-ins opened a list (`openers`), and do not apply what exists only because of a sentence a named person cleared. Only a caller who renders a text asks for this: no route of the librarian does */ openers?: { cleared?: readonly Clearance[] }
-  /** the lines that stand directly above the text in its document. READ FOR SCOPE ONLY: never returned, never counted, and the places of the findings are places in the text */ before?: string }
+  /** the lines that stand directly above the text in its document. READ FOR SCOPE ONLY: never returned, never counted, and the places of the findings are places in the text */ before?: string
+  /** say what is masked place by place, and leave in clear what two named people approved. Only at the points `terminal` (a person at a page) and `published`; ignored at every other */ items?: { approved?: readonly Approval[] } }
 export interface GuardResult {
   /** the text that may pass */ text: string; action: Action; point: PointName; counts: Counts;
   /** places and rule names, never values */ findings: Finding[];
   /** only for `refuse`: what and why, never a value */ reason?: string;
   restore(answer: string): string;
   openers?: Opener[]; cleared?: Cleared[];
+  /** only with `options.items`: one for every place that is masked, in text order; and the places printed by two approvals */ items?: Item[]; printed?: Printed[];
 }
 
 /** Which row of the table a call means. `model` (and `hosted` / `local`) are decided by the destination: only an in-process engine or a listed host:port is local. */
@@ -121,7 +128,7 @@ function dropPersonalListed<X extends { f: Finding }>(text: string, due: X[]): X
   });
 }
 /** A finding with what happens to it here. */
-interface Acted { f: Finding; a: Action; hidden: boolean; /** it is a page number of a proven table of contents */ page?: true }
+interface Acted { f: Finding; a: Action; hidden: boolean; /** it is a page number of a proven table of contents */ page?: true; /** the rule of the earlier reading, where its finding is kept under `secret.listed` */ from?: string }
 /** Is a finding wholly inside these (joined where they overlap)? */
 function insideOf(spans: readonly Acted[]): (f: Finding) => boolean {
   const joined: Array<[number, number]> = [];
@@ -141,7 +148,7 @@ function keptFromReleased(text: string, at: PointName, acted: readonly Acted[], 
   const masked = insideOf(acted);
   return was.filter((x) => !masked(x.f)).map((x) => (x.f.class !== 'secret' ? { ...x, f: { ...x.f, released: true as const } }
     // (a sure secret of 0.14.0 keeps having no way back through a token)
-    : { a: x.a, hidden: x.hidden || !isCodeTier(x.f.rule), f: { ...x.f, kind: 'listed', rule: 'secret.listed', released: true as const } }));
+    : { a: x.a, hidden: x.hidden || !isCodeTier(x.f.rule), from: x.f.rule, f: { ...x.f, kind: 'listed', rule: 'secret.listed', released: true as const } }));
 }
 /** The rules that may take a page number for a value. A policy's words, labels and columns are not among them: what a deployment declares stays masked. */
 const BY_A_LABEL: readonly string[] = ['secret.labelled', 'secret.listed', 'secret.code'];
@@ -167,49 +174,67 @@ export function guard(text: string, point: Point, destination: Destination | und
 
   const reader = options.reader && { at: resolvePoint(policy, options.reader.point, undefined), role: options.reader.role };
   const judge = (f: Finding): Acted => {
-    const a = actionFor(policy, at, f, context, role, options.now); const hidden = !!reader && actionFor(policy, reader.at, f, context, reader.role, options.now) !== 'allow';
+    // (a text printed for publishing is never looser than what a person at a page is shown of it)
+    const printed = at === 'published' && !!options.items;
+    const a = printed ? stricter(actionFor(policy, at, f, context, role, options.now), actionFor(policy, 'terminal', f, context, role, options.now)) : actionFor(policy, at, f, context, role, options.now); const hidden = !!reader && actionFor(policy, reader.at, f, context, reader.role, options.now) !== 'allow';
     return { f, a: hidden && a === 'allow' ? ('mask' as Action) : a, hidden };
   };
-  /** One whole reading of a text: this reading's findings, what 0.14.0 masked beside them, and what a table of contents changes. */
-  const read = (whole: string): { findings: Finding[]; acted: Acted[] } => {
+  // BUILT-IN RULES THE SITE SWITCHED OFF: for a person at a page and for a printed text only. A model, an agent and a key holder keep every mask. A rule that is sure of a credential is never among them, whatever the policy object says
+  const off = (at === 'terminal' || at === 'published') && policy.disabled?.length ? new Set(policy.disabled.filter(canDisableRule)) : undefined;
+  const on = (x: Acted): boolean => !off || !off.has(ruleIdOf(x.f));
+  /** Is this a sure credential (catalogue.ts)? No approval prints it */
+  const isSure = (f: Finding): boolean => isSureCredential(f.class, f.rule);
+  // (what the earlier reading knows by its FORM: not what it took after a label, which this reading may only list)
+  const byForm = (rule: string): boolean => isSureCredential('secret', rule) && rule !== 'secret.labelled';
+  /** One whole reading of a text: this reading's findings, what 0.14.0 masked beside them, and what a table of contents changes; with `items`, also every place that is a sure credential. */
+  const read = (whole: string): { findings: Finding[]; acted: Acted[]; sure: Finding[] } => {
     // the passage's document, read whole: what it finds in the passage's lines stands beside what the passage gives on its own
     // (a person at the command line is given the file's own reading, so their view of a passage is their view of the file; a rebuilt document is read for everyone else)
     const documents = at === 'terminal' ? context.within?.filter((w) => !w.rebuilt) : context.within;
     const around = whole === text && context.column === undefined && documents?.length ? fromDocuments(documents, text, context, policy) : undefined;
     const findings = scan(whole, context, { policy });
     if (around) for (const f of around.found) findings.push(f);   // (one at a time: there can be more than a call takes as arguments)
-    const own = dropPersonalListed(whole, findings.map(judge).filter((x) => x.a !== 'allow'));
+    const own = dropPersonalListed(whole, findings.map(judge).filter((x) => x.a !== 'allow' && on(x)));
     // THE UNION with 0.14.0's reading, run as 0.14.0 ran it (its own rules, its own carried context), on every text
     const mark = context.above?.indexOf(AS_RELEASED) ?? -1; const { above, ...rest } = context; const old = mark < 0 ? above : above!.slice(mark + 1) || undefined;
     const before = releasedScan(whole, { ...rest, ...(old !== undefined ? { above: old } : {}) }, { policy });
     if (around) for (const f of around.was) before.push(f);
-    const was = before.map(judge).filter((x) => x.a !== 'allow');
+    const was = before.map(judge).filter((x) => x.a !== 'allow' && on(x));
+    // (of the earlier reading only what it knows by its form counts: the rest is a listed value)
+    const sure: Finding[] = []; if (options.items) { for (const f of findings) if (isSure(f)) sure.push(f); for (const f of before) if (f.class === 'secret' && byForm(f.rule)) sure.push(f); }
     if (around) { const order = (a: Acted, b: Acted): number => a.f.start - b.f.start || b.f.end - a.f.end; own.sort(order); was.sort(order); findings.sort((a, b) => a.start - b.start || b.end - a.end); }
-    const added = keptFromReleased(whole, at, own, was);
+    // (a switched-off `secret.listed` does not take away what the earlier reading knows by its form)
+    const added = keptFromReleased(whole, at, own, was).filter((x) => on(x) || (x.from !== undefined && byForm(x.from)));
     const acted = added.length ? [...own, ...added].sort((a, b) => a.f.start - b.f.start || b.f.end - a.f.end) : own;
     if (added.length) findings.push(...added.map((x) => x.f));
-    return contentsRead(whole, at, context, findings, acted, around?.pages);
+    return { ...contentsRead(whole, at, context, findings, acted, around?.pages), sure };
   };
   // WHAT STOOD ABOVE (`before`) is read with the text, as in place; then only what lies in the text is kept, at its place in the text
-  const inPlace = (before: string, body: string): { findings: Finding[]; acted: Acted[] } => {
+  const inPlace = (before: string, body: string): { findings: Finding[]; acted: Acted[]; sure: Finding[] } => {
     const got = read(before + body); const skip = before.length;
     const cut = (f: Finding): Finding => ({ ...f, start: Math.max(0, f.start - skip), end: f.end - skip });
-    return { findings: got.findings.filter((f) => f.end > skip).map(cut), acted: got.acted.filter((x) => x.f.end > skip).map((x) => ({ ...x, f: cut(x.f) })) };
+    return { findings: got.findings.filter((f) => f.end > skip).map(cut), acted: got.acted.filter((x) => x.f.end > skip).map((x) => ({ ...x, f: cut(x.f) })), sure: got.sure.filter((f) => f.end > skip).map(cut) };
   };
   const above = options.before ? (options.before.endsWith('\n') ? options.before : `${options.before}\n`) : undefined;
-  const whole = (body: string): { findings: Finding[]; acted: Acted[] } => {
-    let { findings, acted } = above === undefined ? read(body) : inPlace(above, body);
+  const whole = (body: string): { findings: Finding[]; acted: Acted[]; sure: Finding[] } => {
+    let { findings, acted, sure } = above === undefined ? read(body) : inPlace(above, body);
     // a reader who is not a person at the command line also loses what the passage read alone would mask, and (where `before` ends in a line break, which may end its last line or be a blank line) what a blank line above gives
     if (above !== undefined && at !== 'terminal') {
       const more = [read(body), ...(options.before!.endsWith('\n') ? [inPlace(`${options.before}\n`, body)] : [])];
       findings = [...findings, ...more.flatMap((m) => m.findings)].sort((a, b) => a.start - b.start || b.end - a.end);
       acted = [...acted, ...more.flatMap((m) => m.acted)].sort((a, b) => a.f.start - b.f.start || b.f.end - a.f.end);
+      sure = [...sure, ...more.flatMap((m) => m.sure)];
     }
-    return { findings, acted };
+    return { findings, acted, sure };
   };
-  let { findings, acted } = whole(text);
+  let { findings, acted, sure } = whole(text);
   const opened = options.openers ? readOpeners(text, acted, (other) => whole(other).acted, options.openers.cleared, options.before) : undefined;
   if (opened) acted = opened.acted;
+  // THE SITE'S OWN RULES, added after everything else is decided: they can add to what is masked and take nothing away (no clearance, role, exception or switched-off default reaches them)
+  if (policy.siteRules?.length && at !== 'ingest') {
+    const added: Acted[] = siteSpans(text, policy.siteRules, context.column).map((s) => ({ f: { ...s, site: true as const }, a: (at === 'fixture' ? 'refuse' : 'mask') as Action, hidden: true }));
+    if (added.length) { for (const x of added) findings.push(x.f); acted = [...acted, ...added].sort((a, b) => a.f.start - b.f.start || b.f.end - a.f.end); }
+  }
   const said = opened ? { ...(opened.openers.length ? { openers: opened.openers } : {}), ...(opened.cleared.length ? { cleared: opened.cleared } : {}) } : {};
   const counts = emptyCounts();
   const hard = acted.filter((x) => x.a === 'block' || x.a === 'refuse').sort((a, b) => STRICTNESS[b.a] - STRICTNESS[a.a] || SEVERITY[b.f.class] - SEVERITY[a.f.class])[0];
@@ -223,8 +248,29 @@ export function guard(text: string, point: Point, destination: Destination | und
     if (last && x.f.start < last.end) { last.end = Math.max(last.end, x.f.end); last.members.push(x); } else clusters.push({ start: x.f.start, end: x.f.end, members: [x] });
   }
   let out = ''; let from = 0; let used: Action = 'allow'; let listedLine = -2;   // (listed values are counted by the LINE: the notice says how many lines)
-  for (const c of clusters) {
-    const lead = [...c.members].sort((a, b) => SEVERITY[b.f.class] - SEVERITY[a.f.class] || Number(isCodeTier(a.f.rule)) - Number(isCodeTier(b.f.rule)) || (b.f.end - b.f.start) - (a.f.end - a.f.start))[0]!;
+  const leadOf = (c: (typeof clusters)[number]): Acted => [...c.members].sort((a, b) => SEVERITY[b.f.class] - SEVERITY[a.f.class] || Number(isCodeTier(a.f.rule)) - Number(isCodeTier(b.f.rule)) || (b.f.end - b.f.start) - (a.f.end - a.f.start))[0]!;
+  // ITEMS: the id of a place is made from the whole masked text BEFORE any approval, so an approval of one item moves no other id
+  const items: Item[] = []; const printed: Printed[] = []; const clear = new Set<number>();
+  if (options.items && (at === 'terminal' || at === 'published')) {
+    let masked = ''; let last = 0;
+    const marks = clusters.map((c) => { const lead = leadOf(c); const kind = placeholderKind(lead.f.kind); masked += text.slice(last, c.start) + `[${lead.f.class.toUpperCase()}:${kind}]`; last = c.end; return { c, lead, kind }; });
+    const digest = itemDigest(masked + text.slice(last), marks.map(({ c, lead }) => [c.start, c.end, ruleIdOf(lead.f)]));
+    const approved = new Map((options.items.approved ?? []).map((a) => [a.item, a] as const));
+    // WHAT MAY BE APPROVED: not a place where any finding of the rules is sure of a credential (a site rule's own mask and a short code are not such). A page number of a proven table of contents is shown to a person anyway
+    const credential = new Uint8Array(sure.length ? text.length : 0); for (const f of sure) credential.fill(1, f.start, f.end);
+    const approvable = (c: (typeof clusters)[number]): boolean => c.members.every((m) => m.page) || (!c.members.some((m) => !m.page && !m.f.site && isSure(m.f)) && !credential.subarray(c.start, c.end).includes(1));
+    let line = 1; let next = text.indexOf('\n');   // (the next line break is kept: a long line with very many places is not searched again for each)
+    marks.forEach(({ c, lead, kind }, n) => {
+      while (next >= 0 && next < c.start) { line++; next = text.indexOf('\n', next + 1); }
+      const rule = ruleIdOf(lead.f); const id = itemId(digest, line, c.start, c.end, rule); const may = approvable(c); const two = may ? approved.get(id) : undefined;
+      if (two) { clear.add(n); printed.push({ item: id, line, start: c.start, end: c.end, by_writer: two.by_writer, by_publisher: two.by_publisher }); return; }
+      const opener = lead.f.class === 'secret' ? opened?.byLine.get(line - 1) : undefined;
+      items.push({ id, line, start: c.start, end: c.end, class: lead.f.class, kind, rule: ruleNamed(policy, rule), approvable: may, ...(opener ? { opener } : {}) });
+    });
+  }
+  for (const [index, c] of clusters.entries()) {
+    if (clear.has(index)) continue;
+    const lead = leadOf(c);
     const cls = lead.f.class; const kind = placeholderKind(lead.f.kind);
     const counted = c.members.some((m) => m.page && m.f.start === c.start && m.f.end === c.end) ? PAGE_KIND : kind;
     // on the way to a model, what a person may see can be mapped back: personal details and short codes. A sure secret has no way back
@@ -232,5 +278,5 @@ export function guard(text: string, point: Point, destination: Destination | und
     out += text.slice(from, c.start) + (tokenise ? options.tokens!.tokenFor(kind, text.slice(c.start, c.end), cls) : `[${cls.toUpperCase()}:${kind}]`); from = c.end;
     const byLine = counted === 'listed'; const line = byLine ? text.lastIndexOf('\n', c.start) : -2; if (!byLine || line !== listedLine) bump(counts.masked, cls, counted, 1); if (byLine) listedLine = line; used = tokenise ? 'tokenise' : used === 'tokenise' ? used : 'mask';
   }
-  return { text: out + text.slice(from), action: used, point: at, counts, findings, restore, ...said };
+  return { text: out + text.slice(from), action: used, point: at, counts, findings, restore, ...said, ...(options.items && (at === 'terminal' || at === 'published') ? { items, printed } : {}) };
 }

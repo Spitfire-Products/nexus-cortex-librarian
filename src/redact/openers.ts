@@ -95,7 +95,8 @@ function candidates(lines: readonly string[], digest: string): Candidate[] {
 }
 
 /** `above` = what stood above the text in its document, when the call was given it. */
-export function readOpeners<X extends Span>(text: string, acted: readonly X[], again: (other: string) => readonly X[], clearances: readonly Clearance[] = [], above?: string): { acted: X[]; openers: Opener[]; cleared: Cleared[] } {
+export function readOpeners<X extends Span>(text: string, acted: readonly X[], again: (other: string) => readonly X[], clearances: readonly Clearance[] = [], above?: string): { acted: X[]; openers: Opener[]; cleared: Cleared[];
+  /** for each line (from 0) on which something is masked because of a lead-in: that lead-in */ byLine: Map<number, { line: number; kind: OpenerKind }> } {
   const lines = text.split('\n'); const starts: number[] = []; let at = 0; for (const l of lines) { starts.push(at); at += l.length + 1; }
   const lineOf = (p: number): number => { let lo = 0; let hi = starts.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (starts[mid]! <= p) lo = mid + 1; else hi = mid; } return lo - 1; };
   const all = acted.some((x) => x.f.class === 'secret') ? candidates(lines, sha256(JSON.stringify([above ?? null, text]))) : [];
@@ -109,13 +110,13 @@ export function readOpeners<X extends Span>(text: string, acted: readonly X[], a
     return out;
   };
 
-  const openers: Opener[] = [];
+  const openers: Opener[] = []; const byLine = new Map<number, { line: number; kind: OpenerKind }>(); const lead = (c: Candidate): { line: number; kind: OpenerKind } => ({ line: c.index + 1, kind: c.kind });
   if (all.length) {
     const any = gone(all);
     if (any.size) {
       const count = new Map<Candidate, number>(); const given = new Set<number>(); const sentences = all.filter((c) => c.kind === 'sentence');
-      if (sentences.length <= ONE_BY_ONE) for (const c of sentences) { const own = all.length === 1 ? any : gone([c]); if (own.size) { count.set(c, own.size); for (const n of own) given.add(n); } }
-      for (const n of any) { if (given.has(n)) continue; let lo = 0; let hi = all.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (all[mid]!.index < n) lo = mid + 1; else hi = mid; } const c = all[lo - 1]; if (c) count.set(c, (count.get(c) ?? 0) + 1); }
+      if (sentences.length <= ONE_BY_ONE) for (const c of sentences) { const own = all.length === 1 ? any : gone([c]); if (own.size) { count.set(c, own.size); for (const n of own) { given.add(n); byLine.set(n, lead(c)); } } }
+      for (const n of any) { if (given.has(n)) continue; let lo = 0; let hi = all.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (all[mid]!.index < n) lo = mid + 1; else hi = mid; } const c = all[lo - 1]; if (c) { count.set(c, (count.get(c) ?? 0) + 1); byLine.set(n, lead(c)); } }
       for (const c of all) { const masks = count.get(c); if (masks) openers.push({ id: c.id, line: c.index + 1, kind: c.kind, masks }); }
     }
   }
@@ -126,7 +127,7 @@ export function readOpeners<X extends Span>(text: string, acted: readonly X[], a
     const reason = !reported.has(c.opener) ? ('not_reported' as const) : chosen.some((x) => x.id === c.opener) ? undefined : ('not_a_sentence' as const);
     return { opener: c.opener, by: c.by, lifted: 0, applied: reason === undefined, ...(reason ? { reason } : {}) };
   });
-  if (!chosen.length) return { acted: [...acted], openers, cleared };
+  if (!chosen.length) return { acted: [...acted], openers, cleared, byLine };
   const rest = again(without(chosen));
   // HELD, BY POSITION: the lead-in and every line down to the first one that holds something (a blank line has nothing; a filler has no value), that line included, whether or not anything on it is masked. A value
   // written directly after the sentence keeps its mask; where the sentence simply goes on there is nothing to protect. No content is guessed
@@ -147,5 +148,5 @@ export function readOpeners<X extends Span>(text: string, acted: readonly X[], a
     if (stays < x.f.end - x.f.start) lifted.add(first);
   }
   for (const n of lifted) { const by = [...chosen].reverse().find((c) => c.index < n) ?? chosen[0]!; cleared.find((c) => c.opener === by.id)!.lifted++; }
-  return { acted: out.sort((a, b) => a.f.start - b.f.start || b.f.end - a.f.end), openers, cleared };
+  return { acted: out.sort((a, b) => a.f.start - b.f.start || b.f.end - a.f.end), openers, cleared, byLine };
 }

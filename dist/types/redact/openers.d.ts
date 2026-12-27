@@ -28,4 +28,8 @@ export declare function readOpeners<X extends Span>(text: string, acted: readonl
     acted: X[];
     openers: Opener[];
     cleared: Cleared[];
+    /** for each line (from 0) on which something is masked because of a lead-in: that lead-in */ byLine: Map<number, {
+        line: number;
+        kind: OpenerKind;
+    }>;
 };

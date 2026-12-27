@@ -70,5 +70,8 @@ export { pageReadDir, readPageFile, PAGE_MAX_ATTEMPTS, type PageEntry, type Page
 export { acquireLibraryLock, withLibraryLock, lockPath, lockWaitSec, LibraryBusyError, LOCK_FILE, STALE_MS, HEARTBEAT_MS, DEFAULT_LOCK_WAIT_SEC, type LockInfo, type LockOptions, type HeldLock } from './lock.js';
 export { refineBy, poolFor, type DedupeMode } from './perDocument.js';
 // Secrets and personal details (README: "Redacting a text you render yourself"): the librarian's rules on a text that does not come out of a search.
-export { redactText, type RedactTextOptions, type RedactedText, type Reader } from './redaction.js';
+export { redactText, listRedactionRules, testRedactionRule, type RedactTextOptions, type RedactedText, type Reader } from './redaction.js';
+export type { Item as RedactionItem, Approval as RedactionApproval, Approvals as RedactionApprovals } from './redact/items.js';
+export type { RuleInfo as RedactionRule } from './redact/catalogue.js';
+export type { SiteRule, DisabledDefault } from './redact/site.js';
 export type { PolicyFile as RedactionPolicyFile, RedactionNotice } from './redact/index.js';

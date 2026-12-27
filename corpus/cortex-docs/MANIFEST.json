@@ -2,10 +2,10 @@
   "corpus": "cortex-docs",
   "generator": "build-cortex-docs",
   "generatorVersion": 1,
-  "nexusCortexVersion": "4.141.64",
+  "nexusCortexVersion": "4.142.0",
   "counts": {
     "docs": 23,
-    "settings": 518,
+    "settings": 520,
     "slashCommands": 45,
     "cliCommands": 128
   },
@@ -115,8 +115,8 @@
     {
       "path": ".env.defaults",
       "as": "levers.md",
-      "sha256": "0cfc4b6ae114c426ea0a1b80a7334870b4ed4e8013e044e8a4a6e44a6321b231",
-      "bytes": 397728
+      "sha256": "7bdbd8be8efa0da2c0d9dd6d9471f5ad68bbd85d080ab393409e6cb5665b5a62",
+      "bytes": 399414
     },
     {
       "path": "packages/canon/README.md",
@@ -251,8 +251,8 @@
     },
     {
       "path": "levers.md",
-      "sha256": "355e67a3d6278e84dcbe8ae0f652ead8b849dc197e9deb68c0e66fdc7a2efbf7",
-      "bytes": 243009
+      "sha256": "158b77339048f8ca4303431733526bd8485be84819010620a1d7c002277cb7aa",
+      "bytes": 244551
     },
     {
       "path": "packages/canon.md",
