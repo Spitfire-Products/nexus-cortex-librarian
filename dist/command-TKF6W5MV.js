@@ -1,24 +1,25 @@
 import {
   CONTRACT_VERSION,
   createLibrarian
-} from "./chunk-VNVGEXWE.js";
+} from "./chunk-DLGBA5HP.js";
 import {
   libraryStatus
-} from "./chunk-MWVJVN6H.js";
+} from "./chunk-3PFDHUJM.js";
 import {
   VERSION
-} from "./chunk-ZC5LXT7X.js";
+} from "./chunk-H7L7Z77C.js";
 import "./chunk-3X6XY3NN.js";
 import {
   LibrarianError,
   closeLocalEmbedders,
+  excludeProblem,
   graphActive,
   guarding,
   loadConfig,
   noticeOf,
   redactStrings,
   storeRoot
-} from "./chunk-CSJ4SGPC.js";
+} from "./chunk-QIXA45G5.js";
 import "./chunk-RRHMZRWC.js";
 import "./chunk-GWO4SI2K.js";
 import "./chunk-DX5GXZY6.js";
@@ -534,6 +535,11 @@ function parseParams(src, limits, wantAnswer) {
   if (src["allCopies"] !== void 0) p.allCopies = asFlag(src["allCopies"], "allCopies");
   if (src["lexical"] !== void 0) p.lexical = asFlag(src["lexical"], "lexical");
   if (!wantAnswer && src["answer"] !== void 0) p.answer = asFlag(src["answer"], "answer");
+  if (src["exclude"] !== void 0) {
+    const why = excludeProblem(src["exclude"]);
+    if (why) throw bad("invalid_argument", why);
+    p.exclude = src["exclude"];
+  }
   if (src["mode"] !== void 0) {
     if (src["mode"] !== "auto" && src["mode"] !== "extractive") throw bad("invalid_argument", "mode must be 'auto' (the library's configuration decides, as on the command line) or 'extractive' (never ask a model).");
     p.extractive = src["mode"] === "extractive";
@@ -641,19 +647,19 @@ function createHttpServer(o) {
   const doSearch = async (key, p, withAnswer) => {
     const t0 = now();
     const { lib, cfg } = librarianFor(key, p.extractive);
-    const opts = { ...p.k ? { k: p.k } : {}, ...p.library ? { corpus: p.library } : {}, ...p.dedupe ? { dedupe: p.dedupe } : {}, ...p.perDocument ? { perDocument: p.perDocument } : {}, ...p.allCopies ? { allCopies: true } : {}, ...p.lexical ? { lexical: true } : {} };
+    const opts = { ...p.k ? { k: p.k } : {}, ...p.library ? { corpus: p.library } : {}, ...p.dedupe ? { dedupe: p.dedupe } : {}, ...p.perDocument ? { perDocument: p.perDocument } : {}, ...p.allCopies ? { allCopies: true } : {}, ...p.lexical ? { lexical: true } : {}, ...p.exclude ? { exclude: p.exclude } : {} };
     const common = { query: p.query, library: p.library ?? null, corpus: p.library ?? null, corpora: [...key.libraries] };
     if (!withAnswer) {
       const r2 = await lib.search(p.query, opts);
       const hits2 = r2.hits.map((h) => shapeHit(h, lib, key, cfg));
-      return { ...common, searched: r2.searched, hits: hits2, ...p.hosted ? { results: hits2.map(hostedResult) } : {}, ...notes(r2, cfg), ...graphFields(r2), took: now() - t0 };
+      return { ...common, searched: r2.searched, hits: hits2, ...p.hosted ? { results: hits2.map(hostedResult) } : {}, ...r2.excludedUnknown ? { excludedUnknown: r2.excludedUnknown } : {}, ...notes(r2, cfg), ...graphFields(r2), took: now() - t0 };
     }
     const r = await lib.answer(p.query, opts);
     const hits = r.hits.map((h) => shapeHit(h, lib, key, cfg));
     const tokenOf = (n) => hits[n - 1]?.["open"]?.token;
     const sources = r.sources.map((s) => ({ n: s.n, rel: s.rel, heading: s.heading, start: s.start, end: s.end, cite: s.cite, ...s.loc ? { loc: locOf(s.loc) } : {}, ...tokenOf(s.n) ? { open: { token: tokenOf(s.n) } } : {} }));
     const answer = { text: r.answer.text, mode: r.answer.mode, ...r.answer.mode === "model" && cfg.answer?.model ? { model: cfg.answer.model } : {}, sources, ...r.answer.note ? { note: scrub(r.answer.note, cfg) } : {} };
-    return { ...common, searched: r.searched, hits, answer, ...p.hosted ? { results: hits.map(hostedResult) } : {}, ...notes(r, cfg), ...graphFields(r), took: now() - t0 };
+    return { ...common, searched: r.searched, hits, answer, ...p.hosted ? { results: hits.map(hostedResult) } : {}, ...r.excludedUnknown ? { excludedUnknown: r.excludedUnknown } : {}, ...notes(r, cfg), ...graphFields(r), took: now() - t0 };
   };
   const hostOk = (req) => {
     if (!strictHost) return true;
@@ -759,6 +765,7 @@ function createHttpServer(o) {
         return send(200, { library: e.library, rel: e.rel, cite: e.cite, heading: e.heading, ...e.headingPath ? { headingPath: e.headingPath } : {}, start: e.start, end: e.end, ...e.page !== void 0 ? { page: e.page } : {}, ...e.pageEnd !== void 0 ? { pageEnd: e.pageEnd } : {}, ...e.sheet !== void 0 ? { sheet: e.sheet } : {}, ...e.range !== void 0 ? { range: e.range } : {}, hint: e.hint, text: e.text });
       }
       if (entityId !== void 0) {
+        if (params.has("exclude")) throw bad("invalid_argument", "This route does not take exclude.");
         let id = "";
         try {
           id = decodeURIComponent(entityId);
@@ -772,8 +779,9 @@ function createHttpServer(o) {
         return send(200, forPerson({ ...rest, ...note ? { note: scrub(note, config()) } : {} }));
       }
       let src;
-      if (method === "GET") src = Object.fromEntries(params.entries());
+      if (method === "GET") src = { ...Object.fromEntries(params.entries()), ...params.has("exclude") ? { exclude: params.getAll("exclude") } : {} };
       else {
+        if (params.has("exclude")) throw bad("invalid_argument", "Send exclude in the JSON body of a POST.");
         const type = String(req.headers["content-type"] ?? "").split(";")[0].trim().toLowerCase();
         if (type !== "application/json") throw new HttpError(415, "unsupported_media_type", "Send the request as application/json.");
         const raw = await readBody(req, limits.bodyBytes);
@@ -1041,4 +1049,4 @@ export {
   looseKeyFileMode,
   runHttpCommand
 };
-//# sourceMappingURL=command-Q6XWVZFL.js.map
+//# sourceMappingURL=command-TKF6W5MV.js.map

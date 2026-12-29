@@ -89,6 +89,7 @@ export interface SearchResult {
         corpus: string;
         file: string;
     };
+    /** (0.15.1) present only when `exclude` held names that match no file of the libraries searched of which the reader is shown at least one passage */ excludedUnknown?: string[];
     /** present only when a searched library has a `graph` block that is not switched off: the small graph of the things named in the passages (nodes found in a passage have `hit: true`) */ graph?: {
         nodes: GraphNode[];
         edges: GraphEdge[];
@@ -149,6 +150,8 @@ export interface AnswerResult {
     note?: string;
     /** only when a top-level `rerank` block is configured (see `SearchResult.rerank`) */
     rerank?: RerankInfo;
+    /** (0.15.1) see `SearchResult.excludedUnknown` */
+    excludedUnknown?: string[];
     /** only when a searched library has a `graph` block (see `SearchResult.graph`); the answer is written from the passages alone, the graph is never part of it */
     graph?: {
         nodes: GraphNode[];
@@ -369,6 +372,8 @@ export interface LibrarianSearchOptions {
         corpora?: readonly string[];
         meta?: MetaFilter;
     };
+    /** (0.15.1) documents to leave out of THIS call, at most 500: each is a path as the results give it (`rel` / `docKey`), or `<library id>:<path>`; a path without an id names that path in every library searched. The call behaves as if those files were not in the library. Twin files (`X.docx` / `X.pdf`) are left out only when each is named. A name matches a file only when the reader is shown at least one passage of it; every other name (no such file, a withheld one, one with no passage) is listed in `excludedUnknown`; it is not an error. */
+    exclude?: readonly string[];
 }
 /** Options of `documents()`. */
 export interface DocumentsOptions {

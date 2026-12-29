@@ -36,7 +36,7 @@ export interface SearchMeta {
     docs: Map<string, DocumentMeta>;
     test?: (m: DocumentMeta | undefined) => boolean;
 }
-export declare function search(corpus: CorpusConfig, query: string, k: number, storeDir: string, env?: NodeJS.ProcessEnv, mo?: SearchMeta): Hit[];
+export declare function search(corpus: CorpusConfig, query: string, k: number, storeDir: string, env?: NodeJS.ProcessEnv, mo?: SearchMeta, /** `exclude`: files left out of this call */ drop?: ReadonlySet<string>): Hit[];
 /** Semantic hits above the floor, best first, one per (file, line range), cut to `keep`. Exported for tests. */
 export declare function rankSemantic<T extends {
     file: string;
@@ -54,4 +54,4 @@ export interface AsyncSearch {
  *  added: the question is embedded (one call), the stored vectors are scanned flat, and the hits are fused with BM25 by the same reciprocal-rank fusion. `semantic.engine` decides what the neural leg does to sgrep:
  *  auto (default) = it REPLACES sgrep while it answers, and sgrep (if installed) or words alone take over when it does not; embedding = neural only (words alone when it fails); both = the two semantic legs together;
  *  sgrep = the embedding block is ignored. Every fallback is recorded (neuralHealth) and returned as `note`. This function mirrors `search`: keep the two in step (the test "an empty neural leg gives search's result" guards it). */
-export declare function searchAsync(corpus: CorpusConfig, cfg: LibrarianConfig, query: string, k: number, storeDir: string, env?: NodeJS.ProcessEnv, ctx?: NeuralCtx, mo?: SearchMeta): Promise<AsyncSearch>;
+export declare function searchAsync(corpus: CorpusConfig, cfg: LibrarianConfig, query: string, k: number, storeDir: string, env?: NodeJS.ProcessEnv, ctx?: NeuralCtx, mo?: SearchMeta, drop?: ReadonlySet<string>): Promise<AsyncSearch>;

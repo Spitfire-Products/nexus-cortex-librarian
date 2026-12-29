@@ -2,7 +2,7 @@
   "corpus": "cortex-docs",
   "generator": "build-cortex-docs",
   "generatorVersion": 1,
-  "nexusCortexVersion": "4.142.0",
+  "nexusCortexVersion": "4.142.2",
   "counts": {
     "docs": 23,
     "settings": 520,
@@ -13,14 +13,14 @@
     {
       "path": "packages/cli/bin/cortex.js",
       "as": "commands.md",
-      "sha256": "4816dd0615536fb377ed814bd5d8927c1d307c6f8c26dc50961c764687bf709b",
-      "bytes": 51689
+      "sha256": "58f2b90fe35e5b1e774719fd254bea943eebd08dec47b128caf234e74f53b157",
+      "bytes": 51945
     },
     {
       "path": "packages/cli/src/index.ts",
       "as": "commands.md",
-      "sha256": "f5be60af55e9a13625f291d45520ba7c1a26c69ed161df961218c9ef5dd7eedf",
-      "bytes": 83598
+      "sha256": "97de5330537033f1ab4cbf1a672667c69966f5f6a02d2b417f9121d02f8ccb2d",
+      "bytes": 83802
     },
     {
       "path": "packages/core/src/commands/SlashCommandRegistry.ts",
@@ -103,8 +103,8 @@
     {
       "path": "docs/secrets.md",
       "as": "docs/secrets.md",
-      "sha256": "5b5493268201494fdab7495e6f882523161cd4d83461d3c683fc966615343172",
-      "bytes": 6558
+      "sha256": "3c412dcd91e5852a2255e7ddf6a0a7f1145c5fa91c7d8638cf65d55e6dea6945",
+      "bytes": 9893
     },
     {
       "path": "docs/user-guide.md",
@@ -176,8 +176,8 @@
   "files": [
     {
       "path": "commands.md",
-      "sha256": "4899ff3b9d079642bdb1fbcceab58631d341315be8f4551ab344057a9c7419fa",
-      "bytes": 68346
+      "sha256": "25d11c0f2d1b1060b6ac59c89f5453c51d32605d04906a9afdeaff01a1698746",
+      "bytes": 68534
     },
     {
       "path": "docs/architecture.md",
@@ -241,8 +241,8 @@
     },
     {
       "path": "docs/secrets.md",
-      "sha256": "5b5493268201494fdab7495e6f882523161cd4d83461d3c683fc966615343172",
-      "bytes": 6558
+      "sha256": "3c412dcd91e5852a2255e7ddf6a0a7f1145c5fa91c7d8638cf65d55e6dea6945",
+      "bytes": 9893
     },
     {
       "path": "docs/user-guide.md",

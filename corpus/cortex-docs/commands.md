@@ -1012,7 +1012,7 @@ Usage: `cortex permissions revoke <tool>`
 
 ### cortex secrets
 
-Encrypted secrets vault: status | init | unlock | list | set NAME | get NAME | delete NAME | bind NAME ENV_VAR | unbind ENV_VAR | import-env | exec [--only A,B] -- <command…>
+Encrypted secrets vault: status | init | unlock | list | set NAME | get NAME | expire NAME <date|never> | delete NAME | bind NAME ENV_VAR | unbind ENV_VAR | import-env | exec [--only A,B] -- <command…>
 
 Usage: `cortex secrets [action] [args...] [options]`
 
@@ -1024,6 +1024,8 @@ Options:
 - `--type <type>` — set: secret type (api-key, token, password, …)
 - `--category <c>` — set: category
 - `--note <text>` — set: a note
+- `--expires <date>` — set/expire: expiry date YYYY-MM-DD, or never
+- `--remind <days>` — set/expire: remind this many days before (30, 14, 7, 3, 1), or off
 - `--reveal` — get: print the value
 - `--tool <name>` — bind/unbind: only for this tool
 - `--strip` — import-env: blank the moved keys in ~/.cortex/.env (backup kept)

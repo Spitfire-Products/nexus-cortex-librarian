@@ -682,10 +682,10 @@ function applySgrepPath(cfg, explicit) {
     if (c.semantic === false) return c;
     const own = typeof c.semantic === "object" && c.semantic ? c.semantic : {};
     const ownHint = sgrepHintOf(c);
-    const path23 = explicit ?? ownHint?.path ?? top;
-    if (!path23) return c;
+    const path24 = explicit ?? ownHint?.path ?? top;
+    if (!path24) return c;
     const from = explicit ? "option" : ownHint ? ownHint.from : topFrom;
-    return { ...c, semantic: { ...own, sgrepPath: path23, sgrepFrom: from } };
+    return { ...c, semantic: { ...own, sgrepPath: path24, sgrepFrom: from } };
   });
   return { ...cfg, corpora, ...top ? { semantic: { ...cfg.semantic, sgrepPath: top, sgrepFrom: topFrom } } : {} };
 }
@@ -994,9 +994,9 @@ function markdownLines(lines) {
     if (!touched) out.push(line2);
     else {
       if (cursor < to) addPiece(pieces, text2.slice(cursor, to));
-      const kept2 = pieces.join("");
-      if (!kept2.trim()) out.push(null);
-      else out.push((/^\s/.test(line2) ? kept2 : kept2.trimStart()).trimEnd());
+      const kept3 = pieces.join("");
+      if (!kept3.trim()) out.push(null);
+      else out.push((/^\s/.test(line2) ? kept3 : kept3.trimStart()).trimEnd());
     }
     from = to + 1;
   }
@@ -4068,9 +4068,9 @@ function scan(text2, context = {}, options = {}) {
     const t = taken[after(takenStarts, f.end - 1) - 1];
     return !!t && f.start < t[1];
   };
-  const kept2 = found.filter((f) => f.end > f.start && !meets(f) && !(f.class === "personal" && phrases.has(text2.slice(f.start, f.end).toLowerCase())));
-  if (context.librarySensitive === true && text2.length) kept2.push({ class: "sensitive", kind: "library", rule: "library.sensitive", start: 0, end: text2.length });
-  return kept2.sort((a, b) => a.start - b.start || b.end - a.end);
+  const kept3 = found.filter((f) => f.end > f.start && !meets(f) && !(f.class === "personal" && phrases.has(text2.slice(f.start, f.end).toLowerCase())));
+  if (context.librarySensitive === true && text2.length) kept3.push({ class: "sensitive", kind: "library", rule: "library.sensitive", start: 0, end: text2.length });
+  return kept3.sort((a, b) => a.start - b.start || b.end - a.end);
 }
 
 // src/redact/contents.ts
@@ -5653,9 +5653,9 @@ function scan2(text2, context = {}, options = {}) {
     const t = taken[after2(takenStarts, f.end - 1) - 1];
     return !!t && f.start < t[1];
   };
-  const kept2 = found.filter((f) => f.end > f.start && !meets(f) && !(f.class === "personal" && phrases.has(text2.slice(f.start, f.end).toLowerCase())));
-  if (context.librarySensitive === true && text2.length) kept2.push({ class: "sensitive", kind: "library", rule: "library.sensitive", start: 0, end: text2.length });
-  return kept2.sort((a, b) => a.start - b.start || b.end - a.end);
+  const kept3 = found.filter((f) => f.end > f.start && !meets(f) && !(f.class === "personal" && phrases.has(text2.slice(f.start, f.end).toLowerCase())));
+  if (context.librarySensitive === true && text2.length) kept3.push({ class: "sensitive", kind: "library", rule: "library.sensitive", start: 0, end: text2.length });
+  return kept3.sort((a, b) => a.start - b.start || b.end - a.end);
 }
 
 // src/redact/openers.ts
@@ -5783,7 +5783,7 @@ function readOpeners(text2, acted, again, clearances = [], above) {
     return lo - 1;
   };
   const all = acted.some((x) => x.f.class === "secret") ? candidates(lines, sha256(JSON.stringify([above ?? null, text2]))) : [];
-  const without = (these) => {
+  const without2 = (these) => {
     const copy = [...lines];
     const q = (w) => "q".repeat(w.length);
     for (const c of these) {
@@ -5793,7 +5793,7 @@ function readOpeners(text2, acted, again, clearances = [], above) {
     return copy.join("\n");
   };
   const gone = (these) => {
-    const other = again(without(these));
+    const other = again(without2(these));
     const own = new Set(these.map((c) => c.index));
     const out2 = /* @__PURE__ */ new Set();
     const covered = new Uint8Array(text2.length);
@@ -5856,15 +5856,15 @@ function readOpeners(text2, acted, again, clearances = [], above) {
     return { opener: c.opener, by: c.by, lifted: 0, applied: reason === void 0, ...reason ? { reason } : {} };
   });
   if (!chosen.length) return { acted: [...acted], openers, cleared, byLine };
-  const rest = again(without(chosen));
-  const kept2 = /* @__PURE__ */ new Set();
+  const rest = again(without2(chosen));
+  const kept3 = /* @__PURE__ */ new Set();
   let from = lines.length;
   const filler = fillers(lines);
   for (const c of chosen) {
     from = Math.min(from, c.index + 1);
     let n3 = c.index + 1;
     while (n3 < lines.length && filler(n3)) n3++;
-    for (let i = c.index; i <= n3; i++) kept2.add(i);
+    for (let i = c.index; i <= n3; i++) kept3.add(i);
   }
   const out = [];
   const lifted = /* @__PURE__ */ new Set();
@@ -5872,7 +5872,7 @@ function readOpeners(text2, acted, again, clearances = [], above) {
     const first = lineOf(x.f.start);
     const last = lineOf(Math.max(x.f.start, x.f.end - 1));
     let held = x.f.class !== "secret" || first < from;
-    for (let n3 = first; n3 <= last && !held; n3++) held = kept2.has(n3);
+    for (let n3 = first; n3 <= last && !held; n3++) held = kept3.has(n3);
     if (held) {
       out.push(x);
       continue;
@@ -5902,8 +5902,8 @@ var sorted = (all) => {
 };
 var reads = /* @__PURE__ */ new WeakMap();
 function readOf(document, context, policy) {
-  const { library, path: path23, folder, department, documentClass } = context;
-  const known = { ...library !== void 0 ? { library } : {}, ...path23 !== void 0 ? { path: path23 } : {}, ...folder !== void 0 ? { folder } : {}, ...department !== void 0 ? { department } : {}, ...documentClass !== void 0 ? { documentClass } : {} };
+  const { library, path: path24, folder, department, documentClass } = context;
+  const known = { ...library !== void 0 ? { library } : {}, ...path24 !== void 0 ? { path: path24 } : {}, ...folder !== void 0 ? { folder } : {}, ...department !== void 0 ? { department } : {}, ...documentClass !== void 0 ? { documentClass } : {} };
   let of = reads.get(document);
   if (!of) reads.set(document, of = /* @__PURE__ */ new WeakMap());
   let under = of.get(policy);
@@ -7006,10 +7006,10 @@ var passed = /* @__PURE__ */ new WeakMap();
 var PASSED_KEPT = 5e3;
 function alreadyMasked(g, reader, text2) {
   if (!off) {
-    let kept2 = passed.get(g.policy);
-    if (!kept2) passed.set(g.policy, kept2 = /* @__PURE__ */ new Set());
-    if (kept2.size >= PASSED_KEPT) kept2.delete(kept2.values().next().value);
-    kept2.add(cleanId(reader, text2));
+    let kept3 = passed.get(g.policy);
+    if (!kept3) passed.set(g.policy, kept3 = /* @__PURE__ */ new Set());
+    if (kept3.size >= PASSED_KEPT) kept3.delete(kept3.values().next().value);
+    kept3.add(cleanId(reader, text2));
   }
   return text2;
 }
@@ -7273,12 +7273,12 @@ function guardHit(h, g, reader, corpus, labels = () => []) {
     const hint = openAt(cited.loc).hint;
     if (openAt(h.loc).hint === h.open.hint) open = { ...open, hint: composed(g, reader, hint) };
   }
-  const kept2 = (v) => typeof v === "string" ? alreadyMasked(g, reader, v) : v && typeof v === "object" ? (Object.values(v).forEach(kept2), v) : v;
+  const kept3 = (v) => typeof v === "string" ? alreadyMasked(g, reader, v) : v && typeof v === "object" ? (Object.values(v).forEach(kept3), v) : v;
   const meta = h.meta ? guardMeta(h.meta, g, reader, labels, context, source) : void 0;
   if (meta) {
-    for (const [k, v] of Object.entries(meta)) if (k !== "provenance" && k !== "placeholders" && k !== "patternMiss") kept2(v);
+    for (const [k, v] of Object.entries(meta)) if (k !== "provenance" && k !== "placeholders" && k !== "patternMiss") kept3(v);
   }
-  return { ...h, text: kept2(m.text), heading: h.heading ? kept2(m.heading) : h.heading, ...cite !== void 0 ? { cite } : {}, ...h.loc && cited ? { loc: { ...h.loc, ...cited.loc.headingPath ? { headingPath: cited.loc.headingPath } : {} } } : {}, ...open ? { open } : {}, ...meta ? { meta } : {} };
+  return { ...h, text: kept3(m.text), heading: h.heading ? kept3(m.heading) : h.heading, ...cite !== void 0 ? { cite } : {}, ...h.loc && cited ? { loc: { ...h.loc, ...cited.loc.headingPath ? { headingPath: cited.loc.headingPath } : {} } } : {}, ...open ? { open } : {}, ...meta ? { meta } : {} };
 }
 var noticeOf = (g) => {
   const counts = g.tally.counts();
@@ -8746,9 +8746,151 @@ async function embedIndex(corpus, cfg, store, env, o = {}) {
   return out({ state: "embedded", total: entries.size, reused: keep.size - done, embedded: done, estimate, ...guarded([`${id}: embedded ${num(done)} passages (${num(keep.size - done)} reused) with ${s.model}, ${dim}-d ${s.quantize}, ${Date.now() - t0} ms`]) });
 }
 
+// src/exclude.ts
+import path16 from "node:path";
+var MAX_EXCLUDE = 500;
+function excludeProblem(v) {
+  if (v === void 0) return void 0;
+  if (!Array.isArray(v) || v.some((x) => typeof x !== "string" || x === "")) return "exclude must be an array of document paths (non-empty strings).";
+  return v.length > MAX_EXCLUDE ? `exclude may hold at most ${MAX_EXCLUDE} names.` : void 0;
+}
+var unknownLine = (unknown) => `Excluded names that match no file: ${unknown.join(", ")}.`;
+var origOf = (c) => c.loc?.src ?? c.file;
+var relIn = (roots, f) => {
+  for (const r of roots) {
+    const x = path16.relative(r, f);
+    if (!x.startsWith("..")) return x;
+  }
+  return f;
+};
+function resolveExclusion(cfg, env, names, searched, reader, g) {
+  if (!names?.length) return void 0;
+  const store = storeRoot(cfg, env);
+  const wanted = new Set(names);
+  const found = /* @__PURE__ */ new Set();
+  const memo4 = /* @__PURE__ */ new Map();
+  const shownOf = (c, files) => {
+    if (reader && hiddenLibraries(cfg, reader).has(c.id)) return [];
+    const chunks = buildIndex(c, store).chunks;
+    const mine = new Map(files.map((f) => [f, []]));
+    for (const ch of chunks) mine.get(origOf(ch))?.push(ch);
+    if (!reader) return files.filter((f) => mine.get(f).length > 0);
+    const docs = resolveMetadata(cfg, c) ? metaView(store, c.id)?.docs : void 0;
+    const probe = { get policy() {
+      return g.policy;
+    }, tally: new Tally() };
+    return files.filter((f) => {
+      const all = mine.get(f);
+      const rel = relIn(c.paths, f);
+      const meta = docs?.get(f);
+      return all.some((ch) => {
+        const above = aboveOf2(chunks, ch);
+        const context = hitContext({ corpus: c.id, rel, heading: ch.heading, ...ch.loc ? { loc: ch.loc } : {}, ...meta ? { meta } : {}, ...above === void 0 ? {} : { [ABOVE]: above }, [WHOLE]: { chunks, chunk: ch } }, c);
+        return !maskPassage(probe, reader, { heading: ch.heading, text: ch.text }, context, `exclude:${rel}:${ch.start}`).blocked;
+      });
+    });
+  };
+  const dropped = (c) => {
+    let got = memo4.get(c.id);
+    if (got) return got;
+    const copies = pdfCopyDir(store, c.id) + path16.sep;
+    const hit = /* @__PURE__ */ new Map();
+    for (const f of listFiles(c)) {
+      if (f.startsWith(copies)) continue;
+      const rel = relIn(c.paths, f);
+      const as = [rel, `${c.id}:${rel}`].filter((n3) => wanted.has(n3));
+      if (as.length) hit.set(f, as);
+    }
+    got = new Set(hit.size ? shownOf(c, [...hit.keys()]) : []);
+    memo4.set(c.id, got);
+    return got;
+  };
+  for (const c of searched) for (const f of dropped(c)) {
+    const rel = relIn(c.paths, f);
+    found.add(rel);
+    found.add(`${c.id}:${rel}`);
+  }
+  return { dropped, unknown: [...wanted].filter((n3) => !found.has(n3)) };
+}
+var kept2 = /* @__PURE__ */ new WeakMap();
+function without(chunks, drop) {
+  if (!drop?.size) return chunks;
+  const key2 = [...drop].sort().join("\0");
+  const per = kept2.get(chunks) ?? kept2.set(chunks, /* @__PURE__ */ new Map()).get(chunks);
+  const got = per.get(key2);
+  if (got) return got;
+  const rest = chunks.filter((c) => !drop.has(origOf(c)));
+  const out = rest.length === chunks.length ? chunks : rest;
+  if (per.size >= 8) per.delete(per.keys().next().value);
+  per.set(key2, out);
+  return out;
+}
+var goneFiles = (chunks, drop) => new Set(drop?.size ? [...drop, ...chunks.filter((c) => drop.has(origOf(c))).map((c) => c.file)] : []);
+function pendingWithout(cfg, env, corpus, counts, drop, isCurrent) {
+  if (!drop?.size || !counts.total) return counts;
+  const entries = readIndexFile(indexPath(storeRoot(cfg, env), corpus.id))?.files ?? {};
+  let { pending, total } = counts;
+  for (const f of drop) {
+    if (!isExtractExt(path16.extname(f))) continue;
+    total--;
+    const e = entries[f];
+    if (!e || !isCurrent(f, e)) pending--;
+  }
+  return { pending, total };
+}
+function graphWithout(g, corpus, store, chunks, drop) {
+  if (!drop?.size) return g;
+  const rels = new Set([...drop].map((f) => relIn(corpus.paths, f)));
+  const keys = chunkKeys(corpus, store, chunks);
+  const gone = new Set(chunks.flatMap((c, i) => drop.has(origOf(c)) ? [keys[i]] : []));
+  chunks.forEach((c, i) => {
+    if (!drop.has(origOf(c))) gone.delete(keys[i]);
+  });
+  const goneDocs = /* @__PURE__ */ new Set();
+  const documents = g.documents.map((d, i) => {
+    const all = [d.rel, ...d.copies ?? []];
+    const left = all.filter((r) => !rels.has(r));
+    if (left.length === all.length) return d;
+    const [first, ...others] = left;
+    if (first === void 0) {
+      goneDocs.add(i);
+      return { rel: "", title: "", ext: "" };
+    }
+    const { copies: _c, ...rest } = d;
+    void _c;
+    return { ...rest, rel: first, ext: path16.extname(first).slice(1).toLowerCase(), ...others.length ? { copies: others } : {} };
+  });
+  const entities = {};
+  const mentions = {};
+  for (const [id, e] of Object.entries(g.entities)) {
+    const before = g.mentions[id] ?? [];
+    const left = before.filter((k) => !gone.has(k));
+    const own = e.doc !== void 0 && !goneDocs.has(e.doc);
+    if (!left.length && !own && (before.length || e.doc !== void 0)) continue;
+    const { doc: _d, ...rest } = e;
+    void _d;
+    entities[id] = { ...rest, n: Math.max(left.length, e.n - (before.length - left.length)), ...own ? { doc: e.doc } : {} };
+    if (left.length) mentions[id] = left;
+  }
+  const relations = g.relations.flatMap((r) => {
+    if (!entities[r.src] || !entities[r.dst]) return [];
+    const to = new Set(g.mentions[r.dst] ?? []);
+    const lost = r.kind === "part_of" ? 0 : (g.mentions[r.src] ?? []).filter((k) => to.has(k) && gone.has(k)).length;
+    const now = lost ? { ...r, weight: Math.max(1, r.weight - lost) } : r;
+    if (!r.chunkKey || !gone.has(r.chunkKey)) return [now];
+    const other = new Set(mentions[r.dst] ?? []);
+    if (!(mentions[r.src] ?? []).some((k) => other.has(k))) return [];
+    const { chunkKey: _k, evidence: _e, ...rest } = now;
+    void _k;
+    void _e;
+    return [rest];
+  });
+  return { ...g, documents, entities, mentions, chunks: Object.fromEntries(Object.entries(g.chunks).filter(([k]) => !gone.has(k))), relations };
+}
+
 // src/retrieve.ts
 import fs12 from "node:fs";
-import path16 from "node:path";
+import path17 from "node:path";
 var headCache = /* @__PURE__ */ new Map();
 function headerMatches(file, pattern) {
   const k = file + "|" + pattern;
@@ -8787,30 +8929,46 @@ var carried = (chunks, c) => {
   return { ...above === void 0 ? {} : { [ABOVE]: above }, [WHOLE]: { chunks, chunk: c } };
 };
 function inFrontMatter(h, first) {
-  if (!first || first.loc || h.end >= first.start || !isMarkdownExt(path16.extname(h.file).toLowerCase())) return false;
+  if (!first || first.loc || h.end >= first.start || !isMarkdownExt(path17.extname(h.file).toLowerCase())) return false;
   try {
     return h.end <= frontMatterLines(fs12.readFileSync(h.file, "utf8").split(/\r?\n/));
   } catch {
     return false;
   }
 }
-var origOf = (c) => c.loc?.src ?? c.file;
+function semanticFetch(query, root, ask, left, gone, cacheDir, env, hint) {
+  if (!gone.size) return sgrepSearch(query, root, ask, cacheDir, env, hint);
+  let n3 = ask + Math.min(left, 500);
+  let all = sgrepSearch(query, root, n3, cacheDir, env, hint);
+  let rest = all.filter((h) => !gone.has(h.file));
+  while (rest.length < ask && all.length >= n3) {
+    n3 *= 2;
+    const more = sgrepSearch(query, root, n3, cacheDir, env, hint);
+    if (!more.length) break;
+    all = more;
+    rest = all.filter((h) => !gone.has(h.file));
+  }
+  return rest.slice(0, ask);
+}
+var origOf2 = (c) => c.loc?.src ?? c.file;
 var allowOf = (mo) => {
   const t = mo?.test;
-  return t ? (c) => t(mo.docs.get(origOf(c))) : void 0;
+  return t ? (c) => t(mo.docs.get(origOf2(c))) : void 0;
 };
 var metaOf = (mo, c) => {
-  const m = mo?.docs.get(origOf(c));
+  const m = mo?.docs.get(origOf2(c));
   return m ? { meta: structuredClone(m) } : {};
 };
 var RRF_K = 60;
 var SECOND_PASS_SCORE = 0.01;
-function search(corpus, query, k, storeDir, env = process.env, mo) {
+function search(corpus, query, k, storeDir, env = process.env, mo, drop) {
   const idx = buildIndex(corpus, storeDir);
-  if (!idx.chunks.length) return [];
+  const chunks = without(idx.chunks, drop);
+  if (!chunks.length) return [];
   const allow = allowOf(mo);
+  const gone = goneFiles(idx.chunks, drop);
   const LEX = Number(env["LIBRARIAN_LEX_DEPTH"] ?? poolSettings(corpus).wordDepth ?? DEFAULT_WORD_DEPTH), SEM = Number(env["LIBRARIAN_SEM_DEPTH"] ?? 8);
-  const lex = bm25For(idx.chunks, corpus).search(stripAnswerInstruction(query), LEX, allow);
+  const lex = bm25For(chunks, corpus).search(stripAnswerInstruction(query), LEX, allow);
   const score = /* @__PURE__ */ new Map();
   const LEXW = corpus.lexWeight ?? Number(env["LIBRARIAN_LEX_W"] ?? 2);
   const add = (c, rank, via, sem = 0, cover = 0) => {
@@ -8824,12 +8982,12 @@ function search(corpus, query, k, storeDir, env = process.env, mo) {
   lex.forEach((h, i) => add(h.chunk, i + 1, "bm25", 0, h.cover));
   if (corpus.semantic !== false) {
     const byFile = /* @__PURE__ */ new Map();
-    for (const c of idx.chunks) (byFile.get(c.file) ?? byFile.set(c.file, []).get(c.file)).push(c);
+    for (const c of chunks) (byFile.get(c.file) ?? byFile.set(c.file, []).get(c.file)).push(c);
     const floor = corpus.semanticMin ?? 0.3;
     const ASK = Math.max(SEM * 5, 40);
-    const mirror = path16.join(path16.dirname(indexPath(storeDir, corpus.id)), "mirror");
+    const mirror = path17.join(path17.dirname(indexPath(storeDir, corpus.id)), "mirror");
     const semRoots = fs12.existsSync(mirror) ? [...corpus.paths, mirror] : corpus.paths;
-    const semHits = semRoots.flatMap((root) => sgrepSearch(query, root, ASK, path16.join(storeDir, ".sgrep-cache"), env, sgrepHintOf(corpus)));
+    const semHits = semRoots.flatMap((root) => semanticFetch(query, root, ASK, idx.chunks.length - chunks.length, gone, path17.join(storeDir, ".sgrep-cache"), env, sgrepHintOf(corpus)));
     const semUse = allow ? semHits.filter((h) => {
       const cs = byFile.get(h.file);
       return !!cs && allow(cs.find((c) => h.start <= c.end && h.end >= c.start) ?? cs[0]);
@@ -8844,7 +9002,7 @@ function search(corpus, query, k, storeDir, env = process.env, mo) {
   const wt = (c) => {
     let m = 1;
     const file = c.file;
-    const base = path16.basename(c.loc?.src ?? file);
+    const base = path17.basename(c.loc?.src ?? file);
     for (const x of corpus.weights ?? []) {
       try {
         if (new RegExp(x.match).test(base)) {
@@ -8872,7 +9030,7 @@ function search(corpus, query, k, storeDir, env = process.env, mo) {
     heading: e.chunk.heading,
     start: e.chunk.start,
     end: e.chunk.end,
-    ...carried(idx.chunks, e.chunk),
+    ...carried(chunks, e.chunk),
     text: e.chunk.text,
     score: Math.round(e.s * 1e5) / 1e5,
     via: [...e.via],
@@ -8892,25 +9050,27 @@ function rankSemantic(hits, floor, keep) {
 }
 var relTo = (roots, f) => {
   for (const r of roots) {
-    const x = path16.relative(r, f);
+    const x = path17.relative(r, f);
     if (!x.startsWith("..")) return x;
   }
   return f;
 };
 var locFields = (corpus, storeDir, roots, loc) => ({ loc, cite: formatCite(relTo(roots, loc.src), loc), open: openAt(loc, loc.pageSource === "pdf-copy" ? pdfCopyPathFor(corpus, storeDir, loc.src) : void 0) });
-async function searchAsync(corpus, cfg, query, k, storeDir, env = process.env, ctx = { queries: /* @__PURE__ */ new Map() }, mo) {
+async function searchAsync(corpus, cfg, query, k, storeDir, env = process.env, ctx = { queries: /* @__PURE__ */ new Map() }, mo, drop) {
   const r = resolveEmbedding(cfg, corpus, env);
   const engine = engineOf(cfg, corpus);
   corpus = withPool(cfg, corpus);
-  if (r.kind === "none") return { hits: search(corpus, query, k, storeDir, env, mo) };
-  if (r.kind === "off") return { hits: search(corpus, query, k, storeDir, env, mo), ...r.killed ? { note: `Neural embeddings are switched off (LIBRARIAN_EMBEDDING=off) for ${corpus.id}; ${fallbackLabel(engine === "embedding" ? "auto" : engine, env, sgrepHintOf(corpus))}.` } : {} };
-  if (r.kind === "invalid") return { hits: search(engine === "embedding" ? { ...corpus, semantic: false } : corpus, query, k, storeDir, env, mo), note: `Neural embeddings were not used for ${corpus.id}: ${r.reason}; ${fallbackLabel(engine, env, sgrepHintOf(corpus))}.` };
+  if (r.kind === "none") return { hits: search(corpus, query, k, storeDir, env, mo, drop) };
+  if (r.kind === "off") return { hits: search(corpus, query, k, storeDir, env, mo, drop), ...r.killed ? { note: `Neural embeddings are switched off (LIBRARIAN_EMBEDDING=off) for ${corpus.id}; ${fallbackLabel(engine === "embedding" ? "auto" : engine, env, sgrepHintOf(corpus))}.` } : {} };
+  if (r.kind === "invalid") return { hits: search(engine === "embedding" ? { ...corpus, semantic: false } : corpus, query, k, storeDir, env, mo, drop), note: `Neural embeddings were not used for ${corpus.id}: ${r.reason}; ${fallbackLabel(engine, env, sgrepHintOf(corpus))}.` };
   const s = r.s;
   const idx = buildIndex(corpus, storeDir);
-  if (!idx.chunks.length) return { hits: [] };
+  const chunks = without(idx.chunks, drop);
+  if (!chunks.length) return { hits: [] };
   const allow = allowOf(mo);
+  const gone = goneFiles(idx.chunks, drop);
   const LEX = Number(env["LIBRARIAN_LEX_DEPTH"] ?? poolSettings(corpus).wordDepth ?? DEFAULT_WORD_DEPTH), SEM = Number(env["LIBRARIAN_SEM_DEPTH"] ?? 8);
-  const lex = bm25For(idx.chunks, corpus).search(stripAnswerInstruction(query), LEX, allow);
+  const lex = bm25For(chunks, corpus).search(stripAnswerInstruction(query), LEX, allow);
   const score = /* @__PURE__ */ new Map();
   const LEXW = corpus.lexWeight ?? Number(env["LIBRARIAN_LEX_W"] ?? 2);
   const add = (c, rank, via, o = {}) => {
@@ -8924,18 +9084,18 @@ async function searchAsync(corpus, cfg, query, k, storeDir, env = process.env, c
     score.set(c.id, e);
   };
   lex.forEach((h, i) => add(h.chunk, i + 1, "bm25", { cover: h.cover }));
-  const neural = engine === "sgrep" ? null : await neuralHits(corpus, s, query, idx.chunks, storeDir, env, ctx, env["LIBRARIAN_SEM_DEPTH"] !== void 0 ? SEM : s.depth, allow);
+  const neural = engine === "sgrep" ? null : await neuralHits(corpus, s, query, chunks, storeDir, env, ctx, env["LIBRARIAN_SEM_DEPTH"] !== void 0 ? SEM : s.depth, allow);
   if (neural?.outcome.state === "ok") neural.hits.filter((h) => !h.fill).forEach((h, i) => add(h.chunk, i + 1, "semantic", { nsem: h.score }));
-  const second = !lex.length && neural?.outcome.state === "ok" && neural.hits.length ? bm25For(idx.chunks, corpus).search(stripAnswerInstruction(query), LEX, allow, s.wordsFloor) : [];
+  const second = !lex.length && neural?.outcome.state === "ok" && neural.hits.length ? bm25For(chunks, corpus).search(stripAnswerInstruction(query), LEX, allow, s.wordsFloor) : [];
   const useSgrep = s.engine === "both" || s.engine === "auto" && neural?.outcome.state !== "ok";
   if (useSgrep) {
     const byFile = /* @__PURE__ */ new Map();
-    for (const c of idx.chunks) (byFile.get(c.file) ?? byFile.set(c.file, []).get(c.file)).push(c);
+    for (const c of chunks) (byFile.get(c.file) ?? byFile.set(c.file, []).get(c.file)).push(c);
     const floor = corpus.semanticMin ?? 0.3;
     const ASK = Math.max(SEM * 5, 40);
-    const mirror = path16.join(path16.dirname(indexPath(storeDir, corpus.id)), "mirror");
+    const mirror = path17.join(path17.dirname(indexPath(storeDir, corpus.id)), "mirror");
     const semRoots = fs12.existsSync(mirror) ? [...corpus.paths, mirror] : corpus.paths;
-    const semHits = semRoots.flatMap((root) => sgrepSearch(query, root, ASK, path16.join(storeDir, ".sgrep-cache"), env, sgrepHintOf(corpus)));
+    const semHits = semRoots.flatMap((root) => semanticFetch(query, root, ASK, idx.chunks.length - chunks.length, gone, path17.join(storeDir, ".sgrep-cache"), env, sgrepHintOf(corpus)));
     const semUse = allow ? semHits.filter((h) => {
       const cs = byFile.get(h.file);
       return !!cs && allow(cs.find((c) => h.start <= c.end && h.end >= c.start) ?? cs[0]);
@@ -8950,7 +9110,7 @@ async function searchAsync(corpus, cfg, query, k, storeDir, env = process.env, c
   const wt = (c) => {
     let m = 1;
     const file = c.file;
-    const base = path16.basename(c.loc?.src ?? file);
+    const base = path17.basename(c.loc?.src ?? file);
     for (const x of corpus.weights ?? []) {
       try {
         if (new RegExp(x.match).test(base)) {
@@ -8974,7 +9134,7 @@ async function searchAsync(corpus, cfg, query, k, storeDir, env = process.env, c
   const sims = cfg.rerank?.blendBy === "similarity" && neural?.outcome.state === "ok" ? new Map(neural.hits.map((h) => [h.chunk.id, h.score])) : null;
   const toHit = (e, i) => ({
     ...sims ? { [SIMILARITY]: sims.get(e.chunk.id) ?? 0 } : {},
-    ...carried(idx.chunks, e.chunk),
+    ...carried(chunks, e.chunk),
     n: i + 1,
     corpus: corpus.id,
     file: e.chunk.loc?.src ?? e.chunk.file,
@@ -9046,7 +9206,7 @@ async function loadRerankFacts(l, o = {}) {
 }
 
 // src/rerank.ts
-import path17 from "node:path";
+import path18 from "node:path";
 var DEFAULT_RERANK_TOP_N = 24;
 var DEFAULT_RERANK_BLEND = 0.5;
 var DEFAULT_RERANK_MAX_CHARS = 2e3;
@@ -9101,16 +9261,16 @@ function resolveLocal(b, searched) {
   if (typeof b.model !== "string" || !b.model.trim()) return bad2('model is required for the "local" provider (a name for the model, shown in the reports, for example "ms-marco-MiniLM-L-12-v2")');
   if (b.model.length > 200) return bad2("model must be a text of at most 200 characters");
   if (typeof b.modelDir !== "string" || !b.modelDir.trim()) return bad2('modelDir is required for the "local" provider (the absolute folder that holds the model file and tokenizer.json)');
-  if (!path17.isAbsolute(b.modelDir)) return bad2("modelDir must be an absolute path");
-  if (b.runtimeDir !== void 0 && (typeof b.runtimeDir !== "string" || !path17.isAbsolute(b.runtimeDir))) return bad2("runtimeDir must be an absolute path (a folder whose node_modules holds onnxruntime-node)");
-  if (b.modelFile !== void 0 && (typeof b.modelFile !== "string" || !b.modelFile.trim() || b.modelFile !== path17.basename(b.modelFile) || b.modelFile.includes("\\"))) return bad2("modelFile must be a file name inside modelDir, without a folder");
+  if (!path18.isAbsolute(b.modelDir)) return bad2("modelDir must be an absolute path");
+  if (b.runtimeDir !== void 0 && (typeof b.runtimeDir !== "string" || !path18.isAbsolute(b.runtimeDir))) return bad2("runtimeDir must be an absolute path (a folder whose node_modules holds onnxruntime-node)");
+  if (b.modelFile !== void 0 && (typeof b.modelFile !== "string" || !b.modelFile.trim() || b.modelFile !== path18.basename(b.modelFile) || b.modelFile.includes("\\"))) return bad2("modelFile must be a file name inside modelDir, without a folder");
   if (b.threads !== void 0 && !isInt4(b.threads, 1, 64)) return bad2("threads must be a whole number between 1 and 64");
   if (b.maxTokens !== void 0 && !isInt4(b.maxTokens, 16, 512)) return bad2("maxTokens must be a whole number between 16 and 512");
   const common = commonProblem(b);
   if (common) return bad2(common);
   const ds = documentSlotsOf(b, searched, b.topN ?? DEFAULT_LOCAL_RERANK_TOP_N);
   if ("problem" in ds) return bad2(ds.problem);
-  const local = { modelDir: path17.resolve(b.modelDir), modelFile: b.modelFile ?? DEFAULT_LOCAL_RERANK_MODEL_FILE, ...b.runtimeDir ? { runtimeDir: path17.resolve(b.runtimeDir) } : {}, threads: b.threads ?? DEFAULT_LOCAL_RERANK_THREADS, maxTokens: b.maxTokens ?? DEFAULT_LOCAL_RERANK_MAX_TOKENS };
+  const local = { modelDir: path18.resolve(b.modelDir), modelFile: b.modelFile ?? DEFAULT_LOCAL_RERANK_MODEL_FILE, ...b.runtimeDir ? { runtimeDir: path18.resolve(b.runtimeDir) } : {}, threads: b.threads ?? DEFAULT_LOCAL_RERANK_THREADS, maxTokens: b.maxTokens ?? DEFAULT_LOCAL_RERANK_MAX_TOKENS };
   return { kind: "on", s: { provider: "local", local, baseUrl: "", host: LOCAL_RERANK_HOST, private: true, model: b.model.trim(), topN: b.topN ?? DEFAULT_LOCAL_RERANK_TOP_N, blend: b.blend ?? DEFAULT_RERANK_BLEND, maxChars: b.maxChars ?? DEFAULT_RERANK_MAX_CHARS, timeoutMs: b.timeoutMs ?? DEFAULT_LOCAL_RERANK_TIMEOUT_MS, documentSlots: ds.slots, ...orderSettings(b) } };
 }
 var MODEL_PATH = /^@?[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/;
@@ -9372,15 +9532,15 @@ function arrangeWindow(order, pool, k, keep = RERANK_FUSED_KEEP) {
 var cut = (pool, k) => pool.slice(0, k).map((h, i) => ({ ...h, n: i + 1 }));
 var fusedKept = (reason, state, hits, k, note, fix) => ({ hits: cut(hits, k), info: { state, order: "fused", reason, ...fix ? { fix } : {} }, ...note ? { note } : {} });
 function reduceReranked(reduce, ordered, window, k, keep) {
-  const kept2 = reduce(ordered);
+  const kept3 = reduce(ordered);
   const take = /* @__PURE__ */ new Set();
   const claim = (is) => {
-    const i = kept2.findIndex((h, at) => !take.has(at) && is(h));
+    const i = kept3.findIndex((h, at) => !take.has(at) && is(h));
     if (i >= 0) take.add(i);
   };
   for (const p of reduce(window).slice(0, Math.max(0, Math.min(keep, Math.floor(k / 2))))) claim((h) => h.corpus === p.corpus && (h.rel === p.rel || h.alsoIn?.includes(p.rel) === true));
-  for (let i = 0; i < kept2.length && take.size < k; i++) take.add(i);
-  return kept2.filter((_, i) => take.has(i));
+  for (let i = 0; i < kept3.length && take.size < k; i++) take.add(i);
+  return kept3.filter((_, i) => take.has(i));
 }
 function documentWindow(all, listed, owed, reduce, topN, slots) {
   const left = Math.max(0, topN - listed);
@@ -9392,18 +9552,18 @@ function documentWindow(all, listed, owed, reduce, topN, slots) {
   let covered = 0;
   if (slots > 0) {
     const list3 = all.slice(0, listed);
-    const kept2 = reduce(list3);
+    const kept3 = reduce(list3);
     const file = (h, rel = h.rel) => `${h.corpus}\0${rel}`;
     const passage = (h) => `${file(h)}\0${h.start}\0${h.end}`;
     const sameAs = /* @__PURE__ */ new Map();
-    for (const h of kept2) for (const rel of h.alsoIn ?? []) sameAs.set(file(h, rel), file(h));
+    for (const h of kept3) for (const rel of h.alsoIn ?? []) sameAs.set(file(h, rel), file(h));
     const documentOf = (h) => sameAs.get(file(h)) ?? file(h);
     const at = /* @__PURE__ */ new Map();
     list3.forEach((h, i) => {
       if (!at.has(passage(h))) at.set(passage(h), i);
     });
     const best = /* @__PURE__ */ new Map();
-    for (const h of kept2) {
+    for (const h of kept3) {
       if (best.size >= slots) break;
       const i = at.get(passage(h));
       if (i !== void 0 && !best.has(documentOf(h))) best.set(documentOf(h), i);
@@ -9574,12 +9734,12 @@ function formatRerank(r) {
 // src/graphStore.ts
 import { randomBytes as randomBytes2 } from "node:crypto";
 import fs13 from "node:fs";
-import path18 from "node:path";
-var graphDir = (storeDir, corpusId) => path18.dirname(indexPath(storeDir, corpusId));
-var graphPath = (storeDir, corpusId) => path18.join(graphDir(storeDir, corpusId), GRAPH_FILE);
-var graphDocsPath = (storeDir, corpusId) => path18.join(graphDir(storeDir, corpusId), GRAPH_DOCS_FILE);
+import path19 from "node:path";
+var graphDir = (storeDir, corpusId) => path19.dirname(indexPath(storeDir, corpusId));
+var graphPath = (storeDir, corpusId) => path19.join(graphDir(storeDir, corpusId), GRAPH_FILE);
+var graphDocsPath = (storeDir, corpusId) => path19.join(graphDir(storeDir, corpusId), GRAPH_DOCS_FILE);
 function writeJsonAtomic(file, value) {
-  fs13.mkdirSync(path18.dirname(file), { recursive: true, mode: 448 });
+  fs13.mkdirSync(path19.dirname(file), { recursive: true, mode: 448 });
   const tmp = `${file}.${process.pid}.${randomBytes2(3).toString("hex")}.tmp`;
   try {
     fs13.writeFileSync(tmp, JSON.stringify(value), { mode: 384 });
@@ -9635,7 +9795,7 @@ function forgetGraph(storeDir, corpusId) {
 }
 
 // src/graphQuery.ts
-import path19 from "node:path";
+import path20 from "node:path";
 
 // src/graphShield.ts
 import { createHmac, randomBytes as randomBytes3 } from "node:crypto";
@@ -10392,9 +10552,9 @@ var docOf = (L, di, shared) => {
 function documentsNamed(L, q) {
   const clean = q.trim().replace(/\\/g, "/");
   if (!clean) return [];
-  const tries = [path19.posix.normalize(clean.replace(/^\.\//, ""))];
-  if (path19.posix.isAbsolute(clean)) for (const root of L.c.paths) {
-    const r = path19.posix.normalize(String(root).replace(/\\/g, "/")).replace(/\/+$/, "");
+  const tries = [path20.posix.normalize(clean.replace(/^\.\//, ""))];
+  if (path20.posix.isAbsolute(clean)) for (const root of L.c.paths) {
+    const r = path20.posix.normalize(String(root).replace(/\\/g, "/")).replace(/\/+$/, "");
     if (r && clean.toLowerCase().startsWith(r.toLowerCase() + "/")) tries.push(clean.slice(r.length + 1));
   }
   for (const t of tries) {
@@ -10466,7 +10626,7 @@ function keyLookup(c, store, chunks) {
   lookupMemo.set(chunks, m);
   return m;
 }
-function graphForHits(cfg, store, env, hits, searched, viewer) {
+function graphForHits(cfg, store, env, hits, searched, viewer, excluding) {
   const libs = graphLibraries(cfg, env, cfg.corpora.filter((c) => searched.includes(c.id)));
   if (!libs.length) return null;
   const nodes = [];
@@ -10474,7 +10634,7 @@ function graphForHits(cfg, store, env, hits, searched, viewer) {
   const related = [];
   const notes = [];
   for (const { c, key: key2 } of libs) {
-    const g = loadGraphFile(store, c.id);
+    let g = loadGraphFile(store, c.id);
     const n3 = stateNote(c, g, key2);
     if (n3) notes.push(n3);
     if (!g) continue;
@@ -10486,6 +10646,7 @@ function graphForHits(cfg, store, env, hits, searched, viewer) {
     } catch {
       continue;
     }
+    g = graphWithout(g, c, store, idx.chunks, excluding?.dropped(c));
     const lookup = keyLookup(c, store, idx.chunks);
     const keys = /* @__PURE__ */ new Set();
     const L = prepare(c, g);
@@ -10751,7 +10912,7 @@ function parseMetaFlags(flags) {
 
 // src/library.ts
 import fs14 from "node:fs";
-import path20 from "node:path";
+import path21 from "node:path";
 function openToReader(cfg, ids, reader) {
   return reader?.point === "agent" ? ids.filter((id) => cfg.corpora.find((c) => c.id === id)?.sensitive !== true) : [...ids];
 }
@@ -10766,12 +10927,12 @@ var canon3 = (p) => {
   try {
     return fs14.realpathSync(p);
   } catch {
-    return path20.resolve(p);
+    return path21.resolve(p);
   }
 };
 function isInside(outer, inner) {
-  const rel = path20.relative(outer, inner);
-  return rel === "" || !rel.startsWith("..") && !path20.isAbsolute(rel);
+  const rel = path21.relative(outer, inner);
+  return rel === "" || !rel.startsWith("..") && !path21.isAbsolute(rel);
 }
 function resolveScope(cfg, cwd = process.cwd(), all = false) {
   if (cfg.allowedCorpora) return { corpora: cfg.corpora, reason: "all" };
@@ -10809,7 +10970,7 @@ var WEAK_COVER = 0.9;
 var BETTER_MARGIN = 0.15;
 var BETTER_MIN_COVER = 0.6;
 var ALSO_MIN_COVER = 0.9;
-function betterElsewhere(cfg, store, env, query, hits, plan) {
+function betterElsewhere(cfg, store, env, query, hits, plan, excluding) {
   if (plan.reason === "corpus") return null;
   const top = hits.reduce((m, h) => Math.max(m, h.cover), 0);
   const weak = top < WEAK_COVER;
@@ -10821,7 +10982,7 @@ function betterElsewhere(cfg, store, env, query, hits, plan) {
     if (!weak && !c.builtin) continue;
     let h;
     try {
-      h = search({ ...c, semantic: false }, query, 3, store, env)[0];
+      h = search({ ...c, semantic: false }, query, 3, store, env, void 0, excluding?.dropped(c))[0];
     } catch {
       continue;
     }
@@ -10851,12 +11012,12 @@ function openLibrary(cfg = loadConfig(), env = process.env, lo = {}) {
       const mo = metaFor(c, opts.meta);
       if (mo === "left-out") continue;
       const p = withPool(cfg, c);
-      merged.push(...search(opts.lexical ? { ...p, semantic: false } : p, query, handOn(p, k, take), store, env, mo));
+      merged.push(...search(opts.lexical ? { ...p, semantic: false } : p, query, handOn(p, k, take), store, env, mo, opts.excluding?.dropped(c)));
     }
     const ranked = merged.sort((a, b) => b.score - a.score);
     const sorted2 = opts.refine ? opts.refine(ranked) : ranked;
-    const kept2 = opts.perFile ? sorted2.filter((h, i) => sorted2.slice(0, i).filter((x) => x.file === h.file).length < opts.perFile) : sorted2;
-    const found = kept2.slice(0, k).map((h, i) => ({ ...h, n: i + 1 }));
+    const kept3 = opts.perFile ? sorted2.filter((h, i) => sorted2.slice(0, i).filter((x) => x.file === h.file).length < opts.perFile) : sorted2;
+    const found = kept3.slice(0, k).map((h, i) => ({ ...h, n: i + 1 }));
     return opts.reader ? shownTo(cfg, found, opts.guarding ?? guarding(env, opts.cwd), opts.reader) : found;
   };
   const searchAsync2 = async (query, opts = {}) => {
@@ -10884,7 +11045,7 @@ function openLibrary(cfg = loadConfig(), env = process.env, lo = {}) {
       }
       if (opts.meta && mo && mo.docs.size === 0) unread.push(c.id);
       const p = withPool(cfg, c);
-      const r = await searchAsync(opts.lexical ? { ...p, semantic: false } : p, cfg, query, handOn(p, k, take), store, env, ctx, mo);
+      const r = await searchAsync(opts.lexical ? { ...p, semantic: false } : p, cfg, query, handOn(p, k, take), store, env, ctx, mo, opts.excluding?.dropped(c));
       merged.push(...r.hits);
       if (r.extra) extras.push(...r.extra);
       if (r.note) notes.push(r.note);
@@ -10894,9 +11055,9 @@ function openLibrary(cfg = loadConfig(), env = process.env, lo = {}) {
     const ranked = merged.sort((a, b) => b.score - a.score);
     const sorted2 = opts.refine ? opts.refine(ranked) : ranked;
     const perFileCut = (list3) => opts.perFile ? list3.filter((h, i) => list3.slice(0, i).filter((x) => x.file === h.file).length < opts.perFile) : list3;
-    const kept2 = perFileCut(sorted2);
-    if (rr.kind === "none") return out({ hits: kept2.slice(0, k).map((h, i) => ({ ...h, n: i + 1 })), ...notes.length ? { note: notes.join(" ") } : {} });
-    const rk = await rerankHits(rr, query, kept2, k, { env, guarding: g, ...opts.refine ? { perDocument: { candidates: perFileCut(ranked), reduce: opts.refine } } : {}, ...opts.lexical ? { lexical: true } : {}, ...extras.length ? { extra: extras.sort((a, b) => b.score - a.score) } : {}, ...lo.rerankFetch ? { fetchFn: lo.rerankFetch } : {}, ...lo.local ? { local: lo.local } : {} });
+    const kept3 = perFileCut(sorted2);
+    if (rr.kind === "none") return out({ hits: kept3.slice(0, k).map((h, i) => ({ ...h, n: i + 1 })), ...notes.length ? { note: notes.join(" ") } : {} });
+    const rk = await rerankHits(rr, query, kept3, k, { env, guarding: g, ...opts.refine ? { perDocument: { candidates: perFileCut(ranked), reduce: opts.refine } } : {}, ...opts.lexical ? { lexical: true } : {}, ...extras.length ? { extra: extras.sort((a, b) => b.score - a.score) } : {}, ...lo.rerankFetch ? { fetchFn: lo.rerankFetch } : {}, ...lo.local ? { local: lo.local } : {} });
     if (rk.note) notes.push(rk.note);
     return out({ hits: rk.hits, ...notes.length ? { note: notes.join(" ") } : {}, rerank: rk.info });
   };
@@ -10909,16 +11070,25 @@ function openLibrary(cfg = loadConfig(), env = process.env, lo = {}) {
     },
     search: search2,
     searchAsync: searchAsync2,
-    graph: (hits, plan, viewer) => graphForHits(cfg, store, env, hits, plan.searched.map((e) => e.id), viewer),
+    graph: (hits, plan, viewer, excluding) => graphForHits(cfg, store, env, hits, plan.searched.map((e) => e.id), viewer, excluding),
+    exclusion: (names, opts = {}) => resolveExclusion(cfg, env, names, pick(opts), opts.reader, opts.guarding ?? guarding(env, opts.cwd)),
     entity: (ref, only, viewer) => entityOf(cfg, store, env, ref, only, viewer),
     related: (target, only, viewer) => relatedOf(cfg, store, env, target, only, viewer),
     plan: (opts = {}) => planSearch(cfg, opts),
-    better: (query, hits, plan) => betterElsewhere(cfg, store, env, query, hits, plan),
-    pending: (plan) => plan.searched.flatMap((p) => {
+    better: (query, hits, plan, excluding) => betterElsewhere(cfg, store, env, query, hits, plan, excluding),
+    pending: (plan, excluding) => plan.searched.flatMap((p) => {
       const c = cfg.corpora.find((x) => x.id === p.id);
       if (!c) return [];
       const idx = buildIndex(c, store);
-      return idx.pending > 0 ? [{ corpus: c.id, pending: idx.pending, total: idx.extractTotal }] : [];
+      const n3 = pendingWithout(cfg, env, c, { pending: idx.pending, total: idx.extractTotal }, excluding?.dropped(c), (f, e) => {
+        try {
+          const st = fs14.statSync(f);
+          return st.mtimeMs === e.mtimeMs && st.size === e.size;
+        } catch {
+          return false;
+        }
+      });
+      return n3.pending > 0 ? [{ corpus: c.id, ...n3 }] : [];
     }),
     // (0.13.0) a caller that names no `k` gets `answer.passages` passages; without that setting nothing changes
     ask: async (query, o) => {
@@ -10929,7 +11099,7 @@ function openLibrary(cfg = loadConfig(), env = process.env, lo = {}) {
       const found = await searchAsync2(query, { ...opts, guarding: g });
       const hits = reader ? shownTo(cfg, found.hits, g, reader) : found.hits;
       const plan = planSearch(cfg, opts);
-      let better = betterElsewhere(cfg, store, env, query, found.hits, plan);
+      let better = betterElsewhere(cfg, store, env, query, found.hits, plan, opts.excluding);
       if (better && !openToReader(cfg, [better.corpus], reader).length) better = null;
       const sens = plan.searched.some((p) => cfg.corpora.find((c) => c.id === p.id)?.sensitive === true);
       const blocked = sens && cfg.answer?.provider === "openai-compatible" && !isPrivateEndpoint(cfg.answer.baseUrl);
@@ -10960,9 +11130,9 @@ ${src}` : ""}`;
 }
 
 // src/perDocument.ts
-import path21 from "node:path";
+import path22 from "node:path";
 var docStem = (rel) => {
-  const x = path21.extname(rel);
+  const x = path22.extname(rel);
   return x ? rel.slice(0, -x.length) : rel;
 };
 var stemOf = docStem;
@@ -10974,7 +11144,7 @@ function refineBy(mode, perDocument) {
     const primary = /* @__PURE__ */ new Map();
     const taken = /* @__PURE__ */ new Map();
     const siblings = /* @__PURE__ */ new Map();
-    const kept2 = [];
+    const kept3 = [];
     for (const h of hits) {
       const key2 = `${h.corpus}\0${byStem ? stemOf(h.rel) : h.rel}`;
       const first = primary.get(key2) ?? (primary.set(key2, h.rel), h.rel);
@@ -10987,9 +11157,9 @@ function refineBy(mode, perDocument) {
       const c = taken.get(key2) ?? 0;
       if (c >= n3) continue;
       taken.set(key2, c + 1);
-      kept2.push({ h, key: key2 });
+      kept3.push({ h, key: key2 });
     }
-    return kept2.map(({ h, key: key2 }) => {
+    return kept3.map(({ h, key: key2 }) => {
       const also = siblings.get(key2);
       return also?.length ? { ...h, alsoIn: [...also] } : h;
     });
@@ -10999,7 +11169,7 @@ var poolFor = (k, perDocument) => Math.min(Math.max(k, 1) * 3 * Math.max(1, perD
 
 // src/graphBuild.ts
 import crypto6 from "node:crypto";
-import path22 from "node:path";
+import path23 from "node:path";
 var TOPIC_KIND = "topic";
 var DOC_KIND = "document";
 var TERM_KIND = "term";
@@ -11135,9 +11305,9 @@ function mergeGraph(corpus, docs, textOf, s, meta) {
       t = decodeURIComponent(t);
     } catch {
     }
-    const joined = t.startsWith("/") ? t.slice(1) : path22.posix.join(path22.posix.dirname(fromRel), t);
-    const norm = path22.posix.normalize(joined);
-    if (norm.startsWith("../") || norm === ".." || path22.posix.isAbsolute(norm)) return void 0;
+    const joined = t.startsWith("/") ? t.slice(1) : path23.posix.join(path23.posix.dirname(fromRel), t);
+    const norm = path23.posix.normalize(joined);
+    if (norm.startsWith("../") || norm === ".." || path23.posix.isAbsolute(norm)) return void 0;
     const lc = norm.toLowerCase();
     return relIndex.get(lc) ?? relIndex.get(lc.replace(/\.[^./]+$/, "")) ?? relIndex.get(lc + ".md");
   };
@@ -11225,21 +11395,21 @@ function mergeGraph(corpus, docs, textOf, s, meta) {
     };
     const topicFor = (path0, rep, nh) => {
       if (!s.topics) return void 0;
-      const kept3 = [];
+      const kept4 = [];
       for (const h of path0) {
         const n3 = cleanName(joinSpaced(h));
-        if (n3 && !looksLikePerson(n3) && !isRunningLine(n3) && !rep.has(foldText(n3)) && numberOf(n3, nh) === void 0) kept3.push(n3);
+        if (n3 && !looksLikePerson(n3) && !isRunningLine(n3) && !rep.has(foldText(n3)) && numberOf(n3, nh) === void 0) kept4.push(n3);
       }
-      if (!kept3.length) return void 0;
-      const pkey = kept3.join("");
+      if (!kept4.length) return void 0;
+      const pkey = kept4.join("");
       const got = topicIdByPath.get(pkey);
       if (got) return got;
-      const id = `${corpus}:${TOPIC_KIND}:${slug(primary.rel.replace(/\.[^.]+$/, "") + " " + kept3.join(" ")) || "u-" + sha1(primary.rel, pkey).slice(0, 10)}`;
-      const e = getEnt(TOPIC_KIND, kept3[kept3.length - 1], id);
+      const id = `${corpus}:${TOPIC_KIND}:${slug(primary.rel.replace(/\.[^.]+$/, "") + " " + kept4.join(" ")) || "u-" + sha1(primary.rel, pkey).slice(0, 10)}`;
+      const e = getEnt(TOPIC_KIND, kept4[kept4.length - 1], id);
       topicIdByPath.set(pkey, e.id);
-      const parent = kept3.length > 1 ? topicFor(kept3.slice(0, -1), rep, nh) : own;
+      const parent = kept4.length > 1 ? topicFor(kept4.slice(0, -1), rep, nh) : own;
       if (parent) addRel("part_of", e.id, parent, "", "", gi, 0);
-      const num2 = /^(?:section\s+|clause\s+)?(\d{1,3}(?:\.\d{1,3}){0,4})[.)]?\s/i.exec(kept3[kept3.length - 1]);
+      const num2 = /^(?:section\s+|clause\s+)?(\d{1,3}(?:\.\d{1,3}){0,4})[.)]?\s/i.exec(kept4[kept4.length - 1]);
       if (num2 && !numbering.has(num2[1])) numbering.set(num2[1], e.id);
       return e.id;
     };
@@ -11325,9 +11495,9 @@ function mergeGraph(corpus, docs, textOf, s, meta) {
     keepEnts = keepEnts.sort((a, b) => rank(b) - rank(a) || b.n - a.n || (a.id < b.id ? -1 : 1)).slice(0, s.maxEntities);
     dropped.entities = { kept: keepEnts.length, total: ents.size };
   }
-  const kept2 = new Set(keepEnts.map((e) => e.id));
+  const kept3 = new Set(keepEnts.map((e) => e.id));
   keepEnts.sort((a, b) => a.id < b.id ? -1 : 1);
-  let relList = [...rels.values()].filter((r) => kept2.has(r.src) && kept2.has(r.dst));
+  let relList = [...rels.values()].filter((r) => kept3.has(r.src) && kept3.has(r.dst));
   if (relList.length > s.maxRelations) {
     const prio = (k) => k === "references" ? 2 : k === "part_of" ? 1 : 0;
     const total = relList.length;
@@ -11763,6 +11933,8 @@ export {
   probeNeural,
   rateLimitLine,
   embedIndex,
+  excludeProblem,
+  unknownLine,
   search,
   relTo,
   searchAsync,
@@ -11823,4 +11995,4 @@ export {
   formatEntityResult,
   formatRelatedResult
 };
-//# sourceMappingURL=chunk-CSJ4SGPC.js.map
+//# sourceMappingURL=chunk-QIXA45G5.js.map

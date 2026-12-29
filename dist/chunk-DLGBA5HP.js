@@ -6,14 +6,14 @@ import {
   metaFieldsOf,
   oneHitPerDocument,
   verifyAdopt
-} from "./chunk-MWVJVN6H.js";
+} from "./chunk-3PFDHUJM.js";
 import {
   LibraryBusyError,
   SetupError,
   isReadOnly,
   refreshCorpus,
   withLibraryLock
-} from "./chunk-ZC5LXT7X.js";
+} from "./chunk-H7L7Z77C.js";
 import {
   DEFAULT_LOAD_TIMEOUT_MS,
   LibrarianError,
@@ -22,6 +22,7 @@ import {
   coldWaitOf,
   configFiles,
   embedIndex,
+  excludeProblem,
   getLocalEmbedder,
   graphActive,
   guardDocuments,
@@ -51,7 +52,7 @@ import {
   unknownCorpusError,
   validateMetaFilter,
   vectorCompat
-} from "./chunk-CSJ4SGPC.js";
+} from "./chunk-QIXA45G5.js";
 import {
   resolveMetadata
 } from "./chunk-GWO4SI2K.js";
@@ -169,6 +170,11 @@ function parseOptions(o) {
     const m = f["meta"];
     if (m !== void 0) out.meta = m;
   }
+  if (r["exclude"] !== void 0) {
+    const why = excludeProblem(r["exclude"]);
+    if (why) throw invalid(why);
+    out.exclude = [...r["exclude"]];
+  }
   if (out.corpus !== void 0 && out.corpora !== void 0) throw invalid("give corpus or filter.corpora, not both.");
   return out;
 }
@@ -280,13 +286,14 @@ function createLibrarian(opts = {}) {
       const scope = scopeOf(p);
       const plan = lib.plan(scope);
       const meta = metaOf(scoped, plan.searched.map((e) => e.id), p);
-      const found = await lib.searchAsync(q, engine(p, scope, meta));
-      let better = p.lexical ? null : lib.better(q, found.hits, plan);
+      const excluding = lib.exclusion(p.exclude, { ...scope, ...opts.reader ? { reader: opts.reader } : {} });
+      const found = await lib.searchAsync(q, { ...engine(p, scope, meta), excluding });
+      let better = p.lexical ? null : lib.better(q, found.hits, plan, excluding);
       const searched = plan.searched.map((e) => e.id);
       const open = openToReader(scoped, searched, opts.reader);
       if (better && !openToReader(scoped, [better.corpus], opts.reader).length) better = null;
-      const gv = lib.graph(found.hits, { ...plan, searched: plan.searched.filter((e) => open.includes(e.id)) }, viewer());
-      return { query, hits: (p.allCopies ? found.hits : oneHitPerDocument(found.hits, scoped, env)).map(toHit), searched, notSearched: plan.notSearched.map((e) => e.id), ...found.note ? { note: found.note } : {}, ...found.rerank ? { rerank: { ...found.rerank } } : {}, ...found.redaction ? { redaction: found.redaction } : {}, ...toNotExtracted(lib.pending(plan)), ...better ? { better: { corpus: better.corpus, file: better.rel } } : {}, ...gv ? { graph: gv.graph, related: gv.related, ...gv.note ? { graphNote: gv.note } : {} } : {} };
+      const gv = lib.graph(found.hits, { ...plan, searched: plan.searched.filter((e) => open.includes(e.id)) }, viewer(), excluding);
+      return { query, hits: (p.allCopies ? found.hits : oneHitPerDocument(found.hits, scoped, env)).map(toHit), searched, notSearched: plan.notSearched.map((e) => e.id), ...found.note ? { note: found.note } : {}, ...found.rerank ? { rerank: { ...found.rerank } } : {}, ...found.redaction ? { redaction: found.redaction } : {}, ...toNotExtracted(lib.pending(plan, excluding)), ...better ? { better: { corpus: better.corpus, file: better.rel } } : {}, ...excluding?.unknown.length ? { excludedUnknown: [...excluding.unknown] } : {}, ...gv ? { graph: gv.graph, related: gv.related, ...gv.note ? { graphNote: gv.note } : {} } : {} };
     }),
     answer: (query, o) => guard(async () => {
       const q = checkQuery(query);
@@ -298,12 +305,13 @@ function createLibrarian(opts = {}) {
       const meta = metaOf(scoped, lib.plan(scope).searched.map((e) => e.id), p);
       const reads = answerReads(scoped.answer);
       if (p.k === void 0 && reads.passagesSet) p.k = reads.passages;
-      const r = await lib.ask(q, engine(p, scope, meta));
+      const excluding = lib.exclusion(p.exclude, { ...scope, ...opts.reader ? { reader: opts.reader } : {} });
+      const r = await lib.ask(q, { ...engine(p, scope, meta), excluding });
       const open = openToReader(scoped, r.plan.searched.map((e) => e.id), opts.reader);
-      const gv = lib.graph(r.hits, { ...r.plan, searched: r.plan.searched.filter((e) => open.includes(e.id)) }, viewer());
+      const gv = lib.graph(r.hits, { ...r.plan, searched: r.plan.searched.filter((e) => open.includes(e.id)) }, viewer(), excluding);
       const searched = r.plan.searched.map((e) => e.id);
       const sources = r.answer.sources.map(toSource);
-      return { query, answer: { text: r.answer.text, mode: r.answer.mode, sources: r.answer.sources.map(toSource), ...r.answer.note ? { note: r.answer.note } : {} }, sources, hits: r.hits.map(toHit), searched, notSearched: r.plan.notSearched.map((e) => e.id), ...toNotExtracted(lib.pending(r.plan)), ...r.better ? { better: { corpus: r.better.corpus, file: r.better.rel } } : {}, ...r.note ? { note: r.note } : {}, ...r.rerank ? { rerank: { ...r.rerank } } : {}, ...r.redaction ? { redaction: r.redaction } : {}, ...gv ? { graph: gv.graph, related: gv.related, ...gv.note ? { graphNote: gv.note } : {} } : {} };
+      return { query, answer: { text: r.answer.text, mode: r.answer.mode, sources: r.answer.sources.map(toSource), ...r.answer.note ? { note: r.answer.note } : {} }, sources, hits: r.hits.map(toHit), searched, notSearched: r.plan.notSearched.map((e) => e.id), ...toNotExtracted(lib.pending(r.plan, excluding)), ...r.better ? { better: { corpus: r.better.corpus, file: r.better.rel } } : {}, ...excluding?.unknown.length ? { excludedUnknown: [...excluding.unknown] } : {}, ...r.note ? { note: r.note } : {}, ...r.rerank ? { rerank: { ...r.rerank } } : {}, ...r.redaction ? { redaction: r.redaction } : {}, ...gv ? { graph: gv.graph, related: gv.related, ...gv.note ? { graphNote: gv.note } : {} } : {} };
     }),
     open: (hit) => guardSync(() => {
       if (typeof hit !== "object" || hit === null) throw invalid("open() needs a hit returned by search().");
@@ -482,4 +490,4 @@ export {
   CONTRACT_VERSION,
   createLibrarian
 };
-//# sourceMappingURL=chunk-VNVGEXWE.js.map
+//# sourceMappingURL=chunk-DLGBA5HP.js.map

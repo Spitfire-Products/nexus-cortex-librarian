@@ -10,6 +10,7 @@
  *  Routes (JSON): GET / (the search page), GET /health (no key: only that it runs, the version and the contract version), GET /v1/libraries, GET /v1/status (the level summary of the key's own libraries), GET|POST /v1/search, GET|POST /v1/answer, GET /v1/open?hit=<token> (README: "Serve it over HTTP").
  *  With a `graph` block configured (and only then): search and answer also carry `graph` and `related`, and GET /v1/entity/<id> returns one entity of a library the key may read (a library the key may not read has no entities: 404, as for an id that never existed).
  *  Nothing that leaves the server names a path on the server: hits carry the path INSIDE the library (`rel`) and the citation; `open` is a token the server issued for a hit of a library the same key may read, never a path. */
+import { excludeProblem } from '../exclude.js';
 import crypto from 'node:crypto';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -121,7 +122,7 @@ const asFlag = (v: unknown, what: string): boolean => {
   throw bad('invalid_argument', `${what} must be true or false.`);
 };
 
-interface Params { query: string; library?: string; k?: number; dedupe?: 'none' | 'document' | 'stem'; perDocument?: number; allCopies?: boolean; lexical: boolean; answer: boolean; extractive: boolean; hosted: boolean }
+interface Params { query: string; library?: string; k?: number; dedupe?: 'none' | 'document' | 'stem'; perDocument?: number; allCopies?: boolean; lexical: boolean; answer: boolean; extractive: boolean; hosted: boolean; exclude?: string[] }
 function parseParams(src: Record<string, unknown>, limits: HttpLimits, wantAnswer: boolean): Params {
   const first = (...names: string[]): unknown => { for (const n of names) if (src[n] !== undefined) return src[n]; return undefined; };
   const q = first('query', 'q', 'question');
@@ -135,6 +136,7 @@ function parseParams(src: Record<string, unknown>, limits: HttpLimits, wantAnswe
   if (src['allCopies'] !== undefined) p.allCopies = asFlag(src['allCopies'], 'allCopies');
   if (src['lexical'] !== undefined) p.lexical = asFlag(src['lexical'], 'lexical');
   if (!wantAnswer && src['answer'] !== undefined) p.answer = asFlag(src['answer'], 'answer');
+  if (src['exclude'] !== undefined) { const why = excludeProblem(src['exclude']); if (why) throw bad('invalid_argument', why); p.exclude = src['exclude'] as string[]; }
   if (src['mode'] !== undefined) { if (src['mode'] !== 'auto' && src['mode'] !== 'extractive') throw bad('invalid_argument', "mode must be 'auto' (the library's configuration decides, as on the command line) or 'extractive' (never ask a model)."); p.extractive = src['mode'] === 'extractive'; }
   if (src['shape'] !== undefined) { if (src['shape'] !== 'hosted') throw bad('invalid_argument', "shape must be 'hosted' or absent."); p.hosted = true; }
   return p;
@@ -200,16 +202,16 @@ export function createHttpServer(o: HttpServerOptions): LibrarianHttpServer {
   const graphFields = (r: { graph?: unknown; related?: unknown; graphNote?: string }): Record<string, unknown> => (r.graph ? { graph: r.graph, related: r.related ?? [], ...(r.graphNote ? { graphNote: r.graphNote } : {}) } : {});
   const doSearch = async (key: AuthKey, p: Params, withAnswer: boolean): Promise<Record<string, unknown>> => {
     const t0 = now(); const { lib, cfg } = librarianFor(key, p.extractive);
-    const opts: LibrarianSearchOptions = { ...(p.k ? { k: p.k } : {}), ...(p.library ? { corpus: p.library } : {}), ...(p.dedupe ? { dedupe: p.dedupe } : {}), ...(p.perDocument ? { perDocument: p.perDocument } : {}), ...(p.allCopies ? { allCopies: true } : {}), ...(p.lexical ? { lexical: true } : {}) };
+    const opts: LibrarianSearchOptions = { ...(p.k ? { k: p.k } : {}), ...(p.library ? { corpus: p.library } : {}), ...(p.dedupe ? { dedupe: p.dedupe } : {}), ...(p.perDocument ? { perDocument: p.perDocument } : {}), ...(p.allCopies ? { allCopies: true } : {}), ...(p.lexical ? { lexical: true } : {}), ...(p.exclude ? { exclude: p.exclude } : {}) };
     const common = { query: p.query, library: p.library ?? null, corpus: p.library ?? null, corpora: [...key.libraries] };
     if (!withAnswer) {
       const r: SearchResult = await lib.search(p.query, opts); const hits = r.hits.map((h) => shapeHit(h, lib, key, cfg));
-      return { ...common, searched: r.searched, hits, ...(p.hosted ? { results: hits.map(hostedResult) } : {}), ...notes(r, cfg), ...graphFields(r), took: now() - t0 };
+      return { ...common, searched: r.searched, hits, ...(p.hosted ? { results: hits.map(hostedResult) } : {}), ...(r.excludedUnknown ? { excludedUnknown: r.excludedUnknown } : {}), ...notes(r, cfg), ...graphFields(r), took: now() - t0 };
     }
     const r: AnswerResult = await lib.answer(p.query, opts); const hits = r.hits.map((h) => shapeHit(h, lib, key, cfg)); const tokenOf = (n: number): unknown => (hits[n - 1]?.['open'] as { token?: string } | undefined)?.token;
     const sources = r.sources.map((s) => ({ n: s.n, rel: s.rel, heading: s.heading, start: s.start, end: s.end, cite: s.cite, ...(s.loc ? { loc: locOf(s.loc) } : {}), ...(tokenOf(s.n) ? { open: { token: tokenOf(s.n) } } : {}) }));
     const answer = { text: r.answer.text, mode: r.answer.mode, ...(r.answer.mode === 'model' && cfg.answer?.model ? { model: cfg.answer.model } : {}), sources, ...(r.answer.note ? { note: scrub(r.answer.note, cfg) } : {}) };
-    return { ...common, searched: r.searched, hits, answer, ...(p.hosted ? { results: hits.map(hostedResult) } : {}), ...notes(r, cfg), ...graphFields(r), took: now() - t0 };
+    return { ...common, searched: r.searched, hits, answer, ...(p.hosted ? { results: hits.map(hostedResult) } : {}), ...(r.excludedUnknown ? { excludedUnknown: r.excludedUnknown } : {}), ...notes(r, cfg), ...graphFields(r), took: now() - t0 };
   };
 
   const hostOk = (req: http.IncomingMessage): boolean => {
@@ -281,6 +283,7 @@ export function createHttpServer(o: HttpServerOptions): LibrarianHttpServer {
         return send(200, { library: e.library, rel: e.rel, cite: e.cite, heading: e.heading, ...(e.headingPath ? { headingPath: e.headingPath } : {}), start: e.start, end: e.end, ...(e.page !== undefined ? { page: e.page } : {}), ...(e.pageEnd !== undefined ? { pageEnd: e.pageEnd } : {}), ...(e.sheet !== undefined ? { sheet: e.sheet } : {}), ...(e.range !== undefined ? { range: e.range } : {}), hint: e.hint, text: e.text });
       }
       if (entityId !== undefined) {
+        if (params.has('exclude')) throw bad('invalid_argument', 'This route does not take exclude.');
         let id = ''; try { id = decodeURIComponent(entityId); } catch { return send(404, NO_ENTITY); }
         if (!id || id.length > 300 || /[\u0000-\u001f\u007f]/.test(id)) return send(404, NO_ENTITY);
         const r = await librarianFor(key).lib.entity(id);   // (through the key's own allow-list: an entity of another library does not exist for it)
@@ -289,8 +292,10 @@ export function createHttpServer(o: HttpServerOptions): LibrarianHttpServer {
       }
       // /v1/search and /v1/answer: the parameters come from the query string (GET) or a JSON body (POST)
       let src: Record<string, unknown>;
-      if (method === 'GET') src = Object.fromEntries(params.entries());
+      // (`exclude` is a list: a GET repeats the parameter, a POST holds it in its body; one in the address of a POST would be dropped, so it is refused)
+      if (method === 'GET') src = { ...Object.fromEntries(params.entries()), ...(params.has('exclude') ? { exclude: params.getAll('exclude') } : {}) };
       else {
+        if (params.has('exclude')) throw bad('invalid_argument', 'Send exclude in the JSON body of a POST.');
         const type = String(req.headers['content-type'] ?? '').split(';')[0]!.trim().toLowerCase();
         if (type !== 'application/json') throw new HttpError(415, 'unsupported_media_type', 'Send the request as application/json.');
         const raw = await readBody(req, limits.bodyBytes); let j: unknown; try { j = JSON.parse(raw.toString('utf8')); } catch { throw bad('invalid_json', 'The body is not valid JSON.'); }

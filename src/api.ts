@@ -22,6 +22,7 @@ import { isInside, openLibrary, openToReader } from './library.js';
 import { guardDocuments, guarding, type Reader, type Viewer } from './redaction.js';
 import type { RedactionNotice } from './redact/index.js';
 import { poolFor, refineBy } from './perDocument.js';
+import { excludeProblem } from './exclude.js';
 import { oneHitPerDocument } from './copies.js';
 import type { Hit } from './retrieve.js';
 import type { RerankInfo } from './rerank.js';
@@ -124,6 +125,7 @@ export interface SearchResult {
   /** present only when document files in the searched libraries are not extracted yet (their text cannot be found until `refresh`) */ notExtracted?: NotExtracted[];
   /** present only when something was masked or withheld by the redaction policy: counts by class and kind and one sentence, never a value */ redaction?: RedactionNotice;
   /** present only when a library that was not read matches the question clearly better: `{ corpus, file }` */ better?: { corpus: string; file: string };
+  /** (0.15.1) present only when `exclude` held names that match no file of the libraries searched of which the reader is shown at least one passage */ excludedUnknown?: string[];
   /** present only when a searched library has a `graph` block that is not switched off: the small graph of the things named in the passages (nodes found in a passage have `hit: true`) */ graph?: { nodes: GraphNode[]; edges: GraphEdge[] };
   /** present only with `graph`: the other documents that share the most things with the passages, best first (at most 8) */ related?: RelatedDoc[];
   /** present only with `graph`, and only when a searched library has a block but no usable graph yet (not made, or made by other rules): what to do */ graphNote?: string;
@@ -179,6 +181,8 @@ export interface AnswerResult {
   note?: string;
   /** only when a top-level `rerank` block is configured (see `SearchResult.rerank`) */
   rerank?: RerankInfo;
+  /** (0.15.1) see `SearchResult.excludedUnknown` */
+  excludedUnknown?: string[];
   /** only when a searched library has a `graph` block (see `SearchResult.graph`); the answer is written from the passages alone, the graph is never part of it */
   graph?: { nodes: GraphNode[]; edges: GraphEdge[] };
   /** only with `graph` (see `SearchResult.related`) */ related?: RelatedDoc[];
@@ -328,6 +332,8 @@ export interface LibrarianSearchOptions {
   /** What to do with several passages of one document (or of twin files of one document). `none` (default): nothing, the result is the ranked passages as they are. `document`: keep only the best passage of each original file. `stem`: keep only the best passage of each file-name stem within a library, so `Manual.docx` and `Manual.pdf` count once; the siblings that were folded are named in the kept hit's `alsoIn`. Applied after ranking (with a reranker that answers: after it, to the reranked order; 0.13.2) and before the cut to `k`, over a wider candidate list (up to three times `k`, at most 60 per library; the retrieval itself offers about 20 per library). */ dedupe?: 'none' | 'document' | 'stem';
   /** How many passages of ONE document to keep (a whole number, 1 to 20). With `dedupe` set the default is 1 (the best passage of each document, as before); without `dedupe` and without `perDocument` nothing is limited. `perDocument: 3` keeps up to the 3 best passages of each original file, still best first and in score order across documents. With `dedupe: 'stem'` a document is the file-name stem within a library: `Manual.docx` and `Manual.pdf` count ONCE, the copy of the best passage is the one whose passages are kept (up to `perDocument` of them), the twin is folded away and named in `alsoIn` of each kept hit. Every hit carries `docKey`: hits with the same `corpus` and `docKey` are from one document. The candidate list is widened to `perDocument` times the usual (up to three times `k`, at most 60 per library; the retrieval itself offers about 20 per library, so a small `k` with a large `perDocument` may return fewer passages than asked). */ perDocument?: number;
   /** narrow the search; give `corpus` OR `filter.corpora`, not both. `corpora`: search only these libraries (each must be visible, else `unknown_corpus`); `[]` searches nothing. `meta`: only passages of documents whose metadata matches, for example `{ revision: 'B', status: ['effective', 'in_review'], effective_date: { from: '2025-01-01' } }` (a value is compared after the normalisation the stored value went through; a list means any of them; every field given must match; a library with no `metadata` block cannot match and is named in `note`; a field name that no visible library reads is `invalid_argument`). */ filter?: { corpora?: readonly string[]; meta?: MetaFilter };
+  /** (0.15.1) documents to leave out of THIS call, at most 500: each is a path as the results give it (`rel` / `docKey`), or `<library id>:<path>`; a path without an id names that path in every library searched. The call behaves as if those files were not in the library. Twin files (`X.docx` / `X.pdf`) are left out only when each is named. A name matches a file only when the reader is shown at least one passage of it; every other name (no such file, a withheld one, one with no passage) is listed in `excludedUnknown`; it is not an error. */
+  exclude?: readonly string[];
 }
 
 /** Options of `documents()`. */
@@ -427,7 +433,7 @@ function checkQuery(q: unknown): string {
   if (q.length > MAX_QUERY) throw invalid(`query must be at most ${MAX_QUERY} characters.`);
   return q;
 }
-interface Parsed { k?: number; corpus?: string; lexical: boolean; all: boolean; corpora?: string[]; dedupe: 'none' | 'document' | 'stem'; perDocument?: number; meta?: unknown; allCopies?: true }
+interface Parsed { k?: number; corpus?: string; lexical: boolean; all: boolean; corpora?: string[]; dedupe: 'none' | 'document' | 'stem'; perDocument?: number; meta?: unknown; allCopies?: true; exclude?: string[] }
 function parseOptions(o: unknown): Parsed {
   if (o === undefined) return { lexical: false, all: false, dedupe: 'none' };
   if (typeof o !== 'object' || o === null || Array.isArray(o)) throw invalid('options must be an object.');
@@ -445,6 +451,7 @@ function parseOptions(o: unknown): Parsed {
     if (c !== undefined) { if (!Array.isArray(c) || c.some((x) => typeof x !== 'string')) throw invalid('filter.corpora must be an array of library ids.'); out.corpora = [...(c as string[])]; }
     const m = (f as Record<string, unknown>)['meta']; if (m !== undefined) out.meta = m;   // (checked against the libraries' fields in `search`, which knows them)
   }
+  if (r['exclude'] !== undefined) { const why = excludeProblem(r['exclude']); if (why) throw invalid(why); out.exclude = [...(r['exclude'] as string[])]; }
   if (out.corpus !== undefined && out.corpora !== undefined) throw invalid('give corpus or filter.corpora, not both.');
   return out;
 }
@@ -538,20 +545,22 @@ export function createLibrarian(opts: LibrarianOptions = {}): Librarian {
     search: (query, o) => guard(async () => {
       const q = checkQuery(query); const p = parseOptions(o); const cfg = current(); const scoped = target(cfg, p);
       const lib = openLibrary(scoped, env, lo()); const scope = scopeOf(p); const plan = lib.plan(scope); const meta = metaOf(scoped, plan.searched.map((e) => e.id), p);
-      const found = await lib.searchAsync(q, engine(p, scope, meta));
-      let better = p.lexical ? null : lib.better(q, found.hits, plan); const searched = plan.searched.map((e) => e.id); const open = openToReader(scoped, searched, opts.reader);
+      const excluding = lib.exclusion(p.exclude, { ...scope, ...(opts.reader ? { reader: opts.reader } : {}) });
+      const found = await lib.searchAsync(q, { ...engine(p, scope, meta), excluding });
+      let better = p.lexical ? null : lib.better(q, found.hits, plan, excluding); const searched = plan.searched.map((e) => e.id); const open = openToReader(scoped, searched, opts.reader);
       if (better && !openToReader(scoped, [better.corpus], opts.reader).length) better = null;
-      const gv = lib.graph(found.hits, { ...plan, searched: plan.searched.filter((e) => open.includes(e.id)) }, viewer());   // (null without a usable `graph` block: no graph field at all)
-      return { query, hits: (p.allCopies ? found.hits : oneHitPerDocument(found.hits, scoped, env)).map(toHit), searched, notSearched: plan.notSearched.map((e) => e.id), ...(found.note ? { note: found.note } : {}), ...(found.rerank ? { rerank: { ...found.rerank } } : {}), ...(found.redaction ? { redaction: found.redaction } : {}), ...toNotExtracted(lib.pending(plan)), ...(better ? { better: { corpus: better.corpus, file: better.rel } } : {}), ...(gv ? { graph: gv.graph, related: gv.related, ...(gv.note ? { graphNote: gv.note } : {}) } : {}) };
+      const gv = lib.graph(found.hits, { ...plan, searched: plan.searched.filter((e) => open.includes(e.id)) }, viewer(), excluding);   // (null without a usable `graph` block: no graph field at all)
+      return { query, hits: (p.allCopies ? found.hits : oneHitPerDocument(found.hits, scoped, env)).map(toHit), searched, notSearched: plan.notSearched.map((e) => e.id), ...(found.note ? { note: found.note } : {}), ...(found.rerank ? { rerank: { ...found.rerank } } : {}), ...(found.redaction ? { redaction: found.redaction } : {}), ...toNotExtracted(lib.pending(plan, excluding)), ...(better ? { better: { corpus: better.corpus, file: better.rel } } : {}), ...(excluding?.unknown.length ? { excludedUnknown: [...excluding.unknown] } : {}), ...(gv ? { graph: gv.graph, related: gv.related, ...(gv.note ? { graphNote: gv.note } : {}) } : {}) };
     }),
 
     answer: (query, o) => guard(async () => {
       const q = checkQuery(query); const p = parseOptions(o); const cfg = current(); const scoped = target(cfg, p);
       const lib = openLibrary(scoped, env, lo()); const scope = scopeOf(p); const meta = metaOf(scoped, lib.plan(scope).searched.map((e) => e.id), p);
       const reads = answerReads(scoped.answer); if (p.k === undefined && reads.passagesSet) p.k = reads.passages;   // (before `engine`: a dedupe widens its candidate list by the number of passages kept)
-      const r = await lib.ask(q, engine(p, scope, meta)); const open = openToReader(scoped, r.plan.searched.map((e) => e.id), opts.reader); const gv = lib.graph(r.hits, { ...r.plan, searched: r.plan.searched.filter((e) => open.includes(e.id)) }, viewer());
+      const excluding = lib.exclusion(p.exclude, { ...scope, ...(opts.reader ? { reader: opts.reader } : {}) });
+      const r = await lib.ask(q, { ...engine(p, scope, meta), excluding }); const open = openToReader(scoped, r.plan.searched.map((e) => e.id), opts.reader); const gv = lib.graph(r.hits, { ...r.plan, searched: r.plan.searched.filter((e) => open.includes(e.id)) }, viewer(), excluding);
       const searched = r.plan.searched.map((e) => e.id); const sources = r.answer.sources.map(toSource);
-      return { query, answer: { text: r.answer.text, mode: r.answer.mode, sources: r.answer.sources.map(toSource), ...(r.answer.note ? { note: r.answer.note } : {}) }, sources, hits: r.hits.map(toHit), searched, notSearched: r.plan.notSearched.map((e) => e.id), ...toNotExtracted(lib.pending(r.plan)), ...(r.better ? { better: { corpus: r.better.corpus, file: r.better.rel } } : {}), ...(r.note ? { note: r.note } : {}), ...(r.rerank ? { rerank: { ...r.rerank } } : {}), ...(r.redaction ? { redaction: r.redaction } : {}), ...(gv ? { graph: gv.graph, related: gv.related, ...(gv.note ? { graphNote: gv.note } : {}) } : {}) };
+      return { query, answer: { text: r.answer.text, mode: r.answer.mode, sources: r.answer.sources.map(toSource), ...(r.answer.note ? { note: r.answer.note } : {}) }, sources, hits: r.hits.map(toHit), searched, notSearched: r.plan.notSearched.map((e) => e.id), ...toNotExtracted(lib.pending(r.plan, excluding)), ...(r.better ? { better: { corpus: r.better.corpus, file: r.better.rel } } : {}), ...(excluding?.unknown.length ? { excludedUnknown: [...excluding.unknown] } : {}), ...(r.note ? { note: r.note } : {}), ...(r.rerank ? { rerank: { ...r.rerank } } : {}), ...(r.redaction ? { redaction: r.redaction } : {}), ...(gv ? { graph: gv.graph, related: gv.related, ...(gv.note ? { graphNote: gv.note } : {}) } : {}) };
     }),
 
     open: (hit) => guardSync((): OpenTarget => {

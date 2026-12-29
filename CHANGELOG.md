@@ -2,6 +2,17 @@
 
 Releases before 0.12.1 are described in the README, one section per version.
 
+## 0.15.1
+
+**`exclude`: leave named documents out of one call.** `search()` and `answer()` take `exclude: [...]` (command line: `search` / `ask` with `--exclude <path>`, repeatable, or `--exclude-from <file>`, both in `--help`; HTTP: `exclude` on `/v1/search` and `/v1/answer`, an array in a `POST` body or a repeated `GET` parameter; MCP: an `exclude` array on `corpus_search` and `corpus_answer`), for example for revisions your own records know to be superseded.
+
+- A document is named by its path as the results give it (`rel`), or `<library id>:<path>`. A path without an id names that path in every library searched. At most 500 names.
+- The call behaves as if those files were not in the library: they are left out before ranking, so they are not retrieved, cited, listed in `alsoIn` / `copies` or sent to an answer model or reranker, and they use up none of `k` or `perDocument`. A file left out is not counted as waiting for extraction (one with no passage yet is not left out: see the next point), and the entity graph of the result does not draw from their passages. A twin (`X.pdf` beside `X.docx`) is left out only when it is named too.
+- A name matches a file only when the reader of the call is shown at least one passage of it. Every other name (no such file, a file withheld from the reader, a file with no passage: scanned, unreadable, empty, a document file not yet indexed or changed since it was) is listed once in `excludedUnknown`, all alike; it is not an error.
+- `--exclude-from` trims each line and skips empty lines and lines starting with `#`.
+- Without `exclude`, or with an empty list, results are as before. The input schemas of `corpus_search` and `corpus_answer` gain the one optional property: a host that pins them must take the new schemas.
+- **Known:** `entity` and `related` do not take `exclude` (the HTTP entity route refuses a request that carries it). A name or alias the entity graph learned only from a left-out file can remain on an entity that other files mention.
+
 ## 0.15.0
 
 For a program that shows documents on its own pages. All of it is off unless asked for; README: "Pages of your own".

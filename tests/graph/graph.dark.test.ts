@@ -21,10 +21,11 @@ import { withoutPolicy } from '../redaction/withoutPolicy.js';
 
 const pkg = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 // 2026-12-22: MCP SDK 1.32.x adds execution.taskSupport, $schema and additionalProperties:false to every tool; the hashes below include them.
-export const PINNED: Record<string, string> = {
+export // 0.15.1: corpus_search and corpus_answer gained one optional input, `exclude`; without that property the two schemas hash as before.
+const PINNED: Record<string, string> = {
   corpus_list: '1126f7f2fee21fab9539ce70489ceba52130e7cfe84e7aa6f5ef2cf649c12fa8',
-  corpus_search: '1653e4bb660b066429c88fda601a8ea2b63adb374c7581ad590a1fbaaf1cf974',
-  corpus_answer: 'f8de98c93d2a2b85ae03bedddc0b00238fb3ed8e7f6b1fcc54b3673ad3c6ed42',
+  corpus_search: '13ebf6b8014c81868f413b752bb894d5fb12edb976ad5660a560e3aeffba59ad',
+  corpus_answer: '413269710c49010f08d50d677de829bb6a91650b6392b8d4745d9c340e387b1a',
 };
 const canon = (x: unknown): unknown => (Array.isArray(x) ? x.map(canon) : x && typeof x === 'object' ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, canon((x as Record<string, unknown>)[k])])) : x);
 const hash = (x: unknown): string => crypto.createHash('sha256').update(JSON.stringify(canon(x))).digest('hex');

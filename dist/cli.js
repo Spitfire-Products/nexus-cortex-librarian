@@ -23,7 +23,7 @@ import {
   oneHitPerDocument,
   verifyAdopt,
   visionHelp
-} from "./chunk-MWVJVN6H.js";
+} from "./chunk-3PFDHUJM.js";
 import {
   LibraryBusyError,
   SetupError,
@@ -49,7 +49,7 @@ import {
   scopeNote,
   setCorpusScope,
   withLibraryLock
-} from "./chunk-ZC5LXT7X.js";
+} from "./chunk-H7L7Z77C.js";
 import "./chunk-3X6XY3NN.js";
 import {
   DEFAULT_LOAD_TIMEOUT_MS,
@@ -62,6 +62,7 @@ import {
   describePlan,
   embedIndex,
   engineOf,
+  excludeProblem,
   fallbackLabel,
   forReader,
   formatEntityResult,
@@ -95,10 +96,11 @@ import {
   resolveGraph,
   sgrepHintOf,
   storeRoot,
+  unknownLine,
   validateMetaFilter,
   withheldSentence,
   withoutFolders
-} from "./chunk-CSJ4SGPC.js";
+} from "./chunk-QIXA45G5.js";
 import "./chunk-RRHMZRWC.js";
 import "./chunk-GWO4SI2K.js";
 import "./chunk-DX5GXZY6.js";
@@ -111,6 +113,7 @@ import "./chunk-KMMJQDIJ.js";
 import "./chunk-3SYJYB7Y.js";
 
 // src/cli.ts
+import fs from "node:fs";
 var args = process.argv.slice(2);
 var cmd = args[0];
 if (cmd === "--version" || cmd === "-v" || cmd === "version") {
@@ -122,7 +125,7 @@ if (cmd === "documents" && (args.includes("--help") || args.includes("-h"))) {
   process.exit(0);
 }
 if (cmd === "serve" || cmd === "key") {
-  const { runHttpCommand } = await import("./command-Q6XWVZFL.js");
+  const { runHttpCommand } = await import("./command-TKF6W5MV.js");
   process.exit(await runHttpCommand(args));
 }
 if (cmd === void 0 || args.includes("--help") || args.includes("-h") || cmd === "help") {
@@ -135,7 +138,7 @@ var flag = (n) => {
   return i >= 0 ? args[i + 1] : void 0;
 };
 var has = (n) => args.includes(n);
-var VALUE_FLAGS = ["--corpus", "-k", "--per-file", "--per-document", "--dedupe", "--id", "--title", "--ext", "--exclude", "--meta", "--sort", "--reader"];
+var VALUE_FLAGS = ["--corpus", "-k", "--per-file", "--per-document", "--dedupe", "--id", "--title", "--ext", "--exclude", "--exclude-from", "--meta", "--sort", "--reader"];
 var positional = args.slice(1).filter((a, i, all2) => !a.startsWith("-") && !VALUE_FLAGS.includes(all2[i - 1] ?? ""));
 var local = { coldWaitMs: coldWaitFromEnv() };
 var readerOptions = args.flatMap((a, i) => /^-{1,2}reader/i.test(a) ? [a === "--reader" ? args[i + 1] ?? "" : a.startsWith("--reader=") ? a.slice("--reader=".length) : null] : []);
@@ -180,6 +183,33 @@ if (perDocument !== void 0 && (!Number.isInteger(perDocument) || perDocument < 1
   console.error("nexus-librarian: --per-document needs a whole number of at least 1, and --dedupe is none, document or stem");
   process.exit(2);
 }
+var excluded = () => {
+  const stop = (message, code = 2) => {
+    console.error(`nexus-librarian: ${message}`);
+    return process.exit(code);
+  };
+  const names = [];
+  args.forEach((a, i) => {
+    if (a.startsWith("--exclude=") || a.startsWith("--exclude-from=")) stop(`write ${a.slice(0, a.indexOf("="))} and its value as two words`);
+    if (a !== "--exclude" && a !== "--exclude-from") return;
+    const v = args[i + 1];
+    if (v === void 0 || v === "" || v.startsWith("--")) stop(`${a} needs a value`);
+    if (a === "--exclude") {
+      names.push(v);
+      return;
+    }
+    let text = "";
+    try {
+      text = fs.readFileSync(v, "utf8");
+    } catch {
+      stop(`--exclude-from: cannot read ${v}`, 3);
+    }
+    names.push(...text.replace(/^\uFEFF/, "").split(/\r?\n/).map((l) => l.trim()).filter((l) => l !== "" && !l.startsWith("#")));
+  });
+  const why = excludeProblem(names);
+  if (why) stop(why);
+  return names;
+};
 var all = has("--all");
 var metaFlags = args.flatMap((a, i) => a === "--meta" && args[i + 1] !== void 0 ? [args[i + 1]] : []);
 var metaFilter = (ids) => {
@@ -393,20 +423,22 @@ try {
       const plan = lib.plan({ ...corpus ? { corpus } : {}, ...all ? { all } : {} });
       const meta = metaFilter(plan.searched.map((e) => e.id));
       const refine = refineBy(dedupe, perDocument);
-      const found = await lib.searchAsync(q, { ...corpus ? { corpus } : {}, k, ...perFile ? { perFile } : {}, ...all ? { all } : {}, ...meta ? { meta } : {}, ...refine ? { pool: poolFor(k, perDocument), refine } : {}, reader });
+      const excluding = lib.exclusion(excluded(), { ...corpus ? { corpus } : {}, ...all ? { all } : {}, reader });
+      const found = await lib.searchAsync(q, { excluding, ...corpus ? { corpus } : {}, k, ...perFile ? { perFile } : {}, ...all ? { all } : {}, ...meta ? { meta } : {}, ...refine ? { pool: poolFor(k, perDocument), refine } : {}, reader });
       const hits = found.hits;
-      let better = lib.better(q, hits, plan);
+      let better = lib.better(q, hits, plan, excluding);
       if (better && !openToReader(lib.cfg, [better.corpus], reader).length) better = null;
-      const pend = lib.pending(plan);
+      const pend = lib.pending(plan, excluding);
       const open = openToReader(lib.cfg, plan.searched.map((e) => e.id), reader);
-      const gv = graphOn ? lib.graph(hits, { ...plan, searched: plan.searched.filter((e) => open.includes(e.id)) }, { g: shield, reader }) : null;
+      const gv = graphOn ? lib.graph(hits, { ...plan, searched: plan.searched.filter((e) => open.includes(e.id)) }, { g: shield, reader }, excluding) : null;
       const shown = has("--all-copies") ? hits : oneHitPerDocument(hits, lib.cfg);
       const printed = printedHits(shown);
-      console.log(has("--json") ? JSON.stringify(redactStrings({ hits: refine ? shown.map((h) => ({ ...h, docKey: h.rel })) : shown, ...planJson(plan, hidden), ...pend.length ? { notExtracted: pend } : {}, ...better ? { better: { corpus: better.corpus, file: better.rel } } : {}, ...found.note ? { note: found.note } : {}, ...found.rerank ? { rerank: found.rerank } : {}, ...found.redaction ? { redaction: found.redaction } : {}, ...gv ? { graph: gv.graph, related: gv.related, ...gv.note ? { graphNote: gv.note } : {} } : {} }, shield, reader), null, 2) : safeText(`${shown.map((h, i) => `[${h.n}] ${printed.cites[i]}  (${h.score}, ${h.via.join("+")}${h.rerankScore !== void 0 ? `, rerank ${h.rerankScore}` : ""})
+      console.log(has("--json") ? JSON.stringify(redactStrings({ hits: refine ? shown.map((h) => ({ ...h, docKey: h.rel })) : shown, ...planJson(plan, hidden), ...pend.length ? { notExtracted: pend } : {}, ...better ? { better: { corpus: better.corpus, file: better.rel } } : {}, ...excluding?.unknown.length ? { excludedUnknown: excluding.unknown } : {}, ...found.note ? { note: found.note } : {}, ...found.rerank ? { rerank: found.rerank } : {}, ...found.redaction ? { redaction: found.redaction } : {}, ...gv ? { graph: gv.graph, related: gv.related, ...gv.note ? { graphNote: gv.note } : {} } : {} }, shield, reader), null, 2) : safeText(`${shown.map((h, i) => `[${h.n}] ${printed.cites[i]}  (${h.score}, ${h.via.join("+")}${h.rerankScore !== void 0 ? `, rerank ${h.rerankScore}` : ""})
     ${printed.lines[i]}${h.copies?.length ? `
     same document, not listed again: ${h.copies.join(", ")}` : ""}`).join("\n") || (found.redaction?.blocked ? withheldSentence(shield) : "No matches.")}
 
-${describePlan(plan, "cli", better, pend).join("\n")}${found.note ? `
+${describePlan(plan, "cli", better, pend).join("\n")}${excluding?.unknown.length ? `
+${unknownLine(excluding.unknown)}` : ""}${found.note ? `
 ${found.note}` : ""}${found.rerank?.state === "ok" ? `
 Ordered by the reranker blended with the ${found.rerank.blendBy === "similarity" ? "meaning similarity" : "fused order"} (blend ${found.rerank.blend}; the first ${found.rerank.candidates} passages were reranked).` : ""}${found.redaction ? `
 ${found.redaction.sentence}` : ""}${gv ? `
@@ -421,14 +453,16 @@ ${formatGraphView(gv).join("\n")}` : ""}`, printed.parts));
       const refine = refineBy(dedupe, perDocument);
       const reads = answerReads(lib.cfg.answer);
       const askK = flag("-k") !== void 0 ? k : reads.passagesSet ? reads.passages : 6;
-      const r = await lib.ask(q, { ...corpus ? { corpus } : {}, ...flag("-k") !== void 0 ? { k } : {}, ...all ? { all } : {}, ...refine ? { pool: poolFor(askK, perDocument), refine } : {}, reader });
+      const excluding = lib.exclusion(excluded(), { ...corpus ? { corpus } : {}, ...all ? { all } : {}, reader });
+      const r = await lib.ask(q, { excluding, ...corpus ? { corpus } : {}, ...flag("-k") !== void 0 ? { k } : {}, ...all ? { all } : {}, ...refine ? { pool: poolFor(askK, perDocument), refine } : {}, reader });
       const open = openToReader(lib.cfg, r.plan.searched.map((e) => e.id), reader);
-      const gv = graphOn ? lib.graph(r.hits, { ...r.plan, searched: r.plan.searched.filter((e) => open.includes(e.id)) }, { g: shield, reader }) : null;
+      const gv = graphOn ? lib.graph(r.hits, { ...r.plan, searched: r.plan.searched.filter((e) => open.includes(e.id)) }, { g: shield, reader }, excluding) : null;
       printedHits(r.hits);
       const printed = answerForReader(r.answer, shield, reader);
-      console.log(has("--json") ? JSON.stringify(redactStrings({ answer: r.answer, sources: r.answer.sources, hits: refine ? r.hits.map((h) => ({ ...h, docKey: h.rel })) : r.hits, ...planJson(r.plan, hidden), ...lib.pending(r.plan).length ? { notExtracted: lib.pending(r.plan) } : {}, ...r.better ? { better: { corpus: r.better.corpus, file: r.better.rel } } : {}, ...r.note ? { note: r.note } : {}, ...r.rerank ? { rerank: r.rerank } : {}, ...r.redaction ? { redaction: r.redaction } : {}, ...gv ? { graph: gv.graph, related: gv.related, ...gv.note ? { graphNote: gv.note } : {} } : {} }, shield, reader), null, 2) : safeText(`${printed.text}
+      console.log(has("--json") ? JSON.stringify(redactStrings({ answer: r.answer, sources: r.answer.sources, hits: refine ? r.hits.map((h) => ({ ...h, docKey: h.rel })) : r.hits, ...planJson(r.plan, hidden), ...lib.pending(r.plan, excluding).length ? { notExtracted: lib.pending(r.plan, excluding) } : {}, ...r.better ? { better: { corpus: r.better.corpus, file: r.better.rel } } : {}, ...excluding?.unknown.length ? { excludedUnknown: excluding.unknown } : {}, ...r.note ? { note: r.note } : {}, ...r.rerank ? { rerank: r.rerank } : {}, ...r.redaction ? { redaction: r.redaction } : {}, ...gv ? { graph: gv.graph, related: gv.related, ...gv.note ? { graphNote: gv.note } : {} } : {} }, shield, reader), null, 2) : safeText(`${printed.text}
 
-${describePlan(r.plan, "cli", r.better, lib.pending(r.plan)).join("\n")}${r.note ? `
+${describePlan(r.plan, "cli", r.better, lib.pending(r.plan, excluding)).join("\n")}${excluding?.unknown.length ? `
+${unknownLine(excluding.unknown)}` : ""}${r.note ? `
 ${r.note}` : ""}${gv ? `
 ${formatGraphView(gv).join("\n")}` : ""}`, printed.parts));
       break;

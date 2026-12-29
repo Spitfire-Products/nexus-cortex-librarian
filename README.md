@@ -71,6 +71,36 @@ Parts List.xlsx › Parts!A12:F18             (sheet and cell range; CSV: the fi
   answer reads: up to 14 passages (answer.passages; -k / k of a call wins), each in full, at most 32000 characters together
 ```
 
+## 0.15.1 (leave named documents out of one call)
+
+`search()` and `answer()` take `exclude`, a list of documents this one call must not use, for example revisions your own records know to be superseded. The call behaves as if those files were not in the library: their passages are left out before ranking, so they are not retrieved, cited, listed in `alsoIn` / `copies` or sent to an answer model or reranker, and they use up none of `k` or `perDocument`.
+
+| Where | How |
+| --- | --- |
+| Library | `search(query, { exclude: ['press-guard-rev-a.md'] })`, the same on `answer()` |
+| Command line | `search` / `ask` with `--exclude <path>` (repeatable) or `--exclude-from <file>` (one path per line, trimmed; empty lines and lines starting with `#` are skipped, so name a file that begins with `#` with `--exclude`) |
+| HTTP | `exclude` on `/v1/search` and `/v1/answer`: an array in the JSON body of a `POST`, a repeated parameter on a `GET` (`?exclude=a.md&exclude=b.md`); a `GET` with very many or very long names is refused by the server's own limit on the address (414, over 2,048 characters) before the 500-name rule, so send a long list by `POST` |
+| MCP | an `exclude` array on `corpus_search` and `corpus_answer` |
+
+A document is named by its path as the results give it (`rel`, `docKey`), or `<library id>:<path>`; a path without an id names that path in every library searched. At most 500 names. A twin (`Manual.pdf` beside `Manual.docx`) is left out only when it is named too. A name matches a file only when you are shown at least one passage of it. Every other name is not an error and is listed once (`excludedUnknown`; a line in text output): no such file, a file withheld from the reader, or a file with no passage (a scanned PDF, an unreadable or empty file, a document file not yet indexed or changed since it was). These are answered exactly alike, so a name cannot be used to find out whether a file exists. `entity` and `related` do not take `exclude` (the HTTP entity route refuses it); in the entity graph of a result, a name or alias learned only from a left-out file can remain on an entity that other files mention.
+
+Two revisions of one procedure in a folder, and the older one left out (`old-notes.md` is a name that matches nothing):
+
+```
+$ nexus-librarian ask "when is the press guard checked?" --exclude press-guard-rev-a.md --exclude old-notes.md
+## Guard check The press guard is checked at the start of every shift and the result is written in the line log. [1]
+
+Sources
+[1] press-guard-rev-b.md › Press guarding, revision B › Guard check:3-4
+[2] press-guard-rev-b.md › Press guarding, revision B:1-1
+
+Searched: handbook.
+Not searched from here (out of scope): cortex-docs (built-in). Include them with --all, or name one with --corpus <id>.
+Excluded names that match no file: old-notes.md.
+```
+
+Without the two flags the same question also cites `press-guard-rev-a.md` ("checked once a week").
+
 ## 0.15.0 (for your own pages: the masked places as items, the rules in force, site rules, approvals by two people)
 
 Everything here is off unless you ask for it: with none of the new options and a policy without `site_rules` and `disabled_defaults`, what is masked and returned is what 0.14.4 returned. Full description: [Pages of your own](#pages-of-your-own-items-printing-approvals-site-rules).
@@ -1426,8 +1456,8 @@ nexus-librarian serve                                                      # htt
 | `GET /health` | `{ ok, version, contractVersion }`: no key, and nothing about the install (no count of libraries, no model endpoint, no level, no name, no path, no host) |
 | `GET /v1/status` | `{ level: { level, atLevel, answers } }`: the level summary (how many libraries run at each level, how answers are made) of the libraries THIS key may read, and no other |
 | `GET /v1/libraries` (alias `/v1/corpora`) | `{ libraries: [{ id, title, files, passages, lastIndexed, level, answer }], corpora: [ids], default }`: the key's libraries only; `answer` is `extractive` or `model` |
-| `POST /v1/search` (also `GET`) | `{ query, library?, k?, dedupe?, perDocument?, lexical?, answer?, mode?, shape? }` -> `{ query, library, corpus, corpora, searched, hits, answer?, results?, note?, notExtracted?, took }` |
-| `POST /v1/answer` (also `GET`) | `{ question, library?, k?, mode? }` (`query` or `q` also work) -> the same, with `answer: { text, mode, model?, sources, note? }` |
+| `POST /v1/search` (also `GET`) | `{ query, library?, k?, dedupe?, perDocument?, exclude?, lexical?, answer?, mode?, shape? }` -> `{ query, library, corpus, corpora, searched, hits, answer?, results?, excludedUnknown?, note?, notExtracted?, took }` |
+| `POST /v1/answer` (also `GET`) | `{ question, library?, k?, exclude?, mode? }` (`query` or `q` also work) -> the same, with `answer: { text, mode, model?, sources, note? }` |
 | `GET /v1/open?hit=<token>` | the passage and where it is, for a token a search issued to THIS key |
 | `GET /v1/entity/<id>` | only with a `graph` block (without one: 404 like any unknown route): one entity of a library THIS key may read, `{ entity, nodes, edges, documents, passages? }` (404 `not_found` for one that does not exist, and for one in a library the key may not read: the same body); search and answer then also carry `graph` and `related` (see "Optional entity graph (rules)") |
 

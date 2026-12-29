@@ -16,6 +16,7 @@ import type { Chunk } from './chunk.js';
 import type { Hit } from './retrieve.js';
 import { buildIndex } from './store.js';
 import { chunkKeys } from './vectors.js';
+import { graphWithout, type Exclusion } from './exclude.js';
 
 export const VIEW_HIT_NODES = 24; export const VIEW_NEIGHBOURS = 16; export const VIEW_EDGES = 60; export const VIEW_RELATED = 8; export const ENTITY_EDGES = 40; export const ENTITY_PASSAGES = 20; export const ENTITY_DOCUMENTS = 20;
 const KIND_PRIORITY: Record<string, number> = { references: 3, related_to: 2, part_of: 1 };
@@ -112,13 +113,14 @@ function keyLookup(c: CorpusConfig, store: string, chunks: Chunk[]): Map<string,
 }
 
 /** The graph and related documents for the passages a search returned. null = no searched library has a usable `graph` block (the result carries no graph fields at all). A searched library with a block but no usable graph adds a `note`. */
-export function graphForHits(cfg: LibrarianConfig, store: string, env: NodeJS.ProcessEnv, hits: readonly Hit[], searched: readonly string[], viewer?: Viewer): GraphView | null {
+export function graphForHits(cfg: LibrarianConfig, store: string, env: NodeJS.ProcessEnv, hits: readonly Hit[], searched: readonly string[], viewer?: Viewer, excluding?: Exclusion): GraphView | null {
   const libs = graphLibraries(cfg, env, cfg.corpora.filter((c) => searched.includes(c.id))); if (!libs.length) return null;
   const nodes: GraphNode[] = []; const edges: GraphEdge[] = []; const related: RelatedDoc[] = []; const notes: string[] = [];
   for (const { c, key } of libs) {
-    const g = loadGraphFile(store, c.id); const n = stateNote(c, g, key); if (n) notes.push(n); if (!g) continue;
+    let g = loadGraphFile(store, c.id); const n = stateNote(c, g, key); if (n) notes.push(n); if (!g) continue;
     const mine = hits.filter((h) => h.corpus === c.id); if (!mine.length) continue;
     let idx; try { idx = buildIndex(c, store); } catch { continue; }
+    g = graphWithout(g, c, store, idx.chunks, excluding?.dropped(c));
     const lookup = keyLookup(c, store, idx.chunks); const keys = new Set<string>(); const L = prepare(c, g); const selfDocs = new Set<number>();
     for (const h of mine) { const k = lookup.get(`${h.file}|${h.start}|${h.end}`); if (k) keys.add(k); const di = g.documents.findIndex((d) => d.rel === h.rel || (Array.isArray(d.copies) && d.copies.includes(h.rel))); if (di >= 0) selfDocs.add(di); }
     const s = viewer ? shieldOf(L, store, viewer, idx.chunks) : undefined; const seen = viewFor(L, keys, selfDocs, s); const v = s ? shielded(seen, s) : seen; nodes.push(...v.graph.nodes); edges.push(...v.graph.edges); related.push(...v.related);

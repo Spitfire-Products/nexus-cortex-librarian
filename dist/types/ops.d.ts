@@ -6,7 +6,8 @@ export interface ReadArgs {
     k?: number;
     all?: boolean;
     cwd?: string;
-    lexical?: boolean; /** only `entity`: an entity id (any library the caller can see) or a name (the libraries a search would read) */
+    lexical?: boolean; /** only `search` / `answer`: documents left out of this call (exclude.ts) */
+    exclude?: string[]; /** only `entity`: an entity id (any library the caller can see) or a name (the libraries a search would read) */
     id?: string;
     name?: string; /** only `related`: a document (`<library>:<path>` or the path), optionally followed by `:<line>` or `:<first>-<last>` */
     document?: string;

@@ -9,11 +9,11 @@ import {
   removeCorpus,
   scopeNote,
   setCorpusScope
-} from "./chunk-ZC5LXT7X.js";
+} from "./chunk-H7L7Z77C.js";
 import {
   runConfigured,
   runReadOp
-} from "./chunk-DRTE2E3D.js";
+} from "./chunk-LZC53XYB.js";
 import {
   graphActive,
   guarding,
@@ -23,7 +23,7 @@ import {
   openLibrary,
   redactStrings,
   restrictConfig
-} from "./chunk-CSJ4SGPC.js";
+} from "./chunk-QIXA45G5.js";
 import {
   disableRuntimeTelemetry
 } from "./chunk-DX5GXZY6.js";
@@ -263,6 +263,7 @@ function createLibrarianMCP(lib, opts = {}) {
     prevClose?.();
   };
   const cwdField = z.string().optional().describe("Directory to scope the search from (default: the current working directory)");
+  const excludeField = z.array(z.string().min(1)).max(500).optional().describe('Documents to leave out of this one call (for example superseded revisions): each a file path as the results give it, or "<library id>:<path>"');
   const allField = z.boolean().optional().describe("Search every corpus the user has set up, not just those that cover the working directory");
   server.registerTool(
     "corpus_list",
@@ -282,12 +283,12 @@ function createLibrarianMCP(lib, opts = {}) {
   );
   server.registerTool("corpus_search", {
     description: `Find the passages (file, heading, line range, score) in the user's document libraries that cover a topic. A passage from a Word, Excel, PDF or CSV file also carries cite (for example "Manual.pdf, p.7" or "Parts.xlsx \u203A Parts!A12:F18"), loc (page, sheet, cell range, heading path) and open (the original file and where to open it); cite the page or sheet range, not the line range, for those. Use for "where is X documented / which file says Y", or when you want the raw passages to read yourself; use corpus_answer instead when the user wants a cited answer. Searches the libraries that cover the working directory by default. The result is { searched, notSearched, note, hits }: notSearched names registered libraries that were out of scope here (pass all: true, or corpus: "<id>", to reach them). Quote the file and lines you rely on.`,
-    inputSchema: { query: z.string().min(2), corpus: z.string().optional(), k: z.number().int().min(1).max(20).optional(), all: allField, cwd: cwdField, lexical: z.boolean().optional().describe("Match on words only (faster; skips the semantic search). Default false") }
-  }, async ({ query, corpus, k, all, cwd, lexical }) => json(await readOp("search", { query, ...corpus ? { corpus } : {}, ...k ? { k } : {}, ...all ? { all } : {}, ...cwd ? { cwd } : {}, ...lexical ? { lexical } : {} })));
+    inputSchema: { query: z.string().min(2), corpus: z.string().optional(), k: z.number().int().min(1).max(20).optional(), all: allField, cwd: cwdField, lexical: z.boolean().optional().describe("Match on words only (faster; skips the semantic search). Default false"), exclude: excludeField }
+  }, async ({ query, corpus, k, all, cwd, lexical, exclude }) => json(await readOp("search", { query, ...corpus ? { corpus } : {}, ...k ? { k } : {}, ...all ? { all } : {}, ...cwd ? { cwd } : {}, ...lexical ? { lexical } : {}, ...exclude?.length ? { exclude } : {} })));
   server.registerTool("corpus_answer", {
     description: `Answer a question about the user's own documents (their SOPs, notes, project docs, the nexus-cortex docs) with numbered citations to source files and lines; for Word, Excel and PDF files the citation is the page or the sheet and cell range ("Manual.pdf, p.7", "Parts.xlsx \u203A Parts!A12:F18"). Use it FIRST for any "what do our documents say about X" question, before grepping files. The answer ends with the libraries searched and not searched (out of scope here: pass all: true, or corpus: "<id>"). Relay the [n] sources; if nothing matches, say which libraries were searched.`,
-    inputSchema: { query: z.string().min(2), corpus: z.string().optional(), k: z.number().int().min(1).max(20).optional(), all: allField, cwd: cwdField }
-  }, async ({ query, corpus, k, all, cwd }) => json(await readOp("answer", { query, ...corpus ? { corpus } : {}, ...k ? { k } : {}, ...all ? { all } : {}, ...cwd ? { cwd } : {} })));
+    inputSchema: { query: z.string().min(2), corpus: z.string().optional(), k: z.number().int().min(1).max(20).optional(), all: allField, cwd: cwdField, exclude: excludeField }
+  }, async ({ query, corpus, k, all, cwd, exclude }) => json(await readOp("answer", { query, ...corpus ? { corpus } : {}, ...k ? { k } : {}, ...all ? { all } : {}, ...cwd ? { cwd } : {}, ...exclude?.length ? { exclude } : {} })));
   let graphCfg;
   try {
     graphCfg = scoped ? scoped.cfg : loadConfig(env, process.cwd(), void 0, allowed);
@@ -370,4 +371,4 @@ function createLibrarianMCP(lib, opts = {}) {
 export {
   createLibrarianMCP
 };
-//# sourceMappingURL=chunk-V6ZNHJYH.js.map
+//# sourceMappingURL=chunk-QXM3K6YR.js.map

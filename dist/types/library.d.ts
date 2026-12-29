@@ -5,6 +5,7 @@ import { type Hit } from './retrieve.js';
 import { type RerankInfo } from './rerank.js';
 import type { RedactionNotice } from './redact/index.js';
 import { type Guarding, type Reader, type Viewer } from './redaction.js';
+import { type Exclusion } from './exclude.js';
 import type { EntityResult, GraphView, RelatedResult } from './graphTypes.js';
 import type { MetaFilter } from './metaTypes.js';
 /** The libraries whose names, entities and file names may be shown to this reader: a library marked `sensitive` is nothing for an agent (its reader is a hosted model). */
@@ -31,7 +32,8 @@ export interface SearchOptions {
     refine?: (hits: Hit[]) => Hit[]; /** only passages of documents whose metadata matches (a library without a `metadata` block has none: it is left out, and `note` says so); the field names are NOT checked here (the faces check them) */
     meta?: MetaFilter; /** (`search`, `searchAsync` and `ask`) who reads the result: the passages are then masked or withheld by the redaction policy for that reader. Absent = the caller is this program and gets the passages as they are (requests to models are guarded either way) */
     reader?: Reader; /** internal: the policy and tally of the operation that called */
-    guarding?: Guarding;
+    guarding?: Guarding; /** `exclude`: the documents left out of this call, from `Library.exclusion` */
+    excluding?: Exclusion | undefined;
 }
 export interface Better {
     corpus: string;
@@ -57,9 +59,10 @@ export interface Library {
         all?: boolean;
         cwd?: string;
     }): SearchPlan; /** when the passages found are weak and a library that was NOT searched here (the built-in docs included) matches the question clearly better: where to ask instead */
-    better(query: string, hits: Hit[], plan: SearchPlan): Better | null; /** the searched libraries that hold document files (docx, xlsx, pdf, csv) with no up-to-date extraction yet: a search never extracts them, `nexus-librarian index` does */
-    pending(plan: SearchPlan): PendingExtraction[]; /** the small graph and the related documents of passages a search returned (only for a library with a usable `graph` block; null = none of the searched libraries has one: no graph field is shown) */
-    graph(hits: Hit[], plan: SearchPlan, viewer?: Viewer): GraphView | null; /** one entity of the libraries with a `graph` block, by id or by name (README: "Optional entity graph (rules)"); `only` limits it to these library ids */
+    better(query: string, hits: Hit[], plan: SearchPlan, excluding?: Exclusion): Better | null; /** what `exclude` names, for one call with these options: hand it to `searchAsync` / `ask` (as `excluding`), `better`, `pending` and `graph`. Undefined = nothing to leave out */
+    exclusion(names: readonly string[] | undefined, opts?: Pick<SearchOptions, 'corpus' | 'all' | 'cwd' | 'reader' | 'guarding'>): Exclusion | undefined; /** the searched libraries that hold document files (docx, xlsx, pdf, csv) with no up-to-date extraction yet: a search never extracts them, `nexus-librarian index` does */
+    pending(plan: SearchPlan, excluding?: Exclusion): PendingExtraction[]; /** the small graph and the related documents of passages a search returned (only for a library with a usable `graph` block; null = none of the searched libraries has one: no graph field is shown) */
+    graph(hits: Hit[], plan: SearchPlan, viewer?: Viewer, excluding?: Exclusion): GraphView | null; /** one entity of the libraries with a `graph` block, by id or by name (README: "Optional entity graph (rules)"); `only` limits it to these library ids */
     entity(ref: string, only?: readonly string[], viewer?: Viewer): EntityResult; /** the entities and related documents of a document (`<library>:<path>` or the path) or of one passage of it (`...:<line>` or `...:<first>-<last>`) */
     related(target: string, only?: readonly string[], viewer?: Viewer): RelatedResult;
     ask(query: string, opts?: Omit<SearchOptions, 'perFile'>): Promise<{
